@@ -77,6 +77,9 @@ const CASES: Record<string, string[]> = {
 			clé: "valeur",
 		}),
 	],
+	// An integer literal past the double range: JSON.parse gives Infinity, which
+	// projects as null.
+	huge_int: [`{"nodes":[{"id":"h","big":1${"0".repeat(400)}}],"edges":[]}`],
 	// Two saves: the second moves n1, deletes n2, adds n3 (delta on a shared lineage).
 	edit_sequence: [
 		JSON.stringify({
