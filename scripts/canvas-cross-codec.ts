@@ -44,6 +44,39 @@ const CASES: Record<string, string[]> = {
 	crlf: [
 		'{\r\n\t"nodes": [\r\n\t\t{"id": "c1", "type": "text", "text": "line1\\r\\nline2"}\r\n\t],\r\n\t"edges": []\r\n}',
 	],
+	values: [
+		JSON.stringify({
+			nodes: [
+				{
+					id: "v1",
+					x: 0.1,
+					y: -2.5e-7,
+					w: 1e21,
+					big: 2 ** 60,
+					none: null,
+					nested: { a: { b: [1, { c: "d" }] }, e: [] },
+				},
+			],
+			edges: [],
+		}),
+	],
+	duplicate_ids: [
+		JSON.stringify({
+			nodes: [
+				{ id: "d", v: 1 },
+				{ id: "e", v: 2 },
+				{ id: "d", v: 3 },
+			],
+			edges: [],
+		}),
+	],
+	unicode: [
+		JSON.stringify({
+			nodes: [{ id: "ü-1", text: '日本語 😀 \u2028 tab\t quote" slash\\' }],
+			edges: [],
+			clé: "valeur",
+		}),
+	],
 	// Two saves: the second moves n1, deletes n2, adds n3 (delta on a shared lineage).
 	edit_sequence: [
 		JSON.stringify({
