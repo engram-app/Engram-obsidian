@@ -16,6 +16,7 @@ import { EngramApi } from "../api";
 import {
 	applyApiUrlChange,
 	completeOrigin,
+	isCleartextRemote,
 	type PreflightResult,
 	pluginSwitchTarget,
 } from "../auth-state";
@@ -132,9 +133,13 @@ export function renderEngramUrlSetting(ctx: TabContext): void {
 			// Deliberately no redisplay: the typed value stays in the box so the
 			// user can correct it instead of retyping from scratch.
 			new Notice(
-				t(
-					"That does not look like a complete server address. Include the scheme, for example http://127.0.0.1:4000",
-				),
+				isCleartextRemote(next)
+					? t(
+							"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].",
+						)
+					: t(
+							"That does not look like a complete server address. Include the scheme, for example http://127.0.0.1:4000",
+						),
 			);
 			return;
 		}

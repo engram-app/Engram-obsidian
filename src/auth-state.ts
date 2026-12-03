@@ -67,8 +67,31 @@ export function completeOrigin(url: string): string | null {
  *  So it accepts what completeOrigin rejects but a self-hoster legitimately runs:
  *  single-label hosts (`http://engram:4000` — docker-compose service names,
  *  Tailscale MagicDNS, Windows host names) and IPv6 literals (`http://[::1]:4000`).
- *  It still rejects an empty string, an unparseable value, and non-HTTP schemes. */
+ *  It still rejects an empty string, an unparseable value, non-HTTP schemes, and
+ *  cleartext http to anything but loopback (see isCleartextRemote). */
 export function isSaveableUrl(url: string): boolean {
+	return isHttpUrl(url) && !isCleartextRemote(url);
+}
+
+/** Loopback hosts where plain http never leaves the machine (self-host dev). */
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+/** True for an `http:` URL whose host is not loopback: the bearer token would
+ *  cross the network in cleartext (Engram#2759). The one place this is decided. */
+export function isCleartextRemote(url: string): boolean {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return false;
+	}
+	return parsed.protocol === "http:" && !LOOPBACK_HOSTS.includes(parsed.hostname);
+}
+
+/** Parseable absolute http(s) URL with a host. Shape only, no security policy:
+ *  `isBackendChange` must still recognise an already-stored legacy http URL as a
+ *  backend, or switching away from it would keep its credentials. */
+function isHttpUrl(url: string): boolean {
 	if (!url) return false;
 	let parsed: URL;
 	try {
@@ -80,11 +103,11 @@ export function isSaveableUrl(url: string): boolean {
 	return parsed.hostname.length > 0;
 }
 
-/** scheme://host:port for any URL `isSaveableUrl` accepts, lowercased.
+/** scheme://host:port for any http(s) URL, lowercased.
  *  Null when the URL is not something we would store at all. */
 function saveableOrigin(url: string): string | null {
-	if (!isSaveableUrl(url)) return null;
-	// Already proven parseable by isSaveableUrl.
+	if (!isHttpUrl(url)) return null;
+	// Already proven parseable by isHttpUrl.
 	const parsed = new URL(url);
 	return `${parsed.protocol}//${parsed.host}`.toLowerCase();
 }
