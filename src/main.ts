@@ -23,7 +23,7 @@ import {
 	type RefreshFn,
 	seededAccessToken,
 } from "./auth";
-import { ackScopeFor, migrateCloudApiUrl, withClearedAuth } from "./auth-state";
+import { ackScopeFor, isCleartextRemote, migrateCloudApiUrl, withClearedAuth } from "./auth-state";
 import { migrateBackendMode, offersUpgrades, switchMode } from "./backend-mode";
 import { BaseStore } from "./base-store";
 import {
@@ -49,7 +49,13 @@ import { fileTimes, liveEditTimes } from "./file-times";
 import type { FolderIndexSnapshot, FolderOp } from "./folder-ops";
 import { setLogSink } from "./has-logging";
 import { noteRef } from "./note-ref";
-import { loadSecrets, type SecretStore, secretStoreOf, settingsForDisk } from "./secret-store";
+import {
+	loadSecrets,
+	type SecretStore,
+	secretStoreOf,
+	settingsForDisk,
+	signedOutBySync,
+} from "./secret-store";
 import { PromiseTracker, setActiveTracker } from "./track-promise";
 
 /** Replaced by esbuild at build time (see esbuild.config.mjs `define`). */
@@ -1784,6 +1790,32 @@ export default class EngramSyncPlugin extends Plugin {
 			// Write twice on migration: atomicWriteJson demotes the previous
 			// primary to data.json.bak, which still holds the plaintext.
 			if (migrateSecrets) await this.writePluginData(next);
+		}
+		// Another device moved the login into its own keychain and synced the
+		// stripped data.json here. Explain once per device (localStorage is
+		// per vault and never synced) instead of a silent sign-out.
+		const SYNC_SIGNOUT_SEEN = "engram-secret-storage-signout-notice";
+		if (
+			signedOutBySync(this.settings, rawSettings, this.secretStore) &&
+			!this.app.loadLocalStorage(SYNC_SIGNOUT_SEEN)
+		) {
+			this.app.saveLocalStorage(SYNC_SIGNOUT_SEEN, "1");
+			new Notice(
+				t(
+					"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.",
+				),
+				0,
+			);
+		}
+		// Stored before http was refused for public hosts: keep syncing, but say
+		// so once per launch. New entries are refused (isSaveableUrl).
+		if (isCleartextRemote(this.settings.apiUrl)) {
+			new Notice(
+				t(
+					"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.",
+				),
+				0,
+			);
 		}
 		// NOTE: this.api is replaced with a configured instance in onload() right
 		// after loadSettings() returns; the device id is wired there via
