@@ -65,27 +65,56 @@ export function completeOrigin(url: string): string | null {
  *  click, where the only real question is whether the address is usable at all.
  *
  *  So it accepts what completeOrigin rejects but a self-hoster legitimately runs:
- *  single-label hosts (`http://engram:4000` — docker-compose service names,
- *  Tailscale MagicDNS, Windows host names) and IPv6 literals (`http://[::1]:4000`).
+ *  single-label hosts (`http://engram:4000`: docker-compose service names,
+ *  Windows host names) and IPv6 literals (`http://[::1]:4000`).
  *  It still rejects an empty string, an unparseable value, non-HTTP schemes, and
- *  cleartext http to anything but loopback (see isCleartextRemote). */
+ *  cleartext http to a public host (see cleartextExposure). */
 export function isSaveableUrl(url: string): boolean {
 	return isHttpUrl(url) && !isCleartextRemote(url);
 }
 
-/** Loopback hosts where plain http never leaves the machine (self-host dev). */
-const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
-
-/** True for an `http:` URL whose host is not loopback: the bearer token would
- *  cross the network in cleartext (Engram#2759). The one place this is decided. */
-export function isCleartextRemote(url: string): boolean {
+/** Where a URL would send the bearer token in cleartext (Engram#2759). The one
+ *  place this policy is decided:
+ *  - "none": https, or http to loopback (never leaves the machine).
+ *  - "private": http to a LAN / self-host address: RFC1918, link-local, CGNAT
+ *    (Tailscale 100.64/10), IPv6 ULA/link-local, `.local`/`.lan`/`.home.arpa`/
+ *    `.ts.net`, or a single-label name (docker-compose). Allowed, with a warning
+ *    that the token is unencrypted unless the network is trusted.
+ *  - "public": http to anything else. Refused on save, warned about if stored. */
+export function cleartextExposure(url: string): "none" | "private" | "public" {
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
 	} catch {
-		return false;
+		return "none";
 	}
-	return parsed.protocol === "http:" && !LOOPBACK_HOSTS.includes(parsed.hostname);
+	if (parsed.protocol !== "http:") return "none";
+	// URL lowercases the host and normalises IPv4/IPv6 literals.
+	const host = parsed.hostname;
+	const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host)?.slice(1).map(Number);
+	if (host === "localhost" || host === "[::1]" || v4?.[0] === 127) return "none";
+	if (v4) {
+		const [a, b] = v4 as [number, number];
+		const priv =
+			a === 10 ||
+			(a === 172 && b >= 16 && b <= 31) ||
+			(a === 192 && b === 168) ||
+			(a === 169 && b === 254) ||
+			(a === 100 && b >= 64 && b <= 127);
+		return priv ? "private" : "public";
+	}
+	if (host.startsWith("[")) {
+		// fc00::/7 (ULA) and fe80::/10 (link-local); hextets are serialised
+		// without leading zeros, so a 4-digit first hextet is required.
+		return /^\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host) ? "private" : "public";
+	}
+	const privateName = !host.includes(".") || /\.(local|lan|home\.arpa|ts\.net)\.?$/.test(host);
+	return privateName ? "private" : "public";
+}
+
+/** True when saving this URL must be refused: http to a public host. */
+export function isCleartextRemote(url: string): boolean {
+	return cleartextExposure(url) === "public";
 }
 
 /** Parseable absolute http(s) URL with a host. Shape only, no security policy:
