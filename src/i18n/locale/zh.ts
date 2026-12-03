@@ -525,6 +525,8 @@ const zh: Dict = {
 	Uploading: "上传中",
 	"Uploading {count}.": "上传中 {count}.",
 	"Uploads {up}, downloads {down}.": "上传 {up}，下载 {down}。",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"请使用 https:// 协议访问此服务器。不加密的 http:// 协议会发送您的登录令牌，仅允许在 localhost、127.0.0.1 和 [::1] 使用。",
 	"Using API key": "使用 API 密钥",
 	Vault: "仓库",
 	"Vault ID: {id}": "仓库 ID: {id}",

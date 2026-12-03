@@ -614,6 +614,8 @@ const de: Dict = {
 	Uploading: "Hochladen",
 	"Uploading {count}.": { one: "Hochladen {count}.", other: "Hochladen {count}." },
 	"Uploads {up}, downloads {down}.": "Hochgeladen: {up}, heruntergeladen: {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Verwende https:// für diesen Server. Eine unverschlüsselte http://-Verbindung würde dein Anmeldetoken ungeschützt übertragen, daher ist sie nur für localhost, 127.0.0.1 und [::1] erlaubt.",
 	"Using API key": "API-Schlüssel verwenden",
 	Vault: "Vault",
 	"Vault ID: {id}": "Vault-ID: {id}",

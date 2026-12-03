@@ -644,6 +644,8 @@ const ptBR: Dict = {
 		other: "Enviando {count}.",
 	},
 	"Uploads {up}, downloads {down}.": "Envio: {up}, download: {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Use https:// para este servidor. O http:// sem criptografia enviaria seu token de login, sendo permitido apenas para localhost, 127.0.0.1 e [::1].",
 	"Using API key": "Usando chave de API",
 	Vault: "Cofre",
 	"Vault ID: {id}": "ID do Cofre: {id}",

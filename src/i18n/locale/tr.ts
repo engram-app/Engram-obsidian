@@ -610,6 +610,8 @@ const tr: Dict = {
 	Uploading: "Yükleme",
 	"Uploading {count}.": { one: "Yükleniyor {count}.", other: "Yükleniyor {count}." },
 	"Uploads {up}, downloads {down}.": "Yüklemeler: {up}, İndirmeler: {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Bu sunucu için https:// kullanın. Şifrelenmemiş bir şekilde gönderilen http:// bağlantısı yalnızca localhost, 127.0.0.1 ve [::1] adresleri için geçerlidir.",
 	"Using API key": "API anahtarı kullanılıyor",
 	Vault: "Kasa",
 	"Vault ID: {id}": "Kasa kimliği: {id}",

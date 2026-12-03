@@ -572,6 +572,8 @@ const ms: Dict = {
 	Uploading: "Sedang memuat naik",
 	"Uploading {count}.": "Memuat naik {count}.",
 	"Uploads {up}, downloads {down}.": "Muat naik {up}, muat turun {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Gunakan https:// untuk pelayan ini. http:// biasa akan menghantar token log masuk anda tanpa enkripsi, jadi ia hanya dibenarkan untuk localhost, 127.0.0.1 dan [::1].",
 	"Using API key": "Menggunakan kunci API",
 	Vault: "Peti Nota",
 	"Vault ID: {id}": "ID Peti Nota: {id}",

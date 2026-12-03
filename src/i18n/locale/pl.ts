@@ -661,6 +661,8 @@ const pl: Dict = {
 		other: "Wgrywanie {count}.",
 	},
 	"Uploads {up}, downloads {down}.": "Wysyłanie {up}, pobieranie {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Użyj https:// dla tego serwera. Bezpośrednie http:// spowodowałoby wysłanie Twojego tokenu logowania bez szyfrowania, dlatego jest dozwolone tylko dla localhost, 127.0.0.1 i [::1].",
 	"Using API key": "Używany klucz API",
 	Vault: "Sejf",
 	"Vault ID: {id}": "ID sejfu: {id}",

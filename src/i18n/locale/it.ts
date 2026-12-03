@@ -646,6 +646,8 @@ const it: Dict = {
 		other: "Caricamento {count}.",
 	},
 	"Uploads {up}, downloads {down}.": "Upload {up}, download {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Usa https:// per questo server. L'uso di http:// invierebbe il tuo token di accesso non crittografato, quindi è consentito solo per localhost, 127.0.0.1 e [::1].",
 	"Using API key": "Utilizzo della chiave API",
 	Vault: "Vault",
 	"Vault ID: {id}": "ID del Vault: {id}",

@@ -663,6 +663,8 @@ const ru: Dict = {
 		other: "Загрузка {count}.",
 	},
 	"Uploads {up}, downloads {down}.": "Загружено {up}, скачано {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Используйте https:// для этого сервера. Обычный http:// отправит ваш токен входа без шифрования, поэтому он разрешен только для localhost, 127.0.0.1 и [::1].",
 	"Using API key": "Используется API-ключ",
 	Vault: "Хранилище",
 	"Vault ID: {id}": "ID хранилища: {id}",

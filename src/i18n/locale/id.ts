@@ -576,6 +576,8 @@ const id: Dict = {
 	Uploading: "Mengunggah",
 	"Uploading {count}.": "Mengunggah {count}.",
 	"Uploads {up}, downloads {down}.": "Unggahan {up}, unduhan {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Gunakan https:// untuk server ini. http:// biasa akan mengirim token login Anda tanpa enkripsi, jadi hanya diizinkan untuk localhost, 127.0.0.1 dan [::1].",
 	"Using API key": "Menggunakan kunci API",
 	Vault: "Vault",
 	"Vault ID: {id}": "ID Vault: {id}",

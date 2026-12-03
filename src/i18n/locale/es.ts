@@ -646,6 +646,8 @@ const es: Dict = {
 		other: "Subiendo {count}.",
 	},
 	"Uploads {up}, downloads {down}.": "Subidas {up}, descargas {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Usa https:// para este servidor. Una conexión http:// sin cifrar enviaría tu token de inicio de sesión, por lo que solo está permitido para localhost, 127.0.0.1 y [::1].",
 	"Using API key": "Usando clave API",
 	Vault: "Bóveda",
 	"Vault ID: {id}": "ID de la bóveda: {id}",

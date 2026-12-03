@@ -643,6 +643,8 @@ const fr: Dict = {
 		other: "Téléchargement {count}.",
 	},
 	"Uploads {up}, downloads {down}.": "Téléchargements {up}, téléchargements {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Utilise https:// pour ce serveur. Le protocole http:// en clair enverrait ton jeton de connexion non chiffré, il n'est autorisé que pour localhost, 127.0.0.1 et [::1].",
 	"Using API key": "Utilisation d'une clé API",
 	Vault: "Coffre",
 	"Vault ID: {id}": "ID du coffre : {id}",

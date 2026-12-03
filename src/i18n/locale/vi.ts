@@ -568,6 +568,8 @@ const vi: Dict = {
 	Uploading: "Đang tải lên",
 	"Uploading {count}.": "Đang tải lên {count}.",
 	"Uploads {up}, downloads {down}.": "Tải lên {up}, tải xuống {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"Sử dụng https:// cho máy chủ này. Việc sử dụng http:// sẽ gửi thông tin đăng nhập của bạn không được mã hóa, vì vậy chỉ được phép sử dụng cho localhost, 127.0.0.1 và [::1].",
 	"Using API key": "Sử dụng khóa API",
 	Vault: "Kho lưu trữ",
 	"Vault ID: {id}": "ID kho lưu trữ: {id}",

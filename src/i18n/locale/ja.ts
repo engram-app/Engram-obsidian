@@ -569,6 +569,8 @@ const ja: Dict = {
 	Uploading: "アップロード中",
 	"Uploading {count}.": "アップロード中 {count}.",
 	"Uploads {up}, downloads {down}.": "アップロード {up}、ダウンロード {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"このサーバーにはhttps://を使用してください。暗号化されていないhttp://を使用すると、サインイントークンが暗号化されずに送信されるため、localhost、127.0.0.1、[::1]でのみ許可されています。",
 	"Using API key": "APIキーを使用中",
 	Vault: "保管庫",
 	"Vault ID: {id}": "保管庫ID: {id}",

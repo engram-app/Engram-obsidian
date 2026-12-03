@@ -560,6 +560,8 @@ const ko: Dict = {
 	Uploading: "업로드 중",
 	"Uploading {count}.": "업로드 중 {count}.",
 	"Uploads {up}, downloads {down}.": "업로드 {up}, 다운로드 {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"이 서버는 https://를 사용해야 합니다. 일반 http://는 인증 토큰을 암호화하지 않으므로, localhost, 127.0.0.1 및 [::1]에서만 허용됩니다.",
 	"Using API key": "API 키 사용 중",
 	Vault: "보관함",
 	"Vault ID: {id}": "보관함 ID: {id}",

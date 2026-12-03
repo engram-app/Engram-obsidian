@@ -531,6 +531,8 @@ const zhTW: Dict = {
 	Uploading: "上傳中",
 	"Uploading {count}.": "正在上傳 {count}。",
 	"Uploads {up}, downloads {down}.": "上傳 {up}，下載 {down}。",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
+		"請使用 https:// 協議連接此伺服器。不加密的 http:// 協議會將您的登入憑證發送，僅允許用於 localhost、127.0.0.1 和 [::1]。",
 	"Using API key": "使用 API 金鑰",
 	Vault: "儲存庫",
 	"Vault ID: {id}": "儲存庫 ID：{id}",
