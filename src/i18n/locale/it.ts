@@ -258,6 +258,8 @@ const it: Dict = {
 		"Engram: ripristinate le impostazioni del plugin da una copia di backup dopo un salvataggio corrotto.",
 	"Engram: settings tab failed to render ({error})":
 		"Engram: impossibile visualizzare la scheda delle impostazioni ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: accedi di nuovo su questo dispositivo. Engram ora memorizza le tue credenziali nella memoria sicura di questo dispositivo, invece delle impostazioni del plugin sincronizzato.",
 	"Engram: sign-in failed ({error})": "Engram: impossibile accedere ({error})",
 	"Engram: signed out": "Engram: disconnesso",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -288,6 +290,8 @@ const it: Dict = {
 	"Engram: update required": "Engram: aggiornamento necessario",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: la tua sessione è scaduta: apri le impostazioni di Engram per ricollegarti.",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: l'indirizzo del tuo server utilizza http://, quindi il tuo token di accesso viene trasmesso non crittografato su internet. Modificalo in https:// nelle impostazioni di Engram.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
 		one: "Engram: {count} allegato saltato. Consulta il Centro di sincronizzazione per il motivo.",
 		many: "Engram: {count} allegati saltati. Consulta il Centro di sincronizzazione per i dettagli.",
@@ -598,6 +602,8 @@ const it: Dict = {
 		"Questo accounto è in pausa, quindi le note non vengono inviate o ricevute. Le modifiche effettuate su questo dispositivo rimangono qui. Contatta {email} per riattivarlo. La sincronizzazione riprenderà automaticamente quando sarà attivo.",
 	"This account was deleted. Contact support if that is wrong.":
 		"Questo account è stato eliminato. Contatta l'assistenza se non è corretto.",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"Questo indirizzo utilizza http://, quindi il tuo token di accesso viene trasmesso non crittografato. Usalo solo su una rete di cui ti fidi, oppure passa a https://.",
 	"This cannot be undone.": "Questa operazione non è annullabile.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Questo codice è scaduto prima che il collegamento fosse completato. Genera un nuovo codice per riprovare.",
@@ -646,8 +652,8 @@ const it: Dict = {
 		other: "Caricamento {count}.",
 	},
 	"Uploads {up}, downloads {down}.": "Upload {up}, download {down}.",
-	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
-		"Usa https:// per questo server. L'uso di http:// invierebbe il tuo token di accesso non crittografato, quindi è consentito solo per localhost, 127.0.0.1 e [::1].",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"Usa https:// per questo server. L'utilizzo di http:// invierebbe il tuo token di accesso non crittografato su internet, quindi è consentito solo per localhost e indirizzi di rete privata.",
 	"Using API key": "Utilizzo della chiave API",
 	Vault: "Vault",
 	"Vault ID: {id}": "ID del Vault: {id}",

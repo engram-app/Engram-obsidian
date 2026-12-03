@@ -211,6 +211,8 @@ const ja: Dict = {
 		"Engram: 保存中にエラーが発生したため、バックアップから設定を復元しました。",
 	"Engram: settings tab failed to render ({error})":
 		"Engram: 設定タブの表示に失敗しました ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: このデバイスで再度サインインしてください。Engram は、以前は同期されたプラグイン設定に保存していたログイン情報を、このデバイスの安全なストレージに保存するようになりました。",
 	"Engram: sign-in failed ({error})": "Engram: ログインに失敗しました ({error})",
 	"Engram: signed out": "Engram: ログアウトされています",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -569,8 +571,8 @@ const ja: Dict = {
 	Uploading: "アップロード中",
 	"Uploading {count}.": "アップロード中 {count}.",
 	"Uploads {up}, downloads {down}.": "アップロード {up}、ダウンロード {down}.",
-	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
-		"このサーバーにはhttps://を使用してください。暗号化されていないhttp://を使用すると、サインイントークンが暗号化されずに送信されるため、localhost、127.0.0.1、[::1]でのみ許可されています。",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"このサーバーでは https:// を使用してください。http:// を使用すると、サインイントークンが暗号化されずにインターネット上で送信されるため、localhost とプライベートネットワークのアドレスでのみ許可されています。",
 	"Using API key": "APIキーを使用中",
 	Vault: "保管庫",
 	"Vault ID: {id}": "保管庫ID: {id}",

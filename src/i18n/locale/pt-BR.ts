@@ -258,6 +258,8 @@ const ptBR: Dict = {
 		"Engram: recuperou as configurações do plugin a partir de um backup após uma corrupção durante a gravação.",
 	"Engram: settings tab failed to render ({error})":
 		"Engram: a aba de configurações não pôde ser exibida ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: faça login novamente neste dispositivo. Engram agora armazena seu login no armazenamento seguro deste dispositivo, em vez das configurações sincronizadas do plugin.",
 	"Engram: sign-in failed ({error})": "Engram: falha ao fazer login ({error})",
 	"Engram: signed out": "Engram: desconectado",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -288,6 +290,8 @@ const ptBR: Dict = {
 	"Engram: update required": "Engram: atualização necessária",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: sua sessão expirou — abra as configurações de Engram para reconectar.",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: o endereço do seu servidor usa http://, então seu token de login viaja sem criptografia pela internet. Altere para https:// nas configurações de Engram.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
 		one: "Engram: {count} anexo ignorado. Veja a Central de sincronização para saber o motivo.",
 		many: "Engram: {count} anexos ignorados. Veja a Central de sincronização para saber o motivo.",
@@ -596,6 +600,8 @@ const ptBR: Dict = {
 		"Esta conta está pausada, então as notas não estão sendo enviadas ou recebidas. As alterações feitas neste dispositivo permanecem aqui. Contate {email} para reativá-la. A sincronização será retomada automaticamente quando isso acontecer.",
 	"This account was deleted. Contact support if that is wrong.":
 		"Esta conta foi excluída. Entre em contato com o suporte se isso estiver incorreto.",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"Este endereço usa http://, então seu token de login viaja sem criptografia. Use-o apenas em uma rede que você confia, ou mude para https://.",
 	"This cannot be undone.": "Isso não pode ser desfeito.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Este código expirou antes que o link fosse finalizado. Gere um novo código para tentar novamente.",
@@ -644,8 +650,8 @@ const ptBR: Dict = {
 		other: "Enviando {count}.",
 	},
 	"Uploads {up}, downloads {down}.": "Envio: {up}, download: {down}.",
-	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
-		"Use https:// para este servidor. O http:// sem criptografia enviaria seu token de login, sendo permitido apenas para localhost, 127.0.0.1 e [::1].",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"Use https:// para este servidor. O http:// enviaria seu token de login sem criptografia pela internet, portanto, é permitido apenas para localhost e endereços de rede privada.",
 	"Using API key": "Usando chave de API",
 	Vault: "Cofre",
 	"Vault ID: {id}": "ID do Cofre: {id}",

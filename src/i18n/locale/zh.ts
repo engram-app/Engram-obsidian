@@ -190,6 +190,8 @@ const zh: Dict = {
 	"Engram: recovered plugin settings from a backup after a corrupted save.":
 		"Engram: 从备份恢复了插件设置，因为保存时出现错误。",
 	"Engram: settings tab failed to render ({error})": "Engram：设置选项卡加载失败 ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: 请在此设备上重新登录。Engram 现在将您的登录信息保存在此设备的安全存储中，而不是同步的插件设置。",
 	"Engram: sign-in failed ({error})": "Engram: 登录失败 ({error})",
 	"Engram: signed out": "Engram：已注销",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -220,6 +222,8 @@ const zh: Dict = {
 	"Engram: update required": "Engram: 需要更新",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram：您的登录已过期，请在 Engram 设置中重新连接。",
+	"Engram: {count} attachments skipped. See Sync Center for why.":
+		"Engram: 跳过 {count} 个 {count}。原因请查看同步中心。",
 	"Engram: {count} files failed to sync{detail} — open Sync Center":
 		"Engram：{count}个文件同步失败{detail} — 打开同步中心",
 	"Engram: {count} notes have frontmatter problems. Open Sync Center to fix.":
@@ -525,8 +529,8 @@ const zh: Dict = {
 	Uploading: "上传中",
 	"Uploading {count}.": "上传中 {count}.",
 	"Uploads {up}, downloads {down}.": "上传 {up}，下载 {down}。",
-	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
-		"请使用 https:// 协议访问此服务器。不加密的 http:// 协议会发送您的登录令牌，仅允许在 localhost、127.0.0.1 和 [::1] 使用。",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"请使用 https:// 访问此服务器。使用 http:// 会以未加密的方式通过互联网传输您的登录令牌，因此仅允许用于本地地址和私有网络地址。",
 	"Using API key": "使用 API 密钥",
 	Vault: "仓库",
 	"Vault ID: {id}": "仓库 ID: {id}",

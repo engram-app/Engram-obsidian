@@ -270,6 +270,8 @@ const ru: Dict = {
 		"Engram: восстановлены настройки плагина из резервной копии после повреждения при сохранении.",
 	"Engram: settings tab failed to render ({error})":
 		"Engram: произошла ошибка при отображении вкладки настроек ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: войдите снова на этом устройстве. Engram теперь хранит ваши данные для входа во внутренней защищённой памяти устройства, а не в настройках плагина.",
 	"Engram: sign-in failed ({error})": "Engram: ошибка при входе ({error})",
 	"Engram: signed out": "Engram: выход из системы",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -300,6 +302,8 @@ const ru: Dict = {
 	"Engram: update required": "Engram: требуется обновление",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: ваш сеанс завершен — откройте настройки Engram, чтобы подключиться заново.",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: адрес вашего сервера использует http://, поэтому ваш токен для входа передаётся по сети без шифрования. Измените его на https:// в настройках Engram.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
 		one: "Engram: Пропущено {count} вложение. Подробности в Центре синхронизации.",
 		few: "Engram: Пропущено {count} вложения. Подробности в Центре синхронизации.",
@@ -615,6 +619,8 @@ const ru: Dict = {
 		"Эта учётная запись приостановлена, поэтому заметки не отправляются и не получаются. Изменения, сделанные на этом устройстве, остаются здесь. Свяжитесь с {email}, чтобы восстановить синхронизацию. Синхронизация возобновится автоматически после этого.",
 	"This account was deleted. Contact support if that is wrong.":
 		"Эта учётная запись была удалена. Обратитесь в службу поддержки, если это не так.",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"Этот адрес использует http://, поэтому ваш токен для входа передаётся без шифрования. Используйте его только в сети, которой вы доверяете, или перейдите на https://.",
 	"This cannot be undone.": "Это действие необратимо.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Этот код устарел до завершения процесса. Сгенерируйте новый код, чтобы повторить попытку.",
@@ -663,8 +669,8 @@ const ru: Dict = {
 		other: "Загрузка {count}.",
 	},
 	"Uploads {up}, downloads {down}.": "Загружено {up}, скачано {down}.",
-	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
-		"Используйте https:// для этого сервера. Обычный http:// отправит ваш токен входа без шифрования, поэтому он разрешен только для localhost, 127.0.0.1 и [::1].",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"Используйте https:// для этого сервера. Обычный http:// отправит ваш токен для входа по сети без шифрования, поэтому он разрешён только для localhost и частных сетевых адресов.",
 	"Using API key": "Используется API-ключ",
 	Vault: "Хранилище",
 	"Vault ID: {id}": "ID хранилища: {id}",

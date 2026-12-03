@@ -191,6 +191,8 @@ const zhTW: Dict = {
 	"Engram: recovered plugin settings from a backup after a corrupted save.":
 		"Engram: 從備份恢復插件設定，因為儲存時發生錯誤。",
 	"Engram: settings tab failed to render ({error})": "Engram：設定標籤載入失敗 ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: 請再次在本裝置上登入。Engram 現在會將您的登入資訊儲存在本裝置的安全儲存空間，而不是同步的插件設定中。",
 	"Engram: sign-in failed ({error})": "Engram：登入失敗 ({error})",
 	"Engram: signed out": "Engram：已登出",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -531,8 +533,8 @@ const zhTW: Dict = {
 	Uploading: "上傳中",
 	"Uploading {count}.": "正在上傳 {count}。",
 	"Uploads {up}, downloads {down}.": "上傳 {up}，下載 {down}。",
-	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
-		"請使用 https:// 協議連接此伺服器。不加密的 http:// 協議會將您的登入憑證發送，僅允許用於 localhost、127.0.0.1 和 [::1]。",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"請使用 https:// 進行此伺服器的連線。使用 http:// 將會以未加密的方式在網路上傳輸您的登入憑證，因此僅允許用於 localhost 和私有網路位址。",
 	"Using API key": "使用 API 金鑰",
 	Vault: "儲存庫",
 	"Vault ID: {id}": "儲存庫 ID：{id}",

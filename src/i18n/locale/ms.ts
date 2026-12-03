@@ -211,6 +211,8 @@ const ms: Dict = {
 		"Engram: Tetapan plugin telah dipulihkan daripada salinan sandaran selepas simpanan yang rosak.",
 	"Engram: settings tab failed to render ({error})":
 		"Engram: tab tetapan gagal dipaparkan ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: log masuk semula pada peranti ini. Engram kini menyimpan log masuk anda dalam stor selamat peranti ini, bukannya tetapan plugin yang disegerakkan.",
 	"Engram: sign-in failed ({error})": "Engram: log masuk gagal ({error})",
 	"Engram: signed out": "Engram: telah log keluar",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -241,6 +243,8 @@ const ms: Dict = {
 	"Engram: update required": "Engram: kemas kini diperlukan",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: log masuk anda telah tamat tempoh — buka tetapan Engram untuk menyambung semula.",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: alamat pelayan anda menggunakan http://, jadi token log masuk anda dihantar tanpa enkripsi melalui internet. Tukar ia kepada https:// dalam tetapan Engram.",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
 		"Engram: {count} lampiran dilepaskan. Lihat Pusat Sync untuk maklumat lanjut.",
 	"Engram: {count} files failed to sync{detail} — open Sync Center":
@@ -533,6 +537,8 @@ const ms: Dict = {
 		"Akaun ini ditangguhkan, jadi nota tidak dihantar atau diterima. Perubahan yang dibuat pada peranti ini kekal di sini. Hubungi {email} untuk memulihkannya. Proses sync akan berterusan secara automatik setelah ia dipulihkan.",
 	"This account was deleted. Contact support if that is wrong.":
 		"Akaun ini telah dipadam. Hubungi sokongan jika ini tidak betul.",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"Alamat ini menggunakan http://, jadi token log masuk anda dihantar tanpa enkripsi. Gunakan sahaja pada rangkaian yang anda percayai, atau tukar kepada https://.",
 	"This cannot be undone.": "Ini tidak dapat dibatalkan.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Kod ini telah tamat tempoh sebelum pautan selesai. Jana kod baharu untuk cuba lagi.",
@@ -572,8 +578,8 @@ const ms: Dict = {
 	Uploading: "Sedang memuat naik",
 	"Uploading {count}.": "Memuat naik {count}.",
 	"Uploads {up}, downloads {down}.": "Muat naik {up}, muat turun {down}.",
-	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted, so it is only allowed for localhost, 127.0.0.1 and [::1].":
-		"Gunakan https:// untuk pelayan ini. http:// biasa akan menghantar token log masuk anda tanpa enkripsi, jadi ia hanya dibenarkan untuk localhost, 127.0.0.1 dan [::1].",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"Gunakan https:// untuk pelayan ini. http:// biasa akan menghantar token log masuk anda tanpa enkripsi melalui internet, jadi ia hanya dibenarkan untuk localhost dan alamat rangkaian persendirian.",
 	"Using API key": "Menggunakan kunci API",
 	Vault: "Peti Nota",
 	"Vault ID: {id}": "ID Peti Nota: {id}",
