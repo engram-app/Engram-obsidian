@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { loadSecrets, type SecretStore, settingsForDisk } from "../src/secret-store";
+import type { App } from "obsidian";
+import {
+	loadSecrets,
+	type SecretStore,
+	secretStoreOf,
+	settingsForDisk,
+	signedOutBySync,
+} from "../src/secret-store";
 import { DEFAULT_SETTINGS, type EngramSyncSettings } from "../src/types";
 
 class MemStore implements SecretStore {
@@ -106,10 +113,77 @@ describe("loadSecrets", () => {
 		expect(reload(settings({ apiKey: "k" }), null).migrated).toBe(false);
 	});
 
-	test("secrets are scoped per vault (clientId)", () => {
+	test("keychain write failing: no migration save is requested (no writes per launch)", () => {
 		const store = new MemStore();
-		const diskA = settingsForDisk(settings({ apiKey: "vault-a" }), store);
-		const diskB = { ...diskA, clientId: "cd".repeat(32) };
-		expect(reload(diskB, store).loaded.apiKey).toBe("");
+		store.failWrites = true;
+		expect(reload(settings({ apiKey: "k" }), store).migrated).toBe(false);
+	});
+});
+
+describe("secretStoreOf", () => {
+	const appWith = (keychain: MemStore, appId?: string) =>
+		({ secretStorage: keychain, appId }) as unknown as App;
+
+	test("two vaults sharing a clientId keep separate logins (per-vault appId)", () => {
+		// One OS keychain, two vaults whose data.json carries the same clientId
+		// (same-named mobile vaults, or a copied vault folder).
+		const keychain = new MemStore();
+		const x = secretStoreOf(appWith(keychain, "1a2b3c4d5e6f7a8b"));
+		const y = secretStoreOf(appWith(keychain, "99887766aabbccdd"));
+		const diskX = settingsForDisk(settings({ refreshToken: "rt-A" }), x);
+		settingsForDisk(settings({ refreshToken: "rt-B" }), y);
+		expect(reload(diskX, x).loaded.refreshToken).toBe("rt-A");
+	});
+
+	test("no appId: no secret store, credentials stay in data.json as before", () => {
+		expect(secretStoreOf(appWith(new MemStore()))).toBeNull();
+		expect(secretStoreOf({} as App)).toBeNull();
+	});
+});
+
+describe("sign-out", () => {
+	test("blanks the stashed backend's keychain entries too", () => {
+		const store = new MemStore();
+		const s = settings({
+			refreshToken: "cloud-rt",
+			inactiveBackend: { ...settings(), apiUrl: "https://self.example", apiKey: "self-key" },
+		});
+		settingsForDisk(s, store);
+		// clearOAuthTokens drops the stash and the active tokens.
+		s.inactiveBackend = undefined;
+		s.refreshToken = undefined;
+		settingsForDisk(s, store);
+		expect([...store.map.values()].filter(Boolean)).toEqual([]);
+	});
+});
+
+describe("signedOutBySync", () => {
+	test("true on a device whose keychain lacks the login another device migrated", () => {
+		const disk = settingsForDisk(
+			settings({ authMethod: "oauth", refreshToken: "rt" }),
+			new MemStore(),
+		);
+		const raw = JSON.parse(JSON.stringify(disk)) as Record<string, unknown>;
+		const other = new MemStore();
+		const loaded = Object.assign({}, DEFAULT_SETTINGS, raw) as EngramSyncSettings;
+		loadSecrets(loaded, raw, other);
+		expect(signedOutBySync(loaded, raw, other)).toBe(true);
+	});
+
+	test("false on the device that holds the login, after sign-out, and without a store", () => {
+		const store = new MemStore();
+		const s = settings({ authMethod: "oauth", refreshToken: "rt" });
+		const disk = settingsForDisk(s, store);
+		const here = reload(disk, store);
+		const raw = JSON.parse(JSON.stringify(disk)) as Record<string, unknown>;
+		expect(signedOutBySync(here.loaded, raw, store)).toBe(false);
+		expect(signedOutBySync(here.loaded, raw, null)).toBe(false);
+
+		const out = settings({ authMethod: null });
+		const outDisk = settingsForDisk(out, store);
+		const outRaw = JSON.parse(JSON.stringify(outDisk)) as Record<string, unknown>;
+		expect(
+			signedOutBySync(reload(outDisk, new MemStore()).loaded, outRaw, new MemStore()),
+		).toBe(false);
 	});
 });
