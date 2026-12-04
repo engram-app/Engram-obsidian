@@ -12385,7 +12385,14 @@ export class SyncEngine {
 		//    trash is not. The next reconcile/pull converges it.
 		//  - priorPath absent, or owned by this same id (stale snapshot mid-
 		//    rename) -> genuine relocation, proceed as before.
+		// `id` and `priorPath` were read from the vault current BEFORE this await.
+		// After a switch, even the refuse branch would act on the new vault: it
+		// binds the old id there and queues priorPath for the new vault's orphan
+		// sweep, which trashes the same-named local file if that vault's manifest
+		// lacks it. A switch mid-read drops the whole move.
+		const generation = this.vaultGeneration;
 		const owner = await this.manifestOwnerOf(normalizePath(priorPath));
+		if (this.vaultGeneration !== generation) return;
 		if (owner !== null && owner !== id) {
 			rlog().warn(
 				"pull",

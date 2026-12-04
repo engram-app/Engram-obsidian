@@ -91,3 +91,21 @@ describe("a manifest read never lands in the next vault", () => {
 		expect(e.manifestOwners.owners).toBeNull();
 	});
 });
+
+describe("a rename guard read across a switch never acts on the next vault", () => {
+	test("the refused move queues no orphan sweep and binds no id in the new vault", async () => {
+		const { engine, e, release } = gatedEngine();
+		e.noteIdMap.set("a.md", "a-1");
+		const run = e.moveIfIdRelocated("a-1", "b.md");
+		engine.updateSettings({ ...DEFAULT_SETTINGS, vaultId: "vault-B" });
+		await engine.resetForVaultChange();
+		const mapAfterSwitch = e.noteIdMap;
+		release();
+		await run;
+
+		// The local folder is the same across the switch: a queued "a.md" would
+		// be trashed by vault B's next reconcile if B's manifest lacks it.
+		expect([...e.pendingOrphanSweep]).toEqual([]);
+		expect(mapAfterSwitch?.pathForId("a-1") ?? null).toBeNull();
+	});
+});
