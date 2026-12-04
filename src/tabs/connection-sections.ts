@@ -15,7 +15,9 @@ import { Notice, Setting, setIcon } from "obsidian";
 import { EngramApi } from "../api";
 import {
 	applyApiUrlChange,
+	cleartextExposure,
 	completeOrigin,
+	isCleartextRemote,
 	type PreflightResult,
 	pluginSwitchTarget,
 } from "../auth-state";
@@ -60,6 +62,14 @@ export function renderEngramUrlSetting(ctx: TabContext): void {
 
 	const status = setting.descEl.createDiv({ cls: "engram-url-preflight" });
 	const STATUS_CLASSES = ["is-checking", "is-engram", "is-reachable", "is-unreachable"];
+	if (cleartextExposure(plugin.settings.apiUrl) === "private") {
+		setting.descEl.createEl("p", {
+			cls: "mod-warning",
+			text: t(
+				"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.",
+			),
+		});
+	}
 
 	// Buffer the typed value; only commit() writes it to settings.
 	let pendingUrl = plugin.settings.apiUrl;
@@ -132,9 +142,13 @@ export function renderEngramUrlSetting(ctx: TabContext): void {
 			// Deliberately no redisplay: the typed value stays in the box so the
 			// user can correct it instead of retyping from scratch.
 			new Notice(
-				t(
-					"That does not look like a complete server address. Include the scheme, for example http://127.0.0.1:4000",
-				),
+				isCleartextRemote(next)
+					? t(
+							"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.",
+						)
+					: t(
+							"That does not look like a complete server address. Include the scheme, for example http://127.0.0.1:4000",
+						),
 			);
 			return;
 		}

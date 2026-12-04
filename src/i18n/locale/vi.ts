@@ -208,6 +208,8 @@ const vi: Dict = {
 		"Engram: Đã khôi phục cài đặt plugin từ bản sao lưu sau khi lưu bị lỗi.",
 	"Engram: settings tab failed to render ({error})":
 		"Engram: tab cài đặt không hiển thị ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: đăng nhập lại trên thiết bị này. Engram giờ đây lưu thông tin đăng nhập của bạn trong bộ nhớ an toàn của thiết bị, thay vì trong cài đặt plugin đã đồng bộ hóa.",
 	"Engram: sign-in failed ({error})": "Engram: đăng nhập thất bại ({error})",
 	"Engram: signed out": "Engram: Đã đăng xuất",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -238,6 +240,8 @@ const vi: Dict = {
 	"Engram: update required": "Engram: cần cập nhật",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: phiên đăng nhập của bạn đã hết hạn — mở cài đặt Engram để kết nối lại.",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: địa chỉ máy chủ của bạn sử dụng http://, vì vậy mã đăng nhập của bạn được truyền qua internet mà không được mã hóa. Hãy thay đổi thành https:// trong cài đặt của Engram.",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
 		"Engram: {count} tệp đính kèm bị bỏ qua. Xem Trung tâm đồng bộ hóa để biết lý do.",
 	"Engram: {count} files failed to sync{detail} — open Sync Center":
@@ -529,6 +533,8 @@ const vi: Dict = {
 		"Tài khoản này đang bị tạm dừng, vì vậy ghi chú không được gửi hoặc nhận. Các thay đổi bạn thực hiện trên thiết bị này sẽ chỉ lưu ở đây. Liên hệ {email} để khôi phục lại. Đồng bộ hóa sẽ tự động tiếp tục khi tài khoản được kích hoạt.",
 	"This account was deleted. Contact support if that is wrong.":
 		"Tài khoản này đã bị xóa. Liên hệ hỗ trợ nếu điều này là sai.",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"Địa chỉ này sử dụng http://, vì vậy mã đăng nhập của bạn được truyền mà không được mã hóa. Chỉ sử dụng nó trên mạng mà bạn tin tưởng, hoặc chuyển sang https://.",
 	"This cannot be undone.": "Không thể hoàn tác.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Mã này đã hết hạn trước khi quá trình hoàn tất. Tạo mã mới để thử lại.",
@@ -568,6 +574,8 @@ const vi: Dict = {
 	Uploading: "Đang tải lên",
 	"Uploading {count}.": "Đang tải lên {count}.",
 	"Uploads {up}, downloads {down}.": "Tải lên {up}, tải xuống {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"Sử dụng https:// cho máy chủ này. Việc sử dụng http:// sẽ gửi mã đăng nhập của bạn qua internet mà không được mã hóa, vì vậy nó chỉ được phép cho địa chỉ localhost và mạng riêng.",
 	"Using API key": "Sử dụng khóa API",
 	Vault: "Kho lưu trữ",
 	"Vault ID: {id}": "ID kho lưu trữ: {id}",

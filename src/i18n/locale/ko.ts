@@ -206,6 +206,8 @@ const ko: Dict = {
 	"Engram: recovered plugin settings from a backup after a corrupted save.":
 		"Engram: 저장 오류로 인해 설정 파일이 손상되었지만, 백업 파일에서 복구되었습니다.",
 	"Engram: settings tab failed to render ({error})": "Engram: 설정 탭 로딩 실패 ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: 이 기기에서 다시 로그인하세요. Engram은 이제 동기화된 플러그인 설정 대신, 이 기기의 안전한 저장소에 로그인 정보를 보관합니다.",
 	"Engram: sign-in failed ({error})": "Engram: 로그인 실패 ({error})",
 	"Engram: signed out": "Engram: 로그아웃됨",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -560,6 +562,8 @@ const ko: Dict = {
 	Uploading: "업로드 중",
 	"Uploading {count}.": "업로드 중 {count}.",
 	"Uploads {up}, downloads {down}.": "업로드 {up}, 다운로드 {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"이 서버는 https://를 사용해야 합니다. 일반적인 http://는 로그인 토큰을 암호화하지 않고 인터넷으로 전송하므로, 로컬 호스트 및 사설 네트워크 주소에서만 허용됩니다.",
 	"Using API key": "API 키 사용 중",
 	Vault: "보관함",
 	"Vault ID: {id}": "보관함 ID: {id}",

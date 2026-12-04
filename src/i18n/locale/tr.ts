@@ -237,6 +237,8 @@ const tr: Dict = {
 		"Engram: Kaydedilirken bir sorun oluştuğu için, eklenti ayarlarını bir yedekten geri yükledi.",
 	"Engram: settings tab failed to render ({error})":
 		"Engram: Ayarlar sekmesi yüklenemedi ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: Bu cihazda tekrar giriş yapın. Engram artık, senkronize edilmiş eklenti ayarlarının yerine, bu cihazın güvenli depolamasında oturum açma bilgilerinizi saklar.",
 	"Engram: sign-in failed ({error})": "Engram: Giriş başarısız ({error})",
 	"Engram: signed out": "Engram: Oturum kapatıldı",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -610,6 +612,8 @@ const tr: Dict = {
 	Uploading: "Yükleme",
 	"Uploading {count}.": { one: "Yükleniyor {count}.", other: "Yükleniyor {count}." },
 	"Uploads {up}, downloads {down}.": "Yüklemeler: {up}, İndirmeler: {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"Bu sunucu için https:// kullanın. Basit http:// kullanımı, oturum açma token'ınızı şifrelenmeden internet üzerinden gönderir, bu nedenle yalnızca localhost ve özel ağ adresleri için geçerlidir.",
 	"Using API key": "API anahtarı kullanılıyor",
 	Vault: "Kasa",
 	"Vault ID: {id}": "Kasa kimliği: {id}",

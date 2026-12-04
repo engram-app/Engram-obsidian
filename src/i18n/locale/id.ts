@@ -214,6 +214,8 @@ const id: Dict = {
 		"Engram: Pengaturan plugin dipulihkan dari cadangan setelah penyimpanan yang rusak.",
 	"Engram: settings tab failed to render ({error})":
 		"Engram: tab pengaturan gagal ditampilkan ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: masuk kembali di perangkat ini. Engram sekarang menyimpan informasi login Anda di penyimpanan aman perangkat ini, bukan di pengaturan plugin yang disinkronkan.",
 	"Engram: sign-in failed ({error})": "Engram: proses masuk gagal ({error})",
 	"Engram: signed out": "Engram: keluar",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -244,6 +246,8 @@ const id: Dict = {
 	"Engram: update required": "Engram: pembaruan diperlukan",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: sesi login Anda telah berakhir — buka pengaturan Engram untuk menghubungkan kembali.",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: alamat server Anda menggunakan http://, sehingga token login Anda dikirimkan tanpa enkripsi melalui internet. Ubah menjadi https:// di pengaturan Engram.",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
 		"Engram: {count} lampiran dilewati. Lihat Pusat Sinkronisasi untuk alasannya.",
 	"Engram: {count} files failed to sync{detail} — open Sync Center":
@@ -536,6 +540,8 @@ const id: Dict = {
 		"Akun ini ditangguhkan, sehingga catatan tidak dikirim atau diterima. Perubahan yang dibuat di perangkat ini tetap di sini. Hubungi {email} untuk mengaktifkannya kembali. Sinkronisasi akan berlanjut secara otomatis setelah itu.",
 	"This account was deleted. Contact support if that is wrong.":
 		"Akun ini telah dihapus. Hubungi dukungan jika itu salah.",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"Alamat ini menggunakan http://, sehingga token login Anda dikirimkan tanpa enkripsi. Gunakan hanya pada jaringan yang Anda percayai, atau beralih ke https://.",
 	"This cannot be undone.": "Ini tidak dapat dibatalkan.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Kode ini kedaluwarsa sebelum tautan selesai. Hasilkan kode baru untuk mencoba lagi.",
@@ -576,6 +582,8 @@ const id: Dict = {
 	Uploading: "Mengunggah",
 	"Uploading {count}.": "Mengunggah {count}.",
 	"Uploads {up}, downloads {down}.": "Unggahan {up}, unduhan {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"Gunakan https:// untuk server ini. http:// biasa akan mengirimkan token login Anda tanpa enkripsi melalui internet, sehingga hanya diizinkan untuk alamat localhost dan jaringan pribadi.",
 	"Using API key": "Menggunakan kunci API",
 	Vault: "Vault",
 	"Vault ID: {id}": "ID Vault: {id}",

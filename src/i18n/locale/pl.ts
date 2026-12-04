@@ -269,6 +269,8 @@ const pl: Dict = {
 		"Engram: odzyskane ustawienia wtyczki z kopii zapasowej po uszkodzeniu podczas zapisu.",
 	"Engram: settings tab failed to render ({error})":
 		"Engram: Nie udało się wyświetlić zakładki ustawień ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: zaloguj się ponownie na tym urządzeniu. Engram teraz przechowuje Twoje dane logowania w bezpiecznym miejscu na tym urządzeniu, zamiast w ustawieniach wtyczki.",
 	"Engram: sign-in failed ({error})": "Engram: logowanie nie powiodło się ({error})",
 	"Engram: signed out": "Engram: wylogowano",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -299,6 +301,8 @@ const pl: Dict = {
 	"Engram: update required": "Engram: wymagana aktualizacja",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: Twoje logowanie wygasło — otwórz ustawienia Engram, aby ponownie się połączyć.",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: adres Twojego serwera używa http://, więc Twój token logowania jest przesyłany bez szyfrowania przez internet. Zmień to na https:// w ustawieniach Engram.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
 		one: "Engram: Pominięto {count} załącznik. Sprawdź Centrum synchronizacji, aby zobaczyć powód.",
 		few: "Engram: Pominięto {count} załączniki. Sprawdź Centrum synchronizacji, aby dowiedzieć się dlaczego.",
@@ -612,6 +616,8 @@ const pl: Dict = {
 		"To konto jest wstrzymane, więc notatki nie są wysyłane ani odbierane. Zmiany wprowadzone na tym urządzeniu pozostają tutaj. Skontaktuj się z {email}, aby przywrócić synchronizację. Synchronizacja zostanie wznowiona automatycznie, gdy konto zostanie odblokowane.",
 	"This account was deleted. Contact support if that is wrong.":
 		"To konto zostało usunięte. Skontaktuj się z działem pomocy technicznej, jeśli to nieprawda.",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"Ten adres używa http://, więc Twój token logowania jest przesyłany bez szyfrowania. Używaj go tylko w sieci, której ufasz, lub przejdź na https://.",
 	"This cannot be undone.": "Nie można tego cofnąć.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Ten kod wygasł zanim link został ukończony. Wygeneruj nowy kod i spróbuj ponownie.",
@@ -661,6 +667,8 @@ const pl: Dict = {
 		other: "Wgrywanie {count}.",
 	},
 	"Uploads {up}, downloads {down}.": "Wysyłanie {up}, pobieranie {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"Używaj https:// dla tego serwera. Zwykły http:// przesyłałby Twój token logowania bez szyfrowania przez internet, dlatego jest dozwolony tylko dla localhost i prywatnych adresów sieciowych.",
 	"Using API key": "Używany klucz API",
 	Vault: "Sejf",
 	"Vault ID: {id}": "ID sejfu: {id}",

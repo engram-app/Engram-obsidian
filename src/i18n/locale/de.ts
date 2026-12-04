@@ -239,6 +239,8 @@ const de: Dict = {
 		"Engram: Plugin-Einstellungen wurden aus einer Sicherungskopie wiederhergestellt, nachdem beim Speichern ein Fehler aufgetreten war.",
 	"Engram: settings tab failed to render ({error})":
 		"Engram: Einstellungstab konnte nicht geladen werden ({error})",
+	"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.":
+		"Engram: Melde dich erneut auf diesem Gerät an. Engram speichert jetzt deine Anmeldedaten im sicheren Speicher deines Geräts, anstatt in den synchronisierten Plugin-Einstellungen.",
 	"Engram: sign-in failed ({error})": "Engram: Anmeldung fehlgeschlagen ({error})",
 	"Engram: signed out": "Engram: Abgemeldet",
 	"Engram: still refused by the server. We will keep checking automatically.":
@@ -269,6 +271,8 @@ const de: Dict = {
 	"Engram: update required": "Engram: Update erforderlich",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: Deine Anmeldung ist abgelaufen – öffne die Engram-Einstellungen, um die Verbindung wiederherzustellen.",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: Die Adresse deines Servers verwendet http://, sodass dein Anmelde-Token unverschlüsselt über das Internet übertragen wird. Ändere dies in den Engram-Einstellungen zu https://.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
 		one: "Engram: {count} Anhang übersprungen. Siehe Sync-Zentrale, um den Grund zu erfahren.",
 		other: "Engram: {count} Anhänge übersprungen. Siehe Sync-Zentrale, um den Grund zu erfahren.",
@@ -571,6 +575,8 @@ const de: Dict = {
 		"Dieses Konto ist pausiert, daher werden keine Notizen gesendet oder empfangen. Änderungen, die du auf diesem Gerät vornimmst, bleiben hier. Kontaktiere {email}, um es wieder zu aktivieren. Die Synchronisierung wird automatisch fortgesetzt, sobald dies geschehen ist.",
 	"This account was deleted. Contact support if that is wrong.":
 		"Dieses Konto wurde gelöscht. Kontaktiere den Support, falls das falsch ist.",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"Diese Adresse verwendet http://, sodass dein Anmelde-Token unverschlüsselt übertragen wird. Verwende sie nur in einem Netzwerk, dem du vertraust, oder wechsle zu https://.",
 	"This cannot be undone.": "Das kann nicht rückgängig gemacht werden.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Dieser Code ist abgelaufen, bevor der Link fertig war. Generiere einen neuen Code und versuche es erneut.",
@@ -614,6 +620,8 @@ const de: Dict = {
 	Uploading: "Hochladen",
 	"Uploading {count}.": { one: "Hochladen {count}.", other: "Hochladen {count}." },
 	"Uploads {up}, downloads {down}.": "Hochgeladen: {up}, heruntergeladen: {down}.",
+	"Use https:// for this server. Plain http:// would send your sign-in token unencrypted over the internet, so it is only allowed for localhost and private network addresses.":
+		"Verwende https:// für diesen Server. Eine einfache http://-Adresse würde dein Anmelde-Token unverschlüsselt über das Internet übertragen, daher ist sie nur für localhost und private Netzwerkadressen erlaubt.",
 	"Using API key": "API-Schlüssel verwenden",
 	Vault: "Vault",
 	"Vault ID: {id}": "Vault-ID: {id}",

@@ -3,9 +3,11 @@ import {
 	type ApiUrlSwitchTarget,
 	ackScopeFor,
 	applyApiUrlChange,
+	cleartextExposure,
 	completeOrigin,
 	interpretHealthProbe,
 	isBackendChange,
+	isCleartextRemote,
 	isSaveableUrl,
 	migrateCloudApiUrl,
 	pluginSwitchTarget,
@@ -274,9 +276,9 @@ describe("applyApiUrlChange", () => {
 	test("different origin: clears auth, disconnects stream, nulls api provider", async () => {
 		const target = makeTarget({ apiUrl: "https://engram.ras.band" });
 		const save = mock(async () => {});
-		const { cleared } = await applyApiUrlChange(target, "http://engram.ax", save);
+		const { cleared } = await applyApiUrlChange(target, "https://engram.ax", save);
 		expect(cleared).toBe(true);
-		expect(target.settings.apiUrl).toBe("http://engram.ax");
+		expect(target.settings.apiUrl).toBe("https://engram.ax");
 		expect(target.settings.apiKey).toBe("");
 		expect(target.settings.refreshToken).toBeUndefined();
 		expect(target.settings.userEmail).toBeUndefined();
@@ -297,7 +299,7 @@ describe("applyApiUrlChange", () => {
 		const target = makeTarget({ apiUrl: "https://engram.ras.band" });
 		await applyApiUrlChange(
 			target,
-			"http://engram.ax",
+			"https://engram.ax",
 			mock(async () => {}),
 		);
 		expect(target.discardVaultScopedState).toHaveBeenCalledWith(null);
@@ -379,7 +381,7 @@ describe("applyApiUrlChange", () => {
 		const target = makeTarget({ apiUrl: "https://engram.ras.band" });
 		target.noteStream = null;
 		const save = mock(async () => {});
-		const { cleared } = await applyApiUrlChange(target, "http://engram.ax", save);
+		const { cleared } = await applyApiUrlChange(target, "https://engram.ax", save);
 		expect(cleared).toBe(true);
 		expect(target.api.setAuthProvider).toHaveBeenCalledWith(null);
 	});
@@ -388,7 +390,7 @@ describe("applyApiUrlChange", () => {
 		const target = makeTarget({ apiUrl: "https://engram.ras.band" });
 		const settingsRef = target.settings;
 		const save = mock(async () => {});
-		await applyApiUrlChange(target, "http://engram.ax", save);
+		await applyApiUrlChange(target, "https://engram.ax", save);
 		expect(target.settings).toBe(settingsRef);
 	});
 });
@@ -430,12 +432,66 @@ describe("migrateCloudApiUrl", () => {
 });
 
 describe("isSaveableUrl", () => {
-	test("accepts single-label hosts (docker-compose, Tailscale MagicDNS)", () => {
-		expect(isSaveableUrl("http://engram:4000")).toBe(true);
+	test("accepts single-label hosts over https (docker-compose, Tailscale MagicDNS)", () => {
+		expect(isSaveableUrl("https://engram:4000")).toBe(true);
 	});
 
 	test("accepts IPv6 literals", () => {
 		expect(isSaveableUrl("http://[::1]:4000")).toBe(true);
+		expect(isSaveableUrl("https://[2001:db8::1]:4000")).toBe(true);
+	});
+
+	test("cleartext http: loopback silent, private allowed with warning, public refused", () => {
+		for (const u of [
+			"http://localhost:4000",
+			"http://LOCALHOST:4000",
+			"http://127.0.0.1",
+			"http://[::1]:4000",
+			"https://engram.example.com",
+			"https://8.8.8.8",
+		]) {
+			expect(cleartextExposure(u)).toBe("none");
+			expect(isSaveableUrl(u)).toBe(true);
+		}
+		for (const u of [
+			"http://engram:4000", // docker-compose service name
+			"http://10.0.20.214:4000",
+			"http://172.16.0.1",
+			"http://172.31.255.255",
+			"http://192.168.1.10:4000",
+			"http://169.254.10.1",
+			"http://100.64.0.1", // CGNAT / Tailscale
+			"http://100.127.255.254",
+			"http://[fd12:3456::1]:4000", // IPv6 ULA
+			"http://[fc00::1]",
+			"http://[fe80::1]",
+			"http://nas.local:4000",
+			"http://box.lan",
+			"http://engram.home.arpa",
+			"http://engram.tail1234.ts.net",
+		]) {
+			expect(cleartextExposure(u)).toBe("private");
+			expect(isCleartextRemote(u)).toBe(false);
+			expect(isSaveableUrl(u)).toBe(true);
+		}
+		for (const u of [
+			"http://engram.example.com",
+			"http://8.8.8.8",
+			"http://172.32.0.1",
+			"http://100.128.0.1",
+			"http://11.0.0.1",
+			"http://[2001:db8::1]:4000",
+			"http://[fc::1]", // 00fc::, not fc00::/7
+			// Lookalikes of loopback and private suffixes are still public.
+			"http://localhost.evil.com",
+			"http://127.0.0.1.evil.com",
+			"http://192.168.1.1.evil.com",
+			"http://nas.local.evil.com",
+		]) {
+			expect(cleartextExposure(u)).toBe("public");
+			expect(isCleartextRemote(u)).toBe(true);
+			expect(isSaveableUrl(u)).toBe(false);
+		}
 	});
 
 	test("accepts the ordinary cases", () => {
@@ -456,9 +512,29 @@ describe("applyApiUrlChange accepts hosts completeOrigin rejects", () => {
 	test("a single-label self-host URL saves (regression: Save used to reject it)", async () => {
 		const target = makeTarget({ apiUrl: "https://engram.ras.band" });
 		const save = mock(async () => {});
-		const { rejected } = await applyApiUrlChange(target, "http://engram:4000", save);
+		const { rejected } = await applyApiUrlChange(target, "https://engram:4000", save);
+		expect(rejected).toBe(false);
+		expect(target.settings.apiUrl).toBe("https://engram:4000");
+	});
+
+	test("a single-label http self-host URL saves (private network)", async () => {
+		const target = makeTarget({ apiUrl: "https://engram.ras.band" });
+		const { rejected } = await applyApiUrlChange(
+			target,
+			"http://engram:4000",
+			mock(async () => {}),
+		);
 		expect(rejected).toBe(false);
 		expect(target.settings.apiUrl).toBe("http://engram:4000");
+	});
+
+	test("a cleartext public URL is refused and not stored", async () => {
+		const target = makeTarget({ apiUrl: "https://engram.ras.band" });
+		const save = mock(async () => {});
+		const { rejected } = await applyApiUrlChange(target, "http://engram.example.com", save);
+		expect(rejected).toBe(true);
+		expect(save).not.toHaveBeenCalled();
+		expect(target.settings.apiUrl).toBe("https://engram.ras.band");
 	});
 });
 
