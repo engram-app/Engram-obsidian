@@ -33,6 +33,11 @@ export function seededAccessToken(settings: EngramSyncSettings): {
 export interface AuthProvider {
 	getToken(): Promise<string>;
 	getVaultId(): string | null;
+	/** Point the provider at another vault. `EngramApi.setVaultId` calls it, so
+	 *  REST follows a vault switch made without rebuilding the provider (prod
+	 *  2026-11-29: a settings-dropdown switch kept REST on the old vault while
+	 *  the socket moved, and the old vault's claims leaked into the new one). */
+	setVaultId?(id: string | null): void;
 	isAuthenticated(): boolean;
 	signOut(): void;
 	/**
@@ -78,6 +83,10 @@ export class ApiKeyAuth implements AuthProvider {
 
 	getVaultId(): string | null {
 		return this.vaultId;
+	}
+
+	setVaultId(id: string | null): void {
+		this.vaultId = id;
 	}
 
 	isAuthenticated(): boolean {
@@ -266,6 +275,10 @@ export class OAuthAuth implements AuthProvider {
 
 	getVaultId(): string | null {
 		return this.vaultId;
+	}
+
+	setVaultId(id: string | null): void {
+		this.vaultId = id;
 	}
 
 	getUserEmail(): string | null {

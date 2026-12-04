@@ -1470,8 +1470,21 @@ export class SyncEngine {
 
 	async reconcileNoteIdMapFromManifest(): Promise<number> {
 		if (!this.noteIdMap) return 0;
+		const vault = this.settings.vaultId;
+		const map = this.noteIdMap;
 		const manifest = await this.api.getManifest();
 		if (!manifest) return 0; // pre-B1 backend: no manifest endpoint, nothing to reconcile
+		// A manifest belongs to the vault it was read for. Every `set` below is
+		// a claim published to the CURRENT vault's index room, so a vault switch
+		// (or map reset) during the fetch makes this whole manifest foreign.
+		// Prod 2026-11-29: vault A's 1,338 ids were claimed in vault B's room.
+		if (this.settings.vaultId !== vault || this.noteIdMap !== map) {
+			rlog().warn(
+				"sync",
+				"noteIdMap reconcile dropped: the vault changed while the manifest was in flight",
+			);
+			return 0;
+		}
 		// Folders first: a folder another device moved moves here before any
 		// note path in this manifest is read against the local map.
 		await this.syncManifestFolders(manifest);

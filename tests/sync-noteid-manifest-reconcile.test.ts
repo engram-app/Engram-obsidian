@@ -129,3 +129,44 @@ describe("SyncEngine.reconcileNoteIdMapFromManifest", () => {
 		expect(savedWithIds).toBe(true);
 	});
 });
+
+// Prod 2026-11-29: a device switched vault A -> B. The manifest reconcile that
+// runs on every crdt: join read vault A's manifest and `set` all 1,338 of A's
+// ids into vault B's freshly reset map, which publishes them to B's index
+// room. A manifest read for one vault must never be applied to another.
+describe("a manifest never crosses a vault switch", () => {
+	test("a switch while the manifest is in flight applies nothing", async () => {
+		const settings = { ...DEFAULT_SETTINGS, vaultId: "vault-A" };
+		let release!: () => void;
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		const getManifest = mock(async () => {
+			await gate;
+			return {
+				notes: [{ id: "a-1", path: "a.md", content_hash: "h" }],
+				attachments: [],
+				total_notes: 1,
+				total_attachments: 0,
+				change_seq: 1,
+			};
+		});
+		const saveData = mock(async () => {});
+		const engine = new SyncEngine(mockApp, { getManifest } as any, settings, saveData);
+		engine.setReady();
+		const map = new NoteIdMap();
+		engine.setNoteIdMap(map);
+
+		const run = engine.reconcileNoteIdMapFromManifest();
+		// The switch lands mid-fetch: settings move to B, the map is reset.
+		engine.updateSettings({ ...settings, vaultId: "vault-B" });
+		const fresh = new NoteIdMap();
+		engine.setNoteIdMap(fresh);
+		release();
+
+		expect(await run).toBe(0);
+		expect(fresh.pathForId("a-1")).toBeNull();
+		expect(map.pathForId("a-1")).toBeNull();
+		expect(saveData).not.toHaveBeenCalled();
+	});
+});

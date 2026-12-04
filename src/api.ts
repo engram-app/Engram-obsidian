@@ -185,8 +185,12 @@ export class EngramApi {
 		this.rawAttachmentDownload = enabled;
 	}
 
+	/** The one place the active vault changes. The auth provider holds its own
+	 *  copy (it is built with the vault), so it is moved too: otherwise REST
+	 *  keeps the old vault after a switch while the socket joins the new one. */
 	setVaultId(id: string | null): void {
 		this.vaultId = id;
+		this.authProvider?.setVaultId?.(id);
 	}
 
 	/** Set the per-install device id sent as X-Device-Id on every REST call
