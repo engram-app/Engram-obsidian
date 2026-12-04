@@ -593,6 +593,7 @@ const zh: Dict = {
 	"waiting for a plugin update": "等待插件更新",
 	"waiting to retry": "正在等待重试",
 	"{count} attachments": "{count} 个附件",
+	"{count} attachments skipped. See Sync Center.": "跳过 {count} 个附件。详情请看同步中心。",
 	"{count} attachments will be skipped: this server only accepts text files.":
 		"{count} 附件将被跳过：此服务器仅接受文本文件。",
 	"{count} attempts": "{count} 次尝试",

@@ -627,6 +627,8 @@ const ko: Dict = {
 	"waiting for a plugin update": "플러그인 업데이트를 기다 중입니다",
 	"waiting to retry": "재시도 대기 중",
 	"{count} attachments": "{count}개의 첨부 파일",
+	"{count} attachments skipped. See Sync Center.":
+		"{count}개의 첨부 파일이 건너뜬되었습니다. 동기화 센터에서 확인하세요.",
 	"{count} attachments will be skipped: this server only accepts text files.":
 		"{count}개의 첨부 파일은 건너뜁니다: 이 서버는 텍스트 파일만 허용합니다.",
 	"{count} attempts": "{count}회 시도",
