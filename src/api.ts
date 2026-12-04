@@ -56,12 +56,6 @@ export interface FeedbackFields {
 	contactOk: boolean;
 }
 
-/** A request exceeded its deadline. requestUrl() cannot be aborted, so the
- *  underlying request is ABANDONED, not cancelled — a late server-side apply
- *  is possible and handled by the normal echo/conflict machinery. Carries no
- *  `status`, so existing callers classify it like connection loss (issue #244:
- *  a wedged half-open request hung forever, pinning `pulling` and stalling
- *  sync in both directions until plugin reload). */
 /** `ping()` reply. `rateLimited` (429, or 503 with Retry-After) is a busy
  *  server, never an auth failure; `retryAfterMs` is what it asked for. */
 export interface PingResult {
@@ -71,6 +65,12 @@ export interface PingResult {
 	retryAfterMs?: number;
 }
 
+/** A request exceeded its deadline. requestUrl() cannot be aborted, so the
+ *  underlying request is ABANDONED, not cancelled — a late server-side apply
+ *  is possible and handled by the normal echo/conflict machinery. Carries no
+ *  `status`, so existing callers classify it like connection loss (issue #244:
+ *  a wedged half-open request hung forever, pinning `pulling` and stalling
+ *  sync in both directions until plugin reload). */
 export class RequestTimeoutError extends Error {
 	constructor(ms: number) {
 		super(`Request timed out after ${ms}ms`);

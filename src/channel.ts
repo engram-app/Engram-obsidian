@@ -841,7 +841,14 @@ export class NoteChannel {
 	 *  `update_id` (SHA-256 of `b64`, `docUpdateId` in sync.ts) lets a server
 	 *  drop an exact repeat without opening the doc. Backward compatible both
 	 *  ways: an older server ignores the extra key, and a server must still
-	 *  apply a frame that has none. */
+	 *  apply a frame that has none.
+	 *
+	 *  Server contract: the id names bytes, not a doc state. Dedupe only per
+	 *  (vault, doc_id) and only for the doc's current incarnation; a delete,
+	 *  restore or reset of the doc must forget its ids. Otherwise the re-send
+	 *  that follows a reset (the client re-sends after `note_not_found`) is
+	 *  acked as a repeat and never applied, and the client then stops
+	 *  re-sending: a silently lost edit. */
 	async crdtDocUpdate(docId: string, b64: string, updateId: string): Promise<{ head: string }> {
 		return (await this.sendRequest("crdt_doc_update", {
 			doc_id: docId,
