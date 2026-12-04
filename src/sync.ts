@@ -973,6 +973,16 @@ export class SyncEngine {
 	 *  the id map IN PLACE, so comparing map objects cannot see a switch. */
 	private vaultGeneration = 0;
 
+	/** The one guard for "this read belongs to the vault that was active when
+	 *  it started". Take the fence BEFORE the first await whose result is
+	 *  vault-scoped (a manifest, an op-log page, a create ack, a blob); after
+	 *  every await, return without writing per-vault state, binding an id,
+	 *  moving or trashing a file once it reports true. */
+	private vaultFence(): () => boolean {
+		const generation = this.vaultGeneration;
+		return () => this.vaultGeneration !== generation;
+	}
+
 	/** This user's server content_hash for EMPTY content, learned from an
 	 *  authoritative op-log ROW that carries "" beside its hash (the hash is a
 	 *  per-user HMAC — underivable client-side but deterministic; the old
@@ -1437,10 +1447,10 @@ export class SyncEngine {
 			this.manifestOwners.owners = null;
 			// A switch while the read is in flight makes it the old vault's
 			// owners: caching them would answer the new vault's trash guard.
-			const generation = this.vaultGeneration;
+			const switched = this.vaultFence();
 			try {
 				const manifest = await this.api.getManifest();
-				if (this.vaultGeneration !== generation) return undefined;
+				if (switched()) return undefined;
 				if (manifest) this.cacheManifestOwners(manifest);
 			} catch {
 				// negative-cached by the attempt stamp above
@@ -1467,9 +1477,9 @@ export class SyncEngine {
 	private async sweepPendingOrphans(): Promise<void> {
 		// Each trash awaits; a vault switch in between would let the old vault's
 		// decision trash a file of the new one.
-		const generation = this.vaultGeneration;
+		const switched = this.vaultFence();
 		for (const p of [...this.pendingOrphanSweep]) {
-			if (this.vaultGeneration !== generation) return;
+			if (switched()) return;
 			this.pendingOrphanSweep.delete(p);
 			if (this.manifestOwners.owners?.has(p)) continue; // live server-side note
 			if (this.noteIdMap?.get(p)) continue; // locally claimed again
@@ -1489,14 +1499,10 @@ export class SyncEngine {
 		// the whole manifest foreign. Prod 2026-11-29: a stale REST vault put
 		// vault A's 1,338 ids into vault B's room.
 		const vault = this.settings.vaultId;
-		const generation = this.vaultGeneration;
+		const switched = this.vaultFence();
 		const map = this.noteIdMap;
 		const foreign = (): boolean => {
-			if (
-				this.settings.vaultId === vault &&
-				this.vaultGeneration === generation &&
-				this.noteIdMap === map
-			) {
+			if (this.settings.vaultId === vault && !switched() && this.noteIdMap === map) {
 				return false;
 			}
 			rlog().warn("sync", "noteIdMap reconcile dropped: the vault changed mid-reconcile");
@@ -1507,7 +1513,7 @@ export class SyncEngine {
 		if (foreign()) return 0;
 		// Folders first: a folder another device moved moves here before any
 		// note path in this manifest is read against the local map.
-		await this.syncManifestFolders(manifest, undefined, generation);
+		await this.syncManifestFolders(manifest, undefined, switched);
 		if (foreign()) return 0;
 		this.cacheManifestOwners(manifest); // keep the destructive-op guard's snapshot fresh
 		let applied = 0;
@@ -6838,18 +6844,17 @@ export class SyncEngine {
 	 *  signal, and the features reply (user topic, best effort) can land after
 	 *  the first catch-up of a restart, whose delete pass would otherwise trash
 	 *  every file of a folder moved elsewhere and download it again. */
-	/** `generation` is the `vaultGeneration` captured BEFORE the manifest was
-	 *  read: a switch since then (or at any await below) makes the rows the
-	 *  old vault's, and learning or following them would carry that vault's
+	/** `switched` is the `vaultFence` taken BEFORE the manifest was read: a
+	 *  switch since then (or at any await below) makes the rows the old
+	 *  vault's, and learning or following them would carry that vault's
 	 *  folders into the new one. */
 	private async syncManifestFolders(
 		manifest: ManifestResponse | null,
 		live?: FolderChange,
-		generation: number = this.vaultGeneration,
+		switched: () => boolean = this.vaultFence(),
 	): Promise<void> {
 		const rows = manifest?.folders;
 		if (!rows) return;
-		const switched = (): boolean => this.vaultGeneration !== generation;
 		if (switched()) return;
 		this.serverSentFolders = true;
 		if (!this.syncBlocked) {
@@ -7011,10 +7016,10 @@ export class SyncEngine {
 	private async followUnknownFolder(change: FolderChange): Promise<boolean> {
 		this.resolvingFolders = true;
 		try {
-			const generation = this.vaultGeneration;
+			const switched = this.vaultFence();
 			const manifest = await this.api.getManifest();
 			if (!manifest?.folders) return false;
-			await this.syncManifestFolders(manifest, change, generation);
+			await this.syncManifestFolders(manifest, change, switched);
 			return true;
 		} catch (e) {
 			rlog().warn("pull", `Unknown folder: manifest fetch failed: ${errMsg(e)}`);
@@ -8015,6 +8020,10 @@ export class SyncEngine {
 		report?: (r: PushReport) => void,
 	): Promise<boolean> {
 		if (this.pushing.has(file.path)) return false;
+		// Every id, row and file decision below is the active vault's. A switch
+		// while the push awaits (a slot, the create ack, the REST reply) drops
+		// the reply: the new vault's own sync decides this file.
+		const switched = this.vaultFence();
 		// A file a folder move left behind is the old copy of a note whose id
 		// lives elsewhere: pushing it would create a second note.
 		if (this.stuckMoves.has(normalizePath(file.path))) return false;
@@ -8531,6 +8540,7 @@ export class SyncEngine {
 							content,
 						);
 						const genesisUpdate = chosenGenesis?.update;
+						if (switched()) return false;
 						reachedServer = true;
 						const {
 							docId: serverId,
@@ -8544,6 +8554,7 @@ export class SyncEngine {
 									encodeUpdateFrame(genesisUpdate),
 								);
 						this.notesCapGate?.createAcked();
+						if (switched()) return false;
 						let effectiveId = noteId;
 						try {
 							// On ADOPT (serverId !== noteId) the path is already owned by a
@@ -8707,6 +8718,7 @@ export class SyncEngine {
 						// just deleted on another device. Converge by TRASHING our local
 						// copy, exactly what the retired batch path did — retrying past the
 						// window resurrects the note on every device (review finding 1).
+						if (switched()) return false;
 						const createReason = crdtOpFailureReason(err);
 						if (createReason === "recently_deleted") {
 							rlog().info(
@@ -8827,6 +8839,7 @@ export class SyncEngine {
 					}
 					throw e;
 				}
+				if (switched()) return false;
 				if ("conflict" in resp) {
 					// Unconditional push (no version) never conflicts server-side; guard
 					// for the type union only.
@@ -9631,6 +9644,14 @@ export class SyncEngine {
 		if (!fetchPage) return;
 		let cursor = opts.seq;
 		let cursorId = opts.id;
+		// A page answers for the vault it was requested in. After a switch its
+		// rows would bind that vault's ids here and its cursor would make the
+		// new vault skip its own ops. Same shape as the sender's mismatch
+		// refusal, so both walkers already treat it as a short walk.
+		const switched = this.vaultFence();
+		const stop = (): never => {
+			throw new OpLogFetchError(cursor, new PreviewUnavailableError("identity_mismatch"));
+		};
 		for (let page = 0; page < SyncEngine.OP_LOG_MAX_PAGES; page++) {
 			const pageStartSeq = cursor;
 			const pageStartId = cursorId;
@@ -9643,6 +9664,7 @@ export class SyncEngine {
 				throw new OpLogFetchError(cursor, e);
 			}
 			for (const c of resp.changes) {
+				if (switched()) stop();
 				await opts.onRow(c);
 				// Advance past every row SEEN (handled or skipped) so the cursor is
 				// monotonic and a permanently-unappliable op can't stall the feed.
@@ -9662,6 +9684,7 @@ export class SyncEngine {
 					cursorId = c.id ?? null;
 				}
 			}
+			if (switched()) stop();
 			await opts.onPage?.(cursor, cursorId);
 			if (!resp.has_more) break;
 			// Stuck-cursor guard: if a page returned rows but the composite cursor
@@ -10114,11 +10137,11 @@ export class SyncEngine {
 			const rowSeqAtFetch = this.rowWriteSeq;
 			// A switch while the manifest is in flight makes it the old vault's:
 			// its folders, deletes and change_seq must not land in the new one.
-			const vaultGenAtFetch = this.vaultGeneration;
+			const switched = this.vaultFence();
 			const manifest = await this.api.getManifest(
 				this.manifestSeq > 0 ? this.manifestSeq : undefined,
 			);
-			if (this.vaultGeneration !== vaultGenAtFetch) {
+			if (switched()) {
 				rlog().warn("pull", "catch-up dropped: the vault changed mid-fetch");
 				return { files: 0, failed: 0, deletes: 0 };
 			}
@@ -10144,8 +10167,8 @@ export class SyncEngine {
 			// pass. That pass trashes a synced file whose path the manifest does
 			// not list, and after a remote folder rename every old path is unlisted
 			// (old plugins trash-then-redownload here; see the #2523 S4 plan).
-			await this.syncManifestFolders(manifest, undefined, vaultGenAtFetch);
-			if (this.vaultGeneration !== vaultGenAtFetch) {
+			await this.syncManifestFolders(manifest, undefined, switched);
+			if (switched()) {
 				rlog().warn("pull", "catch-up dropped: the vault changed mid-pass");
 				return { files: 0, failed: 0, deletes: 0 };
 			}
@@ -10174,7 +10197,7 @@ export class SyncEngine {
 				typeof manifest?.change_seq === "number" &&
 				behind === 0 &&
 				poked === 0 &&
-				this.vaultGeneration === vaultGenAtFetch
+				!switched()
 			) {
 				this.setManifestSeq(manifest.change_seq);
 				await this.saveData({ manifestSeq: this.manifestSeq });
@@ -11574,6 +11597,9 @@ export class SyncEngine {
 			return;
 		}
 		if (this.shouldIgnore(event.path)) return;
+		// handleStreamEvent admitted the event for the vault active now; the
+		// relocation below awaits a manifest.
+		const switched = this.vaultFence();
 		devLog().log("ws", `${event.event_type} ${event.kind ?? "note"}: ${event.path}`);
 		rlog().info(
 			"ws",
@@ -11693,6 +11719,7 @@ export class SyncEngine {
 				event.path,
 				Number.isNaN(wsRelocationTs) ? undefined : wsRelocationTs,
 			);
+			if (switched()) return;
 		}
 
 		// Echo suppression — skip UPSERT events for notes we're currently pushing
@@ -12389,10 +12416,11 @@ export class SyncEngine {
 		// After a switch, even the refuse branch would act on the new vault: it
 		// binds the old id there and queues priorPath for the new vault's orphan
 		// sweep, which trashes the same-named local file if that vault's manifest
-		// lacks it. A switch mid-read drops the whole move.
-		const generation = this.vaultGeneration;
+		// lacks it. A switch mid-read drops the whole move; the callers check
+		// their own fence too, or they bind the old id right after this returns.
+		const switched = this.vaultFence();
 		const owner = await this.manifestOwnerOf(normalizePath(priorPath));
-		if (this.vaultGeneration !== generation) return;
+		if (switched()) return;
 		if (owner !== null && owner !== id) {
 			rlog().warn(
 				"pull",
@@ -12641,6 +12669,9 @@ export class SyncEngine {
 		// previously THREW inside applyChange's shouldIgnore (`null.startsWith`),
 		// landing an rlog error ("Skipped note null"). Skip them quietly.
 		if (!op.path) return false;
+		// The op is the vault's that is active now (both callers check their own
+		// fence before handing it over); the relocation below awaits a manifest.
+		const switched = this.vaultFence();
 		// A note THIS device just deleted must not be resurrected by a stale
 		// UPSERT replayed before the server's tombstone lands in the feed
 		// (delete-wins window, backend #970). Two guards, keyed differently — the
@@ -12740,6 +12771,7 @@ export class SyncEngine {
 					op.path,
 					Number.isNaN(relocationTs) ? undefined : relocationTs,
 				);
+				if (switched()) return false;
 			}
 			this.noteIdMap?.set(op.path, op.id);
 			// Learned from the server's own feed — it unquestionably has a note
@@ -13855,14 +13887,20 @@ export class SyncEngine {
 		let resolvedBase64 = contentBase64;
 		let resolvedBytes = contentBytes;
 		if (resolvedBase64 === undefined && resolvedBytes === undefined) {
+			// A download is seconds long. Landed after a switch, its row would
+			// tell the new vault this file is synced, and that vault's next
+			// reconcile trashes it as server-deleted.
+			const switched = this.vaultFence();
 			let fetched: AttachmentDetail;
 			try {
 				fetched = await this.api.getAttachment(change.path);
 			} catch (e) {
+				if (switched()) return false;
 				if (!isBlobMissing(e)) throw e;
 				await this.handleBlobMissing(normalized, change.content_hash, e);
 				return false;
 			}
+			if (switched()) return false;
 			resolvedBase64 = fetched.content_base64;
 			resolvedBytes = fetched.bytes;
 			// Prefer the value that came WITH the bytes we are about to write:
@@ -14527,6 +14565,10 @@ export class SyncEngine {
 	 *  the broader pull. */
 	private async syncExplicitFolders(): Promise<void> {
 		if (!this.explicitFolders) return;
+		// Adopted after a switch, the old vault's list becomes the new vault's
+		// tracked set, and the new vault's next pass trashes every folder on it
+		// that the new vault does not list.
+		const switched = this.vaultFence();
 		let names: string[];
 		try {
 			names = await this.api.listExplicitFolders();
@@ -14535,6 +14577,7 @@ export class SyncEngine {
 			rlog().warn("pull", `listExplicitFolders failed: ${errMsg(e)}`);
 			return;
 		}
+		if (switched()) return;
 
 		// A folder we previously tracked that the server no longer lists was
 		// deleted on another device (web). Trash it locally so the delete
@@ -14556,6 +14599,7 @@ export class SyncEngine {
 		await this.explicitFolders.replaceAll(names);
 
 		for (const prev of removed) {
+			if (switched()) return;
 			const existing = this.app.vault.getAbstractFileByPath(prev);
 			if (!(existing instanceof TFolder)) continue;
 			if (existing.children.length > 0) continue;
@@ -14567,6 +14611,7 @@ export class SyncEngine {
 		}
 
 		for (const name of names) {
+			if (switched()) return;
 			if (this.shouldIgnore(name)) continue;
 			// The server lists it, so the folder exists now (a user re-made it,
 			// e.g. in the web app): no moved-away record may still cover it.
