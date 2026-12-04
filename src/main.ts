@@ -2866,6 +2866,7 @@ export default class EngramSyncPlugin extends Plugin {
 					this.deviceId,
 				);
 				channel.setAuthProbe(() => this.api.getMe());
+				channel.currentVaultId = () => this.settings.vaultId ?? null;
 
 				channel.onEvent = (event) => {
 					void this.syncEngine.handleStreamEvent(event);

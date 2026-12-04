@@ -391,6 +391,12 @@ export class NoteChannel {
 	 *  `user:{userId}` topic (join reply `response.plan` + `subscription_activated`
 	 *  broadcasts). Never gates the plugin's connected state. */
 	onPlanState: ((plan: unknown) => void) | null = null;
+	/** The vault the plugin syncs now. Every vault change moves it and wipes the
+	 *  engine's per-vault state BEFORE the old socket is torn down; a broadcast
+	 *  on a vault topic that no longer matches is dropped, or the engine would
+	 *  apply the old vault's ids, deletes and folders to the new one. Unset (a
+	 *  test, a bare channel) filters nothing. */
+	currentVaultId: (() => string | null) | null = null;
 	/** Server features from the `user:{userId}` join reply. Fires on every
 	 *  join, including a reply with no `features` (an older backend), so a
 	 *  reconnect to a downgraded server turns them back off. */
@@ -545,6 +551,15 @@ export class NoteChannel {
 	 *  switch that skips setupNoteStream leaves this channel on the old vault. */
 	getVaultId(): string | null {
 		return this.vaultId;
+	}
+
+	/** A `sync:{user}:{vault}` or `crdt:{user}:{vault}` topic for a vault other
+	 *  than the active one. Replies are not routed here: a pending request's
+	 *  caller owns its own check (see makeCrdtCatchupSender, SyncEngine.vaultFence). */
+	private isStaleVaultTopic(topic: string): boolean {
+		if (!this.currentVaultId) return false;
+		const vault = /^(?:sync|crdt):[^:]+:(.+)$/.exec(topic)?.[1];
+		return vault !== undefined && vault !== this.currentVaultId();
 	}
 
 	private get crdtTopic(): string | null {
@@ -1646,6 +1661,11 @@ export class NoteChannel {
 					}
 				}
 			}
+			return;
+		}
+
+		if (this.isStaleVaultTopic(topic)) {
+			rlog().info("channel", `Dropped ${event}: its vault is no longer active`);
 			return;
 		}
 
