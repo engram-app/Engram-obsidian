@@ -1,5 +1,5 @@
 import type { AuthProvider } from "./auth";
-import { expBackoff } from "./backoff";
+import { expBackoff, withJitter } from "./backoff";
 import { isUpdateFrame } from "./crdt/wire";
 import { crdtOpFailureReason } from "./crdt-op-dispatch";
 import { errMsg } from "./error-util";
@@ -100,6 +100,36 @@ export function clampReconnectJitter(raw: unknown): number | null {
 
 export function fullJitterDelay(windowMs: number, rng: () => number = Math.random): number {
 	return rng() * windowMs;
+}
+
+/** A live connection that dies sooner than this after opening counts toward
+ *  reconnect churn. */
+export const SHORT_LIVED_CONNECTION_MS = 60_000;
+/** Short-lived drops further apart than this are not one churn episode. */
+const CHURN_WINDOW_MS = 5 * 60_000;
+/** First escalated reconnect delay once a drop counts as churn. */
+const CHURN_BACKOFF_BASE_MS = 2_000;
+
+/** Reconnect delay after a LIVE connection dropped. `shortLivedStreak` counts
+ *  consecutive drops of connections that lived under SHORT_LIVED_CONNECTION_MS
+ *  (this one included). One drop keeps the flat full jitter over `windowMs`
+ *  (a drained fleet spreads out, a single blip reconnects fast); from the
+ *  second it escalates exponentially, jittered, capped at
+ *  RECONNECT_JITTER_MAX_MS. Incident 2026-12-04: a phone reopened a socket
+ *  that kept dying ~9 times in 10 minutes, each within 0-5 s, and every join
+ *  re-ran the heal pass on the server. */
+export function reconnectAfterDropMs(
+	windowMs: number,
+	shortLivedStreak: number,
+	rng: () => number = Math.random,
+): number {
+	const flat = fullJitterDelay(windowMs, rng);
+	if (shortLivedStreak < 2) return flat;
+	const churn = withJitter(
+		expBackoff(CHURN_BACKOFF_BASE_MS, shortLivedStreak - 2, RECONNECT_JITTER_MAX_MS),
+		rng,
+	);
+	return Math.max(flat, churn);
 }
 
 /** Whether the channel's frozen topic userId no longer matches the currently-
@@ -323,6 +353,10 @@ export class NoteChannel {
 	 *  and a join-class failure by definition happens AFTER a successful open.
 	 *  Reset to 1000 whenever a crdt: join succeeds (health restored). */
 	private joinFailureBackoffMs = 1000;
+	/** Consecutive drops of short-lived live connections (`reconnectAfterDropMs`)
+	 *  and when the last one happened. */
+	private shortLivedStreak = 0;
+	private lastShortLivedDropAt = 0;
 	/** True once the socket has opened at least once this channel's lifetime. Gates
 	 *  the reconnect-only identity re-derivation (see openSocketInner): a fresh
 	 *  build already carries the correct userId from connectChannel's getMe(), so
@@ -802,11 +836,17 @@ export class NoteChannel {
 	 *
 	 *  Callers fall back to the room re-handshake on ANY reject, including the
 	 *  `unmatched_topic`-shaped one from a backend too old to know the frame.
-	 *  Convergence is the invariant; the room saving is the optimization. */
-	async crdtDocUpdate(docId: string, b64: string): Promise<{ head: string }> {
+	 *  Convergence is the invariant; the room saving is the optimization.
+	 *
+	 *  `update_id` (SHA-256 of `b64`, `docUpdateId` in sync.ts) lets a server
+	 *  drop an exact repeat without opening the doc. Backward compatible both
+	 *  ways: an older server ignores the extra key, and a server must still
+	 *  apply a frame that has none. */
+	async crdtDocUpdate(docId: string, b64: string, updateId: string): Promise<{ head: string }> {
 		return (await this.sendRequest("crdt_doc_update", {
 			doc_id: docId,
 			b64,
+			update_id: updateId,
 			...this.fileTimes(docId),
 		})) as {
 			head: string;
@@ -878,6 +918,7 @@ export class NoteChannel {
 		this.reconnectJitterMaxMs = null;
 		this.crdtJoinFailedReason = null;
 		this.joinFailureBackoffMs = 1000;
+		this.shortLivedStreak = 0;
 		rlog().info("channel", "Channel disconnected");
 	}
 
@@ -901,7 +942,10 @@ export class NoteChannel {
 			window.setTimeout(() => this.heartbeatTick(), RESUME_PROBE_MS);
 			return;
 		}
-		if (!this.ws && this.reconnectTimer !== null) {
+		// Churning (sockets keep dying soon after opening): keep the backoff the
+		// drop scheduled. Pulling it forward is what let a phone reopen a dying
+		// socket at full speed on every unlock.
+		if (!this.ws && this.reconnectTimer !== null && this.shortLivedStreak < 2) {
 			window.clearTimeout(this.reconnectTimer);
 			this.reconnectTimer = null;
 			void this.openSocket();
@@ -1213,11 +1257,30 @@ export class NoteChannel {
 				// NOTE: local name is `jitterWindow`, not `window` — `window` is the
 				// global used for setTimeout just below.
 				const jitterWindow = this.reconnectJitterMaxMs ?? RECONNECT_JITTER_DEFAULT_MS;
-				const delay = fullJitterDelay(jitterWindow);
+				const now = Date.now();
+				if (sinceOpen < SHORT_LIVED_CONNECTION_MS) {
+					if (now - this.lastShortLivedDropAt > CHURN_WINDOW_MS)
+						this.shortLivedStreak = 0;
+					this.shortLivedStreak += 1;
+					this.lastShortLivedDropAt = now;
+				} else {
+					this.shortLivedStreak = 0;
+				}
+				const delay = reconnectAfterDropMs(jitterWindow, this.shortLivedStreak);
 				rlog().info(
 					"channel",
 					`Channel dropped after live connection — jittered reconnect in ${Math.round(delay)}ms (window ${jitterWindow}ms) - ${closeInfo}`,
 				);
+				// Shipped (anomaly), unlike the info lines: the close code of a
+				// churning socket is what tells a suspend from a server close.
+				if (this.shortLivedStreak >= 2) {
+					rlog().anomaly("channel", "ws_reconnect_churn", {
+						streak: this.shortLivedStreak,
+						code: typeof evt?.code === "number" ? evt.code : -1,
+						lived_s: Math.round(sinceOpen / 1000),
+						wait_s: Math.round(delay / 1000),
+					});
+				}
 				this.setReconnectTimer(delay);
 			} else {
 				rlog().info(

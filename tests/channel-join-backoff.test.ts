@@ -17,7 +17,7 @@
  * "rate_limited" reason. A graceful drop with no join failure is unaffected.
  */
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { NoteChannel } from "../src/channel";
+import { NoteChannel, reconnectAfterDropMs } from "../src/channel";
 
 let lastWsInstance: any = null;
 
@@ -199,5 +199,100 @@ describe("NoteChannel join-failure reconnect backoff", () => {
 		const nextDelay = failCycle(channel, "some_error");
 		expect(nextDelay).toBe(firstDelay);
 		channel.disconnect();
+	});
+});
+
+// Incident 2026-12-04: a phone reconnected ~9 times in 10 minutes, each socket
+// living 13 s to 3 min. Every drop of a live socket took the flat 0-5 s jitter
+// and every foreground resume skipped even that, so a socket that kept dying
+// was reopened at full speed, and each join re-ran the whole heal pass.
+describe("NoteChannel reconnect churn backoff", () => {
+	/** Open, join, then drop a live socket. Returns the reconnect delay. */
+	function liveDrop(): number {
+		lastWsInstance.onopen?.();
+		acceptCrdtJoin(lastWsInstance, crdtJoinRef(lastWsInstance), "crdt:u1:v1");
+		const before = capturedTimers.length;
+		lastWsInstance.onclose?.({ code: 1006, reason: "", wasClean: false });
+		const scheduled = capturedTimers.slice(before);
+		return scheduled[scheduled.length - 1]!.ms;
+	}
+
+	test("pure delay: flat jitter at first, then exponential with jitter, capped", () => {
+		const rng = () => 0;
+		expect(reconnectAfterDropMs(5_000, 0, rng)).toBe(0);
+		expect(reconnectAfterDropMs(5_000, 1, rng)).toBe(0);
+		const d2 = reconnectAfterDropMs(5_000, 2, rng);
+		const d3 = reconnectAfterDropMs(5_000, 3, rng);
+		expect(d2).toBeGreaterThan(0);
+		expect(d3).toBeGreaterThan(d2);
+		expect(reconnectAfterDropMs(5_000, 50, () => 0.999999)).toBeLessThanOrEqual(60_000);
+	});
+
+	test("repeated short-lived live connections back off instead of 0-5 s each time", async () => {
+		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
+		await channel.connect();
+		const delays: number[] = [];
+		for (let i = 0; i < 5; i++) {
+			delays.push(liveDrop());
+			capturedTimers[capturedTimers.length - 1]!.cb();
+			await Promise.resolve();
+			await Promise.resolve();
+		}
+		expect(delays[0]).toBe(0); // one drop is not churn
+		expect(delays[4]!).toBeGreaterThan(delays[2]!);
+		expect(delays[4]!).toBeGreaterThanOrEqual(4_000);
+		channel.disconnect();
+	});
+
+	test("a resume during churn does not skip the backoff", async () => {
+		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
+		await channel.connect();
+		liveDrop();
+		capturedTimers[capturedTimers.length - 1]!.cb();
+		await Promise.resolve();
+		await Promise.resolve();
+		liveDrop(); // second short-lived drop: churn
+		const socket = lastWsInstance;
+		channel.onResume();
+		await Promise.resolve();
+		expect(lastWsInstance).toBe(socket); // no new socket opened early
+		channel.disconnect();
+	});
+
+	test("a resume after a single drop still reconnects at once", async () => {
+		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
+		await channel.connect();
+		liveDrop();
+		const socket = lastWsInstance;
+		channel.onResume();
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(lastWsInstance).not.toBe(socket);
+		channel.disconnect();
+	});
+
+	test("a connection that lived past the threshold ends the churn", async () => {
+		const realNow = Date.now;
+		let now = 1_000_000;
+		Date.now = () => now;
+		try {
+			const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
+			await channel.connect();
+			for (let i = 0; i < 3; i++) {
+				liveDrop();
+				capturedTimers[capturedTimers.length - 1]!.cb();
+				await Promise.resolve();
+				await Promise.resolve();
+			}
+			lastWsInstance.onopen?.();
+			acceptCrdtJoin(lastWsInstance, crdtJoinRef(lastWsInstance), "crdt:u1:v1");
+			now += 10 * 60_000; // a healthy, long-lived connection
+			const before = capturedTimers.length;
+			lastWsInstance.onclose?.({ code: 1006, reason: "", wasClean: false });
+			expect(capturedTimers.slice(before).at(-1)!.ms).toBe(0);
+			channel.disconnect();
+		} finally {
+			Date.now = realNow;
+		}
 	});
 });
