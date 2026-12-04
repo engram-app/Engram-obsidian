@@ -1435,8 +1435,12 @@ export class SyncEngine {
 			// stale one would let its false "absent" answers authorize a wrong
 			// trash. Refusing (undefined) is always recoverable; a trash is not.
 			this.manifestOwners.owners = null;
+			// A switch while the read is in flight makes it the old vault's
+			// owners: caching them would answer the new vault's trash guard.
+			const generation = this.vaultGeneration;
 			try {
 				const manifest = await this.api.getManifest();
+				if (this.vaultGeneration !== generation) return undefined;
 				if (manifest) this.cacheManifestOwners(manifest);
 			} catch {
 				// negative-cached by the attempt stamp above

@@ -77,4 +77,17 @@ describe("a manifest read never lands in the next vault", () => {
 
 		expect(learned).toEqual([]);
 	});
+
+	test("an owners lookup across a switch caches nothing and answers unknown", async () => {
+		const { engine, e, release } = gatedEngine();
+		// "a.md" is owned by a-1 in vault A only: a cached A snapshot would
+		// answer vault B's destructive-op guard for the whole owners TTL.
+		const run = e.manifestOwnerOf("a.md");
+		engine.updateSettings({ ...DEFAULT_SETTINGS, vaultId: "vault-B" });
+		await engine.resetForVaultChange();
+		release();
+
+		expect(await run).toBeUndefined();
+		expect(e.manifestOwners.owners).toBeNull();
+	});
 });
