@@ -219,3 +219,35 @@ describe("a manifest never crosses a vault switch", () => {
 		expect(getManifest).toHaveBeenCalledWith(undefined, "vault-B");
 	});
 });
+
+describe("the orphan sweep stops at a vault switch", () => {
+	test("a switch during one trash leaves the next vault's files alone", async () => {
+		const app = {
+			vault: {
+				getFiles: () => [],
+				getAbstractFileByPath: () => null,
+				getFileByPath: (p: string) => ({ path: p }),
+			},
+		} as any;
+		const engine = new SyncEngine(
+			app,
+			{} as any,
+			{ ...DEFAULT_SETTINGS, vaultId: "vault-A" },
+			mock(async () => {}),
+		);
+		engine.setReady();
+		engine.setNoteIdMap(new NoteIdMap());
+		const e = engine as any;
+		e.pendingOrphanSweep.add("one.md");
+		e.pendingOrphanSweep.add("two.md");
+		const trashed: string[] = [];
+		e.trashRemotelyDeleted = async (f: { path: string }) => {
+			trashed.push(f.path);
+			await engine.resetForVaultChange();
+		};
+
+		await e.sweepPendingOrphans();
+
+		expect(trashed).toEqual(["one.md"]);
+	});
+});

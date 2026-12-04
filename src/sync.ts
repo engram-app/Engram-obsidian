@@ -1461,7 +1461,11 @@ export class SyncEngine {
 	 *  rename after all: the path is absent from the (fresh) manifest and no
 	 *  local id claims it — a duplicate old copy nothing else will clean. */
 	private async sweepPendingOrphans(): Promise<void> {
+		// Each trash awaits; a vault switch in between would let the old vault's
+		// decision trash a file of the new one.
+		const generation = this.vaultGeneration;
 		for (const p of [...this.pendingOrphanSweep]) {
+			if (this.vaultGeneration !== generation) return;
 			this.pendingOrphanSweep.delete(p);
 			if (this.manifestOwners.owners?.has(p)) continue; // live server-side note
 			if (this.noteIdMap?.get(p)) continue; // locally claimed again
