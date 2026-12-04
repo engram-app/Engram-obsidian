@@ -34,7 +34,7 @@ import {
 import type { CrdtOp } from "./crdt-op-queue";
 import { devLog } from "./dev-log";
 import { ECHO_COOLDOWN_MS } from "./echo-window";
-import { errMsg, isAlreadyGone, isHttpStatus, retryAfterMs, statusOf } from "./error-util";
+import { errMsg, isAlreadyGone, isHttpStatus, rateLimitOf, statusOf } from "./error-util";
 import type { ExplicitFolders } from "./explicit-folders";
 import { isCanvasPath as canvasPath, isCrdtEligiblePath as crdtEligiblePath } from "./file-kind";
 import { fileTimes, msToSeconds } from "./file-times";
@@ -7898,9 +7898,10 @@ export class SyncEngine {
 				);
 				// Rate limited: the rest of the pass would only hit the same limiter.
 				// Stop and wait what the server asked (floored, as deferRateLimited).
-				if (categorizeError(e).rateLimited) {
+				const limited = rateLimitOf(e, this.time.now());
+				if (limited) {
 					this.folderSeedStreak += 1;
-					const asked = retryAfterMs(e, this.time.now());
+					const asked = limited.retryAfterMs;
 					const wait = rateLimitWaitMs(asked, this.folderSeedStreak);
 					this.folderSeedNotBefore = this.time.now() + wait;
 					// Streak start only; the clear line closes it.
