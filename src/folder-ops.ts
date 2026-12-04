@@ -134,7 +134,7 @@ export type FolderOpResult =
 	| { kind: "refused"; reason: string }
 	| { kind: "unknown_event" }
 	| { kind: "retry" }
-	| { kind: "rate_limited" }
+	| { kind: "rate_limited"; retryAfterMs?: number }
 	| { kind: "held" };
 
 /** Refusals that are retried inside the op's attempt budget instead of
@@ -458,7 +458,8 @@ export class FolderOps {
 		if (res.kind === "held") return false;
 		if (res.kind === "rate_limited") {
 			// Not the op's fault: pause the whole queue, spend nothing.
-			if (this.queue.get(op.folder_id) === op) op.nextAttemptAt = this.rateLimit.hit();
+			if (this.queue.get(op.folder_id) === op)
+				op.nextAttemptAt = this.rateLimit.hit(res.retryAfterMs);
 			this.deps.persist();
 			return false;
 		}

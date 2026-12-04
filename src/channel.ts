@@ -1,7 +1,7 @@
 import type { AuthProvider } from "./auth";
 import { expBackoff, withJitter } from "./backoff";
 import { isUpdateFrame } from "./crdt/wire";
-import { crdtOpFailureReason } from "./crdt-op-dispatch";
+import { crdtOpFailureReason, crdtOpRetryAfterMs } from "./crdt-op-dispatch";
 import { errMsg } from "./error-util";
 import type { FileTimes, FileTimesResolver } from "./file-times";
 import type { FolderChange, FolderOp, FolderOpResult } from "./folder-ops";
@@ -754,7 +754,12 @@ export class NoteChannel {
 			// Never sent: spends no attempt (the note-op queue's "held" rule).
 			if (errMsg(e).startsWith("sendRequest refused")) return { kind: "held" };
 			const reason = crdtOpFailureReason(e);
-			if (reason === "rate_limited") return { kind: "rate_limited" };
+			if (reason === "rate_limited") {
+				const retryAfterMs = crdtOpRetryAfterMs(e);
+				return retryAfterMs === undefined
+					? { kind: "rate_limited" }
+					: { kind: "rate_limited", retryAfterMs };
+			}
 			if (reason === null) return { kind: "retry" };
 			// `bad_frame`: an older crdt channel's catch-all for an event it has no
 			// handler for (crdt_channel.ex), i.e. a server without folder ops.

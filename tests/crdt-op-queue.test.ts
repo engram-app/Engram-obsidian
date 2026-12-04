@@ -694,6 +694,26 @@ describe("rate_limited: one op, many replies (review M7, L7)", () => {
 	});
 });
 
+test("a rate_limited reply naming retry_after_ms pauses the queue at least that long", async () => {
+	const clock = fakeClock(0);
+	let replies = 0;
+	const q = new CrdtOpQueue({
+		send: async () =>
+			++replies === 1 ? { kind: "rate_limited" as const, retryAfterMs: 30_000 } : "ok",
+		now: clock.now,
+	});
+	q.enqueue(makeOp("n1", "create"));
+	await q.onJoined();
+	expect(replies).toBe(1);
+	clock.advance(29_999);
+	await q.tick();
+	expect(replies).toBe(1); // still honouring the server's wait
+	clock.advance(30_000 * 0.2 + 1); // past the wait plus its jitter
+	await q.tick();
+	expect(replies).toBe(2);
+	expect(q.size()).toBe(0);
+});
+
 // Adopted from the delta check on 1cbe40f3 (comment 6708700136): pins the
 // shared pause's streak reset and pause start, which no queue test caught.
 test("RateLimitPause: doubles per streak, delivered resets, from is the FIRST hit", () => {

@@ -30,6 +30,7 @@
 
 import type { GenesisOutcome } from "./channel";
 import type { CrdtOp, SendResult } from "./crdt-op-queue";
+import { RETRY_AFTER_MAX_MS } from "./error-util";
 
 /** Server reasons where a retry cannot succeed. remove the op (surfaced).
  *  recently_deleted is TERMINAL for creates (review finding 1): the path was
@@ -174,15 +175,30 @@ export class NotesCapGate {
  * (timeout, "not joined", disconnect) has no structured reason → null.
  */
 export function crdtOpFailureReason(err: unknown): string | null {
+	const reason = crdtOpFailureBody(err)?.reason;
+	return typeof reason === "string" ? reason : null;
+}
+
+/** The structured error reply a sendRequest rejection carries, or null. */
+function crdtOpFailureBody(err: unknown): Record<string, unknown> | null {
 	const msg = err instanceof Error ? err.message : String(err);
 	const m = msg.match(/request failed: (\{.*\})/s);
 	if (!m?.[1]) return null;
 	try {
-		const reason = (JSON.parse(m[1]) as { reason?: unknown }).reason;
-		return typeof reason === "string" ? reason : null;
+		const body: unknown = JSON.parse(m[1]);
+		return body && typeof body === "object" ? (body as Record<string, unknown>) : null;
 	} catch {
 		return null;
 	}
+}
+
+/** The wait a `rate_limited` socket reply asked for (`retry_after_ms`, sent by
+ *  the per-vault bulk-create cap), clamped like an HTTP Retry-After; undefined
+ *  when it named none or a malformed one. */
+export function crdtOpRetryAfterMs(err: unknown): number | undefined {
+	const ms = crdtOpFailureBody(err)?.retry_after_ms;
+	if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return undefined;
+	return Math.min(ms, RETRY_AFTER_MAX_MS);
 }
 
 /** The two acked socket calls the queue dispatches over. */
@@ -364,7 +380,13 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 			// Retryable and not the op's fault (create_failed, rate_limited, a
 			// timeout, transport): hold EVERY create, not just this one.
 			if (op.kind === "create" && reachedServer) hooks.capGate?.backoff(op.docId);
-			if (reason === "rate_limited") return "rate_limited"; // uncharged; queue pauses
+			if (reason === "rate_limited") {
+				// Uncharged; the queue pauses, for the server's wait if it named one.
+				const retryAfterMs = crdtOpRetryAfterMs(err);
+				return retryAfterMs === undefined
+					? "rate_limited"
+					: { kind: "rate_limited", retryAfterMs };
+			}
 			const msg = err instanceof Error ? err.message : String(err);
 			return /timeout/i.test(msg) ? "timeout" : "error";
 		}

@@ -175,6 +175,28 @@ describe("makeCrdtOpSend dispatch + taxonomy", () => {
 		expect(onTerminal).not.toHaveBeenCalled();
 	});
 
+	// The per-vault bulk-create cap (Engram first-sync shaping) replies
+	// {reason: "rate_limited", retry_after_ms}; the queue must wait that long.
+	test("rate_limited with retry_after_ms carries the server's wait", async () => {
+		const send = makeCrdtOpSend({
+			channel: () =>
+				fakeChannel({
+					crdtCreate: async () =>
+						Promise.reject(
+							new Error(
+								`request failed: ${JSON.stringify({ reason: "rate_limited", retry_after_ms: 30_000 })}`,
+							),
+						),
+				}),
+			onCreated: () => {},
+			onTerminal: () => {},
+		});
+		await expect(send(op("create", "d1"))).resolves.toEqual({
+			kind: "rate_limited",
+			retryAfterMs: 30_000,
+		});
+	});
+
 	test("timeout → timeout", async () => {
 		const send = makeCrdtOpSend({
 			channel: () =>
