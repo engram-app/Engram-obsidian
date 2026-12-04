@@ -12,10 +12,12 @@ import { describe, expect, jest, mock, test } from "bun:test";
 import {
 	type CrdtOpChannel,
 	crdtOpFailureReason,
+	crdtOpRetryAfterMs,
 	makeCrdtOpSend,
 	NotesCapGate,
 } from "../src/crdt-op-dispatch";
 import { type CrdtOp, CrdtOpQueue, type DropReason } from "../src/crdt-op-queue";
+import { RETRY_AFTER_MAX_MS } from "../src/error-util";
 
 /** A sendRequest-style rejection carrying a structured server reason. */
 function serverError(reason: string): Error {
@@ -195,6 +197,20 @@ describe("makeCrdtOpSend dispatch + taxonomy", () => {
 			kind: "rate_limited",
 			retryAfterMs: 30_000,
 		});
+	});
+
+	// Delta check on PR 735: a hostile or malformed retry_after_ms must neither
+	// hot-loop nor park the queue past the 5 min clamp.
+	test("retry_after_ms: malformed is ignored, huge is clamped", () => {
+		const rej = (raw: string) =>
+			new Error(`request failed: {"reason":"rate_limited","retry_after_ms":${raw}}`);
+		expect(crdtOpRetryAfterMs(rej("-1"))).toBeUndefined();
+		expect(crdtOpRetryAfterMs(rej('"5000"'))).toBeUndefined();
+		expect(crdtOpRetryAfterMs(rej("null"))).toBeUndefined();
+		expect(crdtOpRetryAfterMs(rej("1e12"))).toBe(RETRY_AFTER_MAX_MS);
+		expect(crdtOpRetryAfterMs(rej("1e999"))).toBe(RETRY_AFTER_MAX_MS); // JSON reads Infinity
+		expect(crdtOpRetryAfterMs(rej("0"))).toBe(0);
+		expect(crdtOpRetryAfterMs(new Error("request failed: not json"))).toBeUndefined();
 	});
 
 	test("timeout → timeout", async () => {

@@ -30,7 +30,7 @@
 
 import type { GenesisOutcome } from "./channel";
 import type { CrdtOp, SendResult } from "./crdt-op-queue";
-import { RETRY_AFTER_MAX_MS } from "./error-util";
+import { clampRetryAfterMs } from "./error-util";
 
 /** Server reasons where a retry cannot succeed. remove the op (surfaced).
  *  recently_deleted is TERMINAL for creates (review finding 1): the path was
@@ -196,9 +196,7 @@ function crdtOpFailureBody(err: unknown): Record<string, unknown> | null {
  *  the per-vault bulk-create cap), clamped like an HTTP Retry-After; undefined
  *  when it named none or a malformed one. */
 export function crdtOpRetryAfterMs(err: unknown): number | undefined {
-	const ms = crdtOpFailureBody(err)?.retry_after_ms;
-	if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return undefined;
-	return Math.min(ms, RETRY_AFTER_MAX_MS);
+	return clampRetryAfterMs(crdtOpFailureBody(err)?.retry_after_ms);
 }
 
 /** The two acked socket calls the queue dispatches over. */

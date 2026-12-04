@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	expBackoff,
 	RATE_LIMIT_FLOOR_MS,
+	RATE_LIMIT_MAX_MS,
 	rateLimitWaitMs,
 	retryRateLimited,
 	withJitter,
@@ -39,6 +40,19 @@ describe("rateLimitWaitMs", () => {
 		expect(rateLimitWaitMs(undefined, 3, { rng: rngOf(0) })).toBe(
 			expBackoff(5_000, 2, 5 * 60_000) / 2,
 		);
+	});
+
+	// Delta check on PR 735: a socket retry_after_ms (or HTTP Retry-After) at
+	// the 5 min clamp plus 20% jitter parked a queue for 6 min.
+	test("never parks longer than the max, jitter included", () => {
+		for (const r of [0, 0.5, 0.999999]) {
+			const wait = rateLimitWaitMs(RATE_LIMIT_MAX_MS, 1, { rng: rngOf(r) });
+			expect(wait).toBeLessThanOrEqual(RATE_LIMIT_MAX_MS);
+			expect(wait).toBeGreaterThanOrEqual(RATE_LIMIT_MAX_MS);
+		}
+		// Below the clamp, the jitter still spreads a fleet out.
+		expect(rateLimitWaitMs(260_000, 1, { rng: rngOf(0.999999) })).toBe(RATE_LIMIT_MAX_MS);
+		expect(rateLimitWaitMs(200_000, 1, { rng: rngOf(0.5) })).toBe(220_000);
 	});
 
 	test("never drops under the floor, even for Retry-After: 0", () => {

@@ -18,8 +18,10 @@ export function withJitter(ms: number, rng: () => number = Math.random): number 
 /** Shortest wait after a rate-limited response, whatever the server asked:
  *  a `Retry-After: 0` must never become a hot loop. */
 export const RATE_LIMIT_FLOOR_MS = 1_000;
-/** Backoff start and ceiling for a rate limit that names no Retry-After. */
+/** Backoff start for a rate limit that names no Retry-After. */
 export const RATE_LIMIT_BASE_MS = 5_000;
+/** The longest rate-limit wait, jitter included: the backoff ceiling and the
+ *  largest Retry-After honoured (`RETRY_AFTER_MAX_MS` in error-util is this). */
 export const RATE_LIMIT_MAX_MS = 5 * 60_000;
 /** Jitter added on top of a server-named Retry-After, as a fraction of it. */
 const RETRY_AFTER_JITTER = 0.2;
@@ -28,7 +30,9 @@ const RETRY_AFTER_JITTER = 0.2;
  *  `askedMs` is the server's Retry-After (`retryAfterMs` in error-util), or
  *  undefined when it named none; `streak` counts consecutive rate-limited
  *  replies (1 = first). A named Retry-After is a floor, plus up to 20% jitter;
- *  without one, exponential backoff with jitter. Never under the floor.
+ *  without one, exponential backoff with jitter. Never under the floor, never
+ *  over RATE_LIMIT_MAX_MS (a Retry-After is clamped to it first, so the cap
+ *  only trims jitter and never retries before the server asked).
  *
  *  Incident 2026-11-30: folder seeding re-POSTed 1,038 times in an hour, 0.3 s
  *  apart, every one a 429, because it had no wait at all. */
@@ -49,7 +53,7 @@ export function rateLimitWaitMs(
 					),
 					rng,
 				);
-	return Math.max(RATE_LIMIT_FLOOR_MS, wait);
+	return Math.min(RATE_LIMIT_MAX_MS, Math.max(RATE_LIMIT_FLOOR_MS, wait));
 }
 
 /** What a rate-limited reply asked for; see `rateLimitOf` in error-util. */
