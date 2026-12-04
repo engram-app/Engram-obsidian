@@ -420,8 +420,7 @@
 		},
 		"failed": {
 			"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.": "2026-12-03",
-			"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.": "2026-12-03",
-			"{count} attachments skipped. See Sync Center.": "2026-11-12"
+			"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.": "2026-12-03"
 		},
 		"glossary": {
 			"Attachments": "첨부 파일",
@@ -458,6 +457,7 @@
 			"Will download {count} files.": "Will download {count} file.",
 			"Will upload {count} files.": "Will upload {count} file.",
 			"{count} attachments": "{count} attachment",
+			"{count} attachments skipped. See Sync Center.": "{count} attachment skipped. See Sync Center.",
 			"{count} attachments will be skipped: this server only accepts text files.": "{count} attachment will be skipped: this server only accepts text files.",
 			"{count} attempts": "{count} attempt",
 			"{count} conflicts need resolution": "{count} conflict needs resolution",
@@ -970,8 +970,7 @@
 		},
 		"failed": {
 			"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.": "2026-12-03",
-			"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.": "2026-12-03",
-			"{count} attachments skipped. See Sync Center.": "2026-11-12"
+			"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.": "2026-12-03"
 		},
 		"glossary": {
 			"Attachments": "附件",
@@ -1008,6 +1007,7 @@
 			"Will download {count} files.": "Will download {count} file.",
 			"Will upload {count} files.": "Will upload {count} file.",
 			"{count} attachments": "{count} attachment",
+			"{count} attachments skipped. See Sync Center.": "{count} attachment skipped. See Sync Center.",
 			"{count} attachments will be skipped: this server only accepts text files.": "{count} attachment will be skipped: this server only accepts text files.",
 			"{count} attempts": "{count} attempt",
 			"{count} conflicts need resolution": "{count} conflict needs resolution",
