@@ -224,6 +224,9 @@ export type GenesisFrame = { b64: string; update: Uint8Array; content: string };
 export type CrdtSendHooks = {
 	/** The current channel, or null when no socket is up (→ hold + retry). */
 	channel: () => CrdtOpChannel | null;
+	/** The vault the plugin is syncing now. A create acked after it changed was
+	 *  made in the old vault: done, but its id must not bind in the new one. */
+	currentVaultId?: () => string | null;
 	/** #1409 (review H4): build the genesis body for a create op, called right
 	 *  before `crdtCreate`. Re-reads disk AT SEND TIME rather than trusting a
 	 *  snapshot captured when the op was originally enqueued — a queued create
@@ -305,6 +308,7 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 		let reachedServer = false;
 		const ch = hooks.channel();
 		if (!ch) return "error"; // no socket yet. hold and retry on the next tick
+		const sentFor = hooks.currentVaultId?.() ?? null;
 		const path = (op.payload as { path?: string })?.path ?? "";
 		// The account is at its note cap: the server would refuse this create too.
 		if (op.kind === "create" && hooks.capBlocksCreate?.(path)) return "held";
@@ -324,6 +328,10 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 						: await ch.crdtCreate(op.docId, path);
 					// The server is taking creates again: reopen bulk resends.
 					hooks.capGate?.createAcked();
+					if ((hooks.currentVaultId?.() ?? null) !== sentFor) {
+						limitSurfaced.delete(op.id);
+						return "ok";
+					}
 					try {
 						await hooks.onCreated(
 							op.docId,

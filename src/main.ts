@@ -873,6 +873,7 @@ export default class EngramSyncPlugin extends Plugin {
 		);
 		this.crdtOpQueue = new CrdtOpQueue({
 			send: makeCrdtOpSend({
+				currentVaultId: () => this.settings.vaultId ?? null,
 				capGate: notesCapGate,
 				capBlocksCreate: (path) => this.syncEngine.capBlocksCreate(path),
 				waitsForFolderOp: (path) => this.syncEngine.createWaitsForFolderOp(path),
