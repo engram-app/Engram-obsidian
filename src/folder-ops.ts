@@ -597,10 +597,10 @@ export class FolderOps {
 	}
 
 	/** The note-op queue's pause, shared code: see `RateLimitPause`. */
-	private readonly rateLimit = new RateLimitPause(
-		() => this.deps.now(),
-		(n) => expBackoff(BASE_BACKOFF_MS, n - 1, MAX_BACKOFF_MS),
-	);
+	private readonly rateLimit = new RateLimitPause(() => this.deps.now(), {
+		baseMs: BASE_BACKOFF_MS,
+		maxMs: MAX_BACKOFF_MS,
+	});
 
 	/** A pause that ended is held time, not age: credit it back (the queue's rule). */
 	private creditRateLimitPause(): void {

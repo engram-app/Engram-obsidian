@@ -14,6 +14,7 @@
  *  7. strict TTL: op aged past opTtlMs is dropped, never sent (onDrop "ttl")
  */
 import { describe, expect, mock, test } from "bun:test";
+import { RATE_LIMIT_FLOOR_MS } from "../src/backoff";
 import {
 	BASE_BACKOFF_MS,
 	type CrdtOp,
@@ -678,16 +679,18 @@ describe("rate_limited: one op, many replies (review M7, L7)", () => {
 			now: clock.now,
 		});
 		q.enqueue(makeOp("a", "delete", { enqueuedAt: 0 }));
-		await q.onJoined(); // pause starts at t=0 for BASE_BACKOFF_MS
-		clock.advance(BASE_BACKOFF_MS / 2);
+		// The first pause is the rate-limit floor (BASE_BACKOFF_MS jittered is
+		// under it), so it starts at t=0 and ends at RATE_LIMIT_FLOOR_MS.
+		await q.onJoined();
+		clock.advance(RATE_LIMIT_FLOOR_MS / 2);
 		q.enqueue(makeOp("late", "delete", { enqueuedAt: clock.now() }));
 		limited = false;
-		clock.advance(BASE_BACKOFF_MS);
+		clock.advance(RATE_LIMIT_FLOOR_MS);
 		await q.tick(); // credits the pause
 		const late = q.all().find((o) => o.docId === "late");
-		// Waited from BASE/2 to the pause end at BASE: credited BASE/2, landing
-		// at BASE. The old full credit put it at 1.5 * BASE, i.e. in the future.
-		expect(late!.enqueuedAt).toBe(BASE_BACKOFF_MS);
+		// Waited from FLOOR/2 to the pause end at FLOOR: credited FLOOR/2,
+		// landing at FLOOR. The old full credit put it in the future.
+		expect(late!.enqueuedAt).toBe(RATE_LIMIT_FLOOR_MS);
 	});
 });
 
@@ -695,10 +698,7 @@ describe("rate_limited: one op, many replies (review M7, L7)", () => {
 // shared pause's streak reset and pause start, which no queue test caught.
 test("RateLimitPause: doubles per streak, delivered resets, from is the FIRST hit", () => {
 	let t = 0;
-	const p = new RateLimitPause(
-		() => t,
-		(n) => 1000 * 2 ** (n - 1),
-	);
+	const p = new RateLimitPause(() => t, { baseMs: 1000, maxMs: 60_000, rng: () => 1 });
 	expect(p.hit()).toBe(1000);
 	t = 500;
 	expect(p.hit()).toBe(500 + 2000);
@@ -708,4 +708,18 @@ test("RateLimitPause: doubles per streak, delivered resets, from is the FIRST hi
 	expect(p.takeEnded()).toBeNull();
 	p.delivered();
 	expect(p.hit()).toBe(2500 + 1000);
+});
+
+// Review of PR 735: the socket queues' pause was a second rate-limit wait
+// formula beside `rateLimitWaitMs`, unjittered, so every client a server-wide
+// limit hit together retried in the same millisecond.
+test("RateLimitPause: waits via rateLimitWaitMs, so a fleet hit together spreads out", () => {
+	const ends = new Set<number>();
+	for (let i = 0; i < 20; i++) {
+		const p = new RateLimitPause(() => 0, { baseMs: BASE_BACKOFF_MS, maxMs: MAX_BACKOFF_MS });
+		p.hit();
+		p.hit();
+		ends.add(p.hit());
+	}
+	expect(ends.size).toBeGreaterThan(1);
 });

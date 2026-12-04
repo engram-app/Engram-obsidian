@@ -1,4 +1,4 @@
-import { expBackoff } from "./backoff";
+import { expBackoff, rateLimitWaitMs } from "./backoff";
 /**
  * CRDT outbound op queue: a durable, bounded, in-memory hold-and-retry buffer
  * for CRDT socket ops (create / delete / msg).
@@ -133,7 +133,10 @@ export class CrdtOpQueue {
 		this.opts = { ...DEFAULT_OPTIONS, ...deps.options };
 		this.persistDelayMs = deps.persistDelayMs ?? PERSIST_DELAY_MS;
 		this.held = new HeldClock(this.now);
-		this.rateLimit = new RateLimitPause(this.now, (n) => this.backoffFor(n));
+		this.rateLimit = new RateLimitPause(this.now, {
+			baseMs: this.opts.baseBackoffMs,
+			maxMs: this.opts.maxBackoffMs,
+		});
 	}
 
 	/** Number of distinct pending ops (docIds). */
@@ -437,9 +440,10 @@ export class HeldClock {
 /** The queue-wide pause after a `rate_limited` reply, shared by every socket
  *  op queue (note ops here, folder ops in folder-ops.ts). A rate limit is not
  *  the op's fault, so it spends no attempt: the WHOLE queue pauses, the pause
- *  doubles per reply in a row (reset by the next delivered op), and the
- *  paused time is credited back to queued ops' age once it ends. The socket
- *  reply carries no Retry-After. */
+ *  grows per reply in a row (reset by the next delivered op), and the paused
+ *  time is credited back to queued ops' age once it ends. The socket reply
+ *  carries no Retry-After; the wait is `rateLimitWaitMs`, the same jittered
+ *  formula as an HTTP rate limit. */
 export class RateLimitPause {
 	private until = 0;
 	private streak = 0;
@@ -448,7 +452,7 @@ export class RateLimitPause {
 
 	constructor(
 		private readonly now: () => number,
-		private readonly backoff: (streak: number) => number,
+		private readonly wait: { baseMs: number; maxMs: number; rng?: () => number },
 	) {}
 
 	paused(): boolean {
@@ -458,7 +462,7 @@ export class RateLimitPause {
 	/** A `rate_limited` reply: start or extend the pause; returns when it ends. */
 	hit(): number {
 		this.streak += 1;
-		this.until = this.now() + this.backoff(this.streak);
+		this.until = this.now() + rateLimitWaitMs(undefined, this.streak, this.wait);
 		this.from ??= this.now();
 		return this.until;
 	}
