@@ -9,7 +9,7 @@
  * server-known (the `hasServerNote` oracle) — mirroring
  * tests/sync-socket-catchup.test.ts.
  */
-import { describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import "fake-indexeddb/auto";
 import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
@@ -541,6 +541,14 @@ describe("pushFile — echo suppression runs before the push slot (#426)", () =>
 // per pass (parking the delete so the server copy survived), ignored
 // Retry-After, and replace-remote attachment deletes were logged and dropped.
 describe("attachment deletes under a 429 (Retry-After)", () => {
+	// Pin the jitter draw (rateLimitWaitMs) to 0: the wait is then exactly the
+	// Retry-After, or exactly half the exponential step without one.
+	let rnd: ReturnType<typeof spyOn>;
+	beforeEach(() => {
+		rnd = spyOn(Math, "random").mockReturnValue(0);
+	});
+	afterEach(() => rnd.mockRestore());
+
 	const rateLimited = () =>
 		Object.assign(new Error("Request failed, status 429"), {
 			status: 429,
@@ -590,6 +598,14 @@ describe("attachment deletes under a 429 (Retry-After)", () => {
 
 // PR 671 adversarial review, sync-engine half. Each fails on 8fbaca0.
 describe("rate limits and unload (review M1-M3, M6)", () => {
+	// Pin the jitter draw (rateLimitWaitMs) to 0: the wait is then exactly the
+	// Retry-After, or exactly half the exponential step without one.
+	let rnd: ReturnType<typeof spyOn>;
+	beforeEach(() => {
+		rnd = spyOn(Math, "random").mockReturnValue(0);
+	});
+	afterEach(() => rnd.mockRestore());
+
 	const err = (status: number, retryAfter?: string) =>
 		Object.assign(new Error(`Request failed, status ${status}`), {
 			status,

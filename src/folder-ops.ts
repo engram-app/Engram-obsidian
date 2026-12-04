@@ -134,7 +134,7 @@ export type FolderOpResult =
 	| { kind: "refused"; reason: string }
 	| { kind: "unknown_event" }
 	| { kind: "retry" }
-	| { kind: "rate_limited" }
+	| { kind: "rate_limited"; retryAfterMs?: number }
 	| { kind: "held" };
 
 /** Refusals that are retried inside the op's attempt budget instead of
@@ -458,7 +458,8 @@ export class FolderOps {
 		if (res.kind === "held") return false;
 		if (res.kind === "rate_limited") {
 			// Not the op's fault: pause the whole queue, spend nothing.
-			if (this.queue.get(op.folder_id) === op) op.nextAttemptAt = this.rateLimit.hit();
+			if (this.queue.get(op.folder_id) === op)
+				op.nextAttemptAt = this.rateLimit.hit(res.retryAfterMs);
 			this.deps.persist();
 			return false;
 		}
@@ -597,10 +598,10 @@ export class FolderOps {
 	}
 
 	/** The note-op queue's pause, shared code: see `RateLimitPause`. */
-	private readonly rateLimit = new RateLimitPause(
-		() => this.deps.now(),
-		(n) => expBackoff(BASE_BACKOFF_MS, n - 1, MAX_BACKOFF_MS),
-	);
+	private readonly rateLimit = new RateLimitPause(() => this.deps.now(), {
+		baseMs: BASE_BACKOFF_MS,
+		maxMs: MAX_BACKOFF_MS,
+	});
 
 	/** A pause that ended is held time, not age: credit it back (the queue's rule). */
 	private creditRateLimitPause(): void {

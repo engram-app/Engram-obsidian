@@ -30,6 +30,7 @@
 
 import type { GenesisOutcome } from "./channel";
 import type { CrdtOp, SendResult } from "./crdt-op-queue";
+import { clampRetryAfterMs } from "./error-util";
 
 /** Server reasons where a retry cannot succeed. remove the op (surfaced).
  *  recently_deleted is TERMINAL for creates (review finding 1): the path was
@@ -174,15 +175,28 @@ export class NotesCapGate {
  * (timeout, "not joined", disconnect) has no structured reason → null.
  */
 export function crdtOpFailureReason(err: unknown): string | null {
+	const reason = crdtOpFailureBody(err)?.reason;
+	return typeof reason === "string" ? reason : null;
+}
+
+/** The structured error reply a sendRequest rejection carries, or null. */
+function crdtOpFailureBody(err: unknown): Record<string, unknown> | null {
 	const msg = err instanceof Error ? err.message : String(err);
 	const m = msg.match(/request failed: (\{.*\})/s);
 	if (!m?.[1]) return null;
 	try {
-		const reason = (JSON.parse(m[1]) as { reason?: unknown }).reason;
-		return typeof reason === "string" ? reason : null;
+		const body: unknown = JSON.parse(m[1]);
+		return body && typeof body === "object" ? (body as Record<string, unknown>) : null;
 	} catch {
 		return null;
 	}
+}
+
+/** The wait a `rate_limited` socket reply asked for (`retry_after_ms`, sent by
+ *  the per-vault bulk-create cap), clamped like an HTTP Retry-After; undefined
+ *  when it named none or a malformed one. */
+export function crdtOpRetryAfterMs(err: unknown): number | undefined {
+	return clampRetryAfterMs(crdtOpFailureBody(err)?.retry_after_ms);
 }
 
 /** The two acked socket calls the queue dispatches over. */
@@ -210,6 +224,9 @@ export type GenesisFrame = { b64: string; update: Uint8Array; content: string };
 export type CrdtSendHooks = {
 	/** The current channel, or null when no socket is up (→ hold + retry). */
 	channel: () => CrdtOpChannel | null;
+	/** The vault the plugin is syncing now. A create acked after it changed was
+	 *  made in the old vault: done, but its id must not bind in the new one. */
+	currentVaultId?: () => string | null;
 	/** #1409 (review H4): build the genesis body for a create op, called right
 	 *  before `crdtCreate`. Re-reads disk AT SEND TIME rather than trusting a
 	 *  snapshot captured when the op was originally enqueued — a queued create
@@ -291,6 +308,7 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 		let reachedServer = false;
 		const ch = hooks.channel();
 		if (!ch) return "error"; // no socket yet. hold and retry on the next tick
+		const sentFor = hooks.currentVaultId?.() ?? null;
 		const path = (op.payload as { path?: string })?.path ?? "";
 		// The account is at its note cap: the server would refuse this create too.
 		if (op.kind === "create" && hooks.capBlocksCreate?.(path)) return "held";
@@ -310,6 +328,10 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 						: await ch.crdtCreate(op.docId, path);
 					// The server is taking creates again: reopen bulk resends.
 					hooks.capGate?.createAcked();
+					if ((hooks.currentVaultId?.() ?? null) !== sentFor) {
+						limitSurfaced.delete(op.id);
+						return "ok";
+					}
 					try {
 						await hooks.onCreated(
 							op.docId,
@@ -364,7 +386,13 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 			// Retryable and not the op's fault (create_failed, rate_limited, a
 			// timeout, transport): hold EVERY create, not just this one.
 			if (op.kind === "create" && reachedServer) hooks.capGate?.backoff(op.docId);
-			if (reason === "rate_limited") return "rate_limited"; // uncharged; queue pauses
+			if (reason === "rate_limited") {
+				// Uncharged; the queue pauses, for the server's wait if it named one.
+				const retryAfterMs = crdtOpRetryAfterMs(err);
+				return retryAfterMs === undefined
+					? "rate_limited"
+					: { kind: "rate_limited", retryAfterMs };
+			}
 			const msg = err instanceof Error ? err.message : String(err);
 			return /timeout/i.test(msg) ? "timeout" : "error";
 		}

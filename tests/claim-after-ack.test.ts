@@ -899,3 +899,73 @@ describe("incident replay: 7,800-file first sync, failing creates, released clai
 		for (const p of paths) expect(h.map.get(p)).toEqual({ note_id: firstId.get(p) });
 	}, 120_000);
 });
+
+describe("a create acked for one vault never binds into the next", () => {
+	test("pushFile: an ADOPT ack landing after a vault switch binds nothing there", async () => {
+		const h = harness(["Notes/a.md"]);
+		let release!: () => void;
+		const acked = new Promise<void>((r) => {
+			release = r;
+		});
+		let sent!: () => void;
+		const wasSent = new Promise<void>((r) => {
+			sent = r;
+		});
+		h.engine.setCrdtPorts({
+			create: async () => {
+				sent();
+				await acked;
+				// ADOPT: vault v1 already holds this path under its own id.
+				return {
+					docId: "v1-server-id",
+					seeded: false,
+					genesisOutcome: null as GenesisOutcome,
+				};
+			},
+		});
+		const push = (h.engine as any).pushFile(h.file("Notes/a.md"));
+		await wasSent;
+		h.engine.updateSettings({ ...DEFAULT_SETTINGS, debounceMs: 1, vaultId: "v2" });
+		await h.engine.resetForVaultChange();
+		release();
+		await push;
+
+		expect(h.ids.get("Notes/a.md")).not.toBe("v1-server-id");
+		expect(h.ids.pathForId("v1-server-id")).toBeNull();
+	});
+
+	test("queue: a create acked after the vault changed is done, and binds nothing", async () => {
+		let vault = "v1";
+		let release!: () => void;
+		const acked = new Promise<void>((r) => {
+			release = r;
+		});
+		const onCreated = mock(async () => {});
+		const send = makeCrdtOpSend({
+			channel: () => ({
+				crdtCreate: async (docId: string) => {
+					await acked;
+					return { docId, seeded: false, genesisOutcome: null as GenesisOutcome };
+				},
+				crdtDeleteAcked: async (docId: string) => ({ doc_id: docId }),
+			}),
+			currentVaultId: () => vault,
+			onCreated,
+			onTerminal: () => {},
+		});
+		const result = send({
+			id: "op-1",
+			kind: "create",
+			docId: "mint-1",
+			payload: { path: "a.md" },
+			enqueuedAt: 0,
+			attempts: 0,
+			vaultId: "v1",
+		});
+		vault = "v2";
+		release();
+
+		expect(await result).toBe("ok");
+		expect(onCreated).not.toHaveBeenCalled();
+	});
+});

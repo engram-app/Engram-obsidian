@@ -1,7 +1,7 @@
 import type { AuthProvider } from "./auth";
-import { expBackoff } from "./backoff";
+import { expBackoff, withJitter } from "./backoff";
 import { isUpdateFrame } from "./crdt/wire";
-import { crdtOpFailureReason } from "./crdt-op-dispatch";
+import { crdtOpFailureReason, crdtOpRetryAfterMs } from "./crdt-op-dispatch";
 import { errMsg } from "./error-util";
 import type { FileTimes, FileTimesResolver } from "./file-times";
 import type { FolderChange, FolderOp, FolderOpResult } from "./folder-ops";
@@ -100,6 +100,36 @@ export function clampReconnectJitter(raw: unknown): number | null {
 
 export function fullJitterDelay(windowMs: number, rng: () => number = Math.random): number {
 	return rng() * windowMs;
+}
+
+/** A live connection that dies sooner than this after opening counts toward
+ *  reconnect churn. */
+export const SHORT_LIVED_CONNECTION_MS = 60_000;
+/** Short-lived drops further apart than this are not one churn episode. */
+const CHURN_WINDOW_MS = 5 * 60_000;
+/** First escalated reconnect delay once a drop counts as churn. */
+const CHURN_BACKOFF_BASE_MS = 2_000;
+
+/** Reconnect delay after a LIVE connection dropped. `shortLivedStreak` counts
+ *  consecutive drops of connections that lived under SHORT_LIVED_CONNECTION_MS
+ *  (this one included). One drop keeps the flat full jitter over `windowMs`
+ *  (a drained fleet spreads out, a single blip reconnects fast); from the
+ *  second it escalates exponentially, jittered, capped at
+ *  RECONNECT_JITTER_MAX_MS. Incident 2026-12-04: a phone reopened a socket
+ *  that kept dying ~9 times in 10 minutes, each within 0-5 s, and every join
+ *  re-ran the heal pass on the server. */
+export function reconnectAfterDropMs(
+	windowMs: number,
+	shortLivedStreak: number,
+	rng: () => number = Math.random,
+): number {
+	const flat = fullJitterDelay(windowMs, rng);
+	if (shortLivedStreak < 2) return flat;
+	const churn = withJitter(
+		expBackoff(CHURN_BACKOFF_BASE_MS, shortLivedStreak - 2, RECONNECT_JITTER_MAX_MS),
+		rng,
+	);
+	return Math.max(flat, churn);
 }
 
 /** Whether the channel's frozen topic userId no longer matches the currently-
@@ -323,6 +353,10 @@ export class NoteChannel {
 	 *  and a join-class failure by definition happens AFTER a successful open.
 	 *  Reset to 1000 whenever a crdt: join succeeds (health restored). */
 	private joinFailureBackoffMs = 1000;
+	/** Consecutive drops of short-lived live connections (`reconnectAfterDropMs`)
+	 *  and when the last one happened. */
+	private shortLivedStreak = 0;
+	private lastShortLivedDropAt = 0;
 	/** True once the socket has opened at least once this channel's lifetime. Gates
 	 *  the reconnect-only identity re-derivation (see openSocketInner): a fresh
 	 *  build already carries the correct userId from connectChannel's getMe(), so
@@ -357,6 +391,12 @@ export class NoteChannel {
 	 *  `user:{userId}` topic (join reply `response.plan` + `subscription_activated`
 	 *  broadcasts). Never gates the plugin's connected state. */
 	onPlanState: ((plan: unknown) => void) | null = null;
+	/** The vault the plugin syncs now. Every vault change moves it and wipes the
+	 *  engine's per-vault state BEFORE the old socket is torn down; a broadcast
+	 *  on a vault topic that no longer matches is dropped, or the engine would
+	 *  apply the old vault's ids, deletes and folders to the new one. Unset (a
+	 *  test, a bare channel) filters nothing. */
+	currentVaultId: (() => string | null) | null = null;
 	/** Server features from the `user:{userId}` join reply. Fires on every
 	 *  join, including a reply with no `features` (an older backend), so a
 	 *  reconnect to a downgraded server turns them back off. */
@@ -511,6 +551,15 @@ export class NoteChannel {
 	 *  switch that skips setupNoteStream leaves this channel on the old vault. */
 	getVaultId(): string | null {
 		return this.vaultId;
+	}
+
+	/** A `sync:{user}:{vault}` or `crdt:{user}:{vault}` topic for a vault other
+	 *  than the active one. Replies are not routed here: a pending request's
+	 *  caller owns its own check (see makeCrdtCatchupSender, SyncEngine.vaultFence). */
+	private isStaleVaultTopic(topic: string): boolean {
+		if (!this.currentVaultId) return false;
+		const vault = /^(?:sync|crdt):[^:]+:(.+)$/.exec(topic)?.[1];
+		return vault !== undefined && vault !== this.currentVaultId();
 	}
 
 	private get crdtTopic(): string | null {
@@ -720,7 +769,12 @@ export class NoteChannel {
 			// Never sent: spends no attempt (the note-op queue's "held" rule).
 			if (errMsg(e).startsWith("sendRequest refused")) return { kind: "held" };
 			const reason = crdtOpFailureReason(e);
-			if (reason === "rate_limited") return { kind: "rate_limited" };
+			if (reason === "rate_limited") {
+				const retryAfterMs = crdtOpRetryAfterMs(e);
+				return retryAfterMs === undefined
+					? { kind: "rate_limited" }
+					: { kind: "rate_limited", retryAfterMs };
+			}
 			if (reason === null) return { kind: "retry" };
 			// `bad_frame`: an older crdt channel's catch-all for an event it has no
 			// handler for (crdt_channel.ex), i.e. a server without folder ops.
@@ -802,11 +856,24 @@ export class NoteChannel {
 	 *
 	 *  Callers fall back to the room re-handshake on ANY reject, including the
 	 *  `unmatched_topic`-shaped one from a backend too old to know the frame.
-	 *  Convergence is the invariant; the room saving is the optimization. */
-	async crdtDocUpdate(docId: string, b64: string): Promise<{ head: string }> {
+	 *  Convergence is the invariant; the room saving is the optimization.
+	 *
+	 *  `update_id` (SHA-256 of `b64`, `docUpdateId` in sync.ts) lets a server
+	 *  drop an exact repeat without opening the doc. Backward compatible both
+	 *  ways: an older server ignores the extra key, and a server must still
+	 *  apply a frame that has none.
+	 *
+	 *  Server contract: the id names bytes, not a doc state. Dedupe only per
+	 *  (vault, doc_id) and only for the doc's current incarnation; a delete,
+	 *  restore or reset of the doc must forget its ids. Otherwise the re-send
+	 *  that follows a reset (the client re-sends after `note_not_found`) is
+	 *  acked as a repeat and never applied, and the client then stops
+	 *  re-sending: a silently lost edit. */
+	async crdtDocUpdate(docId: string, b64: string, updateId: string): Promise<{ head: string }> {
 		return (await this.sendRequest("crdt_doc_update", {
 			doc_id: docId,
 			b64,
+			update_id: updateId,
 			...this.fileTimes(docId),
 		})) as {
 			head: string;
@@ -878,6 +945,7 @@ export class NoteChannel {
 		this.reconnectJitterMaxMs = null;
 		this.crdtJoinFailedReason = null;
 		this.joinFailureBackoffMs = 1000;
+		this.shortLivedStreak = 0;
 		rlog().info("channel", "Channel disconnected");
 	}
 
@@ -901,7 +969,10 @@ export class NoteChannel {
 			window.setTimeout(() => this.heartbeatTick(), RESUME_PROBE_MS);
 			return;
 		}
-		if (!this.ws && this.reconnectTimer !== null) {
+		// Churning (sockets keep dying soon after opening): keep the backoff the
+		// drop scheduled. Pulling it forward is what let a phone reopen a dying
+		// socket at full speed on every unlock.
+		if (!this.ws && this.reconnectTimer !== null && this.shortLivedStreak < 2) {
 			window.clearTimeout(this.reconnectTimer);
 			this.reconnectTimer = null;
 			void this.openSocket();
@@ -1213,11 +1284,30 @@ export class NoteChannel {
 				// NOTE: local name is `jitterWindow`, not `window` — `window` is the
 				// global used for setTimeout just below.
 				const jitterWindow = this.reconnectJitterMaxMs ?? RECONNECT_JITTER_DEFAULT_MS;
-				const delay = fullJitterDelay(jitterWindow);
+				const now = Date.now();
+				if (sinceOpen < SHORT_LIVED_CONNECTION_MS) {
+					if (now - this.lastShortLivedDropAt > CHURN_WINDOW_MS)
+						this.shortLivedStreak = 0;
+					this.shortLivedStreak += 1;
+					this.lastShortLivedDropAt = now;
+				} else {
+					this.shortLivedStreak = 0;
+				}
+				const delay = reconnectAfterDropMs(jitterWindow, this.shortLivedStreak);
 				rlog().info(
 					"channel",
 					`Channel dropped after live connection — jittered reconnect in ${Math.round(delay)}ms (window ${jitterWindow}ms) - ${closeInfo}`,
 				);
+				// Shipped (anomaly), unlike the info lines: the close code of a
+				// churning socket is what tells a suspend from a server close.
+				if (this.shortLivedStreak >= 2) {
+					rlog().anomaly("channel", "ws_reconnect_churn", {
+						streak: this.shortLivedStreak,
+						code: typeof evt?.code === "number" ? evt.code : -1,
+						lived_s: Math.round(sinceOpen / 1000),
+						wait_s: Math.round(delay / 1000),
+					});
+				}
 				this.setReconnectTimer(delay);
 			} else {
 				rlog().info(
@@ -1571,6 +1661,11 @@ export class NoteChannel {
 					}
 				}
 			}
+			return;
+		}
+
+		if (this.isStaleVaultTopic(topic)) {
+			rlog().info("channel", `Dropped ${event}: its vault is no longer active`);
 			return;
 		}
 

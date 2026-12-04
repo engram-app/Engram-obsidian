@@ -129,3 +129,125 @@ describe("SyncEngine.reconcileNoteIdMapFromManifest", () => {
 		expect(savedWithIds).toBe(true);
 	});
 });
+
+// Prod 2026-11-29: a device switched vault A -> B. The manifest reconcile that
+// runs on every crdt: join read vault A's manifest and `set` all 1,338 of A's
+// ids into vault B's freshly reset map, which publishes them to B's index
+// room. A manifest read for one vault must never be applied to another.
+describe("a manifest never crosses a vault switch", () => {
+	test("a switch while the manifest is in flight applies nothing", async () => {
+		const settings = { ...DEFAULT_SETTINGS, vaultId: "vault-A" };
+		let release!: () => void;
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		const getManifest = mock(async () => {
+			await gate;
+			return {
+				notes: [{ id: "a-1", path: "a.md", content_hash: "h" }],
+				attachments: [],
+				total_notes: 1,
+				total_attachments: 0,
+				change_seq: 1,
+			};
+		});
+		const saveData = mock(async () => {});
+		const engine = new SyncEngine(mockApp, { getManifest } as any, settings, saveData);
+		engine.setReady();
+		const map = new NoteIdMap();
+		engine.setNoteIdMap(map);
+
+		const run = engine.reconcileNoteIdMapFromManifest();
+		// The switch lands mid-fetch: settings move to B, the map is reset.
+		engine.updateSettings({ ...settings, vaultId: "vault-B" });
+		const fresh = new NoteIdMap();
+		engine.setNoteIdMap(fresh);
+		release();
+
+		expect(await run).toBe(0);
+		expect(fresh.pathForId("a-1")).toBeNull();
+		expect(map.pathForId("a-1")).toBeNull();
+		expect(saveData).not.toHaveBeenCalled();
+	});
+
+	// The real switch clears the SAME map in place (`resetForVaultChange`), and
+	// it can land during the folder pass, after the manifest has arrived.
+	test("a switch during the folder pass, map cleared in place, applies nothing", async () => {
+		const settings = { ...DEFAULT_SETTINGS, vaultId: "vault-A" };
+		const getManifest = mock(async (_since?: number, _vault?: string) => ({
+			notes: [{ id: "a-1", path: "a.md", content_hash: "h" }],
+			attachments: [],
+			total_notes: 1,
+			total_attachments: 0,
+			change_seq: 1,
+		}));
+		const saveData = mock(async () => {});
+		const engine = new SyncEngine(mockApp, { getManifest } as any, settings, saveData);
+		engine.setReady();
+		const map = new NoteIdMap();
+		engine.setNoteIdMap(map);
+		(engine as any).syncManifestFolders = async () => {
+			engine.updateSettings({ ...settings, vaultId: "vault-B" });
+			await engine.resetForVaultChange();
+		};
+
+		expect(await engine.reconcileNoteIdMapFromManifest()).toBe(0);
+		expect(map.pathForId("a-1")).toBeNull();
+		expect(saveData).not.toHaveBeenCalledWith({ noteIds: expect.anything() });
+	});
+
+	test("the manifest is read for the engine's own vault, never the api's default", async () => {
+		const settings = { ...DEFAULT_SETTINGS, vaultId: "vault-B" };
+		const getManifest = mock(async (_since?: number, _vault?: string) => ({
+			notes: [],
+			attachments: [],
+			total_notes: 0,
+			total_attachments: 0,
+			change_seq: 1,
+		}));
+		const engine = new SyncEngine(
+			mockApp,
+			{ getManifest } as any,
+			settings,
+			mock(async () => {}),
+		);
+		engine.setReady();
+		engine.setNoteIdMap(new NoteIdMap());
+
+		await engine.reconcileNoteIdMapFromManifest();
+
+		expect(getManifest).toHaveBeenCalledWith(undefined, "vault-B");
+	});
+});
+
+describe("the orphan sweep stops at a vault switch", () => {
+	test("a switch during one trash leaves the next vault's files alone", async () => {
+		const app = {
+			vault: {
+				getFiles: () => [],
+				getAbstractFileByPath: () => null,
+				getFileByPath: (p: string) => ({ path: p }),
+			},
+		} as any;
+		const engine = new SyncEngine(
+			app,
+			{} as any,
+			{ ...DEFAULT_SETTINGS, vaultId: "vault-A" },
+			mock(async () => {}),
+		);
+		engine.setReady();
+		engine.setNoteIdMap(new NoteIdMap());
+		const e = engine as any;
+		e.pendingOrphanSweep.add("one.md");
+		e.pendingOrphanSweep.add("two.md");
+		const trashed: string[] = [];
+		e.trashRemotelyDeleted = async (f: { path: string }) => {
+			trashed.push(f.path);
+			await engine.resetForVaultChange();
+		};
+
+		await e.sweepPendingOrphans();
+
+		expect(trashed).toEqual(["one.md"]);
+	});
+});

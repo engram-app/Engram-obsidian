@@ -451,7 +451,7 @@ describe("privacy — no content retention for export", () => {
 		// whole method signature: the forms are transcriptions of what the
 		// extractor actually produces, not of what the source looks like.
 		const crdtDocUpdateWireStatement =
-			/^asynccrdtDocUpdate\(docId:string,b64:string\):Promise<\{head:string\}>\{return\(awaitthis\.sendRequest\("",\{doc_id:docId,b64,\.\.\.this\.fileTimes\(docId\),\}\)\)as\{head:string;$/;
+			/^asynccrdtDocUpdate\(docId:string,b64:string,updateId:string\):Promise<\{head:string\}>\{return\(awaitthis\.sendRequest\("",\{doc_id:docId,b64,update_id:updateId,\.\.\.this\.fileTimes\(docId\),\}\)\)as\{head:string;$/;
 
 		const findings: Finding[] = [];
 		for (const f of sources) {

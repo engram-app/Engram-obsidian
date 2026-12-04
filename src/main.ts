@@ -873,6 +873,7 @@ export default class EngramSyncPlugin extends Plugin {
 		);
 		this.crdtOpQueue = new CrdtOpQueue({
 			send: makeCrdtOpSend({
+				currentVaultId: () => this.settings.vaultId ?? null,
 				capGate: notesCapGate,
 				capBlocksCreate: (path) => this.syncEngine.capBlocksCreate(path),
 				waitsForFolderOp: (path) => this.syncEngine.createWaitsForFolderOp(path),
@@ -1571,8 +1572,7 @@ export default class EngramSyncPlugin extends Plugin {
 			// carried into whichever vault the picker lands on next — the same
 			// cross-vault identity leak `switchVault` exists to prevent, reached
 			// through a different door (#1409 review).
-			await this.discardVaultScopedState(null);
-			this.syncEngine.setSyncBlocked(true, "vault_cleared");
+			await this.discardVaultScopedState(null); // also blocks sync
 			// Finding 9: a preview/picker already open sits on the now-nulled
 			// vault, and the syncPreviewGuard makes the reopen below a silent
 			// no-op while it lives. Close it first so the picker reopens fresh.
@@ -2373,6 +2373,13 @@ export default class EngramSyncPlugin extends Plugin {
 		// where the awaited reset below runs while requests still carry the
 		// OUTGOING vault's header.
 		this.api.setVaultId(vaultId);
+		// No vault, no sync: a server-side vault delete (`onVaultDeleted`) left
+		// sync running, and the self-heal sweep would push every file, untracked
+		// after the wipe below, with no vault to send it to. Only on a real
+		// change: a plain reset of an unbound install is not a lost vault.
+		if (vaultChanged && vaultId === null) {
+			this.syncEngine.setSyncBlocked(true, "vault_cleared");
+		}
 		await this.syncEngine.resetForVaultChange();
 		this.syncGateAcceptedFor = null;
 		this.lastMapReconcileAt = 0;
@@ -2859,6 +2866,7 @@ export default class EngramSyncPlugin extends Plugin {
 					this.deviceId,
 				);
 				channel.setAuthProbe(() => this.api.getMe());
+				channel.currentVaultId = () => this.settings.vaultId ?? null;
 
 				channel.onEvent = (event) => {
 					void this.syncEngine.handleStreamEvent(event);
@@ -3043,11 +3051,11 @@ export default class EngramSyncPlugin extends Plugin {
 					// Same vault guard, and it matters MORE here than on the read:
 					// a stale channel would apply this device's ops into the WRONG
 					// vault's note, which is a write, not a wasted fetch.
-					docUpdate: (id, b64) => {
+					docUpdate: (id, b64, updateId) => {
 						if (channel.getVaultId() !== this.settings.vaultId) {
 							throw new Error("crdt_doc_update: channel vault mismatch");
 						}
-						return channel.crdtDocUpdate(id, b64);
+						return channel.crdtDocUpdate(id, b64, updateId);
 					},
 					docUpdateDiffs: () => this.api.refusesUnappliableDocUpdate(),
 					// #1409: release the server's room as soon as this device is

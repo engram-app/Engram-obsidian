@@ -9,7 +9,7 @@ import {
 	EngramApi,
 	RequestTimeoutError,
 } from "../src/api";
-import type { AuthProvider } from "../src/auth";
+import { ApiKeyAuth, type AuthProvider, OAuthAuth } from "../src/auth";
 import { LimitExceededError } from "../src/limit-error";
 import { rlog } from "../src/remote-log";
 
@@ -232,6 +232,17 @@ describe("EngramApi", () => {
 			mockRequestUrl.mockRejectedValueOnce(new Error("timeout"));
 			const result = await api.ping();
 			expect(result).toEqual({ ok: false, error: "Connection failed" });
+		});
+
+		test("a 429 is rate limited, not an auth failure, and carries Retry-After", async () => {
+			mockRequestUrl.mockRejectedValueOnce({ status: 429, headers: { "retry-after": "30" } });
+			const result = await api.ping();
+			expect(result).toEqual({
+				ok: false,
+				error: "Too many requests. Wait a moment and try again.",
+				rateLimited: true,
+				retryAfterMs: 30_000,
+			});
 		});
 
 		test("surfaces the HTTP status on other failures (e.g. 404 wrong vault)", async () => {
@@ -616,6 +627,71 @@ describe("EngramApi", () => {
 			} as any);
 			await api.getManifest();
 			expect(mockRequestUrl.mock.calls[1][0].headers["X-Vault-ID"]).toBe("20");
+		});
+	});
+
+	// Prod 2026-11-29: a device switched from vault A to vault B from the
+	// settings dropdown. Its auth provider still held A (copied once, at
+	// construction), so REST kept asking for A while the socket joined B: the
+	// join-time manifest reconcile fetched A's 1,338 notes and claimed them in
+	// B's index room, once per reconnect, for 15 hours.
+	describe("a vault switch reaches the auth provider", () => {
+		for (const [label, make] of [
+			["API key", () => new ApiKeyAuth("k", "vault-A")],
+			[
+				"OAuth",
+				() =>
+					new OAuthAuth(
+						"refresh",
+						"vault-A",
+						null,
+						async () =>
+							({ access_token: "a", refresh_token: "r", expires_in: 3600 }) as any,
+						async () => {},
+					),
+			],
+		] as const) {
+			test(`${label}: requests after setVaultId carry the NEW vault`, async () => {
+				api.setAuthProvider(make());
+				expect(api.getActiveVaultId()).toBe("vault-A");
+
+				api.setVaultId("vault-B");
+
+				expect(api.getActiveVaultId()).toBe("vault-B");
+				mockRequestUrl.mockResolvedValueOnce({
+					status: 200,
+					json: { notes: [], attachments: [] },
+				} as any);
+				await api.getManifest();
+				const headers = mockRequestUrl.mock.calls.at(-1)?.[0].headers;
+				expect(headers["X-Vault-ID"]).toBe("vault-B");
+			});
+		}
+
+		// A vault deleted server-side nulls the id. Requests must keep naming
+		// the gone vault (and 404) rather than go out with no header, which the
+		// server answers from the user's DEFAULT vault.
+		test("clearing the vault never routes requests to the default vault", async () => {
+			api.setAuthProvider(new ApiKeyAuth("k", "vault-A"));
+			api.setVaultId(null);
+			mockRequestUrl.mockResolvedValueOnce({
+				status: 200,
+				json: { notes: [], attachments: [] },
+			} as any);
+			await api.getManifest();
+			const headers = mockRequestUrl.mock.calls.at(-1)?.[0].headers;
+			expect(headers["X-Vault-ID"]).toBe("vault-A");
+		});
+
+		test("getManifest can pin the vault it reads", async () => {
+			api.setVaultId("vault-A");
+			mockRequestUrl.mockResolvedValueOnce({
+				status: 200,
+				json: { notes: [], attachments: [] },
+			} as any);
+			await api.getManifest(undefined, "vault-B");
+			const headers = mockRequestUrl.mock.calls.at(-1)?.[0].headers;
+			expect(headers["X-Vault-ID"]).toBe("vault-B");
 		});
 	});
 

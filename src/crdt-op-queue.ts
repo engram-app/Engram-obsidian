@@ -1,4 +1,4 @@
-import { expBackoff } from "./backoff";
+import { expBackoff, rateLimitWaitMs } from "./backoff";
 /**
  * CRDT outbound op queue: a durable, bounded, in-memory hold-and-retry buffer
  * for CRDT socket ops (create / delete / msg).
@@ -43,7 +43,15 @@ export type DropReason = "ttl" | "overflow" | "max-attempts" | "vault-changed";
  *  `rate_limited`: the server shed this frame (`rate_limited` reply). Not the
  *  op's fault, so it is uncharged and un-aged too, and the WHOLE queue pauses
  *  (sending the rest into the same bucket only burns their attempts). */
-export type SendResult = "ok" | "error" | "timeout" | "held" | "rate_limited";
+export type SendResult = "ok" | "error" | "timeout" | "held" | "rate_limited" | RateLimitedReply;
+
+/** A `rate_limited` reply that named its wait (`retry_after_ms`, e.g. the
+ *  per-vault bulk-create cap). Same disposition as "rate_limited", but the
+ *  pause honours the server's wait. */
+export interface RateLimitedReply {
+	kind: "rate_limited";
+	retryAfterMs: number;
+}
 
 /** Max distinct pending docId ops. Bounds memory across long offline spells;
  *  overflow drops the oldest pending op rather than growing unbounded. */
@@ -133,7 +141,10 @@ export class CrdtOpQueue {
 		this.opts = { ...DEFAULT_OPTIONS, ...deps.options };
 		this.persistDelayMs = deps.persistDelayMs ?? PERSIST_DELAY_MS;
 		this.held = new HeldClock(this.now);
-		this.rateLimit = new RateLimitPause(this.now, (n) => this.backoffFor(n));
+		this.rateLimit = new RateLimitPause(this.now, {
+			baseMs: this.opts.baseBackoffMs,
+			maxMs: this.opts.maxBackoffMs,
+		});
 	}
 
 	/** Number of distinct pending ops (docIds). */
@@ -357,11 +368,13 @@ export class CrdtOpQueue {
 		// op, only about the socket. Keep it, uncharged, for the next join.
 		if (!this.joined && result !== "ok") return;
 
-		if (result === "rate_limited") {
+		if (result === "rate_limited" || typeof result === "object") {
 			// Uncharged, like `held`: a server busy for longer than
 			// MAX_ATTEMPTS backoffs must not drop a queued delete (the server
-			// copy would survive). The socket reply carries no Retry-After.
-			entry.nextAttemptAt = this.rateLimit.hit();
+			// copy would survive). Waits what the reply asked, when it asked.
+			entry.nextAttemptAt = this.rateLimit.hit(
+				typeof result === "object" ? result.retryAfterMs : undefined,
+			);
 			this.schedulePersist();
 			return;
 		}
@@ -437,9 +450,10 @@ export class HeldClock {
 /** The queue-wide pause after a `rate_limited` reply, shared by every socket
  *  op queue (note ops here, folder ops in folder-ops.ts). A rate limit is not
  *  the op's fault, so it spends no attempt: the WHOLE queue pauses, the pause
- *  doubles per reply in a row (reset by the next delivered op), and the
- *  paused time is credited back to queued ops' age once it ends. The socket
- *  reply carries no Retry-After. */
+ *  grows per reply in a row (reset by the next delivered op), and the paused
+ *  time is credited back to queued ops' age once it ends. The socket reply
+ *  carries no Retry-After; the wait is `rateLimitWaitMs`, the same jittered
+ *  formula as an HTTP rate limit. */
 export class RateLimitPause {
 	private until = 0;
 	private streak = 0;
@@ -448,17 +462,18 @@ export class RateLimitPause {
 
 	constructor(
 		private readonly now: () => number,
-		private readonly backoff: (streak: number) => number,
+		private readonly wait: { baseMs: number; maxMs: number; rng?: () => number },
 	) {}
 
 	paused(): boolean {
 		return this.now() < this.until;
 	}
 
-	/** A `rate_limited` reply: start or extend the pause; returns when it ends. */
-	hit(): number {
+	/** A `rate_limited` reply: start or extend the pause; returns when it ends.
+	 *  `askedMs` is the reply's `retry_after_ms`, when it named one. */
+	hit(askedMs?: number): number {
 		this.streak += 1;
-		this.until = this.now() + this.backoff(this.streak);
+		this.until = this.now() + rateLimitWaitMs(askedMs, this.streak, this.wait);
 		this.from ??= this.now();
 		return this.until;
 	}

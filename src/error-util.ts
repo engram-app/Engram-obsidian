@@ -1,3 +1,5 @@
+import { RATE_LIMIT_MAX_MS } from "./backoff";
+
 /**
  * A quoted run holding a path separator — the shape a filesystem error uses to
  * name the file it failed on.
@@ -311,8 +313,17 @@ export function errorBody(e: unknown): Record<string, unknown> {
 }
 
 /** Longest Retry-After the plugin will honor; a larger (or hostile) value is
- *  clamped so a bad header cannot park work for hours. */
-export const RETRY_AFTER_MAX_MS = 5 * 60_000;
+ *  clamped so a bad header cannot park work for hours. The one rate-limit
+ *  ceiling, owned by backoff.ts. */
+export const RETRY_AFTER_MAX_MS = RATE_LIMIT_MAX_MS;
+
+/** The one clamp for a server-named wait (HTTP Retry-After, socket
+ *  `retry_after_ms`): [0, RETRY_AFTER_MAX_MS], undefined when it is not a
+ *  number or is negative, so the caller falls back to its own backoff. */
+export function clampRetryAfterMs(ms: unknown): number | undefined {
+	if (typeof ms !== "number" || Number.isNaN(ms) || ms < 0) return undefined;
+	return Math.min(ms, RETRY_AFTER_MAX_MS);
+}
 
 /** Case-insensitive response-header reader: desktop requestUrl lower-cases
  *  header names, other platforms may not. */
@@ -336,8 +347,19 @@ export function retryAfterMs(e: unknown, nowMs: number): number | undefined {
 	if (/^\d+$/.test(v)) ms = Number(v) * 1000;
 	else if (/[a-z]/i.test(v)) ms = Date.parse(v) - nowMs;
 	else return undefined;
-	if (Number.isNaN(ms)) return undefined;
-	return Math.min(Math.max(ms, 0), RETRY_AFTER_MAX_MS);
+	// A past HTTP-date means "now", not malformed.
+	return clampRetryAfterMs(Number.isNaN(ms) ? ms : Math.max(ms, 0));
+}
+
+/** The one rate-limit classifier for an HTTP failure: a 429, or a 503 that
+ *  names a Retry-After (backend dek_unavailable, rotation, an edge during a
+ *  deploy) is load shedding, not a broken request. Returns what the server
+ *  asked for (wait via `rateLimitWaitMs` in backoff.ts), or undefined. */
+export function rateLimitOf(e: unknown, nowMs: number): { retryAfterMs?: number } | undefined {
+	const status = statusOf(e);
+	const asked = retryAfterMs(e, nowMs);
+	if (status === 429 || (status === 503 && asked !== undefined)) return { retryAfterMs: asked };
+	return undefined;
 }
 
 /** A delete's 404 means the target is already gone, EXCEPT VaultPlug's

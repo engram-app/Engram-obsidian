@@ -13,10 +13,10 @@ import {
 	type WorkspaceLeaf,
 } from "obsidian";
 import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi } from "./api";
-import { expBackoff } from "./backoff";
+import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
-import { fnv1a, fnv1aBase64 } from "./content-hash";
+import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import { flushTarget, splitFrontmatter } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
@@ -34,7 +34,7 @@ import {
 import type { CrdtOp } from "./crdt-op-queue";
 import { devLog } from "./dev-log";
 import { ECHO_COOLDOWN_MS } from "./echo-window";
-import { errMsg, isAlreadyGone, isHttpStatus, retryAfterMs, statusOf } from "./error-util";
+import { errMsg, isAlreadyGone, isHttpStatus, rateLimitOf, statusOf } from "./error-util";
 import type { ExplicitFolders } from "./explicit-folders";
 import { isCanvasPath as canvasPath, isCrdtEligiblePath as crdtEligiblePath } from "./file-kind";
 import { fileTimes, msToSeconds } from "./file-times";
@@ -463,9 +463,6 @@ const PUSH_BATCH_SIZE = 10;
  *  while the drain moves on to the entries behind it. */
 export const OFFLINE_RETRY_BASE_MS = 5_000;
 export const OFFLINE_RETRY_MAX_MS = 5 * 60_000;
-/** Shortest wait after a rate-limited failure, whatever Retry-After says (0,
- *  a past date from a skewed clock): re-sending at once re-hits the limiter. */
-export const RATE_LIMIT_FLOOR_MS = 1_000;
 /** Hard bound on re-snapshotting passes in one drain, so an unforeseen dequeue
  *  miss can never become a tight POST loop. */
 export const MAX_DRAIN_PASSES = 20;
@@ -510,8 +507,17 @@ const EMPTY_YJS_UPDATE_BYTES = 2;
 const DOC_UPDATE_FRAME = "crdt_doc_update";
 
 /** Room-free delivery of this device's ops for one note — see
- *  `CrdtChannel.crdtDocUpdate`. */
-type CrdtDocUpdateFn = (docId: string, b64: string) => Promise<{ head: string }>;
+ *  `CrdtChannel.crdtDocUpdate`. `updateId` names the exact bytes
+ *  (`docUpdateId`), so a server that already applied them can drop a repeat
+ *  without opening the doc. */
+type CrdtDocUpdateFn = (docId: string, b64: string, updateId: string) => Promise<{ head: string }>;
+
+/** Id of one room-free update: SHA-256 of its frame. Same bytes, same id, so a
+ *  re-send whose ack died with the socket is an exact duplicate the server can
+ *  recognise. A strong hash on purpose: a collision would drop a real edit. */
+export function docUpdateId(frame: string): Promise<string> {
+	return sha256Hex(frame);
+}
 
 /** Late-injection wiring for the CRDT stack (#376 prerequisite 2). main.ts
  *  wires these in stages — boot, channel join, teardown — each stage passing
@@ -640,6 +646,10 @@ function isGateEvent(e: unknown): e is GateEvent {
 const REDELIVER_PER_SWEEP = 50;
 /** Most heal rooms `redeliverUnackedDocs` opens for failed writes in one sweep. */
 const REDELIVER_ROOMS_PER_SWEEP = 5;
+/** A re-send sweep that delivered nothing is not repeated for the same docs
+ *  inside this window. Incident 2026-12-04: a phone reconnected ~9 times in
+ *  10 minutes and every join re-sent what the last one could not. */
+const REDELIVER_RETRY_COOLDOWN_MS = 60_000;
 
 export class SyncEngine {
 	/**
@@ -957,6 +967,21 @@ export class SyncEngine {
 	 *  Same-vault token refresh (test_48) can't be caught by the vaultId guard,
 	 *  so this is a separate, swap-precise signal. */
 	private authGeneration = 0;
+
+	/** Bumped by every per-vault wipe (`wipePerVaultState`). A manifest read for
+	 *  one vault captures it and applies nothing once it moved: the wipe clears
+	 *  the id map IN PLACE, so comparing map objects cannot see a switch. */
+	private vaultGeneration = 0;
+
+	/** The one guard for "this read belongs to the vault that was active when
+	 *  it started". Take the fence BEFORE the first await whose result is
+	 *  vault-scoped (a manifest, an op-log page, a create ack, a blob); after
+	 *  every await, return without writing per-vault state, binding an id,
+	 *  moving or trashing a file once it reports true. */
+	private vaultFence(): () => boolean {
+		const generation = this.vaultGeneration;
+		return () => this.vaultGeneration !== generation;
+	}
 
 	/** This user's server content_hash for EMPTY content, learned from an
 	 *  authoritative op-log ROW that carries "" beside its hash (the hash is a
@@ -1420,8 +1445,12 @@ export class SyncEngine {
 			// stale one would let its false "absent" answers authorize a wrong
 			// trash. Refusing (undefined) is always recoverable; a trash is not.
 			this.manifestOwners.owners = null;
+			// A switch while the read is in flight makes it the old vault's
+			// owners: caching them would answer the new vault's trash guard.
+			const switched = this.vaultFence();
 			try {
 				const manifest = await this.api.getManifest();
+				if (switched()) return undefined;
 				if (manifest) this.cacheManifestOwners(manifest);
 			} catch {
 				// negative-cached by the attempt stamp above
@@ -1446,7 +1475,11 @@ export class SyncEngine {
 	 *  rename after all: the path is absent from the (fresh) manifest and no
 	 *  local id claims it — a duplicate old copy nothing else will clean. */
 	private async sweepPendingOrphans(): Promise<void> {
+		// Each trash awaits; a vault switch in between would let the old vault's
+		// decision trash a file of the new one.
+		const switched = this.vaultFence();
 		for (const p of [...this.pendingOrphanSweep]) {
+			if (switched()) return;
 			this.pendingOrphanSweep.delete(p);
 			if (this.manifestOwners.owners?.has(p)) continue; // live server-side note
 			if (this.noteIdMap?.get(p)) continue; // locally claimed again
@@ -1460,11 +1493,28 @@ export class SyncEngine {
 
 	async reconcileNoteIdMapFromManifest(): Promise<number> {
 		if (!this.noteIdMap) return 0;
-		const manifest = await this.api.getManifest();
+		// A manifest belongs to the vault it was read for. Every `set` below is
+		// a claim published to the CURRENT vault's index room, so the read is
+		// pinned to this engine's vault, and a vault switch at any await makes
+		// the whole manifest foreign. Prod 2026-11-29: a stale REST vault put
+		// vault A's 1,338 ids into vault B's room.
+		const vault = this.settings.vaultId;
+		const switched = this.vaultFence();
+		const map = this.noteIdMap;
+		const foreign = (): boolean => {
+			if (this.settings.vaultId === vault && !switched() && this.noteIdMap === map) {
+				return false;
+			}
+			rlog().warn("sync", "noteIdMap reconcile dropped: the vault changed mid-reconcile");
+			return true;
+		};
+		const manifest = await this.api.getManifest(undefined, vault ?? undefined);
 		if (!manifest) return 0; // pre-B1 backend: no manifest endpoint, nothing to reconcile
+		if (foreign()) return 0;
 		// Folders first: a folder another device moved moves here before any
 		// note path in this manifest is read against the local map.
-		await this.syncManifestFolders(manifest);
+		await this.syncManifestFolders(manifest, undefined, switched);
+		if (foreign()) return 0;
 		this.cacheManifestOwners(manifest); // keep the destructive-op guard's snapshot fresh
 		let applied = 0;
 		// Every path the server currently holds a note at. Lets us tell a
@@ -4415,6 +4465,7 @@ export class SyncEngine {
 	 *  `invalidateIfVaultChanged`) call this — keeping them in lockstep is the
 	 *  point; a wipe that exists on only one path re-opens #200. */
 	private async wipePerVaultState(): Promise<void> {
+		this.vaultGeneration++;
 		// Every collection registered for "vault" at its declaration — syncState,
 		// the note_id-keyed CRDT bookkeeping, the path-keyed markers — cleared in
 		// one pass, with timer-holding maps disposed by their declaration hooks.
@@ -4434,6 +4485,8 @@ export class SyncEngine {
 		// genesis (else a stale high seq would suppress it entirely).
 		this.catchupSeq = 0;
 		this.redeliverCursor = 0; // indexes the OLD vault's unacked-doc list
+		this.lastFruitlessRedeliver = null;
+		this.clearRedeliverRetry();
 		this.catchupId = null;
 		// Same cross-vault hazard for the manifest watermark (E1 #1065): a
 		// stale since_seq could integer-collide with the NEW vault's change_seq
@@ -5226,7 +5279,7 @@ export class SyncEngine {
 		}
 
 		try {
-			await send(noteId, frame);
+			await send(noteId, frame, await docUpdateId(frame));
 			this.frameStrikes.delete(DOC_UPDATE_FRAME);
 			this.unsupportedFrames.delete(DOC_UPDATE_FRAME);
 			// THE receipt (#1493). The ack proves the server holds everything the
@@ -5281,6 +5334,18 @@ export class SyncEngine {
 	 *  falls back to the heal pool's room. */
 	/** Where the next `redeliverUnackedDocs` batch starts in its eligible list. */
 	private redeliverCursor = 0;
+	/** The last sweep that sent and delivered nothing (every write failed, as
+	 *  when the socket died under it): when, and which docs it found. */
+	private lastFruitlessRedeliver: { at: number; ids: Set<string> } | null = null;
+	/** The re-send a cooldown skip deferred to its end. Sweeps run on a join,
+	 *  so without it a skip on the join that then stays up never re-sends. */
+	private redeliverRetryTimer: number | null = null;
+
+	private clearRedeliverRetry(): void {
+		if (this.redeliverRetryTimer === null) return;
+		this.time.clearTimeout(this.redeliverRetryTimer);
+		this.redeliverRetryTimer = null;
+	}
 
 	private async redeliverUnackedDocs(): Promise<void> {
 		// A latched `crdt_doc_update` is a server that refuses the frame, not a
@@ -5296,6 +5361,31 @@ export class SyncEngine {
 			}
 			return [{ noteId, path }];
 		});
+		// Reconnect churn: the last sweep delivered nothing and nothing new is
+		// unacked since, so re-sending now would only repeat it into a socket
+		// that keeps dying. Wait out the cooldown; a new unacked doc ends it.
+		const last = this.lastFruitlessRedeliver;
+		if (
+			last &&
+			this.time.now() - last.at < REDELIVER_RETRY_COOLDOWN_MS &&
+			eligible.every(({ noteId }) => last.ids.has(noteId))
+		) {
+			// Deferred, never dropped: re-run when the cooldown ends.
+			if (this.redeliverRetryTimer === null) {
+				this.redeliverRetryTimer = this.time.setTimeout(
+					() => {
+						this.redeliverRetryTimer = null;
+						if (this.selfHealBlocked()) return;
+						this.redeliverUnackedDocs().catch((e) => {
+							rlog().warn("crdt", `deferred re-send failed: ${errMsg(e)}`);
+						});
+					},
+					last.at + REDELIVER_RETRY_COOLDOWN_MS - this.time.now(),
+				);
+			}
+			return;
+		}
+		this.clearRedeliverRetry();
 		// Bounded per sweep: a doc with NO stored ack (every doc on the first
 		// join after an upgrade) reads as unacked and is re-sent in full. Each
 		// ack shrinks the set; a rotating cursor means docs that send but never
@@ -5320,6 +5410,10 @@ export class SyncEngine {
 				this.socketConverge(normalizePath(path), noteId);
 			}
 		}
+		this.lastFruitlessRedeliver =
+			batch.length > 0 && delivered === 0
+				? { at: this.time.now(), ids: new Set(eligible.map((e) => e.noteId)) }
+				: null;
 		if (delivered > 0) rlog().anomaly("crdt", "rejoin_redeliver", { docs: delivered });
 	}
 
@@ -6750,12 +6844,18 @@ export class SyncEngine {
 	 *  signal, and the features reply (user topic, best effort) can land after
 	 *  the first catch-up of a restart, whose delete pass would otherwise trash
 	 *  every file of a folder moved elsewhere and download it again. */
+	/** `switched` is the `vaultFence` taken BEFORE the manifest was read: a
+	 *  switch since then (or at any await below) makes the rows the old
+	 *  vault's, and learning or following them would carry that vault's
+	 *  folders into the new one. */
 	private async syncManifestFolders(
 		manifest: ManifestResponse | null,
 		live?: FolderChange,
+		switched: () => boolean = this.vaultFence(),
 	): Promise<void> {
 		const rows = manifest?.folders;
 		if (!rows) return;
+		if (switched()) return;
 		this.serverSentFolders = true;
 		if (!this.syncBlocked) {
 			const valid = rows.filter(isFolderRow); // the one row rule
@@ -6777,7 +6877,10 @@ export class SyncEngine {
 				// Before the manifest delete pass, which would otherwise trash every
 				// file of the moved folder.
 				if (here !== null) {
-					if (here !== at) await this.followFolderMoveOnDisk(row);
+					if (here !== at) {
+						await this.followFolderMoveOnDisk(row);
+						if (switched()) return;
+					}
 					continue;
 				}
 				// Never learned here, but already at the server's path: in place,
@@ -6800,6 +6903,7 @@ export class SyncEngine {
 				// event's own, else the manifest's (the move is at or before it).
 				const seq = row.id === live?.id ? live.seq : manifest?.change_seq;
 				await this.followFolderMoveOnDisk({ ...row, seq }, { from: was, to: at });
+				if (switched()) return;
 			}
 		}
 		this.learnFolders(rows);
@@ -6912,9 +7016,10 @@ export class SyncEngine {
 	private async followUnknownFolder(change: FolderChange): Promise<boolean> {
 		this.resolvingFolders = true;
 		try {
+			const switched = this.vaultFence();
 			const manifest = await this.api.getManifest();
 			if (!manifest?.folders) return false;
-			await this.syncManifestFolders(manifest, change);
+			await this.syncManifestFolders(manifest, change, switched);
 			return true;
 		} catch (e) {
 			rlog().warn("pull", `Unknown folder: manifest fetch failed: ${errMsg(e)}`);
@@ -7845,18 +7950,11 @@ export class SyncEngine {
 				);
 				// Rate limited: the rest of the pass would only hit the same limiter.
 				// Stop and wait what the server asked (floored, as deferRateLimited).
-				if (categorizeError(e).rateLimited) {
+				const limited = rateLimitOf(e, this.time.now());
+				if (limited) {
 					this.folderSeedStreak += 1;
-					const asked = retryAfterMs(e, this.time.now());
-					const wait = Math.max(
-						RATE_LIMIT_FLOOR_MS,
-						asked ??
-							expBackoff(
-								OFFLINE_RETRY_BASE_MS,
-								this.folderSeedStreak - 1,
-								OFFLINE_RETRY_MAX_MS,
-							),
-					);
+					const asked = limited.retryAfterMs;
+					const wait = rateLimitWaitMs(asked, this.folderSeedStreak);
 					this.folderSeedNotBefore = this.time.now() + wait;
 					// Streak start only; the clear line closes it.
 					if (this.folderSeedStreak === 1) {
@@ -7922,6 +8020,10 @@ export class SyncEngine {
 		report?: (r: PushReport) => void,
 	): Promise<boolean> {
 		if (this.pushing.has(file.path)) return false;
+		// Every id, row and file decision below is the active vault's. A switch
+		// while the push awaits (a slot, the create ack, the REST reply) drops
+		// the reply: the new vault's own sync decides this file.
+		const switched = this.vaultFence();
 		// A file a folder move left behind is the old copy of a note whose id
 		// lives elsewhere: pushing it would create a second note.
 		if (this.stuckMoves.has(normalizePath(file.path))) return false;
@@ -8438,6 +8540,7 @@ export class SyncEngine {
 							content,
 						);
 						const genesisUpdate = chosenGenesis?.update;
+						if (switched()) return false;
 						reachedServer = true;
 						const {
 							docId: serverId,
@@ -8451,6 +8554,7 @@ export class SyncEngine {
 									encodeUpdateFrame(genesisUpdate),
 								);
 						this.notesCapGate?.createAcked();
+						if (switched()) return false;
 						let effectiveId = noteId;
 						try {
 							// On ADOPT (serverId !== noteId) the path is already owned by a
@@ -8614,6 +8718,7 @@ export class SyncEngine {
 						// just deleted on another device. Converge by TRASHING our local
 						// copy, exactly what the retired batch path did — retrying past the
 						// window resurrects the note on every device (review finding 1).
+						if (switched()) return false;
 						const createReason = crdtOpFailureReason(err);
 						if (createReason === "recently_deleted") {
 							rlog().info(
@@ -8734,6 +8839,7 @@ export class SyncEngine {
 					}
 					throw e;
 				}
+				if (switched()) return false;
 				if ("conflict" in resp) {
 					// Unconditional push (no version) never conflicts server-side; guard
 					// for the type union only.
@@ -9538,6 +9644,14 @@ export class SyncEngine {
 		if (!fetchPage) return;
 		let cursor = opts.seq;
 		let cursorId = opts.id;
+		// A page answers for the vault it was requested in. After a switch its
+		// rows would bind that vault's ids here and its cursor would make the
+		// new vault skip its own ops. Same shape as the sender's mismatch
+		// refusal, so both walkers already treat it as a short walk.
+		const switched = this.vaultFence();
+		const stop = (): never => {
+			throw new OpLogFetchError(cursor, new PreviewUnavailableError("identity_mismatch"));
+		};
 		for (let page = 0; page < SyncEngine.OP_LOG_MAX_PAGES; page++) {
 			const pageStartSeq = cursor;
 			const pageStartId = cursorId;
@@ -9550,6 +9664,7 @@ export class SyncEngine {
 				throw new OpLogFetchError(cursor, e);
 			}
 			for (const c of resp.changes) {
+				if (switched()) stop();
 				await opts.onRow(c);
 				// Advance past every row SEEN (handled or skipped) so the cursor is
 				// monotonic and a permanently-unappliable op can't stall the feed.
@@ -9569,6 +9684,7 @@ export class SyncEngine {
 					cursorId = c.id ?? null;
 				}
 			}
+			if (switched()) stop();
 			await opts.onPage?.(cursor, cursorId);
 			if (!resp.has_more) break;
 			// Stuck-cursor guard: if a page returned rows but the composite cursor
@@ -10019,9 +10135,16 @@ export class SyncEngine {
 			// destructive pass if an OAuth swap lands while the manifest is in flight.
 			const authGenAtFetch = this.authGeneration;
 			const rowSeqAtFetch = this.rowWriteSeq;
+			// A switch while the manifest is in flight makes it the old vault's:
+			// its folders, deletes and change_seq must not land in the new one.
+			const switched = this.vaultFence();
 			const manifest = await this.api.getManifest(
 				this.manifestSeq > 0 ? this.manifestSeq : undefined,
 			);
+			if (switched()) {
+				rlog().warn("pull", "catch-up dropped: the vault changed mid-fetch");
+				return { files: 0, failed: 0, deletes: 0 };
+			}
 			if (manifest?.unchanged) {
 				// E1 (#1065): the vault's change_seq still equals our last fully
 				// processed watermark — no server write happened, so the
@@ -10044,7 +10167,11 @@ export class SyncEngine {
 			// pass. That pass trashes a synced file whose path the manifest does
 			// not list, and after a remote folder rename every old path is unlisted
 			// (old plugins trash-then-redownload here; see the #2523 S4 plan).
-			await this.syncManifestFolders(manifest);
+			await this.syncManifestFolders(manifest, undefined, switched);
+			if (switched()) {
+				rlog().warn("pull", "catch-up dropped: the vault changed mid-pass");
+				return { files: 0, failed: 0, deletes: 0 };
+			}
 			await this.reconcileFromManifest(manifest, authGenAtFetch, rowSeqAtFetch);
 			const behind = this.validateFromManifest(manifest);
 			const { files, failed, deletes } = await this.catchupViaSeqReplay({
@@ -10066,7 +10193,12 @@ export class SyncEngine {
 			// hasn't landed yet — recording would let every later poll take the
 			// unchanged fast path and never re-check an idle vault (the retry net
 			// the heal step exists to be). A thrown step skips this too.
-			if (typeof manifest?.change_seq === "number" && behind === 0 && poked === 0) {
+			if (
+				typeof manifest?.change_seq === "number" &&
+				behind === 0 &&
+				poked === 0 &&
+				!switched()
+			) {
 				this.setManifestSeq(manifest.change_seq);
 				await this.saveData({ manifestSeq: this.manifestSeq });
 			}
@@ -11465,6 +11597,9 @@ export class SyncEngine {
 			return;
 		}
 		if (this.shouldIgnore(event.path)) return;
+		// handleStreamEvent admitted the event for the vault active now; the
+		// relocation below awaits a manifest.
+		const switched = this.vaultFence();
 		devLog().log("ws", `${event.event_type} ${event.kind ?? "note"}: ${event.path}`);
 		rlog().info(
 			"ws",
@@ -11584,6 +11719,7 @@ export class SyncEngine {
 				event.path,
 				Number.isNaN(wsRelocationTs) ? undefined : wsRelocationTs,
 			);
+			if (switched()) return;
 		}
 
 		// Echo suppression — skip UPSERT events for notes we're currently pushing
@@ -12276,7 +12412,15 @@ export class SyncEngine {
 		//    trash is not. The next reconcile/pull converges it.
 		//  - priorPath absent, or owned by this same id (stale snapshot mid-
 		//    rename) -> genuine relocation, proceed as before.
+		// `id` and `priorPath` were read from the vault current BEFORE this await.
+		// After a switch, even the refuse branch would act on the new vault: it
+		// binds the old id there and queues priorPath for the new vault's orphan
+		// sweep, which trashes the same-named local file if that vault's manifest
+		// lacks it. A switch mid-read drops the whole move; the callers check
+		// their own fence too, or they bind the old id right after this returns.
+		const switched = this.vaultFence();
 		const owner = await this.manifestOwnerOf(normalizePath(priorPath));
+		if (switched()) return;
 		if (owner !== null && owner !== id) {
 			rlog().warn(
 				"pull",
@@ -12525,6 +12669,9 @@ export class SyncEngine {
 		// previously THREW inside applyChange's shouldIgnore (`null.startsWith`),
 		// landing an rlog error ("Skipped note null"). Skip them quietly.
 		if (!op.path) return false;
+		// The op is the vault's that is active now (both callers check their own
+		// fence before handing it over); the relocation below awaits a manifest.
+		const switched = this.vaultFence();
 		// A note THIS device just deleted must not be resurrected by a stale
 		// UPSERT replayed before the server's tombstone lands in the feed
 		// (delete-wins window, backend #970). Two guards, keyed differently — the
@@ -12624,6 +12771,7 @@ export class SyncEngine {
 					op.path,
 					Number.isNaN(relocationTs) ? undefined : relocationTs,
 				);
+				if (switched()) return false;
 			}
 			this.noteIdMap?.set(op.path, op.id);
 			// Learned from the server's own feed — it unquestionably has a note
@@ -13739,14 +13887,20 @@ export class SyncEngine {
 		let resolvedBase64 = contentBase64;
 		let resolvedBytes = contentBytes;
 		if (resolvedBase64 === undefined && resolvedBytes === undefined) {
+			// A download is seconds long. Landed after a switch, its row would
+			// tell the new vault this file is synced, and that vault's next
+			// reconcile trashes it as server-deleted.
+			const switched = this.vaultFence();
 			let fetched: AttachmentDetail;
 			try {
 				fetched = await this.api.getAttachment(change.path);
 			} catch (e) {
+				if (switched()) return false;
 				if (!isBlobMissing(e)) throw e;
 				await this.handleBlobMissing(normalized, change.content_hash, e);
 				return false;
 			}
+			if (switched()) return false;
 			resolvedBase64 = fetched.content_base64;
 			resolvedBytes = fetched.bytes;
 			// Prefer the value that came WITH the bytes we are about to write:
@@ -14411,6 +14565,10 @@ export class SyncEngine {
 	 *  the broader pull. */
 	private async syncExplicitFolders(): Promise<void> {
 		if (!this.explicitFolders) return;
+		// Adopted after a switch, the old vault's list becomes the new vault's
+		// tracked set, and the new vault's next pass trashes every folder on it
+		// that the new vault does not list.
+		const switched = this.vaultFence();
 		let names: string[];
 		try {
 			names = await this.api.listExplicitFolders();
@@ -14419,6 +14577,7 @@ export class SyncEngine {
 			rlog().warn("pull", `listExplicitFolders failed: ${errMsg(e)}`);
 			return;
 		}
+		if (switched()) return;
 
 		// A folder we previously tracked that the server no longer lists was
 		// deleted on another device (web). Trash it locally so the delete
@@ -14440,6 +14599,7 @@ export class SyncEngine {
 		await this.explicitFolders.replaceAll(names);
 
 		for (const prev of removed) {
+			if (switched()) return;
 			const existing = this.app.vault.getAbstractFileByPath(prev);
 			if (!(existing instanceof TFolder)) continue;
 			if (existing.children.length > 0) continue;
@@ -14451,6 +14611,7 @@ export class SyncEngine {
 		}
 
 		for (const name of names) {
+			if (switched()) return;
 			if (this.shouldIgnore(name)) continue;
 			// The server lists it, so the folder exists now (a user re-made it,
 			// e.g. in the web app): no moved-away record may still cover it.
@@ -14509,6 +14670,42 @@ export class SyncEngine {
 		}
 	}
 
+	/** Wait budget for the pre-sync auth check under rate limiting: room for
+	 *  one typical Retry-After (the bulk-create cap names ~30 s), not long
+	 *  enough to park a sync for minutes. Past it the sync fails as rate
+	 *  limited and the next trigger retries. */
+	private static readonly AUTH_CHECK_RATE_LIMIT_BUDGET_MS = 60_000;
+
+	/** Verify auth before a full sync or push-all, to give a clear error on a
+	 *  bad credential. A rate-limited ping is a busy server, NOT an auth
+	 *  failure: wait what it asked (jittered, `retryRateLimited`) and re-check.
+	 *  Incident 2026-11-30: a 429 here was logged "Auth failed (429)" and the
+	 *  full sync after a settings change failed outright. */
+	private async checkAuthBeforeSync(caller: "fullSync" | "pushAll"): Promise<void> {
+		const result = await retryRateLimited(
+			() => this.api.ping(),
+			(r) => (r.rateLimited ? { retryAfterMs: r.retryAfterMs } : undefined),
+			{
+				sleep: (ms) => this.sleep(ms),
+				budgetMs: SyncEngine.AUTH_CHECK_RATE_LIMIT_BUDGET_MS,
+				onWait: (wait, asked, streak) => {
+					if (streak === 1) reportRateLimited("auth_check", streak, wait, asked);
+				},
+			},
+		);
+		if (result.ok) return;
+		this.lastError = result.error ?? t("Connection failed");
+		this.emitStatus();
+		if (result.rateLimited) {
+			devLog().log("error", `${caller} rate limited: ${this.lastError}`);
+			rlog().warn("lifecycle", `${caller} deferred: rate limited`);
+		} else {
+			devLog().log("error", `${caller} auth failed: ${this.lastError}`);
+			rlog().error("lifecycle", `Auth failed: ${this.lastError}`);
+		}
+		throw new Error(this.lastError);
+	}
+
 	// --- Full sync (startup) ---
 
 	/** Full bidirectional sync: pull remote changes, then push local changes. */
@@ -14524,15 +14721,7 @@ export class SyncEngine {
 		}
 		devLog().log("lifecycle", "fullSync start");
 		rlog().info("lifecycle", "FullSync started");
-		// Verify auth before syncing to give a clear error on bad API key
-		const { ok, error } = await this.api.ping();
-		if (!ok) {
-			this.lastError = error ?? t("Connection failed");
-			this.emitStatus();
-			devLog().log("error", `fullSync auth failed: ${this.lastError}`);
-			rlog().error("lifecycle", `Auth failed: ${this.lastError}`);
-			throw new Error(this.lastError);
-		}
+		await this.checkAuthBeforeSync("fullSync");
 
 		// Drop stale per-vault bookkeeping if the active vault changed since
 		// syncState was recorded (must run before prePullSync is snapshotted).
@@ -14928,6 +15117,18 @@ export class SyncEngine {
 	 *  advances after every clean sweep. Untracked files ignore it entirely. */
 	private selfHealSince = 0; // set to construction time in the constructor
 
+	/** When `selfHealSweep` (and the re-send it starts) must not run. */
+	private selfHealBlocked(): boolean {
+		return (
+			this.syncBlocked ||
+			this.offline ||
+			this.pulling ||
+			this.seqReplayRunning ||
+			this.pushModifiedInFlight !== null ||
+			this.bulkDepth > 0
+		);
+	}
+
 	/** Self-heal: push whatever the server is missing, without user action.
 	 *
 	 *  Runs after every crdt: topic (re)join and on the periodic poll. Reuses
@@ -14950,16 +15151,7 @@ export class SyncEngine {
 		failed: number;
 	}> {
 		const idle = { ran: false, candidates: 0, pushed: 0, failed: 0 };
-		if (
-			this.syncBlocked ||
-			this.offline ||
-			this.pulling ||
-			this.seqReplayRunning ||
-			this.pushModifiedInFlight ||
-			this.bulkDepth > 0
-		) {
-			return idle;
-		}
+		if (this.selfHealBlocked()) return idle;
 		await this.redeliverUnackedDocs();
 		const startedAt = this.time.now();
 		const candidates = this.pushCandidates(this.selfHealSince);
@@ -15283,13 +15475,7 @@ export class SyncEngine {
 		}
 		this.syncLog?.clear();
 
-		// Verify auth before pushing to give a clear error on bad API key
-		const { ok, error } = await this.api.ping();
-		if (!ok) {
-			this.lastError = error ?? t("Connection failed");
-			this.emitStatus();
-			throw new Error(this.lastError);
-		}
+		await this.checkAuthBeforeSync("pushAll");
 
 		// Drop stale per-vault bookkeeping if the active vault changed.
 		await this.invalidateIfVaultChanged();
@@ -15755,11 +15941,7 @@ export class SyncEngine {
 		classified: ReturnType<typeof categorizeError>,
 	): Promise<void> {
 		this.rateLimitStreak += 1;
-		const wait = Math.max(
-			RATE_LIMIT_FLOOR_MS,
-			classified.retryAfterMs ??
-				expBackoff(OFFLINE_RETRY_BASE_MS, this.rateLimitStreak - 1, OFFLINE_RETRY_MAX_MS),
-		);
+		const wait = rateLimitWaitMs(classified.retryAfterMs, this.rateLimitStreak);
 		// Start of a storm only: a long one would otherwise log per entry.
 		if (this.rateLimitStreak === 1) {
 			reportRateLimited("push", this.rateLimitStreak, wait, classified.retryAfterMs);
@@ -16677,6 +16859,7 @@ export class SyncEngine {
 		this.stopHealthCheck();
 		if (this.queueRetryTimer !== null) this.time.clearTimeout(this.queueRetryTimer);
 		this.queueRetryTimer = null;
+		this.clearRedeliverRetry();
 		this.queue.destroy();
 	}
 }
