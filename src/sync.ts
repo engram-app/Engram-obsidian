@@ -1503,7 +1503,7 @@ export class SyncEngine {
 		if (foreign()) return 0;
 		// Folders first: a folder another device moved moves here before any
 		// note path in this manifest is read against the local map.
-		await this.syncManifestFolders(manifest);
+		await this.syncManifestFolders(manifest, undefined, generation);
 		if (foreign()) return 0;
 		this.cacheManifestOwners(manifest); // keep the destructive-op guard's snapshot fresh
 		let applied = 0;
@@ -6834,12 +6834,19 @@ export class SyncEngine {
 	 *  signal, and the features reply (user topic, best effort) can land after
 	 *  the first catch-up of a restart, whose delete pass would otherwise trash
 	 *  every file of a folder moved elsewhere and download it again. */
+	/** `generation` is the `vaultGeneration` captured BEFORE the manifest was
+	 *  read: a switch since then (or at any await below) makes the rows the
+	 *  old vault's, and learning or following them would carry that vault's
+	 *  folders into the new one. */
 	private async syncManifestFolders(
 		manifest: ManifestResponse | null,
 		live?: FolderChange,
+		generation: number = this.vaultGeneration,
 	): Promise<void> {
 		const rows = manifest?.folders;
 		if (!rows) return;
+		const switched = (): boolean => this.vaultGeneration !== generation;
+		if (switched()) return;
 		this.serverSentFolders = true;
 		if (!this.syncBlocked) {
 			const valid = rows.filter(isFolderRow); // the one row rule
@@ -6861,7 +6868,10 @@ export class SyncEngine {
 				// Before the manifest delete pass, which would otherwise trash every
 				// file of the moved folder.
 				if (here !== null) {
-					if (here !== at) await this.followFolderMoveOnDisk(row);
+					if (here !== at) {
+						await this.followFolderMoveOnDisk(row);
+						if (switched()) return;
+					}
 					continue;
 				}
 				// Never learned here, but already at the server's path: in place,
@@ -6884,6 +6894,7 @@ export class SyncEngine {
 				// event's own, else the manifest's (the move is at or before it).
 				const seq = row.id === live?.id ? live.seq : manifest?.change_seq;
 				await this.followFolderMoveOnDisk({ ...row, seq }, { from: was, to: at });
+				if (switched()) return;
 			}
 		}
 		this.learnFolders(rows);
@@ -6996,9 +7007,10 @@ export class SyncEngine {
 	private async followUnknownFolder(change: FolderChange): Promise<boolean> {
 		this.resolvingFolders = true;
 		try {
+			const generation = this.vaultGeneration;
 			const manifest = await this.api.getManifest();
 			if (!manifest?.folders) return false;
-			await this.syncManifestFolders(manifest, change);
+			await this.syncManifestFolders(manifest, change, generation);
 			return true;
 		} catch (e) {
 			rlog().warn("pull", `Unknown folder: manifest fetch failed: ${errMsg(e)}`);
@@ -10096,9 +10108,16 @@ export class SyncEngine {
 			// destructive pass if an OAuth swap lands while the manifest is in flight.
 			const authGenAtFetch = this.authGeneration;
 			const rowSeqAtFetch = this.rowWriteSeq;
+			// A switch while the manifest is in flight makes it the old vault's:
+			// its folders, deletes and change_seq must not land in the new one.
+			const vaultGenAtFetch = this.vaultGeneration;
 			const manifest = await this.api.getManifest(
 				this.manifestSeq > 0 ? this.manifestSeq : undefined,
 			);
+			if (this.vaultGeneration !== vaultGenAtFetch) {
+				rlog().warn("pull", "catch-up dropped: the vault changed mid-fetch");
+				return { files: 0, failed: 0, deletes: 0 };
+			}
 			if (manifest?.unchanged) {
 				// E1 (#1065): the vault's change_seq still equals our last fully
 				// processed watermark — no server write happened, so the
@@ -10121,7 +10140,11 @@ export class SyncEngine {
 			// pass. That pass trashes a synced file whose path the manifest does
 			// not list, and after a remote folder rename every old path is unlisted
 			// (old plugins trash-then-redownload here; see the #2523 S4 plan).
-			await this.syncManifestFolders(manifest);
+			await this.syncManifestFolders(manifest, undefined, vaultGenAtFetch);
+			if (this.vaultGeneration !== vaultGenAtFetch) {
+				rlog().warn("pull", "catch-up dropped: the vault changed mid-pass");
+				return { files: 0, failed: 0, deletes: 0 };
+			}
 			await this.reconcileFromManifest(manifest, authGenAtFetch, rowSeqAtFetch);
 			const behind = this.validateFromManifest(manifest);
 			const { files, failed, deletes } = await this.catchupViaSeqReplay({
@@ -10143,7 +10166,12 @@ export class SyncEngine {
 			// hasn't landed yet — recording would let every later poll take the
 			// unchanged fast path and never re-check an idle vault (the retry net
 			// the heal step exists to be). A thrown step skips this too.
-			if (typeof manifest?.change_seq === "number" && behind === 0 && poked === 0) {
+			if (
+				typeof manifest?.change_seq === "number" &&
+				behind === 0 &&
+				poked === 0 &&
+				this.vaultGeneration === vaultGenAtFetch
+			) {
 				this.setManifestSeq(manifest.change_seq);
 				await this.saveData({ manifestSeq: this.manifestSeq });
 			}
