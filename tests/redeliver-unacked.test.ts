@@ -264,6 +264,11 @@ describe("a crdt join re-sends what the server never acked", () => {
 // re-send on every join. A sweep whose sends all died with the socket must not
 // re-send the same docs on the next join seconds later; the server also gets an
 // id per update so it can drop an exact repeat without opening the doc.
+/** Let a timer-started (unawaited) sweep run its async sends to the end. */
+async function settle(): Promise<void> {
+	for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+}
+
 describe("re-send under reconnect churn", () => {
 	test("each re-sent update carries a content id; an identical re-send repeats it", async () => {
 		const { engine, reg, docUpdate } = await device();
@@ -293,8 +298,32 @@ describe("re-send under reconnect churn", () => {
 		await engine.selfHealSweep();
 		expect(docUpdate).toHaveBeenCalledTimes(1);
 
-		clock.advance(60_000); // past the cooldown: try again
-		await engine.selfHealSweep();
+		clock.advance(60_000); // past the cooldown: the deferred re-send runs
+		await settle();
+		expect(docUpdate).toHaveBeenCalledTimes(2);
+		await reg.destroyAll();
+	});
+
+	// Review of PR 735: the cooldown only skipped. Sweeps run on a crdt join,
+	// so when the join that hit the cooldown was the one that then stayed up,
+	// nothing ever re-sent the edit: it sat on this device until the next
+	// drop, hours or days on a desktop. The skip must defer, not drop.
+	test("a skipped re-send runs once the cooldown ends, with no further join", async () => {
+		const clock = new ManualTimeProvider(1_000_000);
+		const opts = { docUpdateFails: true, failWith: "socket closed", clock };
+		const { engine, reg, docUpdate } = await device(opts);
+		await reg.applyLocalEdit(ID, "hello world");
+
+		await engine.selfHealSweep(); // dies with the socket
+		expect(docUpdate).toHaveBeenCalledTimes(1);
+
+		clock.advance(10_000);
+		opts.docUpdateFails = false; // this join stays up
+		await engine.selfHealSweep(); // inside the cooldown: skipped
+		expect(docUpdate).toHaveBeenCalledTimes(1);
+
+		clock.advance(60_000); // no join, no other trigger
+		await settle();
 		expect(docUpdate).toHaveBeenCalledTimes(2);
 		await reg.destroyAll();
 	});

@@ -4445,6 +4445,7 @@ export class SyncEngine {
 		this.catchupSeq = 0;
 		this.redeliverCursor = 0; // indexes the OLD vault's unacked-doc list
 		this.lastFruitlessRedeliver = null;
+		this.clearRedeliverRetry();
 		this.catchupId = null;
 		// Same cross-vault hazard for the manifest watermark (E1 #1065): a
 		// stale since_seq could integer-collide with the NEW vault's change_seq
@@ -5295,6 +5296,15 @@ export class SyncEngine {
 	/** The last sweep that sent and delivered nothing (every write failed, as
 	 *  when the socket died under it): when, and which docs it found. */
 	private lastFruitlessRedeliver: { at: number; ids: Set<string> } | null = null;
+	/** The re-send a cooldown skip deferred to its end. Sweeps run on a join,
+	 *  so without it a skip on the join that then stays up never re-sends. */
+	private redeliverRetryTimer: number | null = null;
+
+	private clearRedeliverRetry(): void {
+		if (this.redeliverRetryTimer === null) return;
+		this.time.clearTimeout(this.redeliverRetryTimer);
+		this.redeliverRetryTimer = null;
+	}
 
 	private async redeliverUnackedDocs(): Promise<void> {
 		// A latched `crdt_doc_update` is a server that refuses the frame, not a
@@ -5319,8 +5329,22 @@ export class SyncEngine {
 			this.time.now() - last.at < REDELIVER_RETRY_COOLDOWN_MS &&
 			eligible.every(({ noteId }) => last.ids.has(noteId))
 		) {
+			// Deferred, never dropped: re-run when the cooldown ends.
+			if (this.redeliverRetryTimer === null) {
+				this.redeliverRetryTimer = this.time.setTimeout(
+					() => {
+						this.redeliverRetryTimer = null;
+						if (this.selfHealBlocked()) return;
+						this.redeliverUnackedDocs().catch((e) => {
+							rlog().warn("crdt", `deferred re-send failed: ${errMsg(e)}`);
+						});
+					},
+					last.at + REDELIVER_RETRY_COOLDOWN_MS - this.time.now(),
+				);
+			}
 			return;
 		}
+		this.clearRedeliverRetry();
 		// Bounded per sweep: a doc with NO stored ack (every doc on the first
 		// join after an upgrade) reads as unacked and is re-sent in full. Each
 		// ack shrinks the set; a rotating cursor means docs that send but never
@@ -14977,6 +15001,18 @@ export class SyncEngine {
 	 *  advances after every clean sweep. Untracked files ignore it entirely. */
 	private selfHealSince = 0; // set to construction time in the constructor
 
+	/** When `selfHealSweep` (and the re-send it starts) must not run. */
+	private selfHealBlocked(): boolean {
+		return (
+			this.syncBlocked ||
+			this.offline ||
+			this.pulling ||
+			this.seqReplayRunning ||
+			this.pushModifiedInFlight !== null ||
+			this.bulkDepth > 0
+		);
+	}
+
 	/** Self-heal: push whatever the server is missing, without user action.
 	 *
 	 *  Runs after every crdt: topic (re)join and on the periodic poll. Reuses
@@ -14999,16 +15035,7 @@ export class SyncEngine {
 		failed: number;
 	}> {
 		const idle = { ran: false, candidates: 0, pushed: 0, failed: 0 };
-		if (
-			this.syncBlocked ||
-			this.offline ||
-			this.pulling ||
-			this.seqReplayRunning ||
-			this.pushModifiedInFlight ||
-			this.bulkDepth > 0
-		) {
-			return idle;
-		}
+		if (this.selfHealBlocked()) return idle;
 		await this.redeliverUnackedDocs();
 		const startedAt = this.time.now();
 		const candidates = this.pushCandidates(this.selfHealSince);
@@ -16716,6 +16743,7 @@ export class SyncEngine {
 		this.stopHealthCheck();
 		if (this.queueRetryTimer !== null) this.time.clearTimeout(this.queueRetryTimer);
 		this.queueRetryTimer = null;
+		this.clearRedeliverRetry();
 		this.queue.destroy();
 	}
 }
