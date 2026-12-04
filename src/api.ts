@@ -13,6 +13,7 @@ import {
 	headerLookup,
 	isHttpStatus,
 	NotAuthenticatedError,
+	rateLimitOf,
 	statusOf,
 } from "./error-util";
 import { t } from "./i18n";
@@ -61,6 +62,15 @@ export interface FeedbackFields {
  *  `status`, so existing callers classify it like connection loss (issue #244:
  *  a wedged half-open request hung forever, pinning `pulling` and stalling
  *  sync in both directions until plugin reload). */
+/** `ping()` reply. `rateLimited` (429, or 503 with Retry-After) is a busy
+ *  server, never an auth failure; `retryAfterMs` is what it asked for. */
+export interface PingResult {
+	ok: boolean;
+	error?: string;
+	rateLimited?: boolean;
+	retryAfterMs?: number;
+}
+
 export class RequestTimeoutError extends Error {
 	constructor(ms: number) {
 		super(`Request timed out after ${ms}ms`);
@@ -690,7 +700,7 @@ export class EngramApi {
 	}
 
 	/** Authenticated ping — verifies both connectivity and API key. */
-	async ping(): Promise<{ ok: boolean; error?: string }> {
+	async ping(): Promise<PingResult> {
 		try {
 			await this.request("GET", "/folders");
 			return { ok: true };
@@ -698,6 +708,20 @@ export class EngramApi {
 			const status = statusOf(e);
 			if (status === 401 || status === 403) {
 				return { ok: false, error: t("Invalid API key") };
+			}
+			// A busy server, not a bad credential: say so, and pass on what it
+			// asked so the caller can wait instead of failing the sync
+			// (2026-11-30: a 429 here was logged "Auth failed (429)").
+			const limited = rateLimitOf(e, Date.now());
+			if (limited) {
+				return {
+					ok: false,
+					error: t("Too many requests. Wait a moment and try again."),
+					rateLimited: true,
+					...(limited.retryAfterMs !== undefined
+						? { retryAfterMs: limited.retryAfterMs }
+						: {}),
+				};
 			}
 			// Surface the real HTTP status (e.g. a 404 from a stale token at the
 			// wrong vault) instead of a blanket "Connection failed" — the status

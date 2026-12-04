@@ -234,6 +234,17 @@ describe("EngramApi", () => {
 			expect(result).toEqual({ ok: false, error: "Connection failed" });
 		});
 
+		test("a 429 is rate limited, not an auth failure, and carries Retry-After", async () => {
+			mockRequestUrl.mockRejectedValueOnce({ status: 429, headers: { "retry-after": "30" } });
+			const result = await api.ping();
+			expect(result).toEqual({
+				ok: false,
+				error: "Too many requests. Wait a moment and try again.",
+				rateLimited: true,
+				retryAfterMs: 30_000,
+			});
+		});
+
 		test("surfaces the HTTP status on other failures (e.g. 404 wrong vault)", async () => {
 			// A stale token hitting a vault it doesn't own returns 404, not 401.
 			// Collapsing it to "Connection failed" hid the real cause for hours —

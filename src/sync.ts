@@ -13,7 +13,7 @@ import {
 	type WorkspaceLeaf,
 } from "obsidian";
 import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi } from "./api";
-import { expBackoff } from "./backoff";
+import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
 import { fnv1a, fnv1aBase64 } from "./content-hash";
@@ -463,9 +463,6 @@ const PUSH_BATCH_SIZE = 10;
  *  while the drain moves on to the entries behind it. */
 export const OFFLINE_RETRY_BASE_MS = 5_000;
 export const OFFLINE_RETRY_MAX_MS = 5 * 60_000;
-/** Shortest wait after a rate-limited failure, whatever Retry-After says (0,
- *  a past date from a skewed clock): re-sending at once re-hits the limiter. */
-export const RATE_LIMIT_FLOOR_MS = 1_000;
 /** Hard bound on re-snapshotting passes in one drain, so an unforeseen dequeue
  *  miss can never become a tight POST loop. */
 export const MAX_DRAIN_PASSES = 20;
@@ -7848,15 +7845,7 @@ export class SyncEngine {
 				if (categorizeError(e).rateLimited) {
 					this.folderSeedStreak += 1;
 					const asked = retryAfterMs(e, this.time.now());
-					const wait = Math.max(
-						RATE_LIMIT_FLOOR_MS,
-						asked ??
-							expBackoff(
-								OFFLINE_RETRY_BASE_MS,
-								this.folderSeedStreak - 1,
-								OFFLINE_RETRY_MAX_MS,
-							),
-					);
+					const wait = rateLimitWaitMs(asked, this.folderSeedStreak);
 					this.folderSeedNotBefore = this.time.now() + wait;
 					// Streak start only; the clear line closes it.
 					if (this.folderSeedStreak === 1) {
@@ -14509,6 +14498,42 @@ export class SyncEngine {
 		}
 	}
 
+	/** Wait budget for the pre-sync auth check under rate limiting: room for
+	 *  one typical Retry-After (the bulk-create cap names ~30 s), not long
+	 *  enough to park a sync for minutes. Past it the sync fails as rate
+	 *  limited and the next trigger retries. */
+	private static readonly AUTH_CHECK_RATE_LIMIT_BUDGET_MS = 60_000;
+
+	/** Verify auth before a full sync or push-all, to give a clear error on a
+	 *  bad credential. A rate-limited ping is a busy server, NOT an auth
+	 *  failure: wait what it asked (jittered, `retryRateLimited`) and re-check.
+	 *  Incident 2026-11-30: a 429 here was logged "Auth failed (429)" and the
+	 *  full sync after a settings change failed outright. */
+	private async checkAuthBeforeSync(caller: "fullSync" | "pushAll"): Promise<void> {
+		const result = await retryRateLimited(
+			() => this.api.ping(),
+			(r) => (r.rateLimited ? { retryAfterMs: r.retryAfterMs } : undefined),
+			{
+				sleep: (ms) => this.sleep(ms),
+				budgetMs: SyncEngine.AUTH_CHECK_RATE_LIMIT_BUDGET_MS,
+				onWait: (wait, asked, streak) => {
+					if (streak === 1) reportRateLimited("auth_check", streak, wait, asked);
+				},
+			},
+		);
+		if (result.ok) return;
+		this.lastError = result.error ?? t("Connection failed");
+		this.emitStatus();
+		if (result.rateLimited) {
+			devLog().log("error", `${caller} rate limited: ${this.lastError}`);
+			rlog().warn("lifecycle", `${caller} deferred: rate limited`);
+		} else {
+			devLog().log("error", `${caller} auth failed: ${this.lastError}`);
+			rlog().error("lifecycle", `Auth failed: ${this.lastError}`);
+		}
+		throw new Error(this.lastError);
+	}
+
 	// --- Full sync (startup) ---
 
 	/** Full bidirectional sync: pull remote changes, then push local changes. */
@@ -14524,15 +14549,7 @@ export class SyncEngine {
 		}
 		devLog().log("lifecycle", "fullSync start");
 		rlog().info("lifecycle", "FullSync started");
-		// Verify auth before syncing to give a clear error on bad API key
-		const { ok, error } = await this.api.ping();
-		if (!ok) {
-			this.lastError = error ?? t("Connection failed");
-			this.emitStatus();
-			devLog().log("error", `fullSync auth failed: ${this.lastError}`);
-			rlog().error("lifecycle", `Auth failed: ${this.lastError}`);
-			throw new Error(this.lastError);
-		}
+		await this.checkAuthBeforeSync("fullSync");
 
 		// Drop stale per-vault bookkeeping if the active vault changed since
 		// syncState was recorded (must run before prePullSync is snapshotted).
@@ -15283,13 +15300,7 @@ export class SyncEngine {
 		}
 		this.syncLog?.clear();
 
-		// Verify auth before pushing to give a clear error on bad API key
-		const { ok, error } = await this.api.ping();
-		if (!ok) {
-			this.lastError = error ?? t("Connection failed");
-			this.emitStatus();
-			throw new Error(this.lastError);
-		}
+		await this.checkAuthBeforeSync("pushAll");
 
 		// Drop stale per-vault bookkeeping if the active vault changed.
 		await this.invalidateIfVaultChanged();
@@ -15755,11 +15766,7 @@ export class SyncEngine {
 		classified: ReturnType<typeof categorizeError>,
 	): Promise<void> {
 		this.rateLimitStreak += 1;
-		const wait = Math.max(
-			RATE_LIMIT_FLOOR_MS,
-			classified.retryAfterMs ??
-				expBackoff(OFFLINE_RETRY_BASE_MS, this.rateLimitStreak - 1, OFFLINE_RETRY_MAX_MS),
-		);
+		const wait = rateLimitWaitMs(classified.retryAfterMs, this.rateLimitStreak);
 		// Start of a storm only: a long one would otherwise log per entry.
 		if (this.rateLimitStreak === 1) {
 			reportRateLimited("push", this.rateLimitStreak, wait, classified.retryAfterMs);

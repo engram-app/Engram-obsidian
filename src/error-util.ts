@@ -340,6 +340,17 @@ export function retryAfterMs(e: unknown, nowMs: number): number | undefined {
 	return Math.min(Math.max(ms, 0), RETRY_AFTER_MAX_MS);
 }
 
+/** The one rate-limit classifier for an HTTP failure: a 429, or a 503 that
+ *  names a Retry-After (backend dek_unavailable, rotation, an edge during a
+ *  deploy) is load shedding, not a broken request. Returns what the server
+ *  asked for (wait via `rateLimitWaitMs` in backoff.ts), or undefined. */
+export function rateLimitOf(e: unknown, nowMs: number): { retryAfterMs?: number } | undefined {
+	const status = statusOf(e);
+	const asked = retryAfterMs(e, nowMs);
+	if (status === 429 || (status === 503 && asked !== undefined)) return { retryAfterMs: asked };
+	return undefined;
+}
+
 /** A delete's 404 means the target is already gone, EXCEPT VaultPlug's
  *  "Vault not found" (wrong account or a deleted vault): that delete never
  *  ran and must not be counted as done (likewise "No vault found"). Current backends answer an absent

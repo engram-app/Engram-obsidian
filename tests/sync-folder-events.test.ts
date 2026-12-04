@@ -578,9 +578,14 @@ describe("forced diagnostics from the engine", () => {
 			}),
 		);
 		await engine.seedEmptyFolders();
-		expect(await shipped()).toContain(
-			"rate_limited reason=folder_seed streak=1 wait_s=30 retry_after_s=30",
+		// The wait honours Retry-After plus up to 20% jitter (rateLimitWaitMs).
+		const line = (await shipped()).find((l) => l.startsWith("rate_limited reason=folder_seed"));
+		const m = line?.match(
+			/^rate_limited reason=folder_seed streak=1 wait_s=(\d+) retry_after_s=30$/,
 		);
+		expect(m).not.toBeNull();
+		expect(Number(m![1])).toBeGreaterThanOrEqual(30);
+		expect(Number(m![1])).toBeLessThanOrEqual(36);
 	});
 
 	test("a failed folder delete logs status and how many are pending", async () => {
