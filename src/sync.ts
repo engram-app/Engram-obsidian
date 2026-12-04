@@ -968,6 +968,11 @@ export class SyncEngine {
 	 *  so this is a separate, swap-precise signal. */
 	private authGeneration = 0;
 
+	/** Bumped by every per-vault wipe (`wipePerVaultState`). A manifest read for
+	 *  one vault captures it and applies nothing once it moved: the wipe clears
+	 *  the id map IN PLACE, so comparing map objects cannot see a switch. */
+	private vaultGeneration = 0;
+
 	/** This user's server content_hash for EMPTY content, learned from an
 	 *  authoritative op-log ROW that carries "" beside its hash (the hash is a
 	 *  per-user HMAC — underivable client-side but deterministic; the old
@@ -1470,24 +1475,32 @@ export class SyncEngine {
 
 	async reconcileNoteIdMapFromManifest(): Promise<number> {
 		if (!this.noteIdMap) return 0;
-		const vault = this.settings.vaultId;
-		const map = this.noteIdMap;
-		const manifest = await this.api.getManifest();
-		if (!manifest) return 0; // pre-B1 backend: no manifest endpoint, nothing to reconcile
 		// A manifest belongs to the vault it was read for. Every `set` below is
-		// a claim published to the CURRENT vault's index room, so a vault switch
-		// (or map reset) during the fetch makes this whole manifest foreign.
-		// Prod 2026-11-29: vault A's 1,338 ids were claimed in vault B's room.
-		if (this.settings.vaultId !== vault || this.noteIdMap !== map) {
-			rlog().warn(
-				"sync",
-				"noteIdMap reconcile dropped: the vault changed while the manifest was in flight",
-			);
-			return 0;
-		}
+		// a claim published to the CURRENT vault's index room, so the read is
+		// pinned to this engine's vault, and a vault switch at any await makes
+		// the whole manifest foreign. Prod 2026-11-29: a stale REST vault put
+		// vault A's 1,338 ids into vault B's room.
+		const vault = this.settings.vaultId;
+		const generation = this.vaultGeneration;
+		const map = this.noteIdMap;
+		const foreign = (): boolean => {
+			if (
+				this.settings.vaultId === vault &&
+				this.vaultGeneration === generation &&
+				this.noteIdMap === map
+			) {
+				return false;
+			}
+			rlog().warn("sync", "noteIdMap reconcile dropped: the vault changed mid-reconcile");
+			return true;
+		};
+		const manifest = await this.api.getManifest(undefined, vault ?? undefined);
+		if (!manifest) return 0; // pre-B1 backend: no manifest endpoint, nothing to reconcile
+		if (foreign()) return 0;
 		// Folders first: a folder another device moved moves here before any
 		// note path in this manifest is read against the local map.
 		await this.syncManifestFolders(manifest);
+		if (foreign()) return 0;
 		this.cacheManifestOwners(manifest); // keep the destructive-op guard's snapshot fresh
 		let applied = 0;
 		// Every path the server currently holds a note at. Lets us tell a
@@ -4438,6 +4451,7 @@ export class SyncEngine {
 	 *  `invalidateIfVaultChanged`) call this — keeping them in lockstep is the
 	 *  point; a wipe that exists on only one path re-opens #200. */
 	private async wipePerVaultState(): Promise<void> {
+		this.vaultGeneration++;
 		// Every collection registered for "vault" at its declaration — syncState,
 		// the note_id-keyed CRDT bookkeeping, the path-keyed markers — cleared in
 		// one pass, with timer-holding maps disposed by their declaration hooks.

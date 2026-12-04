@@ -141,3 +141,23 @@ describe("healDeadVault", () => {
 		expect(fake.settings.vaultId).toBe("dead-vault-id");
 	});
 });
+
+// A vault deleted on the server (`onVaultDeleted`) used to null the id and
+// leave sync running: the self-heal sweep then pushed every file, now
+// untracked after the wipe, with no vault to send it to. Losing the vault
+// closes the gate on every path, not only this heal.
+describe("discardVaultScopedState", () => {
+	test("dropping to no vault blocks sync", async () => {
+		const { fake } = makeFakePlugin();
+		await (EngramSyncPlugin.prototype as any).discardVaultScopedState.call(fake, null);
+		expect(fake.syncEngine.setSyncBlocked as any).toHaveBeenCalledWith(true, "vault_cleared");
+	});
+
+	test("a plain reset with no vault before does not block", async () => {
+		const { fake } = makeFakePlugin({
+			settings: { vaultId: null, remoteVaultName: undefined },
+		});
+		await (EngramSyncPlugin.prototype as any).discardVaultScopedState.call(fake, null);
+		expect(fake.syncEngine.setSyncBlocked as any).not.toHaveBeenCalled();
+	});
+});

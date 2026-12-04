@@ -1571,8 +1571,7 @@ export default class EngramSyncPlugin extends Plugin {
 			// carried into whichever vault the picker lands on next — the same
 			// cross-vault identity leak `switchVault` exists to prevent, reached
 			// through a different door (#1409 review).
-			await this.discardVaultScopedState(null);
-			this.syncEngine.setSyncBlocked(true, "vault_cleared");
+			await this.discardVaultScopedState(null); // also blocks sync
 			// Finding 9: a preview/picker already open sits on the now-nulled
 			// vault, and the syncPreviewGuard makes the reopen below a silent
 			// no-op while it lives. Close it first so the picker reopens fresh.
@@ -2373,6 +2372,13 @@ export default class EngramSyncPlugin extends Plugin {
 		// where the awaited reset below runs while requests still carry the
 		// OUTGOING vault's header.
 		this.api.setVaultId(vaultId);
+		// No vault, no sync: a server-side vault delete (`onVaultDeleted`) left
+		// sync running, and the self-heal sweep would push every file, untracked
+		// after the wipe below, with no vault to send it to. Only on a real
+		// change: a plain reset of an unbound install is not a lost vault.
+		if (vaultChanged && vaultId === null) {
+			this.syncEngine.setSyncBlocked(true, "vault_cleared");
+		}
 		await this.syncEngine.resetForVaultChange();
 		this.syncGateAcceptedFor = null;
 		this.lastMapReconcileAt = 0;

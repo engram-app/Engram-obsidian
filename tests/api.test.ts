@@ -667,6 +667,32 @@ describe("EngramApi", () => {
 				expect(headers["X-Vault-ID"]).toBe("vault-B");
 			});
 		}
+
+		// A vault deleted server-side nulls the id. Requests must keep naming
+		// the gone vault (and 404) rather than go out with no header, which the
+		// server answers from the user's DEFAULT vault.
+		test("clearing the vault never routes requests to the default vault", async () => {
+			api.setAuthProvider(new ApiKeyAuth("k", "vault-A"));
+			api.setVaultId(null);
+			mockRequestUrl.mockResolvedValueOnce({
+				status: 200,
+				json: { notes: [], attachments: [] },
+			} as any);
+			await api.getManifest();
+			const headers = mockRequestUrl.mock.calls.at(-1)?.[0].headers;
+			expect(headers["X-Vault-ID"]).toBe("vault-A");
+		});
+
+		test("getManifest can pin the vault it reads", async () => {
+			api.setVaultId("vault-A");
+			mockRequestUrl.mockResolvedValueOnce({
+				status: 200,
+				json: { notes: [], attachments: [] },
+			} as any);
+			await api.getManifest(undefined, "vault-B");
+			const headers = mockRequestUrl.mock.calls.at(-1)?.[0].headers;
+			expect(headers["X-Vault-ID"]).toBe("vault-B");
+		});
 	});
 
 	describe("registerVault", () => {

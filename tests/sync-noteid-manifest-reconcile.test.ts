@@ -169,4 +169,53 @@ describe("a manifest never crosses a vault switch", () => {
 		expect(map.pathForId("a-1")).toBeNull();
 		expect(saveData).not.toHaveBeenCalled();
 	});
+
+	// The real switch clears the SAME map in place (`resetForVaultChange`), and
+	// it can land during the folder pass, after the manifest has arrived.
+	test("a switch during the folder pass, map cleared in place, applies nothing", async () => {
+		const settings = { ...DEFAULT_SETTINGS, vaultId: "vault-A" };
+		const getManifest = mock(async (_since?: number, _vault?: string) => ({
+			notes: [{ id: "a-1", path: "a.md", content_hash: "h" }],
+			attachments: [],
+			total_notes: 1,
+			total_attachments: 0,
+			change_seq: 1,
+		}));
+		const saveData = mock(async () => {});
+		const engine = new SyncEngine(mockApp, { getManifest } as any, settings, saveData);
+		engine.setReady();
+		const map = new NoteIdMap();
+		engine.setNoteIdMap(map);
+		(engine as any).syncManifestFolders = async () => {
+			engine.updateSettings({ ...settings, vaultId: "vault-B" });
+			await engine.resetForVaultChange();
+		};
+
+		expect(await engine.reconcileNoteIdMapFromManifest()).toBe(0);
+		expect(map.pathForId("a-1")).toBeNull();
+		expect(saveData).not.toHaveBeenCalledWith({ noteIds: expect.anything() });
+	});
+
+	test("the manifest is read for the engine's own vault, never the api's default", async () => {
+		const settings = { ...DEFAULT_SETTINGS, vaultId: "vault-B" };
+		const getManifest = mock(async (_since?: number, _vault?: string) => ({
+			notes: [],
+			attachments: [],
+			total_notes: 0,
+			total_attachments: 0,
+			change_seq: 1,
+		}));
+		const engine = new SyncEngine(
+			mockApp,
+			{ getManifest } as any,
+			settings,
+			mock(async () => {}),
+		);
+		engine.setReady();
+		engine.setNoteIdMap(new NoteIdMap());
+
+		await engine.reconcileNoteIdMapFromManifest();
+
+		expect(getManifest).toHaveBeenCalledWith(undefined, "vault-B");
+	});
 });

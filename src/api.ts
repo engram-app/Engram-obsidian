@@ -186,11 +186,14 @@ export class EngramApi {
 	}
 
 	/** The one place the active vault changes. The auth provider holds its own
-	 *  copy (it is built with the vault), so it is moved too: otherwise REST
-	 *  keeps the old vault after a switch while the socket joins the new one. */
+	 *  copy (it is built with the vault), so a switch moves it too: otherwise
+	 *  REST keeps the old vault while the socket joins the new one. Clearing
+	 *  does NOT reach the provider: a request with no X-Vault-ID is served from
+	 *  the user's DEFAULT vault, so naming the gone vault (a 404) is the safe
+	 *  failure. Sync itself is blocked when the vault is cleared. */
 	setVaultId(id: string | null): void {
 		this.vaultId = id;
-		this.authProvider?.setVaultId?.(id);
+		if (id) this.authProvider?.setVaultId?.(id);
 	}
 
 	/** Set the per-install device id sent as X-Device-Id on every REST call
@@ -990,13 +993,20 @@ export class EngramApi {
 
 	/** Fetch sync manifest for reconciliation.
 	 *  Returns null if the server doesn't support this endpoint (404). */
-	async getManifest(sinceSeq?: number): Promise<ManifestResponse | null> {
+	/** `vaultId` pins the vault read (as the attachment batch delete does), for
+	 *  a caller that applies the result to one vault's state. */
+	async getManifest(sinceSeq?: number, vaultId?: string): Promise<ManifestResponse | null> {
 		const qs =
 			typeof sinceSeq === "number" && Number.isFinite(sinceSeq) && sinceSeq >= 0
 				? `?since_seq=${sinceSeq}`
 				: "";
 		try {
-			const resp = await this.request("GET", `/sync/manifest${qs}`);
+			const resp = await this.request(
+				"GET",
+				`/sync/manifest${qs}`,
+				undefined,
+				vaultId ? { "X-Vault-ID": vaultId } : undefined,
+			);
 			return resp.json as ManifestResponse;
 		} catch (e) {
 			if (isHttpStatus(e, 404)) {
