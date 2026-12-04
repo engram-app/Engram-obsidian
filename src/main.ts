@@ -3043,11 +3043,11 @@ export default class EngramSyncPlugin extends Plugin {
 					// Same vault guard, and it matters MORE here than on the read:
 					// a stale channel would apply this device's ops into the WRONG
 					// vault's note, which is a write, not a wasted fetch.
-					docUpdate: (id, b64) => {
+					docUpdate: (id, b64, updateId) => {
 						if (channel.getVaultId() !== this.settings.vaultId) {
 							throw new Error("crdt_doc_update: channel vault mismatch");
 						}
-						return channel.crdtDocUpdate(id, b64);
+						return channel.crdtDocUpdate(id, b64, updateId);
 					},
 					docUpdateDiffs: () => this.api.refusesUnappliableDocUpdate(),
 					// #1409: release the server's room as soon as this device is

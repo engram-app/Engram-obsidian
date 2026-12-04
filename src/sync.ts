@@ -16,7 +16,7 @@ import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi } from "./api"
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
-import { fnv1a, fnv1aBase64 } from "./content-hash";
+import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import { flushTarget, splitFrontmatter } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
@@ -507,8 +507,17 @@ const EMPTY_YJS_UPDATE_BYTES = 2;
 const DOC_UPDATE_FRAME = "crdt_doc_update";
 
 /** Room-free delivery of this device's ops for one note — see
- *  `CrdtChannel.crdtDocUpdate`. */
-type CrdtDocUpdateFn = (docId: string, b64: string) => Promise<{ head: string }>;
+ *  `CrdtChannel.crdtDocUpdate`. `updateId` names the exact bytes
+ *  (`docUpdateId`), so a server that already applied them can drop a repeat
+ *  without opening the doc. */
+type CrdtDocUpdateFn = (docId: string, b64: string, updateId: string) => Promise<{ head: string }>;
+
+/** Id of one room-free update: SHA-256 of its frame. Same bytes, same id, so a
+ *  re-send whose ack died with the socket is an exact duplicate the server can
+ *  recognise. A strong hash on purpose: a collision would drop a real edit. */
+export function docUpdateId(frame: string): Promise<string> {
+	return sha256Hex(frame);
+}
 
 /** Late-injection wiring for the CRDT stack (#376 prerequisite 2). main.ts
  *  wires these in stages — boot, channel join, teardown — each stage passing
@@ -637,6 +646,10 @@ function isGateEvent(e: unknown): e is GateEvent {
 const REDELIVER_PER_SWEEP = 50;
 /** Most heal rooms `redeliverUnackedDocs` opens for failed writes in one sweep. */
 const REDELIVER_ROOMS_PER_SWEEP = 5;
+/** A re-send sweep that delivered nothing is not repeated for the same docs
+ *  inside this window. Incident 2026-12-04: a phone reconnected ~9 times in
+ *  10 minutes and every join re-sent what the last one could not. */
+const REDELIVER_RETRY_COOLDOWN_MS = 60_000;
 
 export class SyncEngine {
 	/**
@@ -4431,6 +4444,7 @@ export class SyncEngine {
 		// genesis (else a stale high seq would suppress it entirely).
 		this.catchupSeq = 0;
 		this.redeliverCursor = 0; // indexes the OLD vault's unacked-doc list
+		this.lastFruitlessRedeliver = null;
 		this.catchupId = null;
 		// Same cross-vault hazard for the manifest watermark (E1 #1065): a
 		// stale since_seq could integer-collide with the NEW vault's change_seq
@@ -5223,7 +5237,7 @@ export class SyncEngine {
 		}
 
 		try {
-			await send(noteId, frame);
+			await send(noteId, frame, await docUpdateId(frame));
 			this.frameStrikes.delete(DOC_UPDATE_FRAME);
 			this.unsupportedFrames.delete(DOC_UPDATE_FRAME);
 			// THE receipt (#1493). The ack proves the server holds everything the
@@ -5278,6 +5292,9 @@ export class SyncEngine {
 	 *  falls back to the heal pool's room. */
 	/** Where the next `redeliverUnackedDocs` batch starts in its eligible list. */
 	private redeliverCursor = 0;
+	/** The last sweep that sent and delivered nothing (every write failed, as
+	 *  when the socket died under it): when, and which docs it found. */
+	private lastFruitlessRedeliver: { at: number; ids: Set<string> } | null = null;
 
 	private async redeliverUnackedDocs(): Promise<void> {
 		// A latched `crdt_doc_update` is a server that refuses the frame, not a
@@ -5293,6 +5310,17 @@ export class SyncEngine {
 			}
 			return [{ noteId, path }];
 		});
+		// Reconnect churn: the last sweep delivered nothing and nothing new is
+		// unacked since, so re-sending now would only repeat it into a socket
+		// that keeps dying. Wait out the cooldown; a new unacked doc ends it.
+		const last = this.lastFruitlessRedeliver;
+		if (
+			last &&
+			this.time.now() - last.at < REDELIVER_RETRY_COOLDOWN_MS &&
+			eligible.every(({ noteId }) => last.ids.has(noteId))
+		) {
+			return;
+		}
 		// Bounded per sweep: a doc with NO stored ack (every doc on the first
 		// join after an upgrade) reads as unacked and is re-sent in full. Each
 		// ack shrinks the set; a rotating cursor means docs that send but never
@@ -5317,6 +5345,10 @@ export class SyncEngine {
 				this.socketConverge(normalizePath(path), noteId);
 			}
 		}
+		this.lastFruitlessRedeliver =
+			batch.length > 0 && delivered === 0
+				? { at: this.time.now(), ids: new Set(eligible.map((e) => e.noteId)) }
+				: null;
 		if (delivered > 0) rlog().anomaly("crdt", "rejoin_redeliver", { docs: delivered });
 	}
 

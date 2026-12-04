@@ -98,10 +98,11 @@ describe("file times on the wire", () => {
 	test("crdt_doc_update (queued edit) carries mtime and ctime", async () => {
 		const { channel, ws } = await joined();
 		channel.setFileTimes((docId) => (docId === "d1" ? times : {}));
-		void channel.crdtDocUpdate("d1", "dGVzdA==").catch(() => {});
+		void channel.crdtDocUpdate("d1", "dGVzdA==", "u1").catch(() => {});
 		expect(frameOf(ws, "crdt_doc_update")[4]).toEqual({
 			doc_id: "d1",
 			b64: "dGVzdA==",
+			update_id: "u1",
 			...times,
 		});
 		channel.disconnect();
@@ -211,7 +212,7 @@ describe("live edit frames use the live time, queued and create frames the file'
 	test("crdt_doc_update and crdt_create keep the file's own mtime", async () => {
 		const { channel, ws } = await joined();
 		channel.setFileTimes(lookup);
-		void channel.crdtDocUpdate("d1", "dGVzdA==").catch(() => {});
+		void channel.crdtDocUpdate("d1", "dGVzdA==", "u1").catch(() => {});
 		void channel.crdtCreate("d2", "A.md").catch(() => {});
 		expect((frameOf(ws, "crdt_doc_update")[4] as any).mtime).toBe(100);
 		expect((frameOf(ws, "crdt_create")[4] as any).mtime).toBe(100);
@@ -237,10 +238,14 @@ describe("live edit frames use the live time, queued and create frames the file'
 			throw new Error("stat blew up");
 		});
 		expect(channel.sendCrdt("d1", updateFrame)).toBe(true);
-		void channel.crdtDocUpdate("d1", "dGVzdA==").catch(() => {});
+		void channel.crdtDocUpdate("d1", "dGVzdA==", "u1").catch(() => {});
 		void channel.crdtCreate("d2", "A.md").catch(() => {});
 		expect(frameOf(ws, "crdt_msg")[4]).toEqual({ doc_id: "d1", b64: updateFrame });
-		expect(frameOf(ws, "crdt_doc_update")[4]).toEqual({ doc_id: "d1", b64: "dGVzdA==" });
+		expect(frameOf(ws, "crdt_doc_update")[4]).toEqual({
+			doc_id: "d1",
+			b64: "dGVzdA==",
+			update_id: "u1",
+		});
 		expect(frameOf(ws, "crdt_create")[4]).toEqual({ doc_id: "d2", path: "A.md" });
 		channel.disconnect();
 	});

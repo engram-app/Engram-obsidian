@@ -14,11 +14,13 @@ import "fake-indexeddb/auto";
 import * as decoding from "lib0/decoding";
 import * as Y from "yjs";
 import type { EngramApi } from "../src/api";
+import { sha256Hex } from "../src/content-hash";
 import { CONTENT_KEY } from "../src/crdt/frontmatter-codec";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { ProviderRegistry } from "../src/crdt/provider-registry";
 import { fromB64 } from "../src/crdt/wire";
 import { SyncEngine } from "../src/sync";
+import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
 
 const ID = "id-0";
@@ -49,7 +51,9 @@ let prefixSeq = 0;
 
 /** A device holding a server-synced note, with every send "succeeding" (the
  *  half-dead socket takes the frame and drops it). */
-async function device(opts: { docUpdateFails?: boolean } = {}) {
+async function device(
+	opts: { docUpdateFails?: boolean; failWith?: string; clock?: ManualTimeProvider } = {},
+) {
 	const server = new Y.Doc();
 	server.getText(CONTENT_KEY).insert(0, "hello");
 	const reg = new ProviderRegistry({
@@ -64,6 +68,7 @@ async function device(opts: { docUpdateFails?: boolean } = {}) {
 		{} as unknown as EngramApi,
 		{ ...DEFAULT_SETTINGS, debounceMs: 1 },
 		mock().mockResolvedValue(undefined),
+		opts.clock,
 	);
 	engine.setCrdtManager(reg);
 	engine.setReady();
@@ -74,8 +79,8 @@ async function device(opts: { docUpdateFails?: boolean } = {}) {
 	const enroll = mock();
 	const reset = mock();
 	engine.setCrdtEnrollment({ enroll, reset } as any);
-	const docUpdate = mock(async (_id: string, b64: string) => {
-		if (opts.docUpdateFails) throw new Error("doc_update_failed");
+	const docUpdate = mock(async (_id: string, b64: string, _updateId?: string) => {
+		if (opts.docUpdateFails) throw new Error(opts.failWith ?? "doc_update_failed");
 		Y.applyUpdate(server, updateOf(b64));
 		return { head: "h2" };
 	});
@@ -251,6 +256,73 @@ describe("a crdt join re-sends what the server never acked", () => {
 
 		const sent = new Set(docUpdate.mock.calls.map((c) => c[0]));
 		expect(sent.size).toBe(60);
+		await reg.destroyAll();
+	});
+});
+
+// Incident 2026-12-04: a phone reconnecting ~9 times in 10 minutes re-ran the
+// re-send on every join. A sweep whose sends all died with the socket must not
+// re-send the same docs on the next join seconds later; the server also gets an
+// id per update so it can drop an exact repeat without opening the doc.
+describe("re-send under reconnect churn", () => {
+	test("each re-sent update carries a content id; an identical re-send repeats it", async () => {
+		const { engine, reg, docUpdate } = await device();
+		await reg.applyLocalEdit(ID, "hello world");
+
+		await engine.selfHealSweep();
+
+		expect(docUpdate).toHaveBeenCalledTimes(1);
+		const [, b64, updateId] = docUpdate.mock.calls[0];
+		expect(updateId).toBe(await sha256Hex(b64));
+		await reg.destroyAll();
+	});
+
+	test("a sweep that delivered nothing is not repeated by a join seconds later", async () => {
+		const clock = new ManualTimeProvider(1_000_000);
+		const { engine, reg, docUpdate } = await device({
+			docUpdateFails: true,
+			failWith: "socket closed",
+			clock,
+		});
+		await reg.applyLocalEdit(ID, "hello world");
+
+		await engine.selfHealSweep();
+		expect(docUpdate).toHaveBeenCalledTimes(1);
+
+		clock.advance(10_000); // the next rejoin, same unacked set
+		await engine.selfHealSweep();
+		expect(docUpdate).toHaveBeenCalledTimes(1);
+
+		clock.advance(60_000); // past the cooldown: try again
+		await engine.selfHealSweep();
+		expect(docUpdate).toHaveBeenCalledTimes(2);
+		await reg.destroyAll();
+	});
+
+	test("a newly unacked doc is not held back by the cooldown", async () => {
+		const clock = new ManualTimeProvider(1_000_000);
+		const { engine, reg, docUpdate } = await device({
+			docUpdateFails: true,
+			failWith: "socket closed",
+			clock,
+		});
+		await reg.applyLocalEdit(ID, "hello world");
+		await engine.selfHealSweep();
+		expect(docUpdate).toHaveBeenCalledTimes(1);
+
+		const doc = new Y.Doc();
+		doc.getText(CONTENT_KEY).insert(0, "hello");
+		await reg.applyRemoteUpdate("id-new", Y.encodeStateAsUpdate(doc));
+		await reg.applyLocalEdit("id-new", "hello there");
+		((engine as any).noteIdMap as NoteIdMap).set("Notes/new.md", "id-new");
+		engine.importSyncState({
+			[PATH]: { hash: 1, crdtHead: "h1" },
+			"Notes/new.md": { hash: 1, crdtHead: "h1" },
+		});
+
+		clock.advance(10_000);
+		await engine.selfHealSweep();
+		expect(docUpdate.mock.calls.map((c) => c[0])).toContain("id-new");
 		await reg.destroyAll();
 	});
 });
