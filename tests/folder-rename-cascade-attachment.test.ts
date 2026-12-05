@@ -39,6 +39,8 @@ type TrashMode = "ok" | "systemFails" | "noop";
 async function setup(trash: TrashMode = "ok") {
 	const tree = new Map<string, TFolder | TFile>();
 	const localTrash: string[] = [];
+	const deleteEvents: { path: string; stillAtPath: boolean }[] = [];
+	let engineRef: SyncEngine | null = null;
 	const bodies = new Map<string, string>([
 		[`${OLD}/a.md`, "alpha"],
 		[`${OLD}/Deep/b.md`, "beta"],
@@ -115,12 +117,19 @@ async function setup(trash: TrashMode = "ok") {
 				if (tree.has(p)) throw new Error("Folder already exists.");
 				attach(new TFolder(p, []));
 			},
-			// Local trash: moved into the vault's .trash folder.
-			trash: async (f: TFolder | TFile, system: boolean) => {
-				if (system) throw new Error("test: only the local fallback is expected");
-				localTrash.push(f.path);
-				detach(f.path);
-				bodies.delete(f.path);
+			// Obsidian 1.15.1 `adapter.trashLocal`: the file is moved into
+			// `.trash` FIRST, then reconciled, which fires the vault `delete`
+			// event for the path it left (main.ts routes it to handleDelete).
+			adapter: {
+				trashLocal: async (p: string) => {
+					const f = tree.get(p);
+					if (!f) throw new Error(`ENOENT: ${p}`);
+					localTrash.push(p);
+					detach(p);
+					bodies.delete(p);
+					deleteEvents.push({ path: p, stillAtPath: tree.has(p) });
+					await engineRef?.handleDelete(f);
+				},
 			},
 		},
 		fileManager: {
@@ -142,6 +151,9 @@ async function setup(trash: TrashMode = "ok") {
 			content_hash: "H-pic",
 		})),
 		listExplicitFolders: mock().mockResolvedValue([]),
+		deleteAttachment: mock().mockResolvedValue(undefined),
+		deleteNote: mock().mockResolvedValue(undefined),
+		deleteFolder: mock().mockResolvedValue(undefined),
 	};
 	const engine = new SyncEngine(
 		app,
@@ -150,6 +162,7 @@ async function setup(trash: TrashMode = "ok") {
 		mock().mockResolvedValue(undefined),
 	);
 	engines.push(engine);
+	engineRef = engine;
 	engine.setReady();
 	const ids = new NoteIdMap();
 	ids.set(`${OLD}/a.md`, "na");
@@ -158,7 +171,7 @@ async function setup(trash: TrashMode = "ok") {
 	ids.flushNow();
 	engine.setCrdtPorts({ noteIdMap: ids });
 	(engine as any).syncState.set(`${OLD}/${PIC}`, { hash: 1, serverHash: "H-pic", seq: 93 });
-	return { engine, ids, tree, api, bodies, localTrash };
+	return { engine, ids, tree, api, bodies, localTrash, deleteEvents };
 }
 
 /** The server's flag-off cascade, in its broadcast order. */
@@ -237,6 +250,23 @@ test("system trash refused: the cascade still removes the old copy and folders, 
 	expect(underOld(tree)).toEqual([]);
 	expect(localTrash).toContain(`${OLD}/${PIC}`);
 	expect(sweepPics(engine)).toEqual([]);
+});
+
+// The local-trash fallback keeps trashFile's event order: the vault delete
+// event for a path fires only after the file has left it, and the engine
+// reads it as its own trash (no server delete), for the file and the
+// emptied folders alike.
+test("system trash refused: the fallback's delete events come after the move and send nothing", async () => {
+	const { engine, api, deleteEvents } = await setup("systemFails");
+	await cascade(engine);
+	await engine.flushQueue();
+	expect(deleteEvents.map((e) => e.path)).toContain(`${OLD}/${PIC}`);
+	expect(deleteEvents.map((e) => e.path)).toContain(OLD);
+	expect(deleteEvents.every((e) => !e.stillAtPath)).toBe(true);
+	expect(api.deleteAttachment).not.toHaveBeenCalled();
+	expect(api.deleteNote).not.toHaveBeenCalled();
+	expect(api.deleteFolder).not.toHaveBeenCalled();
+	expect(engine.queue.size).toBe(0);
 });
 
 // The sweep's own fence: whatever leaves a server-deleted file on disk with no

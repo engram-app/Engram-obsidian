@@ -9382,17 +9382,27 @@ export class SyncEngine {
 	 *  never applied while its sync row was dropped, so the self-heal sweep
 	 *  uploaded the file again as new (0.106.0 staging matrix row 12: a
 	 *  folder-rename cascade duplicated the moved attachment), and every
-	 *  emptied folder stayed. `vault.trash(file, false)` is Obsidian's own
-	 *  fallback for the same refusal: the bytes stay recoverable. */
+	 *  emptied folder stayed. The fallback is Obsidian's own local trash, the
+	 *  bytes stay recoverable: in 1.15.1 `Vault.trash(file, false)` is exactly
+	 *  `adapter.trashLocal(file.path)` behind a vault-root guard, and both
+	 *  adapters move the file into `.trash` first and only then reconcile it,
+	 *  so the vault `delete` event for the path fires after the file left it,
+	 *  as with `trashFile`. Called on the adapter because `Vault.trash` is
+	 *  linted out (it bypasses the deletion preference, which `trashFile`
+	 *  just honoured and could not carry out). `trashFile` also answers false
+	 *  for the vault root, so the root guard is ours here. */
 	private async trashInVault(file: TAbstractFile): Promise<void> {
 		const trashed: unknown = await this.app.fileManager.trashFile(file);
 		if (trashed !== false) return;
+		if (file.path === "" || file.path === "/" || file === this.app.vault.getRoot?.()) {
+			throw new Error("refusing to trash the vault root");
+		}
 		rlog().anomaly("sync", "system_trash_refused");
 		rlog().warn(
 			"sync",
 			`System trash refused ${noteRef(file.path)}, moved to the vault's .trash instead`,
 		);
-		await this.app.vault.trash(file, false);
+		await this.app.vault.adapter.trashLocal(file.path);
 	}
 
 	/** Trash a file whose deletion was decided REMOTELY (WS delete event, pull
