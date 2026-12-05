@@ -65,11 +65,13 @@ import { userErrorMessage } from "./i18n/user-error";
 import { IgnoredFiles } from "./ignored-files";
 import {
 	categorizeError,
+	clearDeleteRetrying,
 	healthCheckDelay,
 	IssueStore,
 	isBlobMissing,
 	issueDisposition,
 	parseStatusToIssue,
+	recordDeleteRetrying,
 	shouldGoOffline,
 	shouldRetryAfterFailure,
 } from "./issue-store";
@@ -9294,6 +9296,24 @@ export class SyncEngine {
 		if (mapped && mapped !== op.docId) return;
 		const file = this.app.vault.getFileByPath(normalizePath(path));
 		if (file) this.parkNameTaken(file);
+	}
+
+	/** A queued delete failed MAX_ATTEMPTS sends and keeps retrying (main.ts
+	 *  `onDeleteStuck`): one Sync Center row and one log line, not one per try. */
+	onCrdtDeleteStuck(op: CrdtOp): void {
+		const path = (op.payload as CrdtOpPayload | undefined)?.path ?? op.docId;
+		if (!recordDeleteRetrying(this.issues, path, Date.now())) return;
+		rlog().warn(
+			"crdt",
+			`delete not delivered after ${op.attempts} tries, retrying: ${op.docId}`,
+		);
+		this.emitStatus();
+	}
+
+	/** The delete left the queue (main.ts `onDeleteSettled`): its row goes. */
+	onCrdtDeleteSettled(op: CrdtOp): void {
+		const path = (op.payload as CrdtOpPayload | undefined)?.path ?? op.docId;
+		if (clearDeleteRetrying(this.issues, path)) this.emitStatus();
 	}
 
 	/** The server refused this device's delete: the note gained content this

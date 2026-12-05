@@ -933,6 +933,8 @@ export default class EngramSyncPlugin extends Plugin {
 				if (op.kind === "create") this.syncEngine.forgetOwnGenesis(op.docId);
 				this.syncEngine.onCrdtOpDropped(op, reason);
 			},
+			onDeleteStuck: (op) => this.syncEngine.onCrdtDeleteStuck(op),
+			onDeleteSettled: (op) => this.syncEngine.onCrdtDeleteSettled(op),
 		});
 		// Persist on every mutation (mirrors OfflineQueue); the flat op list is
 		// re-listed in savePluginData's wholesale blob via crdtOpQueue.all().

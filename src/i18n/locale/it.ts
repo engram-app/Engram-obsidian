@@ -148,6 +148,7 @@ const it: Dict = {
 		many: "Eliminando la versione {count} nel cloud.",
 		other: "Eliminando {count} dal cloud.",
 	},
+	"Deletion not delivered yet, retrying": "Eliminazione non ancora eseguita, riprova",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Numero massimo di dispositivi raggiunto. Disconnetti un dispositivo o effettua l'upgrade.",
 	"Device swap cooldown active. Wait or upgrade.":

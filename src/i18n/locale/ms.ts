@@ -127,6 +127,7 @@ const ms: Dict = {
 	Deleting: "Memadam",
 	"Deleting {count} local files.": "Memadam {count} fail tempatan.",
 	"Deleting {count} on the cloud.": "Memadam {count} daripada awan.",
+	"Deletion not delivered yet, retrying": "Pemadaman belum selesai, cuba lagi",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Had peranti telah dicapai. Cabut peranti atau tingkatkan langganan.",
 	"Device swap cooldown active. Wait or upgrade.":

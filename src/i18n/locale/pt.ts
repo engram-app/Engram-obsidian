@@ -148,6 +148,7 @@ const pt: Dict = {
 		many: "Eliminar {count} na nuvem.",
 		other: "A eliminar {count} na nuvem.",
 	},
+	"Deletion not delivered yet, retrying": "Eliminação ainda não concluída, a tentar novamente",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Limite de dispositivos atingido. Desconecte um dispositivo ou faça uma atualização.",
 	"Device swap cooldown active. Wait or upgrade.":
