@@ -269,3 +269,35 @@ test("a tombstone no newer than the device's own row does not fence the path", a
 	expect(tree.has(`${OLD}/${PIC}`)).toBe(true);
 	expect(sweepPics(engine)).toEqual([`${OLD}/${PIC}`]);
 });
+
+// Review: a fence must not outlive the copy it fences. Once the stale copy is
+// deleted, a different file renamed onto the path (its mtime predates the
+// tombstone, renames keep it) is the user's, and the sweep must see it.
+test("a file renamed onto a fenced path after the stale copy is deleted is not fenced", async () => {
+	const { engine, tree, api, bodies } = await setup("noop");
+	await cascade(engine);
+	const stale = tree.get(`${OLD}/${PIC}`) as TFile;
+	tree.delete(stale.path);
+	const parent = tree.get(`${OLD}/Deep`) as TFolder;
+	parent.children = parent.children.filter((c) => c !== stale);
+	await engine.handleDelete(stale);
+	const other = new TFile("other.png");
+	(other as any).stat = { mtime: 1, ctime: 1, size: 3 };
+	tree.set(other.path, other);
+	bodies.set(other.path, "png");
+	api.pushAttachment.mockRejectedValue(new Error("offline"));
+	await (engine as any).app.vault.rename(other, `${OLD}/${PIC}`);
+	await engine.handleRename(other, "other.png").catch(() => {});
+	expect(sweepPics(engine)).toEqual([`${OLD}/${PIC}`]);
+});
+
+// Review: the fence map holds only paths whose stale copy is still on disk.
+// A trash that worked fires a vault delete, which clears the path; without
+// that, every server delete applied in a session left an entry behind.
+test("a server delete whose trash worked leaves no fence entry behind", async () => {
+	const { engine, tree } = await setup("ok");
+	const pic = tree.get(`${OLD}/${PIC}`) as TFile;
+	await cascade(engine);
+	await engine.handleDelete(pic);
+	expect((engine as any).serverTombstones.size).toBe(0);
+});

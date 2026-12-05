@@ -5968,9 +5968,10 @@ export class SyncEngine {
 	 *  copy, not a new file: the self-heal sweep must not upload it
 	 *  (`pushCandidates`). Engram 0.106.0 staging row 12: a trash that did not
 	 *  remove the file dropped its row, and the sweep uploaded the old copy as a
-	 *  second attachment. Cleared by any vault create or modify of the path
-	 *  (`handleModify`), a vault switch, and destroy; an entry for a path that
-	 *  is gone costs one map slot until then. */
+	 *  second attachment. Cleared by any vault create, modify, delete or
+	 *  rename of the path (`handleModify`, `handleDelete`, `handleRename`), a
+	 *  vault switch, and destroy, so it only holds paths whose copy a trash
+	 *  left on disk. */
 	private serverTombstones = this.track(["vault", "destroy"], new Map<string, number>());
 
 	/** Record a server tombstone at `seq` for `path` (see `serverTombstones`).
@@ -6280,6 +6281,8 @@ export class SyncEngine {
 
 	/** Handle a vault delete event. */
 	async handleDelete(file: TAbstractFile): Promise<void> {
+		// The copy a server tombstone fenced is gone: nothing left to fence.
+		this.serverTombstones.delete(normalizePath(file.path));
 		// The user deleted a file a folder move left behind: nothing to resolve.
 		this.forgetStuckMove(file.path);
 		this.clearNameTaken(file.path);
@@ -6623,6 +6626,10 @@ export class SyncEngine {
 	 *  re-keys every descendant before their own events run; those then hit
 	 *  the Relay echo rule in `handleRenameNow` and send nothing. */
 	async handleRename(file: TAbstractFile, oldPath: string): Promise<void> {
+		// A file renamed onto a fenced path is not the server-deleted copy (it
+		// keeps its own, older mtime), and the old path holds nothing now.
+		this.serverTombstones.delete(normalizePath(oldPath));
+		this.serverTombstones.delete(normalizePath(file.path));
 		this.forgetStuckMove(oldPath);
 		if (!this.folderOps.enabled()) return this.handleRenameNow(file, oldPath);
 		this.renameBatch.push({ file, oldPath });
