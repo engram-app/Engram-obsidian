@@ -62,6 +62,8 @@ type FakeOpts = {
 	reconcile?: () => Promise<number>;
 	lastMapReconcileAt?: number;
 	flushQueue?: () => Promise<number>;
+	/** The engine's readiness (setReady); ready from the start by default. */
+	ready?: { isReady: () => boolean; whenReady: () => Promise<void> };
 };
 
 function makeFakeThis(catchup: () => Promise<void>, pull: () => Promise<number>, opts?: FakeOpts) {
@@ -70,6 +72,8 @@ function makeFakeThis(catchup: () => Promise<void>, pull: () => Promise<number>,
 		// class FIELDS, so every field a prototype method touches has to be
 		// restated here. onCrdtTopicJoined clears this one (#455).
 		planJoinNoticeShown: new Set<string>(),
+		// Bumped per crdt: join; a join parked until setReady runs only if latest.
+		crdtJoinGen: 0,
 		settings: {
 			apiUrl: "https://api.example.com",
 			apiKey: "key",
@@ -123,6 +127,8 @@ function makeFakeThis(catchup: () => Promise<void>, pull: () => Promise<number>,
 			// Reconnect convergence replays the seq-ordered op-log over the socket
 			// (catchupViaSeqReplay, crdt_catchup_since) — the sole catch-up path.
 			catchupViaSeqReplay: catchup,
+			isReady: opts?.ready?.isReady ?? (() => true),
+			whenReady: opts?.ready?.whenReady ?? (() => Promise.resolve()),
 			retryHeldLocalEdits: () => {},
 			pull,
 			handleStreamEvent: () => Promise.resolve(),
@@ -280,6 +286,98 @@ describe("connectChannel reconnect catch-up", () => {
 		await flushMicrotasks();
 
 		expect(reconcile).toHaveBeenCalledTimes(1);
+	});
+});
+
+// #738 review: on a restart the crdt: join can land while Obsidian is still
+// indexing the vault (before setReady). Every rejoin step reads the vault
+// (folder moves, the manifest reconcile's orphan sweep, the catch-up, the queue
+// flush), so the whole handler waits for setReady instead of each callee
+// gating itself.
+describe("a crdt join before the vault is indexed", () => {
+	function restarting() {
+		const calls: string[] = [];
+		let ready = false;
+		let markReady = () => {};
+		const readyP = new Promise<void>((r) => {
+			markReady = () => {
+				ready = true;
+				r();
+			};
+		});
+		const fakeThis = makeFakeThis(
+			async () => {
+				calls.push("catch-up");
+			},
+			() => Promise.resolve(0),
+			{
+				lastMapReconcileAt: 0,
+				reconcile: async () => {
+					calls.push("reconcile");
+					return 0;
+				},
+				flushQueue: async () => {
+					calls.push("flush");
+					return 0;
+				},
+				ready: { isReady: () => ready, whenReady: () => readyP },
+			},
+		);
+		fakeThis.syncEngine.folderOps.onReconnect = async () => {
+			calls.push("folder ops");
+		};
+		Object.assign(fakeThis, {
+			crdtOpQueue: {
+				onJoined: async () => {
+					calls.push("note ops");
+				},
+			},
+		});
+		return { fakeThis, calls, markReady };
+	}
+
+	async function settle(): Promise<void> {
+		for (let i = 0; i < 4; i++) await flushMicrotasks();
+	}
+
+	function setJoined(fakeThis: { noteStream?: unknown }, joined: boolean): void {
+		(fakeThis.noteStream as { crdtJoined: boolean }).crdtJoined = joined;
+	}
+
+	test("waits for setReady, then runs every step once, in order", async () => {
+		const { fakeThis, calls, markReady } = restarting();
+		runConnectChannel(fakeThis);
+		await settle();
+
+		// Two joins land during indexing (a reconnect flap).
+		setJoined(fakeThis, true);
+		fakeThis.noteStream?.onCrdtJoined?.();
+		fakeThis.noteStream?.onCrdtJoined?.();
+		await settle();
+		expect(calls).toEqual([]);
+
+		markReady();
+		await settle();
+		expect(calls).toEqual(["folder ops", "note ops", "reconcile", "catch-up", "flush"]);
+	});
+
+	test("a socket that dropped while waiting runs nothing; the next join does", async () => {
+		const { fakeThis, calls, markReady } = restarting();
+		runConnectChannel(fakeThis);
+		await settle();
+
+		setJoined(fakeThis, true);
+		fakeThis.noteStream?.onCrdtJoined?.();
+		setJoined(fakeThis, false);
+		markReady();
+		await settle();
+		expect(calls).toEqual([]);
+
+		// The rejoin after ready runs straight away, nothing left waiting.
+		setJoined(fakeThis, true);
+		fakeThis.noteStream?.onCrdtJoined?.();
+		await settle();
+		expect(calls).toEqual(["folder ops", "note ops", "reconcile", "catch-up", "flush"]);
 	});
 });
 
