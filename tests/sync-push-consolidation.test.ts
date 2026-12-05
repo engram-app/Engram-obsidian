@@ -884,15 +884,26 @@ describe("rate limits and unload (review M1-M3, M6)", () => {
 	});
 
 	// PR 2359: the backend replies `delete_failed`; after MAX_ATTEMPTS the CRDT
-	// queue dropped the delete silently and the server copy survived.
-	test("a CRDT delete that fails MAX_ATTEMPTS times becomes a Sync Center issue", async () => {
+	// queue dropped the delete silently and the server copy survived. #745: a
+	// delete is never dropped (Todd 2026-12-04, offline deletes always
+	// deliver), so it keeps retrying past MAX_ATTEMPTS and lands once the
+	// server recovers.
+	test("a CRDT delete that fails MAX_ATTEMPTS times keeps retrying and delivers", async () => {
 		const { engine } = makeEngine([]);
 		let t = 0;
+		let failing = true;
+		const delivered: string[] = [];
 		const send = makeCrdtOpSend({
 			channel: () =>
 				({
-					crdtDeleteAcked: () =>
-						Promise.reject(new Error('request failed: {"reason":"delete_failed"}')),
+					crdtDeleteAcked: (id: string) => {
+						if (failing)
+							return Promise.reject(
+								new Error('request failed: {"reason":"delete_failed"}'),
+							);
+						delivered.push(id);
+						return Promise.resolve({ doc_id: id });
+					},
 				}) as any,
 			onCreated: () => {},
 			onTerminal: () => {},
@@ -915,10 +926,14 @@ describe("rate limits and unload (review M1-M3, M6)", () => {
 			t += MAX_BACKOFF_MS;
 			await q.tick();
 		}
+		expect(q.size()).toBe(1); // still queued, not dropped
+		expect((engine as any).issues.get("Notes/gone.md")).toBeUndefined();
+
+		failing = false;
+		t += MAX_BACKOFF_MS;
+		await q.tick();
+		expect(delivered).toEqual(["n1"]);
 		expect(q.size()).toBe(0);
-		const issue = (engine as any).issues.get("Notes/gone.md");
-		expect(issue?.kind).toBe("note");
-		expect(issue?.message).toContain("not delivered");
 	});
 
 	// M6: a CRDT delete held past the 60 s cooldown let a fan-out resurrect it.

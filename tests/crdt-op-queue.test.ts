@@ -319,6 +319,85 @@ describe("bounded size", () => {
 // 7. Strict TTL (dropped, never sent)
 // ---------------------------------------------------------------------------
 
+// #745 review: a delete has no fallback (dropping it lets the next pull
+// resurrect the note), so NO bound drops one: not the TTL, not the queue cap,
+// not the attempt cap.
+describe("a delete is never dropped", () => {
+	test("an offline folder delete past maxQueue keeps every delete", () => {
+		const clock = fakeClock();
+		const drops: Array<{ docId: string; reason: DropReason }> = [];
+		const q = makeQueue({
+			send: scriptedSend().fn,
+			now: clock.now,
+			onDrop: (op, reason) => drops.push({ docId: op.docId, reason }),
+			options: { maxQueue: 2 },
+		});
+
+		q.enqueue(makeOp("d1", "delete"));
+		q.enqueue(makeOp("d2", "delete"));
+		q.enqueue(makeOp("d3", "delete"));
+
+		expect(drops).toEqual([]);
+		expect(q.size()).toBe(3);
+	});
+
+	test("a full queue still evicts a create or msg, never a delete", () => {
+		const clock = fakeClock();
+		const drops: Array<{ docId: string; reason: DropReason }> = [];
+		const q = makeQueue({
+			send: scriptedSend().fn,
+			now: clock.now,
+			onDrop: (op, reason) => drops.push({ docId: op.docId, reason }),
+			options: { maxQueue: 2 },
+		});
+
+		q.enqueue(makeOp("d1", "delete"));
+		q.enqueue(makeOp("m", "msg"));
+		q.enqueue(makeOp("d2", "delete"));
+
+		expect(drops).toEqual([{ docId: "m", reason: "overflow" }]);
+	});
+
+	test("reloading more deletes than maxQueue keeps them all", () => {
+		const clock = fakeClock();
+		const drops: DropReason[] = [];
+		const q = makeQueue({
+			send: scriptedSend().fn,
+			now: clock.now,
+			onDrop: (_op, r) => drops.push(r),
+			options: { maxQueue: 2 },
+		});
+
+		q.load([makeOp("d1", "delete"), makeOp("d2", "delete"), makeOp("d3", "delete")]);
+
+		expect(drops).toEqual([]);
+		expect(q.size()).toBe(3);
+	});
+
+	test("a delete keeps retrying past maxAttempts, at the backoff ceiling", async () => {
+		const clock = fakeClock(0);
+		const { fn, calls } = scriptedSend(["error", "error", "timeout", "error"]);
+		const drops: DropReason[] = [];
+		const q = makeQueue({
+			send: fn,
+			now: clock.now,
+			onDrop: (_op, r) => drops.push(r),
+			options: { maxAttempts: 2, baseBackoffMs: 10, maxBackoffMs: 40 },
+		});
+
+		q.enqueue(makeOp("d", "delete"));
+		await q.onJoined(); // attempt 1 fails
+		for (let i = 0; i < 4; i++) {
+			clock.advance(40);
+			await q.tick();
+		}
+
+		expect(drops).toEqual([]);
+		expect(calls.length).toBe(5); // 4 failures, then delivered
+		expect(q.size()).toBe(0);
+	});
+});
+
 describe("strict TTL", () => {
 	// The TTL counts only time the channel was JOINED (see "join state"
 	// below): these used to age the op while never joined, which is exactly the
