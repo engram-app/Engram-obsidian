@@ -2795,16 +2795,7 @@ export default class EngramSyncPlugin extends Plugin {
 		// startup or a manual sync ever re-picked an untracked file, so a first
 		// sync that lost creates mid-flap stayed partial forever (2026-10-09).
 		// Gated inside on the sync gate and on any sync already running.
-		await this.runSelfHealSweep();
-	}
-
-	/** The one call site shape for the sweep: never throws into its trigger. */
-	private async runSelfHealSweep(): Promise<void> {
-		try {
-			await this.syncEngine.selfHealSweep();
-		} catch (e) {
-			rlog().warn("sync", `self-heal sweep failed: ${errMsg(e)}`);
-		}
+		await this.syncEngine.runSelfHealSweep("join");
 	}
 
 	/** Attempt to connect the WebSocket channel with retry on getMe() failure. */
@@ -4051,7 +4042,7 @@ export default class EngramSyncPlugin extends Plugin {
 				// Then push what the server still lacks, whether or not the pull
 				// leg worked. Gated inside on the sync gate, offline, and any sync
 				// already running.
-				await this.runSelfHealSweep();
+				await this.syncEngine.runSelfHealSweep("poll");
 			})();
 		}, EngramSyncPlugin.FALLBACK_POLL_MS);
 		this.registerInterval(this.syncInterval);

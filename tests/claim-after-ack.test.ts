@@ -839,6 +839,31 @@ describe("(c) engine: a server-named retry_after_ms is honoured, not the 30-60 s
 		expect(h.server.sent.length).toBe(sent);
 	});
 
+	test("the named-wait sweep starts through the one never-throwing sweep runner", async () => {
+		const paths = Array.from({ length: 40 }, (_, i) => `first/n${i}.md`);
+		const h = harness(paths);
+		h.server.fail = false;
+		h.server.rateLimitedUntil = 5_300;
+		await h.engine.pushModifiedFiles();
+		const why: string[] = [];
+		const engine = h.engine as any;
+		engine.runSelfHealSweep = async (w: string) => {
+			why.push(w);
+		};
+		h.advance(10_000);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(why).toEqual(["named create wait"]);
+	});
+
+	test("the shared sweep runner never rejects when the sweep throws", async () => {
+		const h = harness(["a.md"]);
+		const engine = h.engine as any;
+		engine.selfHealSweep = async () => {
+			throw new Error("boom");
+		};
+		await expect(engine.runSelfHealSweep("test")).resolves.toBeUndefined();
+	});
+
 	test("the named wait is bounded to [1 s, 5 min] and never escalates", () => {
 		const c = { now: 0 };
 		const gate = new NotesCapGate(() => c.now);

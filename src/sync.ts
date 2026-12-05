@@ -2179,9 +2179,7 @@ export class SyncEngine {
 				}
 				return;
 			}
-			this.selfHealSweep().catch((e) => {
-				rlog().warn("sync", `sweep after named create wait failed: ${errMsg(e)}`);
-			});
+			void this.runSelfHealSweep("named create wait");
 		}, waitMs);
 		this.namedHoldSweep.set("sweep", timer);
 	}
@@ -9376,9 +9374,7 @@ export class SyncEngine {
 			// Skipped (idle) if a push is mid-flight: the periodic sweep then
 			// picks the held files up, since the gate is already open.
 			if (held) {
-				this.capResync = this.selfHealSweep().catch((e) => {
-					rlog().warn("push", `plan-change resync failed: ${errMsg(e)}`);
-				});
+				this.capResync = this.runSelfHealSweep("plan change");
 			}
 		}
 		if (gained) {
@@ -15294,6 +15290,17 @@ export class SyncEngine {
 	 *  for their duration and a sweep that joined them would schedule a second
 	 *  pass for nothing. Cheap when converged: one `getFiles()` filter, no reads.
 	 */
+	/** The one way a trigger (a poll, a join, a timer, a plan change) starts
+	 *  `selfHealSweep`: never rejects into its caller; a failure is logged
+	 *  with `why`, the trigger's name. */
+	async runSelfHealSweep(why: string): Promise<void> {
+		try {
+			await this.selfHealSweep();
+		} catch (e) {
+			rlog().warn("sync", `self-heal sweep (${why}) failed: ${errMsg(e)}`);
+		}
+	}
+
 	async selfHealSweep(): Promise<{
 		ran: boolean;
 		candidates: number;
