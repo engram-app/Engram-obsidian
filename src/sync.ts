@@ -7186,6 +7186,11 @@ export class SyncEngine {
 				if (parent) await this.ensureFolder(parent);
 				await this.app.vault.rename(folder, to);
 				this.recordFolderMove(from, change.seq);
+				// The parents the folder left may now be empty (moved into new
+				// parents and back): remove them as a per-note move does, else
+				// the next catch-up seeds them as explicit server folders. The
+				// walk keeps explicit folders and any with children.
+				await this.removeEmptyFolders(from);
 				rlog().info(
 					"pull",
 					`Followed folder move: ${noteRef(from)} -> ${noteRef(to)} | ${moved.length} files`,
