@@ -396,17 +396,18 @@ describe("fence review follow-ups", () => {
 		const h = await plainEngine({ "A.md": ID }, 1);
 		const eng = h.engine as any;
 		const order: string[] = [];
-		eng.applyPushedNoteUpdateNow = mock(async (_id: string, _u: Uint8Array, head: string) => {
-			order.push(head);
+		// Tagged by update bytes: the internal apply no longer takes the head.
+		eng.applyPushedNoteUpdateNow = mock(async (_id: string, u: Uint8Array) => {
+			order.push(u[0] === 1 ? "first" : "second");
 			return "applied";
 		});
 		let release!: () => void;
 		eng.idMapReconcileInflight = new Promise<void>((r) => {
 			release = r;
 		});
-		void h.engine.applyPushedNoteUpdate(ID2, new Uint8Array(), "first"); // unmapped: waits
+		void h.engine.applyPushedNoteUpdate(ID2, new Uint8Array([1]), "h"); // unmapped: waits
 		h.map.set("B.md", ID2); // healed in the meantime, then a second update arrives
-		void h.engine.applyPushedNoteUpdate(ID2, new Uint8Array(), "second");
+		void h.engine.applyPushedNoteUpdate(ID2, new Uint8Array([2]), "h");
 		await settle();
 		release();
 		await settle();
