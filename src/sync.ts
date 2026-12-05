@@ -6068,9 +6068,6 @@ export class SyncEngine {
 
 	/** Handle a vault modify/create event with debounce. */
 	handleModify(file: TAbstractFile): void {
-		// Written since the server's delete (by the user, or by sync bringing
-		// the path back): no longer the deleted copy.
-		this.serverTombstones.delete(normalizePath(file.path));
 		if (this.gateHolds()) {
 			if (this.syncBlocked) {
 				devLog().log("sync-blocked", "handleModify journaled — gate closed");
@@ -6097,6 +6094,11 @@ export class SyncEngine {
 			this.kickGateReplay();
 			return;
 		}
+		// Written since the server's delete (by the user, or by sync bringing
+		// the path back): no longer the deleted copy. Past the gate: a gated
+		// edit is re-read by the reopen sweep, where its newer mtime already
+		// lifts the fence (`isServerDeletedCopy`).
+		this.serverTombstones.delete(normalizePath(file.path));
 		if (!this.isSyncable(file)) return;
 		if (this.shouldIgnore(file.path)) return;
 		// Suppress echoes from flushFromCrdt (remote CRDT update → disk write).
@@ -12714,10 +12716,11 @@ export class SyncEngine {
 				mtime: c.mtime,
 				updated_at: c.updated_at,
 				deleted: c.deleted,
-				seq: c.seq,
 				...(c.content_hash ? { content_hash: c.content_hash } : {}),
 			};
-			return this.applyAttachmentChange(ac);
+			// The row's seq rides beside the change, not in it: it only fences a
+			// tombstone (`serverTombstones`).
+			return this.applyAttachmentChange(ac, undefined, undefined, c.seq);
 		}
 		return this.applyOp({
 			kind: c.deleted ? "delete" : "upsert",
@@ -13942,6 +13945,8 @@ export class SyncEngine {
 		change: AttachmentChange,
 		contentBase64?: string,
 		contentBytes?: ArrayBuffer,
+		/** The feed row's seq, for a tombstone (`serverTombstones`). */
+		seq?: number,
 	): Promise<boolean> {
 		if (this.shouldIgnore(change.path)) return false;
 
@@ -13954,7 +13959,7 @@ export class SyncEngine {
 		if (change.deleted) {
 			const existing = this.app.vault.getFileByPath(normalized);
 			if (existing) {
-				await this.applyRemoteRemoval(existing, { dropBase: false, seq: change.seq });
+				await this.applyRemoteRemoval(existing, { dropBase: false, seq });
 				rlog().info("pull", `Attachment deleted: ${noteRef(change.path)}`);
 				return true;
 			}
