@@ -153,6 +153,33 @@ describe("TTL prune on load", () => {
 		await q.onJoined();
 		expect(calls.map((o) => o.docId)).toEqual(["fresh"]);
 	});
+
+	// #745: a delete queued offline, persisted, and reloaded after the app was
+	// closed past the TTL must still be delivered. A delete has no REST
+	// fallback: dropping it lets the next pull resurrect the note. The server
+	// refuses a delete whose base is stale, so age is never the client's call.
+	test("a delete reloaded after a long close is delivered, not TTL-dropped", async () => {
+		const clock = { t: 0 };
+		const drops: Array<{ docId: string; reason: DropReason }> = [];
+		const a = makeQueue({ send: scriptedSend().fn, now: () => clock.t });
+		a.enqueue(makeOp("gone", "delete", { enqueuedAt: 0 }));
+		const persisted = a.all();
+
+		clock.t = 6 * 60 * 1000; // reopened 6 min later, past the 5 min TTL
+		const { fn, calls } = scriptedSend();
+		const b = makeQueue({
+			send: fn,
+			now: () => clock.t,
+			onDrop: (op, reason) => drops.push({ docId: op.docId, reason }),
+		});
+		b.load(persisted);
+		expect(drops).toEqual([]);
+		expect(b.size()).toBe(1);
+
+		await b.onJoined();
+		expect(calls.map((o) => [o.docId, o.kind])).toEqual([["gone", "delete"]]);
+		expect(b.size()).toBe(0);
+	});
 });
 
 // ---------------------------------------------------------------------------

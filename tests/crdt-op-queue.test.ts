@@ -367,6 +367,27 @@ describe("strict TTL", () => {
 		expect(drops).toEqual([{ docId: "old", reason: "ttl" }]);
 	});
 
+	test("a delete never ages out while joined (#745)", async () => {
+		const clock = fakeClock(0);
+		const { fn, calls } = scriptedSend(["error", "ok"]);
+		const drops: DropReason[] = [];
+		const q = makeQueue({
+			send: fn,
+			now: clock.now,
+			onDrop: (_op, r) => drops.push(r),
+			options: { opTtlMs: 1000, baseBackoffMs: 10 },
+		});
+
+		q.enqueue(makeOp("a", "delete", { enqueuedAt: 0 }));
+		await q.onJoined(); // attempt 1 fails at t=0
+		clock.set(5000); // far past the TTL
+		await q.tick();
+
+		expect(drops).toEqual([]);
+		expect(calls.length).toBe(2); // retried and delivered
+		expect(q.size()).toBe(0);
+	});
+
 	test("op expiring between retries is dropped, not sent late", async () => {
 		const clock = fakeClock(0);
 		const { fn, calls } = scriptedSend(["error"]);

@@ -77,8 +77,9 @@ export const MAX_QUEUE = 500;
  *  back, so an outage cannot expire the outbox. A dropped CREATE is not lost:
  *  pushFile never stamps sync state for a queued create, so the file stays
  *  untracked and the self-heal sweep (`SyncEngine.selfHealSweep`) re-pushes it
- *  against current disk truth. */
+ *  against current disk truth. A DELETE never expires (`expired`). */
 export const OP_TTL_MS = 5 * 60 * 1000;
+
 
 /** Give up (drop + notify) after this many failed send attempts. */
 export const MAX_ATTEMPTS = 8;
@@ -194,7 +195,8 @@ export class CrdtOpQueue {
 
 	/**
 	 * Restore persisted ops on startup. Prunes any op already past `opTtlMs`
-	 * (fires onDrop "ttl") so a long downtime never resurrects stale ops, and
+	 * (fires onDrop "ttl") so a long downtime never resurrects stale ops (a
+	 * delete never expires, see `expired`), and
 	 * never restores more than `maxQueue` (oldest-first, dropping the excess).
 	 * `attempts`/`nextAttemptAt` are transient scheduling state and are reset:
 	 * a reloaded op gets a fresh retry budget and is due immediately.
@@ -203,7 +205,7 @@ export class CrdtOpQueue {
 		this.entries.clear();
 		const now = this.now();
 		for (const op of ops) {
-			if (now - op.enqueuedAt > this.opts.opTtlMs) {
+			if (this.expired(op, now)) {
 				this.onDrop?.(op, "ttl");
 				continue;
 			}
@@ -328,11 +330,21 @@ export class CrdtOpQueue {
 
 	/** Drop and notify if the op has aged past its TTL. Returns true if dropped. */
 	private dropIfExpired(docId: string, entry: Entry): boolean {
-		if (this.now() - entry.op.enqueuedAt <= this.opts.opTtlMs) return false;
+		if (!this.expired(entry.op, this.now())) return false;
 		this.entries.delete(docId);
 		this.onDrop?.(entry.op, "ttl");
 		this.schedulePersist();
 		return true;
+	}
+
+	/** Has `op` aged out? A delete never does, however old (#745): it has no
+	 *  fallback, so dropping it lets the next pull resurrect the note, and a TTL
+	 *  by wall clock dropped every delete queued before the app was closed for
+	 *  5+ min. Staleness is the server's call instead: the delete carries the
+	 *  state this device last saw (`baseSv`), and the server refuses it if the
+	 *  note changed since. The ONE rule both `load` and the send loop apply. */
+	private expired(op: CrdtOp, now: number): boolean {
+		return op.kind !== "delete" && now - op.enqueuedAt > this.opts.opTtlMs;
 	}
 
 	/** Flat snapshot of pending ops, for persistence. */
