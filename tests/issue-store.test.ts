@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
 	categorizeError,
+	clearDeleteRetrying,
 	healthCheckDelay,
 	IssueStore,
 	issueDisposition,
 	limitReasonToCategory,
 	parseStatusToIssue,
 	RETRY_CAP,
+	recordDeleteRetrying,
 	remediation,
 	shouldGoOffline,
 	shouldRetryAfterFailure,
@@ -516,5 +518,48 @@ describe("IssueStore — version-floor refusal", () => {
 		notifyUpgradeRequired(null, undefined, false);
 		store.record(makeIssue({ category: "other", status: 426 }));
 		expect(store.count()).toBe(1);
+	});
+});
+
+describe("delete not delivered yet row", () => {
+	test("records one retrying row for the deleted path", () => {
+		const store = new IssueStore();
+		expect(recordDeleteRetrying(store, "notes/a.md", 1000)).toBe(true);
+		const row = store.get("notes/a.md");
+		expect(row?.category).toBe("network");
+		expect(row?.kind).toBe("note");
+		expect(row?.message).toBe("Deletion not delivered yet, retrying");
+		expect(issueDisposition(row!.category)).toBe("transient");
+		expect(store.count()).toBe(1);
+	});
+
+	test("a repeat does not touch the standing row", () => {
+		const store = new IssueStore();
+		recordDeleteRetrying(store, "notes/a.md", 1000);
+		expect(recordDeleteRetrying(store, "notes/a.md", 2000)).toBe(false);
+		expect(store.get("notes/a.md")?.attempts).toBe(1);
+		expect(store.get("notes/a.md")?.lastFailedAt).toBe(1000);
+	});
+
+	test("clears the retrying row", () => {
+		const store = new IssueStore();
+		recordDeleteRetrying(store, "notes/a.md", 1000);
+		expect(clearDeleteRetrying(store, "notes/a.md")).toBe(true);
+		expect(store.get("notes/a.md")).toBeUndefined();
+	});
+
+	test("never clears a different row at the same path (a stale_base refusal)", () => {
+		const store = new IssueStore();
+		store.record(makeIssue({ path: "notes/a.md", kind: "note", category: "conflict" }));
+		expect(clearDeleteRetrying(store, "notes/a.md")).toBe(false);
+		expect(store.get("notes/a.md")?.category).toBe("conflict");
+	});
+
+	test("a refusal replaces the retrying row and survives the settle", () => {
+		const store = new IssueStore();
+		recordDeleteRetrying(store, "notes/a.md", 1000);
+		store.record(makeIssue({ path: "notes/a.md", kind: "note", category: "conflict" }));
+		clearDeleteRetrying(store, "notes/a.md");
+		expect(store.get("notes/a.md")?.category).toBe("conflict");
 	});
 });

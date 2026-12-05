@@ -113,6 +113,7 @@ const zhTW: Dict = {
 	Deleting: "正在刪除",
 	"Deleting {count} local files.": "刪除 {count} 個本地檔案。",
 	"Deleting {count} on the cloud.": "正在從雲端刪除 {count} 個檔案。",
+	"Deletion not delivered yet, retrying": "刪除尚未完成，正在重試",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"已達到裝置數量上限。請斷開一個裝置或升級。",
 	"Device swap cooldown active. Wait or upgrade.": "裝置切換暫停中。請稍候或升級。",

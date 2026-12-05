@@ -146,6 +146,7 @@ const fr: Dict = {
 		many: "Suppression de la version {count} sur le cloud.",
 		other: "Suppression de {count} éléments dans le cloud.",
 	},
+	"Deletion not delivered yet, retrying": "Suppression non effectuée, nouvelle tentative",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Limite de périphériques atteinte. Déconnecte un appareil ou passe à une offre supérieure.",
 	"Device swap cooldown active. Wait or upgrade.":

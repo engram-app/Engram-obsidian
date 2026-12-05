@@ -319,6 +319,174 @@ describe("bounded size", () => {
 // 7. Strict TTL (dropped, never sent)
 // ---------------------------------------------------------------------------
 
+// #745 review: a delete has no fallback (dropping it lets the next pull
+// resurrect the note), so NO bound drops one: not the TTL, not the queue cap,
+// not the attempt cap.
+describe("a delete is never dropped", () => {
+	test("an offline folder delete past maxQueue keeps every delete", () => {
+		const clock = fakeClock();
+		const drops: Array<{ docId: string; reason: DropReason }> = [];
+		const q = makeQueue({
+			send: scriptedSend().fn,
+			now: clock.now,
+			onDrop: (op, reason) => drops.push({ docId: op.docId, reason }),
+			options: { maxQueue: 2 },
+		});
+
+		q.enqueue(makeOp("d1", "delete"));
+		q.enqueue(makeOp("d2", "delete"));
+		q.enqueue(makeOp("d3", "delete"));
+
+		expect(drops).toEqual([]);
+		expect(q.size()).toBe(3);
+	});
+
+	test("a full queue still evicts a create or msg, never a delete", () => {
+		const clock = fakeClock();
+		const drops: Array<{ docId: string; reason: DropReason }> = [];
+		const q = makeQueue({
+			send: scriptedSend().fn,
+			now: clock.now,
+			onDrop: (op, reason) => drops.push({ docId: op.docId, reason }),
+			options: { maxQueue: 2 },
+		});
+
+		q.enqueue(makeOp("d1", "delete"));
+		q.enqueue(makeOp("m", "msg"));
+		q.enqueue(makeOp("d2", "delete"));
+
+		expect(drops).toEqual([{ docId: "m", reason: "overflow" }]);
+	});
+
+	test("reloading more deletes than maxQueue keeps them all", () => {
+		const clock = fakeClock();
+		const drops: DropReason[] = [];
+		const q = makeQueue({
+			send: scriptedSend().fn,
+			now: clock.now,
+			onDrop: (_op, r) => drops.push(r),
+			options: { maxQueue: 2 },
+		});
+
+		q.load([makeOp("d1", "delete"), makeOp("d2", "delete"), makeOp("d3", "delete")]);
+
+		expect(drops).toEqual([]);
+		expect(q.size()).toBe(3);
+	});
+
+	test("a delete keeps retrying past maxAttempts, at the backoff ceiling", async () => {
+		const clock = fakeClock(0);
+		const { fn, calls } = scriptedSend(["error", "error", "timeout", "error"]);
+		const drops: DropReason[] = [];
+		const q = makeQueue({
+			send: fn,
+			now: clock.now,
+			onDrop: (_op, r) => drops.push(r),
+			options: { maxAttempts: 2, baseBackoffMs: 10, maxBackoffMs: 40 },
+		});
+
+		q.enqueue(makeOp("d", "delete"));
+		await q.onJoined(); // attempt 1 fails
+		for (let i = 0; i < 4; i++) {
+			clock.advance(40);
+			await q.tick();
+		}
+
+		expect(drops).toEqual([]);
+		expect(calls.length).toBe(5); // 4 failures, then delivered
+		expect(q.size()).toBe(0);
+	});
+});
+
+describe("a delete stuck past maxAttempts is surfaced once", () => {
+	function stuckQueue(results: SendResult[], maxAttempts = 2) {
+		const clock = fakeClock(0);
+		const stuck: string[] = [];
+		const settled: string[] = [];
+		const q = new CrdtOpQueue({
+			send: scriptedSend(results).fn,
+			now: clock.now,
+			onDeleteStuck: (op) => stuck.push(op.docId),
+			onDeleteSettled: (op) => settled.push(op.docId),
+			options: { maxAttempts, baseBackoffMs: 10, maxBackoffMs: 40 },
+		});
+		const run = async (ticks: number) => {
+			for (let i = 0; i < ticks; i++) {
+				clock.advance(40);
+				await q.tick();
+			}
+		};
+		return { q, stuck, settled, run };
+	}
+
+	test("fires once at maxAttempts, not on every later failure", async () => {
+		const { q, stuck, settled, run } = stuckQueue([
+			"error",
+			"error",
+			"error",
+			"timeout",
+			"error",
+		]);
+		q.enqueue(makeOp("d", "delete"));
+		await q.onJoined(); // failure 1
+		await run(4); // failures 2..5: crosses maxAttempts once
+
+		expect(stuck).toEqual(["d"]);
+		expect(settled).toEqual([]);
+		expect(q.size()).toBe(1);
+	});
+
+	test("never fires below maxAttempts", async () => {
+		const { q, stuck, settled, run } = stuckQueue(["error"], 2);
+		q.enqueue(makeOp("d", "delete"));
+		await q.onJoined(); // failure 1
+		await run(1); // delivered
+		expect(stuck).toEqual([]);
+		expect(settled).toEqual(["d"]);
+	});
+
+	test("settles when the delete lands", async () => {
+		const { q, stuck, settled, run } = stuckQueue(["error", "error"]);
+		q.enqueue(makeOp("d", "delete"));
+		await q.onJoined();
+		await run(2); // failure 2 (stuck), then delivered
+
+		expect(stuck).toEqual(["d"]);
+		expect(settled).toEqual(["d"]);
+		expect(q.size()).toBe(0);
+	});
+
+	test("settles when a create supersedes the queued delete", async () => {
+		const { q, settled } = stuckQueue([]);
+		q.enqueue(makeOp("d", "delete"));
+		q.enqueue(makeOp("d", "create"));
+		expect(settled).toEqual(["d"]);
+	});
+
+	test("settles when a vault switch discards the delete", async () => {
+		const clock = fakeClock(0);
+		const settled: string[] = [];
+		const q = new CrdtOpQueue({
+			send: scriptedSend().fn,
+			now: clock.now,
+			currentVaultId: () => "v2",
+			onDeleteSettled: (op) => settled.push(op.docId),
+		});
+		q.enqueue(makeOp("d", "delete", { vaultId: "v1" }));
+		await q.onJoined();
+		expect(settled).toEqual(["d"]);
+	});
+
+	test("a create or msg never fires either hook", async () => {
+		const { q, stuck, settled, run } = stuckQueue(["error", "error", "error"], 8);
+		q.enqueue(makeOp("c", "create"));
+		await q.onJoined();
+		await run(3);
+		expect(stuck).toEqual([]);
+		expect(settled).toEqual([]);
+	});
+});
+
 describe("strict TTL", () => {
 	// The TTL counts only time the channel was JOINED (see "join state"
 	// below): these used to age the op while never joined, which is exactly the
@@ -365,6 +533,27 @@ describe("strict TTL", () => {
 
 		expect(calls.map((o) => o.docId)).toEqual(["fresh"]);
 		expect(drops).toEqual([{ docId: "old", reason: "ttl" }]);
+	});
+
+	test("a delete never ages out while joined (#745)", async () => {
+		const clock = fakeClock(0);
+		const { fn, calls } = scriptedSend(["error", "ok"]);
+		const drops: DropReason[] = [];
+		const q = makeQueue({
+			send: fn,
+			now: clock.now,
+			onDrop: (_op, r) => drops.push(r),
+			options: { opTtlMs: 1000, baseBackoffMs: 10 },
+		});
+
+		q.enqueue(makeOp("a", "delete", { enqueuedAt: 0 }));
+		await q.onJoined(); // attempt 1 fails at t=0
+		clock.set(5000); // far past the TTL
+		await q.tick();
+
+		expect(drops).toEqual([]);
+		expect(calls.length).toBe(2); // retried and delivered
+		expect(q.size()).toBe(0);
 	});
 
 	test("op expiring between retries is dropped, not sent late", async () => {

@@ -128,6 +128,7 @@ const ja: Dict = {
 	Deleting: "削除中",
 	"Deleting {count} local files.": "{count}つのローカルファイルを削除しています。",
 	"Deleting {count} on the cloud.": "クラウドから{count}つを削除中。",
+	"Deletion not delivered yet, retrying": "削除処理中です。再試行します",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"デバイスの接続数制限に達しました。デバイスを切断するか、アップグレードしてください。",
 	"Device swap cooldown active. Wait or upgrade.":

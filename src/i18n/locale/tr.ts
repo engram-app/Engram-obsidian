@@ -138,6 +138,7 @@ const tr: Dict = {
 		one: "Buluttan {count} öğe siliniyor.",
 		other: "Buluttaki {count} öğe siliniyor.",
 	},
+	"Deletion not delivered yet, retrying": "Silme işlemi henüz tamamlanmadı, tekrar deneniyor",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Cihaz limitine ulaşıldı. Bir cihazı ayırın veya yükseltin.",
 	"Device swap cooldown active. Wait or upgrade.":

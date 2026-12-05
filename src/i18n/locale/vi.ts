@@ -126,6 +126,7 @@ const vi: Dict = {
 	Deleting: "Đang xóa",
 	"Deleting {count} local files.": "Xóa {count} tệp cục bộ.",
 	"Deleting {count} on the cloud.": "Xóa {count} trên đám mây.",
+	"Deletion not delivered yet, retrying": "Xóa chưa hoàn thành, đang thử lại",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Đã đạt giới hạn số lượng thiết bị. Hủy kết nối một thiết bị hoặc nâng cấp.",
 	"Device swap cooldown active. Wait or upgrade.":

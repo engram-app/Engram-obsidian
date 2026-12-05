@@ -131,6 +131,7 @@ const id: Dict = {
 	Deleting: "Menghapus",
 	"Deleting {count} local files.": "Menghapus {count} berkas lokal.",
 	"Deleting {count} on the cloud.": "Menghapus {count} di cloud.",
+	"Deletion not delivered yet, retrying": "Penghapusan belum selesai, mencoba lagi",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Batas perangkat tercapai. Putuskan sambungan perangkat atau tingkatkan.",
 	"Device swap cooldown active. Wait or upgrade.":
