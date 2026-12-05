@@ -417,10 +417,10 @@ describe("periodic poll", () => {
 			syncInterval: null as unknown,
 			hasAuthConfigured: () => true,
 			registerInterval: () => {},
-			runSelfHealSweep: () => Promise.resolve(),
 			syncEngine: {
 				catchUp: () => Promise.resolve({ files: 0, deletes: 0 }),
 				pollFlush,
+				runSelfHealSweep: () => Promise.resolve(),
 			},
 		};
 		let tick: (() => void) | undefined;

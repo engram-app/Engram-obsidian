@@ -797,6 +797,73 @@ describe("(c) engine: a server-named retry_after_ms is honoured, not the 30-60 s
 		expect(h.clock).toBeLessThanOrEqual(65_000);
 	});
 
+	test("a first sync bigger than the in-flight window resumes when the named wait ends, not on the 5 min poll", async () => {
+		// Prod per-vault budget: 2,000 creates a minute, refused with the ms to
+		// the window's reset. The sweep's workers send the files in flight, the
+		// first refusal closes the gate, and every file after it is SKIPPED
+		// untracked. Nothing but the 5 min fallback poll (or a rejoin) swept
+		// them again, so the rest of a first sync waited minutes, not seconds.
+		const paths = Array.from({ length: 40 }, (_, i) => `first/n${i}.md`);
+		const h = harness(paths);
+		const settle = async () => {
+			for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
+		};
+		h.server.fail = false;
+		h.server.rateLimitedUntil = 5_300;
+		await h.queue.onJoined();
+		await h.engine.pushModifiedFiles();
+		expect(h.server.created.size).toBe(0);
+		// main.ts drives the queue on a 5 s interval; nothing else runs.
+		while (h.server.created.size < paths.length && h.clock < 60_000) {
+			h.advance(5_000);
+			await settle();
+			await h.queue.tick();
+			await settle();
+		}
+		expect(h.server.created.size).toBe(paths.length);
+		expect(h.clock).toBeLessThanOrEqual(15_000);
+	});
+
+	test("a vault switch cancels the sweep a named wait armed", async () => {
+		const paths = Array.from({ length: 40 }, (_, i) => `first/n${i}.md`);
+		const h = harness(paths);
+		h.server.fail = false;
+		h.server.rateLimitedUntil = 5_300;
+		await h.engine.pushModifiedFiles();
+		const sent = h.server.sent.length;
+		expect((h.engine as any).namedHoldSweep.size).toBe(1);
+		await h.engine.resetForVaultChange();
+		expect((h.engine as any).namedHoldSweep.size).toBe(0);
+		h.advance(10_000);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(h.server.sent.length).toBe(sent);
+	});
+
+	test("the named-wait sweep starts through the one never-throwing sweep runner", async () => {
+		const paths = Array.from({ length: 40 }, (_, i) => `first/n${i}.md`);
+		const h = harness(paths);
+		h.server.fail = false;
+		h.server.rateLimitedUntil = 5_300;
+		await h.engine.pushModifiedFiles();
+		const why: string[] = [];
+		const engine = h.engine as any;
+		engine.runSelfHealSweep = async (w: string) => {
+			why.push(w);
+		};
+		h.advance(10_000);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(why).toEqual(["named create wait"]);
+	});
+
+	test("the shared sweep runner never rejects when the sweep throws", async () => {
+		const h = harness(["a.md"]);
+		const engine = h.engine as any;
+		engine.selfHealSweep = async () => {
+			throw new Error("boom");
+		};
+		await expect(engine.runSelfHealSweep("test")).resolves.toBeUndefined();
+	});
+
 	test("the named wait is bounded to [1 s, 5 min] and never escalates", () => {
 		const c = { now: 0 };
 		const gate = new NotesCapGate(() => c.now);
