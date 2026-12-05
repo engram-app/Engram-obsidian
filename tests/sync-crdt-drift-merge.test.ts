@@ -17,7 +17,7 @@ import * as Y from "yjs";
 import type { EngramApi } from "../src/api";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { ProviderRegistry } from "../src/crdt/provider-registry";
-import { fnv1a, SyncEngine } from "../src/sync";
+import { CRDT_HEAD_UNVERIFIED, fnv1a, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
 
 function markConfirmed(engine: SyncEngine, noteId: string): void {
@@ -223,7 +223,7 @@ describe("#234 (Phase E3 storm-safe): history-less note applies the delta direct
 		expect(await mgr.getText("id-a")).toBe("BASE REMOTE"); // complete, not doubled
 		expect(disk.get("a.md")).toBe("BASE REMOTE"); // flushed complete
 		expect(disk.get("a.md")?.match(/BASE/g)?.length).toBe(1); // NOT doubled
-		expect((e as any).getCrdtHead("a.md")).toBe("SRV"); // history-full, head recorded
+		expect((e as any).getCrdtHead("a.md")).toBe(CRDT_HEAD_UNVERIFIED); // server-known, never the broadcast head
 		expect(enroll).not.toHaveBeenCalled(); // room-free — no connect-storm contribution
 		await mgr.destroyAll();
 	});
@@ -307,7 +307,7 @@ describe("#234 (Phase E3 storm-safe): history-less note applies the delta direct
 		expect([...disk.keys()].some((k) => k.includes("(conflict"))).toBe(false);
 		expect(disk.get("a.md")).toBe("BASE local");
 		expect(await mgr.getText("id-a")).toBe("BASE local"); // on the server lineage, not doubled
-		expect((e as any).getCrdtHead("a.md")).toBe("SRV");
+		expect((e as any).getCrdtHead("a.md")).toBe(CRDT_HEAD_UNVERIFIED);
 		expect(enroll).not.toHaveBeenCalled();
 		await mgr.destroyAll();
 	});
@@ -409,7 +409,7 @@ describe("history-less divergence: 3-way merge on the body discovery wrote", () 
 		expect(text).toContain("B change");
 		expect(text.match(/base line/g)?.length).toBe(1); // not doubled
 		expect(disk.get("a.md")).toBe(text);
-		expect((e as any).getCrdtHead("a.md")).toBe("SRV");
+		expect((e as any).getCrdtHead("a.md")).toBe(CRDT_HEAD_UNVERIFIED);
 		await mgr.destroyAll();
 	});
 
