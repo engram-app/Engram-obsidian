@@ -8003,20 +8003,27 @@ export class SyncEngine {
 			const chunk = paths.slice(i, i + MAX_BATCH_FOLDERS);
 			const one = chunk.length === 1 ? chunk[0] : undefined;
 			try {
+				let ok = chunk;
 				if (one !== undefined) {
 					const resp = await this.api.createFolder(one);
 					this.learnFolderChain(resp?.folders);
 				} else {
-					await this.api.createFolders(chunk);
+					// `rejected`: inputs the server stored nothing for (they
+					// sanitize to the root), terminal like a single create's 422.
+					const resp = await this.api.createFolders(chunk);
+					const rejected = new Set(resp?.rejected ?? []);
+					if (rejected.size > 0) ok = chunk.filter((p) => !rejected.has(p));
 				}
 				for (const p of chunk) this.failedFolderCreates.delete(p);
 				if (one !== undefined) await explicit.add(one);
-				else await explicit.addAll(chunk);
-				landed.push(...chunk);
+				else await explicit.addAll(ok);
+				landed.push(...ok);
 			} catch (e) {
 				// Offline or a server hiccup: retry on the next good explicit-list
 				// poll (`syncExplicitFolders`), the twin of `failedFolderDeletes`.
-				const terminal = categorizeError(e).terminal;
+				// A 422 is the server refusing the name for good: never retried.
+				const c = categorizeError(e);
+				const terminal = c.terminal || c.status === 422;
 				for (const p of chunk) {
 					if (terminal) this.failedFolderCreates.delete(p);
 					else this.failedFolderCreates.add(p);

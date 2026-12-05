@@ -963,6 +963,40 @@ describe("local folder rename moves explicit markers (folder_ops off)", () => {
 		expect(explicit.all().sort()).toEqual(["A/T2", "A/T2/a", "A/T2/b"]);
 	});
 
+	test("a batch input the server rejects is not tracked as landed", async () => {
+		// `POST /folders/batch` answers 201 but lists inputs it stored nothing
+		// for in `rejected`: tracking one would make the next poll trash it.
+		const { engine, explicit } = await createEngine();
+		for (const p of ["A/T1", "A/T1/a"]) await explicit.add(p);
+		statefulDisk(["A", "A/T2", "A/T2/a"]);
+		(mockApi.createFolders as jest.Mock).mockReset().mockResolvedValue({
+			folders: [{ input: "A/T2", name: "A/T2", count: 0 }],
+			rejected: ["A/T2/a"],
+		});
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+
+		expect(explicit.all()).toEqual(["A/T2"]);
+		expect(deleted()).toEqual(["A/T1"]);
+	});
+
+	test("a 422 create is terminal: no retry, old marker goes next poll", async () => {
+		// The server refuses the name for good (it sanitizes to nothing):
+		// retrying every poll would keep the old marker on every device forever.
+		const { engine, explicit } = await createEngine();
+		await explicit.add("A/T1");
+		statefulDisk(["A", "A/T2"]);
+		const invalid = Object.assign(new Error("Request failed, status 422"), { status: 422 });
+		(mockApi.createFolder as jest.Mock).mockReset().mockRejectedValue(invalid);
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["A/T1"]);
+		await engine.resyncFolders();
+
+		expect(mockApi.createFolder).toHaveBeenCalledTimes(1);
+		expect(deleted()).toEqual(["A/T1"]);
+	});
+
 	test("folder_ops ON: the folder op owns it, no marker calls", async () => {
 		const { engine, explicit } = await createEngine();
 		await explicit.add("A/T1");
