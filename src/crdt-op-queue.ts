@@ -80,7 +80,6 @@ export const MAX_QUEUE = 500;
  *  against current disk truth. A DELETE never expires (`expired`). */
 export const OP_TTL_MS = 5 * 60 * 1000;
 
-
 /** Give up (drop + notify) after this many failed send attempts. */
 export const MAX_ATTEMPTS = 8;
 

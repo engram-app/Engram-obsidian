@@ -239,6 +239,35 @@ describe("makeCrdtOpSend dispatch + taxonomy", () => {
 		expect(onTerminal.mock.calls[0]?.[1]).toBe("id_conflict");
 	});
 
+	// #745: a delete carries the state this device last saw; a server that
+	// finds a later edit refuses it with the live row, and the op is dropped
+	// (no retry storm) with the row handed on so the note can be restored.
+	test("a delete sends its baseSv; stale_base → ok (removed) with the row surfaced", async () => {
+		const row = { type: "note", id: "d1", seq: 9, path: "d1.md", content: "edited elsewhere" };
+		const crdtDeleteAcked = mock(async (_docId: string, _baseSv?: string) =>
+			Promise.reject(
+				new Error(
+					`request failed: ${JSON.stringify({ reason: "stale_base", change: row })}`,
+				),
+			),
+		);
+		const onTerminal = mock(
+			(_op: CrdtOp, _reason: string, _reply?: Record<string, unknown>) => {},
+		);
+		const send = makeCrdtOpSend({
+			channel: () => fakeChannel({ crdtDeleteAcked }),
+			onCreated: () => {},
+			onTerminal,
+		});
+		const del: CrdtOp = { ...op("delete", "d1"), payload: { path: "d1.md", baseSv: "AQID" } };
+
+		await expect(send(del)).resolves.toBe("ok");
+		expect(crdtDeleteAcked).toHaveBeenCalledWith("d1", "AQID");
+		expect(onTerminal).toHaveBeenCalledTimes(1);
+		expect(onTerminal.mock.calls[0]?.[1]).toBe("stale_base");
+		expect(onTerminal.mock.calls[0]?.[2]?.change).toEqual(row);
+	});
+
 	test("notes_cap_reached → error (retryable), routed to onLimit not onTerminal", async () => {
 		const onTerminal = mock(() => {});
 		const onLimit = mock(() => {});
