@@ -9445,8 +9445,8 @@ export class SyncEngine {
 	 *  device never saw (#745). An old offline delete must not silently lose
 	 *  someone else's later edit, so the note comes back, from the live row
 	 *  the refusal carries, through the feed's own apply (`applySyncChange`),
-	 *  and the Sync Center says why. Its seq is past this device's delete
-	 *  fence, so the fence lets it through.
+	 *  and the Sync Center says why. The refusal lifts this device's delete
+	 *  fence, which the row's seq may not pass (`reviveRefused`).
 	 *
 	 *  Deferred one turn: the op is still queued until this hook returns, and a
 	 *  queued delete blocks every upsert of its id. The 60 s delete tombstone
@@ -9458,6 +9458,8 @@ export class SyncEngine {
 			this.time.clearTimeout(tomb.timer);
 			this.recentlyDeleted.delete(op.docId);
 		}
+		// The registry's seq fence too: the row may sit at it (`reviveRefused`).
+		this.crdt?.reviveRefused?.(op.docId);
 		const now = Date.now();
 		this.issues.record({
 			path,

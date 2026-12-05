@@ -20,6 +20,7 @@ import type { EngramApi } from "../src/api";
 import { fnv1aBase64 } from "../src/content-hash";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { ProviderRegistry } from "../src/crdt/provider-registry";
+import { makeCrdtOpSend } from "../src/crdt-op-dispatch";
 import { CrdtOpQueue } from "../src/crdt-op-queue";
 import { fnv1a, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS, type NoteStreamEvent } from "../src/types";
@@ -327,5 +328,89 @@ describe("server delete of a just-synced attachment", () => {
 
 		expect(h.created).toEqual([]);
 		expect(h.disk.has("img.png")).toBe(false);
+	});
+});
+
+// #745 review: the restore after a `stale_base` refusal, end to end over the
+// REAL registry, the REAL op queue and the REAL dispatch (not a mocked
+// applySyncChange). The local delete fences the id at the note's last seen
+// seq; the refusal's row carries a newer seq, so the fence lets it through.
+describe("a delete refused as stale_base", () => {
+	async function refusedDelete(dbPrefix: string, rowSeq: number) {
+		const h = harness(dbPrefix);
+		h.disk.set("a.md", "hello");
+		h.map.set("a.md", "id-a");
+		h.e.importSyncState({ "a.md": { hash: fnv1a("hello"), seq: 40 } });
+		const server = new Y.Doc();
+		server.getText("content").insert(0, "hello");
+		await h.mgr.applyRemoteUpdate("id-a", Y.encodeStateAsUpdate(server));
+
+		const sent: Array<string | undefined> = [];
+		const send = makeCrdtOpSend({
+			channel: () =>
+				({
+					crdtDeleteAcked: (_id: string, baseSv?: string) => {
+						sent.push(baseSv);
+						const reply = {
+							reason: "stale_base",
+							change: row("id-a", "a.md", rowSeq, "hello\nedited elsewhere"),
+						};
+						return Promise.reject(
+							new Error(`request failed: ${JSON.stringify(reply)}`),
+						);
+					},
+				}) as any,
+			onCreated: () => {},
+			onTerminal: (op, reason, reply) => h.e.onCrdtOpTerminal(op, reason, reply),
+		});
+		const queue = new CrdtOpQueue({ send, now: () => Date.now() });
+		h.e.setCrdtHasPendingOp((id) => queue.hasPending(id, "create", null));
+		h.e.setCrdtHasPendingDelete((id) => queue.hasPending(id, "delete", null));
+		h.e.setCrdtEnqueue((op) =>
+			queue.enqueue({
+				id: `op-${op.docId}`,
+				kind: op.kind,
+				docId: op.docId,
+				payload: { path: op.path, baseSv: op.baseSv },
+				enqueuedAt: Date.now(),
+				attempts: 0,
+			}),
+		);
+
+		// The user deletes the file (offline: the queue is not joined yet).
+		h.disk.delete("a.md");
+		await h.e.handleDelete(new TFile("a.md"));
+		expect(h.mgr.removedIds.has("id-a")).toBe(true);
+		expect(queue.size()).toBe(1);
+
+		await queue.onJoined(); // back online: the delete goes out and is refused
+		await new Promise((r) => setTimeout(r, 20)); // the deferred restore
+		return { ...h, queue, sent };
+	}
+
+	test("the note comes back from the refusal's row and stays", async () => {
+		const h = await refusedDelete("stale-base-restore", 41);
+
+		expect(h.sent).toHaveLength(1);
+		expect(h.sent[0]).toBeTruthy(); // the delete carried its base
+		expect(h.queue.size()).toBe(0); // terminal: never retried
+		expect(h.disk.get("a.md")).toBe("hello\nedited elsewhere");
+		expect(h.mgr.removedIds.has("id-a")).toBe(false);
+		expect(h.map.get("a.md")).toBe("id-a");
+		expect(h.e.issues.get("a.md")?.category).toBe("conflict");
+	});
+
+	// The server's seq does not move for a live socket edit until its
+	// checkpoint, and never for one that leaves the text as it was (an
+	// insert then undo: the checkpoint is a compaction, no seq). The
+	// refusal's row then sits AT this device's fence. The refusal itself
+	// says the note never died, so the fence must not hide it: the note was
+	// left gone here, alive on the server, under a row saying "restored".
+	test("a refusal whose row is at the fence seq still restores", async () => {
+		const h = await refusedDelete("stale-base-same-seq", 40);
+
+		expect(h.queue.size()).toBe(0);
+		expect(h.disk.get("a.md")).toBe("hello\nedited elsewhere");
+		expect(h.mgr.removedIds.has("id-a")).toBe(false);
 	});
 });
