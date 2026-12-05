@@ -356,6 +356,9 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 		const ch = hooks.channel();
 		if (!ch) return "error"; // no socket yet. hold and retry on the next tick
 		const sentFor = hooks.currentVaultId?.() ?? null;
+		// The vault changed while this op was in flight: its reply is about the
+		// OLD vault, so nothing may act on it in the new one.
+		const vaultSwitched = () => (hooks.currentVaultId?.() ?? null) !== sentFor;
 		const payload = op.payload as CrdtOpPayload | undefined;
 		const path = payload?.path ?? "";
 		// The account is at its note cap: the server would refuse this create too.
@@ -382,7 +385,7 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 						: await ch.crdtCreate(op.docId, path);
 					// The server is taking creates again: reopen bulk resends.
 					hooks.capGate?.createAcked();
-					if ((hooks.currentVaultId?.() ?? null) !== sentFor) {
+					if (vaultSwitched()) {
 						limitSurfaced.delete(op.id);
 						return "ok";
 					}
@@ -433,8 +436,11 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 				return "error"; // RETRYABLE (bounded): the cap clears when a note is freed
 			}
 			if (reason && TERMINAL_REASONS.has(reason)) {
-				hooks.onTerminal(op, reason, crdtOpFailureBody(err) ?? undefined); // must not vanish; must not retry forever
 				limitSurfaced.delete(op.id); // dropped — no more retries to throttle
+				// Acting on it would restore a `stale_base` row, or park a name,
+				// in the wrong vault.
+				if (vaultSwitched()) return "ok";
+				hooks.onTerminal(op, reason, crdtOpFailureBody(err) ?? undefined); // must not vanish; must not retry forever
 				return "ok"; // remove from the queue
 			}
 			// Retryable and not the op's fault (create_failed, rate_limited, a

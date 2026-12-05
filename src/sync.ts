@@ -9334,7 +9334,9 @@ export class SyncEngine {
 			return;
 		}
 		rlog().info("crdt", `delete refused (stale_base), restoring: ${op.docId}`);
+		const switched = this.vaultFence();
 		this.time.setTimeout(() => {
+			if (switched()) return; // the row is the old vault's
 			void this.applySyncChange(row).catch((e: unknown) =>
 				rlog().error("crdt", `restore after stale_base failed: ${op.docId}: ${errMsg(e)}`),
 			);
