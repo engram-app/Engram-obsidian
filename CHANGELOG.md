@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.41.0](https://github.com/engram-app/Engram-obsidian/compare/1.40.0...1.41.0) (2026-12-05)
+
+
+### Features
+
+* **i18n:** translate new plugin strings ([#723](https://github.com/engram-app/Engram-obsidian/issues/723)) ([3e1ccb0](https://github.com/engram-app/Engram-obsidian/commit/3e1ccb04f04f0d62a68540b95e4de622bfe2f219))
+* **log:** client log diet with a hard send budget ([#676](https://github.com/engram-app/Engram-obsidian/issues/676)) ([0208efc](https://github.com/engram-app/Engram-obsidian/commit/0208efc385b978731eb7444d1598976979c32bc2))
+* **sync:** recheck refusals, account_paused kind, start-up self-pause ([#714](https://github.com/engram-app/Engram-obsidian/issues/714)) ([7362b0f](https://github.com/engram-app/Engram-obsidian/commit/7362b0fde9e1d1485b2fbe080700e9b0565e7e53))
+
+
+### Bug Fixes
+
+* **deps:** override cross-spawn and minimatch to patched versions ([#733](https://github.com/engram-app/Engram-obsidian/issues/733)) ([6fe04d9](https://github.com/engram-app/Engram-obsidian/commit/6fe04d9eaff63c93d6060e268164a4840849cc6c))
+* honor create retry_after on channel path ([#739](https://github.com/engram-app/Engram-obsidian/issues/739)) ([04bf13d](https://github.com/engram-app/Engram-obsidian/commit/04bf13d106420acd458df6300d8d88185027635f))
+* never re-upload a just-downloaded attachment ([#729](https://github.com/engram-app/Engram-obsidian/issues/729)) ([2256f8c](https://github.com/engram-app/Engram-obsidian/commit/2256f8c8c52bf6e08f40574c3bc657872be7d8fd))
+* request storms and cross-vault index claims ([#735](https://github.com/engram-app/Engram-obsidian/issues/735)) ([097848e](https://github.com/engram-app/Engram-obsidian/commit/097848eef961350405aa9b7bceecc31b45835042))
+* store credentials in SecretStorage ([#734](https://github.com/engram-app/Engram-obsidian/issues/734)) ([56c9fe7](https://github.com/engram-app/Engram-obsidian/commit/56c9fe74007781c7111f07bc9302c72368ff180e))
+* **sync:** announce skips id-map repoint when id already maps to an existing file ([#707](https://github.com/engram-app/Engram-obsidian/issues/707)) ([9eb8c3a](https://github.com/engram-app/Engram-obsidian/commit/9eb8c3aa49e05f1bd327287bcc69ce06be6ff036))
+* **sync:** fall back to vault trash when OS trash refuses ([#744](https://github.com/engram-app/Engram-obsidian/issues/744)) ([99959ef](https://github.com/engram-app/Engram-obsidian/commit/99959ef0f55a140a28c7621d9b148dcbbb1c3a0f))
+* **sync:** fence old folder path at op ack seq ([#725](https://github.com/engram-app/Engram-obsidian/issues/725)) ([0ad93d5](https://github.com/engram-app/Engram-obsidian/commit/0ad93d50f6d6e2a3839f8f3fef9b9e5654d50ba5))
+* **sync:** follow a move of a folder never learned ([#715](https://github.com/engram-app/Engram-obsidian/issues/715)) ([74d3efa](https://github.com/engram-app/Engram-obsidian/commit/74d3efa072f55fde3e1e4b02651faa9825139df4))
+* **sync:** follow folder moves into new parents ([#742](https://github.com/engram-app/Engram-obsidian/issues/742)) ([5ab09b7](https://github.com/engram-app/Engram-obsidian/commit/5ab09b7719b3a64e9920b8149e554a6ef648d4e7))
+* **sync:** leave old folder on batch rename ([#726](https://github.com/engram-app/Engram-obsidian/issues/726)) ([46b569d](https://github.com/engram-app/Engram-obsidian/commit/46b569d0f2eab5824084bcb343a4ff1ea11e0332))
+* **sync:** park name-taken creates and renames ([#727](https://github.com/engram-app/Engram-obsidian/issues/727)) ([e9d46ea](https://github.com/engram-app/Engram-obsidian/commit/e9d46ea06b4892d1f3af0b84afb263ea83eff1bc))
+* **sync:** remove parents a followed move empties ([#747](https://github.com/engram-app/Engram-obsidian/issues/747)) ([cc16fa5](https://github.com/engram-app/Engram-obsidian/commit/cc16fa5305cc8e9e20b91e946ba6bbb16096726b))
+* **sync:** restart re-stages op claims; exact folder resolver ([#717](https://github.com/engram-app/Engram-obsidian/issues/717)) ([556a1eb](https://github.com/engram-app/Engram-obsidian/commit/556a1ebfd624381a880b64a96c6d9f4beb715ed8))
+* **sync:** send file mtime and ctime on CRDT create and edit ([#719](https://github.com/engram-app/Engram-obsidian/issues/719)) ([e12a1b0](https://github.com/engram-app/Engram-obsidian/commit/e12a1b012b315bbd1b75fcc4fef9e04320286ce7))
+* **sync:** server-known while discovery writes a note ([#730](https://github.com/engram-app/Engram-obsidian/issues/730)) ([b3d88bc](https://github.com/engram-app/Engram-obsidian/commit/b3d88bc6ca6f1336816a2a10b3eb0062fccc1f83))
+* **sync:** typed first-sync preview failures, no empty folders ([#704](https://github.com/engram-app/Engram-obsidian/issues/704)) ([0867238](https://github.com/engram-app/Engram-obsidian/commit/08672384773a07748b01a58927c2b6e91ae4f6c5))
+
 ## [1.40.0](https://github.com/engram-app/Engram-obsidian/compare/1.39.3...1.40.0) (2026-11-19)
 
 
