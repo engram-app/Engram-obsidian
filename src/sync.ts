@@ -7712,6 +7712,7 @@ export class SyncEngine {
 		if (file instanceof TFolder) {
 			this.failedFolderDeletes.delete(cleanFolderPath(file.path));
 			this.folderRenames.rename(oldPath, file.path, file.children.length);
+			await this.renameExplicitFolders(oldPath, file.path);
 		}
 		if (!this.isSyncable(file)) return;
 
@@ -7970,6 +7971,7 @@ export class SyncEngine {
 			return;
 		}
 		this.forgetMovedAway(path);
+		this.droppedExplicitFolders.delete(path);
 		// The user (re)made the folder: a pending server delete is now wrong.
 		this.failedFolderDeletes.delete(cleanFolderPath(folder.path));
 		if (this.gateHolds()) {
@@ -7990,10 +7992,72 @@ export class SyncEngine {
 		try {
 			const resp = await this.api.createFolder(path);
 			this.learnFolderChain(resp?.folders);
+			this.failedFolderCreates.delete(path);
 			await this.explicitFolders.add(path);
 		} catch (e) {
+			// Offline or a server hiccup: retry on the next good explicit-list
+			// poll (`syncExplicitFolders`), the twin of `failedFolderDeletes`.
+			if (categorizeError(e).terminal) this.failedFolderCreates.delete(path);
+			else this.failedFolderCreates.add(path);
 			devLog().log("push", `createFolder("${path}") failed: ${errMsg(e)}`);
 			rlog().warn("push", `createFolder("${noteRef(path)}") failed: ${errMsg(e, path)}`);
+		}
+	}
+
+	/** Folders whose server create failed with a retryable error (offline).
+	 *  Retried by `syncExplicitFolders` once the list poll succeeds. Cleared
+	 *  on success, on a terminal error, when the folder is gone from disk, a
+	 *  local delete, a rename (re-keyed), and on vault switch. */
+	private failedFolderCreates = this.track(["destroy", "vault"], new Set<string>());
+
+	/** Old explicit paths a local folder rename is moving right now. Obsidian
+	 *  fires one rename per descendant folder, in any order and interleaved;
+	 *  the outermost event moves the whole subtree, so a claimed path is
+	 *  skipped by the others. Cleared when the move ends. */
+	private explicitRenames = this.track(["destroy", "vault"], new Set<string>());
+
+	/** A local folder rename with folder_ops OFF: nothing else tells the
+	 *  server, so every explicit marker at or under `oldRaw` moves to the new
+	 *  path (create the new marker, then delete the old one). Without it the
+	 *  server keeps the old explicit folder and every device re-creates it
+	 *  (`syncExplicitFolders` -> `ensureFolder`). With folder_ops on, the
+	 *  folder op moves the markers server-side. */
+	private async renameExplicitFolders(oldRaw: string, newRaw: string): Promise<void> {
+		if (this.folderOps.enabled() || !this.explicitFolders) return;
+		const from = cleanFolderPath(oldRaw);
+		const to = cleanFolderPath(newRaw);
+		if (!from || !to || from === to) return;
+		const under = `${from}/`;
+		const moved = (p: string) => to + p.slice(from.length);
+		for (const p of [...this.failedFolderCreates]) {
+			if (p === from || p.startsWith(under)) {
+				this.failedFolderCreates.delete(p);
+				this.failedFolderCreates.add(moved(p));
+			}
+		}
+		const depth = (p: string) => p.split("/").length;
+		const olds = this.explicitFolders
+			.all()
+			.filter((p) => (p === from || p.startsWith(under)) && !this.explicitRenames.has(p))
+			.sort((a, b) => depth(a) - depth(b));
+		if (olds.length === 0) return;
+		for (const p of olds) this.explicitRenames.add(p);
+		try {
+			if (this.gateHolds()) {
+				for (const p of olds)
+					this.journalGateEvent({ op: "folder-create", path: moved(p) });
+				for (const p of [...olds].reverse()) {
+					this.journalGateEvent({ op: "folder-delete", path: p });
+				}
+				this.kickGateReplay();
+				return;
+			}
+			// Create first: a failed delete is retried (`failedFolderDeletes`),
+			// and the marker is never missing on the server in between.
+			for (const p of olds) await this.createFolderNow(moved(p));
+			for (const p of [...olds].reverse()) await this.deleteFolderNow(p);
+		} finally {
+			for (const p of olds) this.explicitRenames.delete(p);
 		}
 	}
 
@@ -8017,6 +8081,7 @@ export class SyncEngine {
 		// The retry set is keyed by the cleaned path, like every other writer.
 		const key = cleanFolderPath(path);
 		if (this.suppressDeletes) return;
+		this.failedFolderCreates.delete(key);
 		if (!this.explicitFolders) return;
 		if (!this.explicitFolders.has(path)) return;
 
@@ -8062,6 +8127,7 @@ export class SyncEngine {
 			if (!path || path === "/") continue; // vault root
 			if (this.shouldIgnore(path)) continue;
 			if (this.explicitFolders.has(path)) continue; // already tracked
+			if (this.droppedExplicitFolders.has(path)) continue; // the server just dropped it
 			if (this.subtreeHasSyncableFile(f)) continue; // appears via its notes
 
 			try {
@@ -14715,25 +14781,25 @@ export class SyncEngine {
 	 *  folders immediately instead of waiting for the next pull. A rename
 	 *  (sent only with folder_ops off, where no folder_changed follows) leaves
 	 *  its old folder the same way folder_changed does (`leaveMovedFolder`),
-	 *  else an explicit folder under it pins the emptied old path. After the
-	 *  re-poll, whose fresh list is the authority: a batch has no seq and no
-	 *  serial lane, so a late one (renamed and back) must not leave a folder
-	 *  the server lists again. */
+	 *  else an explicit folder under it pins the emptied old path. After a
+	 *  GOOD re-poll (this one or the next, `leaveRenamedFolders`), whose fresh
+	 *  list is the authority: a batch has no seq and no serial lane, so a late
+	 *  one (renamed and back) must not leave a folder the server lists again. */
 	async resyncFolders(batch: FoldersBatch = {}): Promise<void> {
 		if (this.syncBlocked) return;
-		await this.syncExplicitFolders();
-		if (batch.op !== "rename" || typeof batch.from !== "string") return;
-		const from = cleanFolderPath(batch.from);
-		if (!from || this.shouldIgnore(from)) return;
+		const from =
+			batch.op === "rename" && typeof batch.from === "string"
+				? cleanFolderPath(batch.from)
+				: "";
+		const to = typeof batch.folder === "string" ? cleanFolderPath(batch.folder) : "";
 		// Case-only rename: on a case-insensitive disk both names are one
 		// directory, and leaving the old one would trash the new.
-		const to = typeof batch.folder === "string" ? cleanFolderPath(batch.folder) : "";
-		if (from.toLowerCase() === to.toLowerCase()) return;
-		// Own echo: the folder already moved on this disk, nothing to leave.
-		if (!(this.app.vault.getAbstractFileByPath(from) instanceof TFolder)) return;
-		const under = `${from}/`;
-		if (this.explicitFolders?.all().some((n) => n === from || n.startsWith(under))) return;
-		await this.leaveMovedFolder(from, null);
+		if (from && !this.shouldIgnore(from) && from.toLowerCase() !== to.toLowerCase()) {
+			// Applied after the next GOOD poll (`leaveRenamedFolders`), this one
+			// or a later one: a failed re-poll must not lose it.
+			this.pendingFolderLeaves.add(from);
+		}
+		await this.syncExplicitFolders();
 	}
 
 	/** Pull the server's explicit empty-folder markers, persist them, and
@@ -14757,6 +14823,32 @@ export class SyncEngine {
 		}
 		if (switched()) return;
 
+		// Online again: send the creates that failed (an offline local create
+		// or rename), so the list below names them and nothing trashes them.
+		for (const p of [...this.failedFolderCreates]) {
+			if (switched()) return;
+			if (names.includes(p)) {
+				this.failedFolderCreates.delete(p);
+				continue;
+			}
+			if (
+				!(this.app.vault.getAbstractFileByPath(p) instanceof TFolder) ||
+				this.shouldIgnore(p)
+			) {
+				this.failedFolderCreates.delete(p);
+				continue;
+			}
+			try {
+				const resp = await this.api.createFolder(p);
+				this.learnFolderChain(resp?.folders);
+				this.failedFolderCreates.delete(p);
+				names.push(p);
+			} catch (e) {
+				if (categorizeError(e).terminal) this.failedFolderCreates.delete(p);
+				devLog().log("pull", `createFolder retry(${p}) failed: ${errMsg(e)}`);
+			}
+		}
+
 		// A folder we previously tracked that the server no longer lists was
 		// deleted on another device (web). Trash it locally so the delete
 		// propagates. Guarded — only an EMPTY folder still on disk (a note may
@@ -14776,13 +14868,18 @@ export class SyncEngine {
 		// "user deleted all folders → []" case without a special guard.
 		await this.explicitFolders.replaceAll(names);
 
+		// Each dropped name walks up through what it empties
+		// (`removeEmptyFolders`, which stops at a folder still listed), so a
+		// dropped chain M, M/D, M/D/s goes whole, whatever the list order. A
+		// dropped name the list keeps in another case is the same directory on
+		// a case-insensitive disk (a case-only rename): never trash it.
+		const keptFolded = new Set(names.map((n) => n.toLowerCase()));
 		for (const prev of removed) {
 			if (switched()) return;
-			const existing = this.app.vault.getAbstractFileByPath(prev);
-			if (!(existing instanceof TFolder)) continue;
-			if (existing.children.length > 0) continue;
+			if (keptFolded.has(prev.toLowerCase())) continue;
+			this.droppedExplicitFolders.add(prev);
 			try {
-				await this.trashInVault(existing);
+				await this.removeEmptyFolders(`${prev}/_`);
 			} catch (e) {
 				devLog().log("pull", `trash removed folder(${prev}) failed: ${errMsg(e)}`);
 			}
@@ -14794,6 +14891,7 @@ export class SyncEngine {
 			// The server lists it, so the folder exists now (a user re-made it,
 			// e.g. in the web app): no moved-away record may still cover it.
 			if (this.isMovedAway(name)) this.forgetMovedAway(name);
+			this.droppedExplicitFolders.delete(name);
 			// Locally deleted, server delete failed: retry it instead of resurrecting.
 			if (this.failedFolderDeletes.has(cleanFolderPath(name))) {
 				// Never delete the marker of a folder that exists locally.
@@ -14804,6 +14902,7 @@ export class SyncEngine {
 				try {
 					await this.api.deleteFolder(name);
 					this.failedFolderDeletes.delete(cleanFolderPath(name));
+					await this.explicitFolders.delete(name);
 					reportFolderDeleteCleared(this.failedFolderDeletes.size);
 				} catch (e) {
 					devLog().log("pull", `deleteFolder retry(${name}) failed: ${errMsg(e)}`);
@@ -14815,6 +14914,34 @@ export class SyncEngine {
 			} catch (e) {
 				devLog().log("pull", `ensureFolder(${name}) failed: ${errMsg(e)}`);
 			}
+		}
+		await this.leaveRenamedFolders();
+	}
+
+	/** Old folders of `folders.batch` renames, waiting for a good explicit
+	 *  list: a failed re-poll must not lose the leave (the next successful
+	 *  poll applies it). Cleared as each is applied, and on vault switch. */
+	private pendingFolderLeaves = this.track(["vault", "destroy"], new Set<string>());
+
+	/** Explicit names the server dropped from its list while still on disk
+	 *  (they held content). `seedEmptyFolders` must not POST them back as new
+	 *  explicit folders, which would spread a deleted or moved folder to
+	 *  every device. Cleared when the server lists the name again, when the
+	 *  folder is removed, when the user makes a folder there, and on vault
+	 *  switch. */
+	private droppedExplicitFolders = this.track(["vault", "destroy"], new Set<string>());
+
+	/** Apply the pending batch-rename leaves against the fresh list: skipped
+	 *  when the old folder is not on disk (own echo) or the list still names
+	 *  it or a path under it (a late batch, renamed and back). */
+	private async leaveRenamedFolders(): Promise<void> {
+		for (const from of [...this.pendingFolderLeaves]) {
+			this.pendingFolderLeaves.delete(from);
+			if (!(this.app.vault.getAbstractFileByPath(from) instanceof TFolder)) continue;
+			const under = `${from}/`;
+			if (this.explicitFolders?.all().some((n) => n === from || n.startsWith(under)))
+				continue;
+			await this.leaveMovedFolder(from, null);
 		}
 	}
 
@@ -14840,8 +14967,13 @@ export class SyncEngine {
 				await this.explicitFolders.delete(folder);
 			}
 
+			// A folder made offline whose server create is still owed is the
+			// user's, like an explicit one.
+			if (this.failedFolderCreates.has(folder)) break;
+
 			await this.trashInVault(existing);
 			this.movedAwayFolders.delete(folder);
+			this.droppedExplicitFolders.delete(folder);
 
 			// Walk up to parent
 			folder = folder.includes("/") ? folder.substring(0, folder.lastIndexOf("/")) : "";
