@@ -6877,9 +6877,15 @@ export class SyncEngine {
 				if (this.folderOps.hasPending(row.id)) continue;
 				// Before the manifest delete pass, which would otherwise trash every
 				// file of the moved folder.
+				// Followed by the server's path, not the index's: a move into
+				// parents made with it (REST `A/Src -> A/NP/Inner/Src`) has new
+				// parents the index learns only after this loop, so the index read
+				// no target, learned the row, moved nothing, and the emptied old
+				// folder stayed (0.106.0 staging matrix B, control row).
 				if (here !== null) {
 					if (here !== at) {
-						await this.followFolderMoveOnDisk(row);
+						this.learnAncestors(row, server);
+						await this.followFolderMoveOnDisk(row, { from: here, to: at });
 						if (switched()) return;
 					}
 					continue;
