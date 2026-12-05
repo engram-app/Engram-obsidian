@@ -9330,6 +9330,30 @@ export class SyncEngine {
 		);
 	}
 
+	/** Every engine trash: Obsidian's `fileManager.trashFile`, so the user's
+	 *  "Deleted files" option is honoured, then the local `.trash` when the
+	 *  system trash refuses. Throws when the file could not be removed.
+	 *
+	 *  `trashFile` is typed `Promise<void>` but resolves `false` when the
+	 *  system trash refuses the file: it shows a notice and leaves the file
+	 *  where it was, without throwing. gio refuses every tmpfs or other
+	 *  "system internal" mount, for one. Read as success, a server delete was
+	 *  never applied while its sync row was dropped, so the self-heal sweep
+	 *  uploaded the file again as new (0.106.0 staging matrix row 12: a
+	 *  folder-rename cascade duplicated the moved attachment), and every
+	 *  emptied folder stayed. `vault.trash(file, false)` is Obsidian's own
+	 *  fallback for the same refusal: the bytes stay recoverable. */
+	private async trashInVault(file: TAbstractFile): Promise<void> {
+		const trashed: unknown = await this.app.fileManager.trashFile(file);
+		if (trashed !== false) return;
+		rlog().anomaly("sync", "system_trash_refused");
+		rlog().warn(
+			"sync",
+			`System trash refused ${noteRef(file.path)}, moved to the vault's .trash instead`,
+		);
+		await this.app.vault.trash(file, false);
+	}
+
 	/** Trash a file whose deletion was decided REMOTELY (WS delete event, pull
 	 *  tombstone, relocation/orphan/bootstrap cleanup). Marks the path first so
 	 *  the vault 'delete' event this trash fires skips the server push in
@@ -9348,7 +9372,7 @@ export class SyncEngine {
 		const before = this.engineTrashedPaths.get(file.path) ?? 0;
 		this.engineTrashedPaths.set(file.path, before + 1);
 		try {
-			await this.app.fileManager.trashFile(file);
+			await this.trashInVault(file);
 		} catch (e) {
 			if ((this.engineTrashedPaths.get(file.path) ?? 0) > before) {
 				this.consumeEngineTrash(file.path);
@@ -14619,7 +14643,7 @@ export class SyncEngine {
 			if (!(existing instanceof TFolder)) continue;
 			if (existing.children.length > 0) continue;
 			try {
-				await this.app.fileManager.trashFile(existing);
+				await this.trashInVault(existing);
 			} catch (e) {
 				devLog().log("pull", `trash removed folder(${prev}) failed: ${errMsg(e)}`);
 			}
@@ -14677,7 +14701,7 @@ export class SyncEngine {
 				await this.explicitFolders.delete(folder);
 			}
 
-			await this.app.fileManager.trashFile(existing);
+			await this.trashInVault(existing);
 			this.movedAwayFolders.delete(folder);
 
 			// Walk up to parent
