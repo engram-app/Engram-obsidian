@@ -7182,21 +7182,32 @@ export class SyncEngine {
 		if (clashes.length === 0 && !this.app.vault.getAbstractFileByPath(to)) {
 			// Bookkeeping first, for the same echo rule.
 			this.rekeyMoved(free, false);
+			let followed = false;
 			try {
 				if (parent) await this.ensureFolder(parent);
 				await this.app.vault.rename(folder, to);
+				followed = true;
 				this.recordFolderMove(from, change.seq);
-				// The parents the folder left may now be empty (moved into new
-				// parents and back): remove them as a per-note move does, else
-				// the next catch-up seeds them as explicit server folders. The
-				// walk keeps explicit folders and any with children.
-				await this.removeEmptyFolders(from);
 				rlog().info(
 					"pull",
 					`Followed folder move: ${noteRef(from)} -> ${noteRef(to)} | ${moved.length} files`,
 				);
+				// The parents the folder left may now be empty (moved into new
+				// parents and back): remove them as a per-note move does, else the
+				// next catch-up seeds them as explicit server folders. The walk
+				// keeps explicit folders and any with children.
+				await this.removeEmptyFolders(from);
 				return;
 			} catch (e) {
+				// The move is done: a failed cleanup is not a failed follow, and the
+				// per-file fallback below would record the gone source as moved away.
+				if (followed) {
+					rlog().warn(
+						"pull",
+						`Emptied parents of ${noteRef(from)} not removed: ${errMsg(e, from)}`,
+					);
+					return;
+				}
 				rlog().warn(
 					"pull",
 					`Folder move could not follow on disk (${noteRef(from)} -> ${noteRef(to)}): ${errMsg(e, to)}`,
