@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.41.1](https://github.com/engram-app/Engram-obsidian/compare/1.41.0...1.41.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* sweep again when a named create wait ends ([#743](https://github.com/engram-app/Engram-obsidian/issues/743)) ([8854d56](https://github.com/engram-app/Engram-obsidian/commit/8854d560dc015366412e480b0efd6853017df034))
+* **sync:** never record an unproven fan-out head ([#748](https://github.com/engram-app/Engram-obsidian/issues/748)) ([470c375](https://github.com/engram-app/Engram-obsidian/commit/470c37506f9b0fae0f3d02b82b1c32c7bca3ba94))
+
 ## [1.41.0](https://github.com/engram-app/Engram-obsidian/compare/1.40.0...1.41.0) (2026-12-05)
 
 
