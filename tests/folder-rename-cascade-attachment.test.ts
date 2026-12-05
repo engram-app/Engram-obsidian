@@ -301,3 +301,22 @@ test("a server delete whose trash worked leaves no fence entry behind", async ()
 	await engine.handleDelete(pic);
 	expect((engine as any).serverTombstones.size).toBe(0);
 });
+
+// Delta check: `handleModify` clears the fence only past the gate. An edit
+// made while the gate is closed leaves the entry in place, so it must be the
+// edit's newer mtime that lifts it on reopen, or the file is skipped for the
+// whole session.
+test("an edit made while the gate is closed is pushed by the sweep after reopen", async () => {
+	const { engine, tree } = await setup("noop");
+	await cascade(engine);
+	expect(sweepPics(engine)).toEqual([]);
+	(engine as any).syncBlocked = true;
+	const old = tree.get(`${OLD}/${PIC}`) as TFile;
+	(old as any).stat = { ...(old as any).stat, mtime: Date.now() + 60_000 };
+	engine.handleModify(old);
+	expect((engine as any).serverTombstones.has(`${OLD}/${PIC}`)).toBe(true);
+	(engine as any).syncBlocked = false;
+	expect(sweepPics(engine)).toEqual([`${OLD}/${PIC}`]);
+	engine.handleModify(old);
+	expect((engine as any).serverTombstones.size).toBe(0);
+});
