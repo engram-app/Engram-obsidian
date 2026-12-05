@@ -1063,3 +1063,191 @@ describe("dropped explicit folders after a missed rename", () => {
 		expect(mockApi.createFolder).not.toHaveBeenCalled();
 	});
 });
+
+// ---------------------------------------------------------------------------
+// A poll whose list predates this device's own marker write (folder_ops off).
+// Staging R3/C1/H: NEW renamed an explicit folder H -> H2; the H2 create's
+// folders.batch broadcast started a poll that fetched the list before the H
+// delete landed, re-made an empty H on disk, and the seed pass then pushed H
+// back as explicit (the original row revived on every device).
+// ---------------------------------------------------------------------------
+
+describe("explicit-list poll older than this device's own folder write", () => {
+	function deferred<T>() {
+		let resolve!: (v: T) => void;
+		const promise = new Promise<T>((r) => {
+			resolve = r;
+		});
+		return { promise, resolve };
+	}
+	async function until(cond: () => boolean): Promise<void> {
+		for (let i = 0; i < 200 && !cond(); i++) await Promise.resolve();
+		expect(cond()).toBe(true);
+	}
+	/** Disk after Obsidian's rename, `withNote` folders holding one note. */
+	function diskAfterRename(paths: string[], withNote: string[]) {
+		const disk = statefulDisk(paths);
+		for (const p of withNote) disk.get(p)?.children.push(new TFile(`${p}/n.md`));
+		mockApp.vault.getAllLoadedFiles = mock().mockImplementation(() => [...disk.values()]);
+		return disk;
+	}
+	const created = () => [
+		...(mockApi.createFolder as jest.Mock).mock.calls.map((c: any[]) => c[0]),
+		...(mockApi.createFolders as jest.Mock).mock.calls.flatMap((c: any[]) => c[0]),
+	];
+
+	test("rename H -> H2: the create's broadcast poll lists H before its delete lands", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("CTL/H");
+		const disk = diskAfterRename(["CTL", "CTL/H2"], ["CTL/H2"]);
+		const list = deferred<string[]>();
+		const del = deferred<void>();
+		let broadcastPoll: Promise<void> | undefined;
+		// The H2 create lands and the server broadcasts folders.batch.
+		(mockApi.createFolder as jest.Mock).mockImplementationOnce(async () => {
+			broadcastPoll = engine.resyncFolders({ op: "create", folder: "CTL/H2" });
+			return {};
+		});
+		(mockApi.listExplicitFolders as jest.Mock).mockImplementationOnce(() => list.promise);
+		(mockApi.deleteFolder as jest.Mock).mockImplementationOnce(() => del.promise);
+
+		const rename = engine.handleRename(new TFolder("CTL/H2", []), "CTL/H");
+		await until(() => (mockApi.deleteFolder as jest.Mock).mock.calls.length === 1);
+		// The poll's list was read before the H delete reached the server.
+		list.resolve(["CTL/H", "CTL/H2"]);
+		await broadcastPoll;
+		del.resolve();
+		await rename;
+
+		// The delete's own broadcast poll: the server is right.
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["CTL/H2"]);
+		await engine.resyncFolders({ op: "delete", folder: "CTL/H" });
+		await engine.seedEmptyFolders();
+
+		expect(disk.has("CTL/H")).toBe(false);
+		expect(created()).toEqual(["CTL/H2"]);
+		expect(explicit.all()).toEqual(["CTL/H2"]);
+	});
+
+	test("rename while an older poll is in flight: the new empty folder stays, the old one is not re-made", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("E");
+		const disk = diskAfterRename(["E2"], []);
+		const list = deferred<string[]>();
+		(mockApi.listExplicitFolders as jest.Mock).mockImplementationOnce(() => list.promise);
+
+		const poll = engine.resyncFolders();
+		await until(() => (mockApi.listExplicitFolders as jest.Mock).mock.calls.length === 1);
+		await engine.handleRename(new TFolder("E2", []), "E");
+		list.resolve(["E"]);
+		await poll;
+		await engine.seedEmptyFolders();
+
+		expect(disk.has("E2")).toBe(true);
+		expect(disk.has("E")).toBe(false);
+		expect(explicit.all()).toEqual(["E2"]);
+		expect(created()).toEqual(["E2"]);
+
+		// A poll that started after both writes landed is the authority again.
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["E2"]);
+		await engine.resyncFolders();
+		expect(explicit.all()).toEqual(["E2"]);
+		expect(disk.has("E")).toBe(false);
+	});
+
+	test("nested explicit children: a stale list re-makes none of the old subtree", async () => {
+		const { engine, explicit } = await createEngine();
+		for (const p of ["A/T1", "A/T1/a", "A/T1/a/b"]) await explicit.add(p);
+		const disk = diskAfterRename(["A", "A/T2", "A/T2/a", "A/T2/a/b"], ["A/T2"]);
+		const list = deferred<string[]>();
+		const dels = deferred<void>();
+		let broadcastPoll: Promise<void> | undefined;
+		(mockApi.createFolders as jest.Mock).mockImplementationOnce(async () => {
+			broadcastPoll = engine.resyncFolders();
+			return { folders: [], rejected: [] };
+		});
+		(mockApi.listExplicitFolders as jest.Mock).mockImplementationOnce(() => list.promise);
+		(mockApi.deleteFolder as jest.Mock).mockImplementation(() => dels.promise);
+
+		const rename = engine.handleRename(new TFolder("A/T2", []), "A/T1");
+		await until(() => (mockApi.deleteFolder as jest.Mock).mock.calls.length === 1);
+		list.resolve(["A/T1", "A/T1/a", "A/T1/a/b", "A/T2", "A/T2/a", "A/T2/a/b"]);
+		for (let i = 0; i < 50; i++) await Promise.resolve();
+		dels.resolve();
+		await Promise.all([broadcastPoll, rename]);
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce([
+			"A/T2",
+			"A/T2/a",
+			"A/T2/a/b",
+		]);
+		await engine.resyncFolders();
+		await engine.seedEmptyFolders();
+
+		for (const p of ["A/T1", "A/T1/a", "A/T1/a/b"]) expect(disk.has(p)).toBe(false);
+		expect(created().sort()).toEqual(["A/T2", "A/T2/a", "A/T2/a/b"]);
+		expect(explicit.all().sort()).toEqual(["A/T2", "A/T2/a", "A/T2/a/b"]);
+	});
+
+	test("offline rename then reconnect: no ghost of the old folder, nothing seeded back", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("CTL/H");
+		const disk = diskAfterRename(["CTL", "CTL/H2"], ["CTL/H2"]);
+		const offline = new Error("net::ERR_INTERNET_DISCONNECTED");
+		(mockApi.createFolder as jest.Mock).mockReset().mockRejectedValue(offline);
+		(mockApi.deleteFolder as jest.Mock).mockReset().mockRejectedValue(offline);
+
+		await engine.handleRename(new TFolder("CTL/H2", []), "CTL/H");
+
+		(mockApi.createFolder as jest.Mock).mockReset().mockResolvedValue({});
+		(mockApi.deleteFolder as jest.Mock).mockReset().mockResolvedValue(undefined);
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["CTL/H"]);
+		await engine.resyncFolders();
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["CTL/H2"]);
+		await engine.resyncFolders();
+		await engine.seedEmptyFolders();
+
+		expect(disk.has("CTL/H")).toBe(false);
+		expect(created()).toEqual(["CTL/H2"]);
+		expect(explicit.all()).toEqual(["CTL/H2"]);
+	});
+
+	test("a genuine re-create of H after the rename is still uploaded and kept", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("CTL/H");
+		const disk = diskAfterRename(["CTL", "CTL/H2"], ["CTL/H2"]);
+		const list = deferred<string[]>();
+		(mockApi.listExplicitFolders as jest.Mock).mockImplementationOnce(() => list.promise);
+
+		const stalePoll = engine.resyncFolders();
+		await until(() => (mockApi.listExplicitFolders as jest.Mock).mock.calls.length === 1);
+		await engine.handleRename(new TFolder("CTL/H2", []), "CTL/H");
+		// The user makes a new, empty H.
+		await mockApp.vault.createFolder("CTL/H");
+		await engine.handleFolderCreate({ path: "CTL/H" });
+		// The stale list predates both the rename and the re-create.
+		list.resolve(["CTL/H"]);
+		await stalePoll;
+
+		expect(created()).toEqual(["CTL/H2", "CTL/H"]);
+		expect(disk.has("CTL/H")).toBe(true);
+		expect(explicit.all().sort()).toEqual(["CTL/H", "CTL/H2"]);
+
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["CTL/H", "CTL/H2"]);
+		await engine.resyncFolders();
+		expect(disk.has("CTL/H")).toBe(true);
+		expect(explicit.all().sort()).toEqual(["CTL/H", "CTL/H2"]);
+	});
+
+	test("another device re-makes H after the delete landed: a fresh poll re-makes it here", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("CTL/H");
+		const disk = diskAfterRename(["CTL", "CTL/H2"], ["CTL/H2"]);
+
+		await engine.handleRename(new TFolder("CTL/H2", []), "CTL/H");
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["CTL/H", "CTL/H2"]);
+		await engine.resyncFolders();
+
+		expect(disk.has("CTL/H")).toBe(true);
+		expect(explicit.all().sort()).toEqual(["CTL/H", "CTL/H2"]);
+	});
+});

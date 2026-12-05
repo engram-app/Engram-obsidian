@@ -40,6 +40,20 @@ folder op moves markers server-side and none of this runs.
   `removeEmptyFolders`, which walks up through what it empties and stops at a
   folder that is still explicit or still owed a create. The name joins
   `droppedExplicitFolders`, which `seedEmptyFolders` skips.
+- **A poll older than our own write (H -> H2 ghost).** The H2 create's
+  `folders.batch` broadcast starts a poll on the renaming device too. Its
+  list could be read before the H delete landed, and by then
+  `deleteFolderNow` had already cleared `explicitMoves`, so the poll
+  `ensureFolder`ed an empty H. The delete's `finally` then dropped H from
+  the local set, so no later poll saw H as "dropped" and
+  `droppedExplicitFolders` never covered it: `seedEmptyFolders` pushed H
+  back as explicit minutes later (staging: +4.7 min, original row revived
+  on every device). Fix: `ownFolderWrites` records every marker create and
+  delete this device sends; `fenceOwnFolderWrites` lets the local answer
+  win for those paths in any poll numbered at or before the write's
+  landing (deleted: dropped from the list; created and tracked: kept, so a
+  stale list cannot trash a just-renamed empty folder). Pruned once no
+  running poll predates the write (`pruneFolderWrites`).
 - **Batch rename leaves wait for a good poll** (`pendingFolderLeaves`,
   `leaveRenamedFolders`): a failed re-poll must not lose the leave.
 
@@ -54,7 +68,8 @@ folder op moves markers server-side and none of this runs.
 
 ## Tests
 `tests/sync-folder-events.test.ts`: "local folder rename moves explicit
-markers (folder_ops off)" and "dropped explicit folders after a missed rename".
+markers (folder_ops off)", "dropped explicit folders after a missed rename"
+and "explicit-list poll older than this device's own folder write".
 
 ## Related
 - `folder-move-follow-race-empty-old-folder.md` (the folder_ops-on follow)
