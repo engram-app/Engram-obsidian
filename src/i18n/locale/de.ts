@@ -140,6 +140,7 @@ const de: Dict = {
 		one: "{count} wird im Cloud-Speicher gelöscht.",
 		other: "{count} werden im Cloud-Speicher gelöscht.",
 	},
+	"Deletion not delivered yet, retrying": "Löschung noch nicht abgeschlossen, erneuter Versuch",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Geräte-Limit erreicht. Trenne ein Gerät oder upgrade.",
 	"Device swap cooldown active. Wait or upgrade.": "Geräteschaltzeit aktiv. Warte oder upgrade.",

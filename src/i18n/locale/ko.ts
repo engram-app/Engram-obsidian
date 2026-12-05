@@ -124,6 +124,8 @@ const ko: Dict = {
 	Deleting: "삭제 중",
 	"Deleting {count} local files.": "{count}개의 로컬 파일을 삭제합니다.",
 	"Deleting {count} on the cloud.": "클라우드에서 {count}개를 삭제 중입니다.",
+	"Deletion not delivered yet, retrying":
+		"삭제 요청이 아직 완료되지 않았습니다. 다시 시도 중입니다",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"장치 수 제한에 도달했습니다. 장치를 분리하거나 업그레이드하세요.",
 	"Device swap cooldown active. Wait or upgrade.":

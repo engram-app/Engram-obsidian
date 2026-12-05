@@ -111,6 +111,12 @@ export type CrdtOpQueueDeps = {
 	send: (op: CrdtOp) => Promise<SendResult>;
 	now: () => number;
 	onDrop?: (op: CrdtOp, reason: DropReason) => void;
+	/** A delete just failed its `maxAttempts`th send. It keeps retrying (it is
+	 *  never dropped); this fires once per retry budget so the caller can show
+	 *  it without a line per failure. */
+	onDeleteStuck?: (op: CrdtOp) => void;
+	/** A delete left the queue: delivered, refused, superseded or discarded. */
+	onDeleteSettled?: (op: CrdtOp) => void;
 	/** The vault the plugin is syncing RIGHT NOW. Ops stamped with a different
 	 *  vault are dropped at send time rather than delivered on its topic. */
 	currentVaultId?: () => string | null;
@@ -152,6 +158,8 @@ export class CrdtOpQueue {
 	private readonly send: (op: CrdtOp) => Promise<SendResult>;
 	private readonly now: () => number;
 	private readonly onDrop?: (op: CrdtOp, reason: DropReason) => void;
+	private readonly onDeleteStuck?: (op: CrdtOp) => void;
+	private readonly onDeleteSettled?: (op: CrdtOp) => void;
 	private readonly currentVaultId?: () => string | null;
 	private readonly opts: CrdtOpQueueOptions;
 
@@ -163,6 +171,8 @@ export class CrdtOpQueue {
 		this.send = deps.send;
 		this.now = deps.now;
 		this.onDrop = deps.onDrop;
+		this.onDeleteStuck = deps.onDeleteStuck;
+		this.onDeleteSettled = deps.onDeleteSettled;
 		this.currentVaultId = deps.currentVaultId;
 		this.opts = { ...DEFAULT_OPTIONS, ...deps.options };
 		this.persistDelayMs = deps.persistDelayMs ?? PERSIST_DELAY_MS;
@@ -241,6 +251,7 @@ export class CrdtOpQueue {
 		if (existing) {
 			// Supersede in place; Map keeps the original FIFO slot for this docId.
 			this.entries.set(op.docId, { op, nextAttemptAt: 0 });
+			if (op.kind !== "delete") this.settled(existing.op);
 			this.schedulePersist();
 			return;
 		}
@@ -327,6 +338,7 @@ export class CrdtOpQueue {
 		if (!owner || !current || owner === current) return false;
 		this.entries.delete(docId);
 		this.onDrop?.(entry.op, "vault-changed");
+		this.settled(entry.op);
 		this.schedulePersist();
 		return true;
 	}
@@ -427,6 +439,7 @@ export class CrdtOpQueue {
 		if (result === "ok") {
 			this.rateLimit.delivered();
 			this.entries.delete(docId);
+			this.settled(entry.op);
 			this.schedulePersist();
 			return;
 		}
@@ -450,7 +463,12 @@ export class CrdtOpQueue {
 			this.schedulePersist();
 			return;
 		}
+		if (entry.op.attempts === this.opts.maxAttempts) this.onDeleteStuck?.(entry.op);
 		entry.nextAttemptAt = this.now() + this.backoffFor(entry.op.attempts);
+	}
+
+	private settled(op: CrdtOp): void {
+		if (op.kind === "delete") this.onDeleteSettled?.(op);
 	}
 }
 

@@ -98,6 +98,33 @@ export class IssueStore {
 	}
 }
 
+/** The Sync Center row for a queued delete that has failed MAX_ATTEMPTS sends
+ *  and keeps retrying (a delete is never dropped). One row per path, written
+ *  once: a repeat leaves the standing row alone. Returns whether it wrote. */
+export function recordDeleteRetrying(store: IssueStore, path: string, now: number): boolean {
+	if (store.get(path)) return false;
+	store.record({
+		path,
+		kind: "note",
+		category: "network",
+		message: t("Deletion not delivered yet, retrying"),
+		firstFailedAt: now,
+		lastFailedAt: now,
+		attempts: 1,
+	});
+	return true;
+}
+
+/** The delete left the queue (landed, refused, superseded, discarded): drop
+ *  its retrying row. Only that row: a refusal (`stale_base`) records its own
+ *  conflict row at the same path, which must stay. Returns whether it cleared. */
+export function clearDeleteRetrying(store: IssueStore, path: string): boolean {
+	const row = store.get(path);
+	if (row?.kind !== "note" || row.category !== "network") return false;
+	store.clear(path);
+	return true;
+}
+
 interface CategorizedError {
 	category: SyncIssueCategory;
 	status?: number;

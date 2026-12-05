@@ -152,6 +152,8 @@ const pl: Dict = {
 		many: "Usuwanie {count} z chmury.",
 		other: "Usuwanie wersji {count} z chmury.",
 	},
+	"Deletion not delivered yet, retrying":
+		"Usuwanie nie zostało jeszcze zakończone, ponawiam próbę",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Osiągnięto limit urządzeń. Odłącz urządzenie lub rozszerz pakiet.",
 	"Device swap cooldown active. Wait or upgrade.":

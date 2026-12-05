@@ -398,6 +398,95 @@ describe("a delete is never dropped", () => {
 	});
 });
 
+describe("a delete stuck past maxAttempts is surfaced once", () => {
+	function stuckQueue(results: SendResult[], maxAttempts = 2) {
+		const clock = fakeClock(0);
+		const stuck: string[] = [];
+		const settled: string[] = [];
+		const q = new CrdtOpQueue({
+			send: scriptedSend(results).fn,
+			now: clock.now,
+			onDeleteStuck: (op) => stuck.push(op.docId),
+			onDeleteSettled: (op) => settled.push(op.docId),
+			options: { maxAttempts, baseBackoffMs: 10, maxBackoffMs: 40 },
+		});
+		const run = async (ticks: number) => {
+			for (let i = 0; i < ticks; i++) {
+				clock.advance(40);
+				await q.tick();
+			}
+		};
+		return { q, stuck, settled, run };
+	}
+
+	test("fires once at maxAttempts, not on every later failure", async () => {
+		const { q, stuck, settled, run } = stuckQueue([
+			"error",
+			"error",
+			"error",
+			"timeout",
+			"error",
+		]);
+		q.enqueue(makeOp("d", "delete"));
+		await q.onJoined(); // failure 1
+		await run(4); // failures 2..5: crosses maxAttempts once
+
+		expect(stuck).toEqual(["d"]);
+		expect(settled).toEqual([]);
+		expect(q.size()).toBe(1);
+	});
+
+	test("never fires below maxAttempts", async () => {
+		const { q, stuck, settled, run } = stuckQueue(["error"], 2);
+		q.enqueue(makeOp("d", "delete"));
+		await q.onJoined(); // failure 1
+		await run(1); // delivered
+		expect(stuck).toEqual([]);
+		expect(settled).toEqual(["d"]);
+	});
+
+	test("settles when the delete lands", async () => {
+		const { q, stuck, settled, run } = stuckQueue(["error", "error"]);
+		q.enqueue(makeOp("d", "delete"));
+		await q.onJoined();
+		await run(2); // failure 2 (stuck), then delivered
+
+		expect(stuck).toEqual(["d"]);
+		expect(settled).toEqual(["d"]);
+		expect(q.size()).toBe(0);
+	});
+
+	test("settles when a create supersedes the queued delete", async () => {
+		const { q, settled } = stuckQueue([]);
+		q.enqueue(makeOp("d", "delete"));
+		q.enqueue(makeOp("d", "create"));
+		expect(settled).toEqual(["d"]);
+	});
+
+	test("settles when a vault switch discards the delete", async () => {
+		const clock = fakeClock(0);
+		const settled: string[] = [];
+		const q = new CrdtOpQueue({
+			send: scriptedSend().fn,
+			now: clock.now,
+			currentVaultId: () => "v2",
+			onDeleteSettled: (op) => settled.push(op.docId),
+		});
+		q.enqueue(makeOp("d", "delete", { vaultId: "v1" }));
+		await q.onJoined();
+		expect(settled).toEqual(["d"]);
+	});
+
+	test("a create or msg never fires either hook", async () => {
+		const { q, stuck, settled, run } = stuckQueue(["error", "error", "error"], 8);
+		q.enqueue(makeOp("c", "create"));
+		await q.onJoined();
+		await run(3);
+		expect(stuck).toEqual([]);
+		expect(settled).toEqual([]);
+	});
+});
+
 describe("strict TTL", () => {
 	// The TTL counts only time the channel was JOINED (see "join state"
 	// below): these used to age the op while never joined, which is exactly the
