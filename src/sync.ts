@@ -12,7 +12,7 @@ import {
 	TFolder,
 	type WorkspaceLeaf,
 } from "obsidian";
-import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi } from "./api";
+import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi, MAX_BATCH_FOLDERS } from "./api";
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
@@ -7972,6 +7972,7 @@ export class SyncEngine {
 		}
 		this.forgetMovedAway(path);
 		this.droppedExplicitFolders.delete(path);
+		this.explicitMoves.delete(cleanFolderPath(path));
 		// The user (re)made the folder: a pending server delete is now wrong.
 		this.failedFolderDeletes.delete(cleanFolderPath(folder.path));
 		if (this.gateHolds()) {
@@ -7983,26 +7984,67 @@ export class SyncEngine {
 	}
 
 	private async createFolderNow(rawPath: string): Promise<void> {
-		const path = cleanFolderPath(rawPath);
-		if (!path) return;
-		if (!this.explicitFolders) return;
-		if (this.shouldIgnore(path)) return;
-		if (this.explicitFolders.has(path)) return;
-
-		try {
-			const resp = await this.api.createFolder(path);
-			this.learnFolderChain(resp?.folders);
-			this.failedFolderCreates.delete(path);
-			await this.explicitFolders.add(path);
-		} catch (e) {
-			// Offline or a server hiccup: retry on the next good explicit-list
-			// poll (`syncExplicitFolders`), the twin of `failedFolderDeletes`.
-			if (categorizeError(e).terminal) this.failedFolderCreates.delete(path);
-			else this.failedFolderCreates.add(path);
-			devLog().log("push", `createFolder("${path}") failed: ${errMsg(e)}`);
-			rlog().warn("push", `createFolder("${noteRef(path)}") failed: ${errMsg(e, path)}`);
-		}
+		await this.createFoldersNow([rawPath]);
 	}
+
+	/** Create explicit markers on the server and track the ones that landed
+	 *  (returned). One path goes through `POST /folders` (its reply carries the
+	 *  folder-op chain); more go through `POST /folders/batch`, one request and
+	 *  one unit of the 120-a-minute create budget per 500, so a big renamed
+	 *  subtree is not rate limited part way through. */
+	private async createFoldersNow(rawPaths: readonly string[]): Promise<string[]> {
+		const explicit = this.explicitFolders;
+		if (!explicit) return [];
+		const paths = [...new Set(rawPaths.map(cleanFolderPath))].filter(
+			(p) => p && !this.shouldIgnore(p) && !explicit.has(p),
+		);
+		const landed: string[] = [];
+		for (let i = 0; i < paths.length; i += MAX_BATCH_FOLDERS) {
+			const chunk = paths.slice(i, i + MAX_BATCH_FOLDERS);
+			const one = chunk.length === 1 ? chunk[0] : undefined;
+			try {
+				if (one !== undefined) {
+					const resp = await this.api.createFolder(one);
+					this.learnFolderChain(resp?.folders);
+				} else {
+					await this.api.createFolders(chunk);
+				}
+				for (const p of chunk) this.failedFolderCreates.delete(p);
+				if (one !== undefined) await explicit.add(one);
+				else await explicit.addAll(chunk);
+				landed.push(...chunk);
+			} catch (e) {
+				// Offline or a server hiccup: retry on the next good explicit-list
+				// poll (`syncExplicitFolders`), the twin of `failedFolderDeletes`.
+				const terminal = categorizeError(e).terminal;
+				for (const p of chunk) {
+					if (terminal) this.failedFolderCreates.delete(p);
+					else this.failedFolderCreates.add(p);
+				}
+				const first = chunk[0] ?? "";
+				devLog().log(
+					"push",
+					`createFolder("${first}" x${chunk.length}) failed: ${errMsg(e)}`,
+				);
+				rlog().warn(
+					"push",
+					`createFolder("${noteRef(first)}" x${chunk.length}) failed: ${errMsg(e, first)}`,
+				);
+			}
+		}
+		return landed;
+	}
+
+	/** Old explicit paths a local rename moved (old -> new), held until the
+	 *  new marker is on the server. Until then the old marker is NOT deleted
+	 *  (`deleteFolderNow` defers it), else a failed or rate-limited create
+	 *  leaves the server with neither and every peer trashes the folder; nor
+	 *  re-made on disk by a poll that still lists it. The next good poll
+	 *  deletes it once the create landed (`syncExplicitFolders`). Cleared
+	 *  then, when the server stops listing it, when the user makes a folder
+	 *  there, and on vault switch. In memory only: a restart sends the
+	 *  journaled delete as before. */
+	private explicitMoves = this.track(["destroy", "vault"], new Map<string, string>());
 
 	/** Folders whose server create failed with a retryable error (offline).
 	 *  Retried by `syncExplicitFolders` once the list poll succeeds. Cleared
@@ -8035,13 +8077,19 @@ export class SyncEngine {
 				this.failedFolderCreates.add(moved(p));
 			}
 		}
+		for (const [old, to2] of this.explicitMoves) {
+			if (to2 === from || to2.startsWith(under)) this.explicitMoves.set(old, moved(to2));
+		}
 		const depth = (p: string) => p.split("/").length;
 		const olds = this.explicitFolders
 			.all()
 			.filter((p) => (p === from || p.startsWith(under)) && !this.explicitRenames.has(p))
 			.sort((a, b) => depth(a) - depth(b));
 		if (olds.length === 0) return;
-		for (const p of olds) this.explicitRenames.add(p);
+		for (const p of olds) {
+			this.explicitRenames.add(p);
+			this.explicitMoves.set(p, moved(p));
+		}
 		try {
 			if (this.gateHolds()) {
 				for (const p of olds)
@@ -8054,7 +8102,7 @@ export class SyncEngine {
 			}
 			// Create first: a failed delete is retried (`failedFolderDeletes`),
 			// and the marker is never missing on the server in between.
-			for (const p of olds) await this.createFolderNow(moved(p));
+			await this.createFoldersNow(olds.map(moved));
 			for (const p of [...olds].reverse()) await this.deleteFolderNow(p);
 		} finally {
 			for (const p of olds) this.explicitRenames.delete(p);
@@ -8084,6 +8132,16 @@ export class SyncEngine {
 		this.failedFolderCreates.delete(key);
 		if (!this.explicitFolders) return;
 		if (!this.explicitFolders.has(path)) return;
+		// A renamed marker whose new marker is not on the server yet: keep the
+		// old one there (`explicitMoves`), drop it only from the local set.
+		const movedTo = this.explicitMoves.get(key);
+		if (movedTo !== undefined) {
+			if (!this.explicitFolders.has(movedTo)) {
+				await this.explicitFolders.delete(path);
+				return;
+			}
+			this.explicitMoves.delete(key);
+		}
 
 		try {
 			await this.api.deleteFolder(path);
@@ -14825,29 +14883,17 @@ export class SyncEngine {
 
 		// Online again: send the creates that failed (an offline local create
 		// or rename), so the list below names them and nothing trashes them.
-		for (const p of [...this.failedFolderCreates]) {
-			if (switched()) return;
-			if (names.includes(p)) {
-				this.failedFolderCreates.delete(p);
-				continue;
-			}
-			if (
-				!(this.app.vault.getAbstractFileByPath(p) instanceof TFolder) ||
-				this.shouldIgnore(p)
-			) {
-				this.failedFolderCreates.delete(p);
-				continue;
-			}
-			try {
-				const resp = await this.api.createFolder(p);
-				this.learnFolderChain(resp?.folders);
-				this.failedFolderCreates.delete(p);
-				names.push(p);
-			} catch (e) {
-				if (categorizeError(e).terminal) this.failedFolderCreates.delete(p);
-				devLog().log("pull", `createFolder retry(${p}) failed: ${errMsg(e)}`);
-			}
-		}
+		const listed = new Set(names);
+		const owed = [...this.failedFolderCreates].filter((p) => {
+			const keep =
+				!listed.has(p) &&
+				this.app.vault.getAbstractFileByPath(p) instanceof TFolder &&
+				!this.shouldIgnore(p);
+			if (!keep) this.failedFolderCreates.delete(p);
+			return keep;
+		});
+		if (owed.length > 0) names.push(...(await this.createFoldersNow(owed)));
+		if (switched()) return;
 
 		// A folder we previously tracked that the server no longer lists was
 		// deleted on another device (web). Trash it locally so the delete
@@ -14892,6 +14938,14 @@ export class SyncEngine {
 			// e.g. in the web app): no moved-away record may still cover it.
 			if (this.isMovedAway(name)) this.forgetMovedAway(name);
 			this.droppedExplicitFolders.delete(name);
+			// The old marker of a local rename: never re-made on disk, deleted
+			// once its new marker landed (`explicitMoves`).
+			const movedTo = this.explicitMoves.get(cleanFolderPath(name));
+			if (movedTo !== undefined) {
+				if (this.failedFolderCreates.has(movedTo)) continue;
+				this.explicitMoves.delete(cleanFolderPath(name));
+				this.failedFolderDeletes.add(cleanFolderPath(name));
+			}
 			// Locally deleted, server delete failed: retry it instead of resurrecting.
 			if (this.failedFolderDeletes.has(cleanFolderPath(name))) {
 				// Never delete the marker of a folder that exists locally.
@@ -14914,6 +14968,11 @@ export class SyncEngine {
 			} catch (e) {
 				devLog().log("pull", `ensureFolder(${name}) failed: ${errMsg(e)}`);
 			}
+		}
+		// A moved marker the server no longer lists has nothing left to delete.
+		const nowListed = new Set(names.map(cleanFolderPath));
+		for (const old of [...this.explicitMoves.keys()]) {
+			if (!nowListed.has(old)) this.explicitMoves.delete(old);
 		}
 		await this.leaveRenamedFolders();
 	}

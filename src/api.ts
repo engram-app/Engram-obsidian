@@ -89,6 +89,15 @@ export type CreateFolderResponse = {
 	folders?: { id: string; parent_id: string | null; name: string }[];
 };
 
+/** `POST /folders/batch`: `input` as sent, `name` as stored (sanitized). */
+export type CreateFoldersResponse = {
+	folders: { input: string; name: string; count: number }[];
+	rejected: string[];
+};
+
+/** `POST /folders/batch` takes at most this many folders per call. */
+export const MAX_BATCH_FOLDERS = 500;
+
 export async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 	let timer: number | undefined;
 	const deadline = new Promise<never>((_, reject) => {
@@ -1037,6 +1046,14 @@ export class EngramApi {
 	async createFolder(folder: string): Promise<CreateFolderResponse> {
 		const resp = await this.request("POST", "/folders", { folder });
 		return resp.json as CreateFolderResponse;
+	}
+
+	/** Create up to 500 explicit folder markers in one call (`POST
+	 *  /folders/batch`): one unit of the per-user create budget, one
+	 *  `folders.batch` broadcast. Idempotent per folder like `createFolder`. */
+	async createFolders(folders: string[]): Promise<CreateFoldersResponse> {
+		const resp = await this.request("POST", "/folders/batch", { folders });
+		return resp.json as CreateFoldersResponse;
 	}
 
 	/** Delete an explicit empty folder marker. Server always 204 — idempotent.

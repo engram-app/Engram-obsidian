@@ -22,6 +22,7 @@ import { DEFAULT_SETTINGS } from "../src/types";
 // --- Minimal API mock (only folder methods are exercised) ---
 const mockApi = {
 	createFolder: mock().mockResolvedValue({ folder: { name: "", count: 0 } }),
+	createFolders: mock().mockResolvedValue({ folders: [], rejected: [] }),
 	deleteFolder: mock().mockResolvedValue(undefined),
 	listExplicitFolders: mock().mockResolvedValue([]),
 	pushNote: mock().mockResolvedValue({ note: {}, chunks_indexed: 1 }),
@@ -80,6 +81,9 @@ beforeEach(() => {
 	(mockApi.createFolder as jest.Mock)
 		.mockReset()
 		.mockResolvedValue({ folder: { name: "", count: 0 } });
+	(mockApi.createFolders as jest.Mock)
+		.mockReset()
+		.mockResolvedValue({ folders: [], rejected: [] });
 	(mockApi.deleteFolder as jest.Mock).mockReset().mockResolvedValue(undefined);
 	(mockApi.listExplicitFolders as jest.Mock).mockReset().mockResolvedValue([]);
 });
@@ -830,7 +834,10 @@ describe("SyncEngine.resyncFolders folders.batch rename", () => {
 // ---------------------------------------------------------------------------
 
 describe("local folder rename moves explicit markers (folder_ops off)", () => {
-	const created = () => (mockApi.createFolder as jest.Mock).mock.calls.map((c: any[]) => c[0]);
+	const created = () => [
+		...(mockApi.createFolder as jest.Mock).mock.calls.map((c: any[]) => c[0]),
+		...(mockApi.createFolders as jest.Mock).mock.calls.flatMap((c: any[]) => c[0]),
+	];
 	const deleted = () => (mockApi.deleteFolder as jest.Mock).mock.calls.map((c: any[]) => c[0]);
 
 	test("rename of an explicit folder moves it and its explicit children", async () => {
@@ -893,12 +900,14 @@ describe("local folder rename moves explicit markers (folder_ops off)", () => {
 		const disk = statefulDisk(["A", "A/T2", "A/T2/sub"]);
 		const offline = Object.assign(new Error("net::ERR_INTERNET_DISCONNECTED"), {});
 		(mockApi.createFolder as jest.Mock).mockReset().mockRejectedValue(offline);
+		(mockApi.createFolders as jest.Mock).mockReset().mockRejectedValue(offline);
 		(mockApi.deleteFolder as jest.Mock).mockReset().mockRejectedValue(offline);
 
 		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
 
 		// Back online: the server still lists the old markers.
 		(mockApi.createFolder as jest.Mock).mockReset().mockResolvedValue({});
+		(mockApi.createFolders as jest.Mock).mockReset().mockResolvedValue({});
 		(mockApi.deleteFolder as jest.Mock).mockReset().mockResolvedValue(undefined);
 		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["A/T1", "A/T1/sub"]);
 		await engine.resyncFolders();
@@ -911,6 +920,47 @@ describe("local folder rename moves explicit markers (folder_ops off)", () => {
 		// The old folder was never re-created on disk.
 		expect(disk.has("A/T1")).toBe(false);
 		expect(disk.has("A/T2/sub")).toBe(true);
+	});
+
+	test("a failed create keeps the old marker until the new one lands", async () => {
+		// Create refused (5xx or rate limited) while the delete gets through:
+		// deleting the old marker then would leave the server with neither, and
+		// every peer trashes the folder until the create is retried.
+		const { engine, explicit } = await createEngine();
+		await explicit.add("A/T1");
+		const disk = statefulDisk(["A", "A/T2"]);
+		const busy = Object.assign(new Error("Request failed, status 503"), { status: 503 });
+		(mockApi.createFolder as jest.Mock).mockReset().mockRejectedValue(busy);
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+
+		expect(deleted()).toEqual([]);
+
+		// Next good poll: the server still lists the old marker; the create
+		// lands first, then the old marker goes, and A/T1 is never re-made.
+		(mockApi.createFolder as jest.Mock).mockReset().mockResolvedValue({});
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["A/T1"]);
+		await engine.resyncFolders();
+
+		expect(created()).toEqual(["A/T2"]);
+		expect(deleted()).toEqual(["A/T1"]);
+		expect(explicit.all()).toEqual(["A/T2"]);
+		expect(disk.has("A/T1")).toBe(false);
+	});
+
+	test("a subtree's new markers go in one create call", async () => {
+		// The create budget is 120 calls a minute per user: one call per marker
+		// fails a big subtree part way through.
+		const { engine, explicit } = await createEngine();
+		for (const p of ["A/T1", "A/T1/a", "A/T1/b"]) await explicit.add(p);
+		statefulDisk(["A", "A/T2", "A/T2/a", "A/T2/b"]);
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(1);
+		expect(mockApi.createFolder).not.toHaveBeenCalled();
+		expect(created().sort()).toEqual(["A/T2", "A/T2/a", "A/T2/b"]);
+		expect(explicit.all().sort()).toEqual(["A/T2", "A/T2/a", "A/T2/b"]);
 	});
 
 	test("folder_ops ON: the folder op owns it, no marker calls", async () => {
