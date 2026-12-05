@@ -361,6 +361,9 @@ function countFolders(paths: Iterable<string>): number {
  *  delete-then-recreate window: within it the server won't have a live row for
  *  this id anyway (delete-wins), so honoring the local tombstone is exact. */
 const RECENT_DELETE_COOLDOWN_MS = 60_000;
+/** Retry for a sweep after a named create wait that found a pull or push
+ *  running (`sweepWhenNamedHoldEnds`); the op queue's tick interval. */
+const NAMED_HOLD_SWEEP_RETRY_MS = 5_000;
 /** Flush attempts a REST replay waits for the post-offline catch-up. */
 const CATCHUP_MISS_CAP = 3;
 /** Refused old-path replays before the held edit is also shown to the user. */
@@ -2142,12 +2145,45 @@ export class SyncEngine {
 	 *  and REST-routed notes (canvas, oversized md) are not held; REST notes
 	 *  still meet the cap inside pushFile. */
 	private bulkCreateHeld(f: TFile): boolean {
-		return (
+		const held =
 			!!this.notesCapGate?.isClosed() &&
 			!this.syncState.has(f.path) &&
 			this.isCrdtEligible(f) &&
-			f.stat.size <= MAX_CRDT_NOTE_BYTES
-		);
+			f.stat.size <= MAX_CRDT_NOTE_BYTES;
+		if (held) this.sweepWhenNamedHoldEnds(this.notesCapGate?.namedWaitMs());
+		return held;
+	}
+
+	/** The sweep armed for when a server-named create wait ends (one at most). */
+	private readonly namedHoldSweep = this.track(
+		["vault", "destroy"],
+		new Map<"sweep", number>(),
+		(t) => this.time.clearTimeout(t),
+	);
+
+	/** A bulk file held by a server-named wait (`retry_after_ms`) is skipped
+	 *  untracked, and only a sweep picks it up again. Without this the next one
+	 *  was the 5 min fallback poll or a rejoin, so a first sync past the
+	 *  per-vault create budget (2,000 a minute) stalled for minutes after the
+	 *  server said a few seconds. Sweeps once, when the wait ends; a sweep that
+	 *  is refused again re-arms it, so the pace stays the server's. A sweep
+	 *  blocked by a running pull or push retries one queue tick later. Cleared
+	 *  on a vault switch (tracked "vault") and on destroy. */
+	private sweepWhenNamedHoldEnds(waitMs: number | undefined): void {
+		if (waitMs === undefined || this.namedHoldSweep.has("sweep")) return;
+		const timer = this.time.setTimeout(() => {
+			this.namedHoldSweep.delete("sweep");
+			if (this.selfHealBlocked()) {
+				if (!this.syncBlocked && !this.offline) {
+					this.sweepWhenNamedHoldEnds(NAMED_HOLD_SWEEP_RETRY_MS);
+				}
+				return;
+			}
+			this.selfHealSweep().catch((e) => {
+				rlog().warn("sync", `sweep after named create wait failed: ${errMsg(e)}`);
+			});
+		}, waitMs);
+		this.namedHoldSweep.set("sweep", timer);
 	}
 
 	/** `pushFile` for every BULK caller: a loop over many files (the sweep
