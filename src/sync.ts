@@ -10293,14 +10293,28 @@ export class SyncEngine {
 		// `complete: false` is load-bearing: we walked nothing, so the empty
 		// server sets are not evidence, and no destructive delete decision may
 		// trust them (they require ran && complete).
-		if (this.syncBlocked) {
-			devLog().log("sync-blocked", "catchupViaSeqReplay skipped — gate closed");
-			// Ships even with diagnostics off. Skipping the walk is correct, but a
-			// pull that returns nothing because a gate is shut must still be
-			// visible — silently doing nothing and reporting success is the bug
-			// this whole series came from. One line per blocked attempt, not one
-			// per note. Counts only, no paths.
-			rlog().anomaly("sync", "catch_up_skipped_sync_gate_closed", { blocked: true });
+		//
+		// Not ready yet: same rule, same reason (#738). On a restart the socket
+		// opens in onload, but Obsidian indexes the vault until layout-ready, so
+		// a crdt: join landing first replayed against a vault that answered null
+		// for every path. Each tombstone then found "no local file", the id map
+		// forgot the note, and the cursor moved past the delete for good: the
+		// file reappeared once indexed, untracked, and self-heal pushed it back.
+		// Nothing is lost by waiting: startup runs this replay itself right
+		// after setReady (main.ts, gate open), and a join after that runs it too.
+		if (this.syncBlocked || !this.ready) {
+			if (this.syncBlocked) {
+				devLog().log("sync-blocked", "catchupViaSeqReplay skipped — gate closed");
+				// Ships even with diagnostics off. Skipping the walk is correct, but a
+				// pull that returns nothing because a gate is shut must still be
+				// visible — silently doing nothing and reporting success is the bug
+				// this whole series came from. One line per blocked attempt, not one
+				// per note. Counts only, no paths.
+				rlog().anomaly("sync", "catch_up_skipped_sync_gate_closed", { blocked: true });
+			} else {
+				// Every restart passes through here once: routine, so dev log only.
+				devLog().log("sync", "catchupViaSeqReplay deferred: vault not indexed yet");
+			}
 			return {
 				applied: 0,
 				files: 0,
@@ -15750,6 +15764,10 @@ export class SyncEngine {
 	private selfHealBlocked(): boolean {
 		return (
 			this.syncBlocked ||
+			// A half-indexed vault (before setReady) lists only some files, and
+			// pushing them would race the catch-up that applies remote deletes
+			// first (#738). Startup's own pushModifiedFiles covers this window.
+			!this.ready ||
 			this.offline ||
 			this.pulling ||
 			this.seqReplayRunning ||
