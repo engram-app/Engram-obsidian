@@ -338,10 +338,11 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 		const path = (op.payload as { path?: string })?.path ?? "";
 		// The account is at its note cap: the server would refuse this create too.
 		if (op.kind === "create" && hooks.capBlocksCreate?.(path)) {
-			// Held by a server-named rate limit alone: pause the queue for what is
-			// left of it, not the 30 s held re-check.
+			// Held by a server-named rate limit alone: retry this create when it
+			// ends, not at the 30 s held re-check. "held", not "rate_limited": the
+			// named wait is the per-vault CREATE limiter, so deletes keep flowing.
 			const retryAfterMs = hooks.capGate?.namedWaitMs();
-			return retryAfterMs === undefined ? "held" : { kind: "rate_limited", retryAfterMs };
+			return retryAfterMs === undefined ? "held" : { kind: "held", retryAfterMs };
 		}
 		if (op.kind === "create" && hooks.waitsForFolderOp?.(path)) return "held";
 		try {

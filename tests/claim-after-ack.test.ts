@@ -765,6 +765,38 @@ describe("(c) engine: a server-named retry_after_ms is honoured, not the 30-60 s
 		expect(h.clock).toBeLessThanOrEqual(10_000);
 	});
 
+	test("a create held by the named wait does not pause a queued delete", async () => {
+		// The named wait is the per-vault CREATE limiter (sync_rate_limit.ex);
+		// a held create must not stop the queue, or every delete waits up to
+		// the 5 min cap behind it (an erased note lingers on the server).
+		const h = harness(["forced/a.md"]);
+		h.server.fail = false;
+		h.server.rateLimitedUntil = 60_000;
+		await h.queue.onJoined();
+		await (h.engine as any).pushFile(h.file("forced/a.md"));
+		expect(h.queue.size()).toBe(1);
+		h.queue.enqueue({
+			id: "del-1",
+			kind: "delete",
+			docId: "srv-gone",
+			payload: { path: "gone.md" },
+			enqueuedAt: h.clock,
+			attempts: 0,
+			vaultId: "v1",
+		});
+		h.advance(5_000);
+		await h.queue.tick();
+		expect(h.queue.all().some((op) => op.kind === "delete")).toBe(false);
+		// The create still waits for the server's window, then goes out.
+		expect(h.server.created.size).toBe(0);
+		while (h.queue.size() > 0 && h.clock < 5 * 60_000) {
+			h.advance(5_000);
+			await h.queue.tick();
+		}
+		expect(h.server.created.size).toBe(1);
+		expect(h.clock).toBeLessThanOrEqual(65_000);
+	});
+
 	test("the named wait is bounded to [1 s, 5 min] and never escalates", () => {
 		const c = { now: 0 };
 		const gate = new NotesCapGate(() => c.now);

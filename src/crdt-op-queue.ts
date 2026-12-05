@@ -43,7 +43,22 @@ export type DropReason = "ttl" | "overflow" | "max-attempts" | "vault-changed";
  *  `rate_limited`: the server shed this frame (`rate_limited` reply). Not the
  *  op's fault, so it is uncharged and un-aged too, and the WHOLE queue pauses
  *  (sending the rest into the same bucket only burns their attempts). */
-export type SendResult = "ok" | "error" | "timeout" | "held" | "rate_limited" | RateLimitedReply;
+export type SendResult =
+	| "ok"
+	| "error"
+	| "timeout"
+	| "held"
+	| HeldFor
+	| "rate_limited"
+	| RateLimitedReply;
+
+/** `held` with a known end: a create the server's named create wait holds
+ *  (`NotesCapGate.namedWaitMs`). Only THIS op waits that long; the queue keeps
+ *  going, so deletes are not stuck behind a create-only limit. */
+export interface HeldFor {
+	kind: "held";
+	retryAfterMs: number;
+}
 
 /** A `rate_limited` reply that named its wait (`retry_after_ms`, e.g. the
  *  per-vault bulk-create cap). Same disposition as "rate_limited", but the
@@ -368,7 +383,10 @@ export class CrdtOpQueue {
 		// op, only about the socket. Keep it, uncharged, for the next join.
 		if (!this.joined && result !== "ok") return;
 
-		if (result === "rate_limited" || typeof result === "object") {
+		if (
+			result === "rate_limited" ||
+			(typeof result === "object" && result.kind === "rate_limited")
+		) {
 			// Uncharged, like `held`: a server busy for longer than
 			// MAX_ATTEMPTS backoffs must not drop a queued delete (the server
 			// copy would survive). Waits what the reply asked, when it asked.
@@ -384,11 +402,13 @@ export class CrdtOpQueue {
 			this.schedulePersist();
 			return;
 		}
-		if (result === "held") {
+		if (result === "held" || typeof result === "object") {
 			// Not a failure of this op: nothing was sent. Spending its attempts or
 			// TTL here would drop every queued create during a 10 min cap hold.
 			entry.op.enqueuedAt = this.now();
-			entry.nextAttemptAt = this.now() + this.opts.maxBackoffMs;
+			entry.nextAttemptAt =
+				this.now() +
+				(typeof result === "object" ? result.retryAfterMs : this.opts.maxBackoffMs);
 			// Persist the refreshed age, or a reload TTL-drops it by the old one.
 			this.schedulePersist();
 			return;
