@@ -444,3 +444,21 @@ test("a folder moved back out keeps an explicit (user-made) empty parent", async
 	expect(tree.has(`${ROOT}/NP/Inner`)).toBe(false);
 	expect(tree.has(`${ROOT}/NP`)).toBe(true);
 });
+
+// Review @ c87a2efc: the cleanup ran inside the rename's try, so a trash that
+// threw after a SUCCESSFUL rename was taken for a failed follow: it logged
+// "could not follow on disk" and ran the per-file fallback, which recorded the
+// gone source path as moved away.
+test("a trash failure after a followed move is not a failed follow", async () => {
+	const s = await setup(async () => NEW_PARENTS_MANIFEST);
+	s.engine.learnFolders([...FOLDERS.slice(0, 2), { id: "fD", parent_id: "fR", name: "src" }]);
+	const rows = new Map(NEW_PARENTS.map((r) => [r.id, r]));
+	for (const id of ["fN", "fI", "fD"])
+		await s.engine.onFolderChanged({ ...rows.get(id)!, seq: 9 });
+	(s.engine as any).app.fileManager.trashFile = async () => {
+		throw new Error("EACCES");
+	};
+	await s.engine.onFolderChanged({ id: "fD", parent_id: "fR", name: "src", seq: 10 });
+	expect(s.tree.has(`${ROOT}/src/n.md`)).toBe(true);
+	expect((s.engine as any).movedAwayFolders.has(`${ROOT}/NP/Inner/src`)).toBe(false);
+});
