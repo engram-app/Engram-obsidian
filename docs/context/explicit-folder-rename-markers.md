@@ -1,0 +1,62 @@
+# Context Doc: Explicit folder markers on a rename (folder_ops off)
+
+_Last verified: 2026-12-05_
+
+## Status
+Fixed in PR #750 (R3 and R1 from the folder-switch case B run on staging).
+Applies while folder_ops is OFF, which is prod today. With folder_ops ON the
+folder op moves markers server-side and none of this runs.
+
+## Symptom
+- R3: a local folder rename leaves an empty ghost of the OLD folder on every
+  other device, and it comes back after being deleted.
+- R1: after a server rename the device missed, the emptied old parents stay
+  on disk and `seedEmptyFolders` uploads them again as explicit folders, so
+  the ghost spreads.
+
+## Rules (`src/sync.ts`)
+- **Local rename moves markers** (`renameExplicitFolders`, called from
+  `handleRenameNow`). Every explicit marker at or under the old path moves:
+  create all new markers first, in ONE call (`createFoldersNow` ->
+  `POST /folders/batch` for 2 or more: one unit of the 120-a-minute create
+  budget per 500), then delete the old ones deepest first.
+- **Old marker waits for the new one** (`explicitMoves`, old -> new). If the
+  create did not land (offline, 5xx, 429), `deleteFolderNow` drops the old
+  path from the LOCAL set only and keeps the server marker. The next good
+  poll (`syncExplicitFolders`) retries the create (`failedFolderCreates`),
+  then deletes the old marker, and never re-makes the old folder on disk
+  while it waits. Deleting first would leave the server with neither name,
+  and every peer would trash the folder until the create was retried.
+- **Per-descendant events.** Obsidian fires one rename per descendant folder.
+  `explicitRenames` claims the old paths the outermost event is moving, so
+  inner events skip them. Under a closed gate the events are journaled; the
+  duplicates replay as no-ops (`createFolderNow`/`deleteFolderNow` check the
+  explicit set).
+- **Case-only rename.** The server keys markers by exact name, so `Foo` ->
+  `foo` is a create plus a delete. A peer that sees `Foo` dropped while `foo`
+  is listed does not trash `Foo`: on a case-insensitive disk it is the same
+  directory.
+- **Dropped chains (R1).** A name the server stopped listing is cleaned with
+  `removeEmptyFolders`, which walks up through what it empties and stops at a
+  folder that is still explicit or still owed a create. The name joins
+  `droppedExplicitFolders`, which `seedEmptyFolders` skips.
+- **Batch rename leaves wait for a good poll** (`pendingFolderLeaves`,
+  `leaveRenamedFolders`): a failed re-poll must not lose the leave.
+
+## Limits (accepted)
+- `explicitMoves`, `droppedExplicitFolders` and `pendingFolderLeaves` are in
+  memory. After a restart the journaled delete runs even if its create has
+  not landed yet, and a dropped folder still on disk can be seeded again.
+- On a case-SENSITIVE disk a case-only rename leaves the old-case empty
+  folder on peers (skipped by the case guard).
+- `syncExplicitFolders` is not serialized; two overlapping polls can apply a
+  stale list. The next poll converges.
+
+## Tests
+`tests/sync-folder-events.test.ts`: "local folder rename moves explicit
+markers (folder_ops off)" and "dropped explicit folders after a missed rename".
+
+## Related
+- `folder-move-follow-race-empty-old-folder.md` (the folder_ops-on follow)
+- `folder-ops.md`
+- `crdt-sync-store-hiding-layers.md` (every hiding set needs a clearing event)

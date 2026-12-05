@@ -22,6 +22,7 @@ import { DEFAULT_SETTINGS } from "../src/types";
 // --- Minimal API mock (only folder methods are exercised) ---
 const mockApi = {
 	createFolder: mock().mockResolvedValue({ folder: { name: "", count: 0 } }),
+	createFolders: mock().mockResolvedValue({ folders: [], rejected: [] }),
 	deleteFolder: mock().mockResolvedValue(undefined),
 	listExplicitFolders: mock().mockResolvedValue([]),
 	pushNote: mock().mockResolvedValue({ note: {}, chunks_indexed: 1 }),
@@ -80,6 +81,9 @@ beforeEach(() => {
 	(mockApi.createFolder as jest.Mock)
 		.mockReset()
 		.mockResolvedValue({ folder: { name: "", count: 0 } });
+	(mockApi.createFolders as jest.Mock)
+		.mockReset()
+		.mockResolvedValue({ folders: [], rejected: [] });
 	(mockApi.deleteFolder as jest.Mock).mockReset().mockResolvedValue(undefined);
 	(mockApi.listExplicitFolders as jest.Mock).mockReset().mockResolvedValue([]);
 });
@@ -820,5 +824,242 @@ describe("SyncEngine.resyncFolders folders.batch rename", () => {
 
 		expect(disk.has("AR6")).toBe(true);
 		expect(disk.has("A2R6/sub")).toBe(true);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Local folder rename with folder_ops OFF (R3): the explicit-folder markers
+// move with the folder (create at the new path, delete the old marker), or
+// the server keeps the old explicit folder and every device re-creates it.
+// ---------------------------------------------------------------------------
+
+describe("local folder rename moves explicit markers (folder_ops off)", () => {
+	const created = () => [
+		...(mockApi.createFolder as jest.Mock).mock.calls.map((c: any[]) => c[0]),
+		...(mockApi.createFolders as jest.Mock).mock.calls.flatMap((c: any[]) => c[0]),
+	];
+	const deleted = () => (mockApi.deleteFolder as jest.Mock).mock.calls.map((c: any[]) => c[0]);
+
+	test("rename of an explicit folder moves it and its explicit children", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("A/T1");
+		await explicit.add("A/T1/sub");
+		statefulDisk(["A", "A/T2", "A/T2/sub"]);
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+
+		expect(created().sort()).toEqual(["A/T2", "A/T2/sub"]);
+		expect(deleted().sort()).toEqual(["A/T1", "A/T1/sub"]);
+		expect(explicit.all().sort()).toEqual(["A/T2", "A/T2/sub"]);
+	});
+
+	test("the per-descendant folder event sends nothing twice", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("A/T1");
+		await explicit.add("A/T1/sub");
+		statefulDisk(["A", "A/T2", "A/T2/sub"]);
+
+		await Promise.all([
+			engine.handleRename(new TFolder("A/T2/sub", []), "A/T1/sub"),
+			engine.handleRename(new TFolder("A/T2", []), "A/T1"),
+		]);
+
+		expect(created().sort()).toEqual(["A/T2", "A/T2/sub"]);
+		expect(deleted().sort()).toEqual(["A/T1", "A/T1/sub"]);
+		expect(explicit.all().sort()).toEqual(["A/T2", "A/T2/sub"]);
+	});
+
+	test("rename of a non-explicit folder moves its explicit child", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("P/kid");
+		statefulDisk(["Q", "Q/kid"]);
+
+		await engine.handleRename(new TFolder("Q", []), "P");
+
+		expect(created()).toEqual(["Q/kid"]);
+		expect(deleted()).toEqual(["P/kid"]);
+		expect(explicit.all()).toEqual(["Q/kid"]);
+	});
+
+	test("case-only rename moves the marker to the new case", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("A/T1");
+		statefulDisk(["A", "A/t1"]);
+
+		await engine.handleRename(new TFolder("A/t1", []), "A/T1");
+
+		expect(created()).toEqual(["A/t1"]);
+		expect(deleted()).toEqual(["A/T1"]);
+		expect(explicit.all()).toEqual(["A/t1"]);
+	});
+
+	test("offline rename is applied once on reconnect, no duplicates", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("A/T1");
+		await explicit.add("A/T1/sub");
+		const disk = statefulDisk(["A", "A/T2", "A/T2/sub"]);
+		const offline = Object.assign(new Error("net::ERR_INTERNET_DISCONNECTED"), {});
+		(mockApi.createFolder as jest.Mock).mockReset().mockRejectedValue(offline);
+		(mockApi.createFolders as jest.Mock).mockReset().mockRejectedValue(offline);
+		(mockApi.deleteFolder as jest.Mock).mockReset().mockRejectedValue(offline);
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+
+		// Back online: the server still lists the old markers.
+		(mockApi.createFolder as jest.Mock).mockReset().mockResolvedValue({});
+		(mockApi.createFolders as jest.Mock).mockReset().mockResolvedValue({});
+		(mockApi.deleteFolder as jest.Mock).mockReset().mockResolvedValue(undefined);
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["A/T1", "A/T1/sub"]);
+		await engine.resyncFolders();
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValue(["A/T2", "A/T2/sub"]);
+		await engine.resyncFolders();
+
+		expect(created().sort()).toEqual(["A/T2", "A/T2/sub"]);
+		expect(deleted().sort()).toEqual(["A/T1", "A/T1/sub"]);
+		expect(explicit.all().sort()).toEqual(["A/T2", "A/T2/sub"]);
+		// The old folder was never re-created on disk.
+		expect(disk.has("A/T1")).toBe(false);
+		expect(disk.has("A/T2/sub")).toBe(true);
+	});
+
+	test("a failed create keeps the old marker until the new one lands", async () => {
+		// Create refused (5xx or rate limited) while the delete gets through:
+		// deleting the old marker then would leave the server with neither, and
+		// every peer trashes the folder until the create is retried.
+		const { engine, explicit } = await createEngine();
+		await explicit.add("A/T1");
+		const disk = statefulDisk(["A", "A/T2"]);
+		const busy = Object.assign(new Error("Request failed, status 503"), { status: 503 });
+		(mockApi.createFolder as jest.Mock).mockReset().mockRejectedValue(busy);
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+
+		expect(deleted()).toEqual([]);
+
+		// Next good poll: the server still lists the old marker; the create
+		// lands first, then the old marker goes, and A/T1 is never re-made.
+		(mockApi.createFolder as jest.Mock).mockReset().mockResolvedValue({});
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["A/T1"]);
+		await engine.resyncFolders();
+
+		expect(created()).toEqual(["A/T2"]);
+		expect(deleted()).toEqual(["A/T1"]);
+		expect(explicit.all()).toEqual(["A/T2"]);
+		expect(disk.has("A/T1")).toBe(false);
+	});
+
+	test("a subtree's new markers go in one create call", async () => {
+		// The create budget is 120 calls a minute per user: one call per marker
+		// fails a big subtree part way through.
+		const { engine, explicit } = await createEngine();
+		for (const p of ["A/T1", "A/T1/a", "A/T1/b"]) await explicit.add(p);
+		statefulDisk(["A", "A/T2", "A/T2/a", "A/T2/b"]);
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(1);
+		expect(mockApi.createFolder).not.toHaveBeenCalled();
+		expect(created().sort()).toEqual(["A/T2", "A/T2/a", "A/T2/b"]);
+		expect(explicit.all().sort()).toEqual(["A/T2", "A/T2/a", "A/T2/b"]);
+	});
+
+	test("a batch input the server rejects is not tracked as landed", async () => {
+		// `POST /folders/batch` answers 201 but lists inputs it stored nothing
+		// for in `rejected`: tracking one would make the next poll trash it.
+		const { engine, explicit } = await createEngine();
+		for (const p of ["A/T1", "A/T1/a"]) await explicit.add(p);
+		statefulDisk(["A", "A/T2", "A/T2/a"]);
+		(mockApi.createFolders as jest.Mock).mockReset().mockResolvedValue({
+			folders: [{ input: "A/T2", name: "A/T2", count: 0 }],
+			rejected: ["A/T2/a"],
+		});
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+
+		expect(explicit.all()).toEqual(["A/T2"]);
+		expect(deleted()).toEqual(["A/T1"]);
+	});
+
+	test("a 422 create is terminal: no retry, old marker goes next poll", async () => {
+		// The server refuses the name for good (it sanitizes to nothing):
+		// retrying every poll would keep the old marker on every device forever.
+		const { engine, explicit } = await createEngine();
+		await explicit.add("A/T1");
+		statefulDisk(["A", "A/T2"]);
+		const invalid = Object.assign(new Error("Request failed, status 422"), { status: 422 });
+		(mockApi.createFolder as jest.Mock).mockReset().mockRejectedValue(invalid);
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["A/T1"]);
+		await engine.resyncFolders();
+
+		expect(mockApi.createFolder).toHaveBeenCalledTimes(1);
+		expect(deleted()).toEqual(["A/T1"]);
+	});
+
+	test("folder_ops ON: the folder op owns it, no marker calls", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("A/T1");
+		await engine.setFolderOpsEnabled(true);
+		statefulDisk(["A", "A/T2"]);
+
+		await engine.handleRename(new TFolder("A/T2", []), "A/T1");
+
+		expect(created()).toEqual([]);
+		expect(deleted()).toEqual([]);
+		expect(explicit.all()).toEqual(["A/T1"]);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Server cascade rename the device missed (R1): the re-poll drops a nested
+// explicit chain; every empty one must go, and nothing is re-seeded.
+// ---------------------------------------------------------------------------
+
+describe("dropped explicit folders after a missed rename", () => {
+	test("a dropped nested chain is trashed whole, not just the deepest", async () => {
+		const { engine, explicit } = await createEngine();
+		for (const p of ["M", "M/D", "M/D/s"]) await explicit.add(p);
+		const disk = statefulDisk(["M", "M/D", "M/D/s"]);
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce([]);
+
+		await engine.resyncFolders();
+
+		expect(disk.has("M/D/s")).toBe(false);
+		expect(disk.has("M/D")).toBe(false);
+		expect(disk.has("M")).toBe(false);
+		expect(mockApi.deleteFolder).not.toHaveBeenCalled();
+	});
+
+	test("a failed refetch on a rename batch leaves the old folder after the next good poll", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("AR6/sub");
+		const disk = statefulDisk(["AR6", "AR6/sub"]);
+		(mockApi.listExplicitFolders as jest.Mock).mockRejectedValueOnce(new Error("timeout"));
+
+		await engine.resyncFolders({ op: "rename", from: "AR6", folder: "A2R6" });
+		expect(disk.has("AR6")).toBe(true);
+
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["A2R6/sub"]);
+		await engine.resyncFolders();
+
+		expect(disk.has("AR6")).toBe(false);
+		expect(disk.has("A2R6/sub")).toBe(true);
+	});
+
+	test("seed skips a folder the server just dropped", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("Kept");
+		// Still holds a non-syncable file, so the trash pass keeps it on disk.
+		const disk = statefulDisk(["Kept"]);
+		const kept = disk.get("Kept") as TFolder;
+		kept.children.push(new TFile("Kept/a.txt"));
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce([]);
+		await engine.resyncFolders();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue([kept]);
+
+		await engine.seedEmptyFolders();
+
+		expect(mockApi.createFolder).not.toHaveBeenCalled();
 	});
 });
