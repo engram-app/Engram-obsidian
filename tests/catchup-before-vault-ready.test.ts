@@ -123,3 +123,29 @@ describe("#738 replay before the vault is indexed", () => {
 		expect(push).not.toHaveBeenCalled();
 	});
 });
+
+describe("#738 live delete before the vault is indexed", () => {
+	test("a socket delete before setReady leaves the note for the startup replay", async () => {
+		const d = restartingDevice();
+
+		// Another device deletes the note while this one is still indexing: the
+		// live broadcast reaches a vault that answers null for every path.
+		await d.engine.handleStreamEvent({
+			event_type: "delete",
+			path: PATH,
+			id: ID,
+			seq: 81,
+			timestamp: Date.now(),
+			kind: "note",
+		} as never);
+
+		expect(d.map.get(PATH)).toBe(ID);
+
+		d.vault.indexed = true;
+		d.engine.setReady();
+		await d.engine.catchupViaSeqReplay();
+
+		expect(d.app.fileManager.trashFile).toHaveBeenCalledWith(d.file);
+		expect(d.engine.getCatchupSeq()).toBe(81);
+	});
+});

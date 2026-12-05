@@ -12070,6 +12070,17 @@ export class SyncEngine {
 			devLog().log("sync-blocked", "handleStreamEvent short-circuited — gate closed");
 			return;
 		}
+		// Before setReady the vault is still being indexed and answers null for
+		// paths that exist (#738). A delete applied now finds "no local file",
+		// forgets the id and tears the room down, so the replay after setReady
+		// no longer recognises the file and startup pushes it back as new.
+		// Dropping is safe: every broadcast is also a row in the seq-ordered
+		// op log, and the cursor has not moved, so the startup replay (or the
+		// next join's) delivers it against the indexed vault.
+		if (!this.ready) {
+			devLog().log("ws", "handleStreamEvent deferred: vault not indexed yet");
+			return;
+		}
 		if (this.shouldIgnore(event.path)) return;
 		// handleStreamEvent admitted the event for the vault active now; the
 		// relocation below awaits a manifest.
