@@ -141,6 +141,31 @@ export const MAX_CRDT_NOTE_BYTES = 4 * 1024 * 1024;
  *  this with the authoritative head. */
 export const CRDT_HEAD_CREATED = "__crdt_created__";
 
+/** Sentinel `crdtHead` for "the server holds this note, but this device has not
+ *  proven its doc reached any server head". A `note_yjs_update` fan-out pairs
+ *  ONE update with the head of the server's WHOLE doc, so a delta that applies
+ *  without a causal gap still says nothing about edits whose fan-outs were lost
+ *  (B's edit missed, C's independent delta lands: no gap, B still absent). The
+ *  head cannot be checked locally either: the server hashes yrs's state vector
+ *  in HashMap order, Yjs encodes it sorted, so the bytes differ. Non-null, so
+ *  `hasServerNote` holds; never equal to a real head, so the live-bound heal's
+ *  head-equality skip never fires on it. Distinct from CRDT_HEAD_CREATED, which
+ *  means "never merged a server op" (`isUnconvergedEmptyPlaceholder`). */
+export const CRDT_HEAD_UNVERIFIED = "__crdt_unverified__";
+
+/** A real head read back from data.json is not proof: builds before
+ *  CRDT_HEAD_UNVERIFIED stored the fan-out's whole-doc head, so a device that
+ *  already missed an edit saved a head equal to the server's. While no one
+ *  edits that note the manifest head never moves, and the live-bound heal
+ *  would skip it forever. Demote it to "server-known, unproven" (still
+ *  non-null for `hasServerNote`); cost is one heal per open note per start.
+ *  The sentinels keep their meaning. */
+function distrustPersistedHead(state: FileSyncState): FileSyncState {
+	const head = state.crdtHead;
+	if (head == null || head === CRDT_HEAD_CREATED || head === CRDT_HEAD_UNVERIFIED) return state;
+	return { ...state, crdtHead: CRDT_HEAD_UNVERIFIED };
+}
+
 /** Most re-uploads of a lost attachment blob one catch-up pass may start
  *  (see handleBlobMissing). The rest stay Sync Center issues until a later
  *  pass, so a full replay of a vault that lost its bytes is not an upload
@@ -3443,7 +3468,10 @@ export class SyncEngine {
 	 *  server state, and its flush (`flushFromCrdt` with `loadedId`) merges the
 	 *  drift in or keeps one copy. That one interlock covers every route a
 	 *  first state arrives by (fan-out, `crdt_doc_state`, room STEP2).
-	 *  Best-effort: isolates its own failure, never throws. */
+	 *  Best-effort: isolates its own failure, never throws.
+	 *
+	 *  `head` is recorded on a gap-free apply, so it must be one `update` proves:
+	 *  a full server state's own head (the load gate), else CRDT_HEAD_UNVERIFIED. */
 	private async adoptHistoryLessNote(
 		path: string,
 		noteId: string,
@@ -4626,7 +4654,7 @@ export class SyncEngine {
 	/** Import sync state from persisted data. */
 	importSyncState(data: Record<string, FileSyncState>): void {
 		for (const [path, state] of Object.entries(data)) {
-			this.stampSyncedRow(path, state);
+			this.stampSyncedRow(path, distrustPersistedHead(state));
 		}
 	}
 
@@ -10619,7 +10647,9 @@ export class SyncEngine {
 	applyPushedNoteUpdate(
 		noteId: string,
 		update: Uint8Array,
-		head: string,
+		// The server's whole-doc head. Deliberately never recorded: one delta
+		// cannot prove the doc reached it (see CRDT_HEAD_UNVERIFIED).
+		_serverHead: string,
 	): Promise<"applied" | "deferred"> {
 		// An unmapped id starts its manifest heal NOW, outside the lane, so a
 		// burst of updates for it joins one in-flight fetch.
@@ -10646,7 +10676,7 @@ export class SyncEngine {
 			this.serial.run(noteId, async () =>
 				// Queued before a vault switch: it belongs to the old vault.
 				vault === this.settings.vaultId
-					? this.applyPushedNoteUpdateNow(noteId, update, head)
+					? this.applyPushedNoteUpdateNow(noteId, update)
 					: "deferred",
 			),
 		);
@@ -10655,7 +10685,6 @@ export class SyncEngine {
 	private async applyPushedNoteUpdateNow(
 		noteId: string,
 		update: Uint8Array,
-		head: string,
 	): Promise<"applied" | "deferred"> {
 		if (!this.crdt) return "deferred";
 		// A fan-out for a note THIS device just deleted must not resurrect it —
@@ -10719,11 +10748,11 @@ export class SyncEngine {
 			try {
 				await this.crdt.applyRemoteUpdate(noteId, update);
 				// A fan-out is authoritative proof the server holds this note's row, so
-				// record a non-null crdtHead for hasServerNote's write-routing. Its
-				// VALUE gates no convergence path (the only reader tests != null), so a
-				// still-gapped doc is not stranded: catch-up re-converges it, keyed on
-				// serverHash, which this path never advances.
-				this.setCrdtHead(path, head);
+				// record a non-null crdtHead for hasServerNote's write-routing. Never
+				// the broadcast `head`: the live-bound heal skips a note whose stored
+				// head equals the manifest's, and this delta (pending or not) does not
+				// prove the doc holds every op in it. See CRDT_HEAD_UNVERIFIED.
+				this.setCrdtHead(path, CRDT_HEAD_UNVERIFIED);
 				return "applied";
 			} catch (e) {
 				rlog().error(
@@ -10769,9 +10798,16 @@ export class SyncEngine {
 					this.socketConverge(path, noteId);
 					return "deferred";
 				}
-				this.setCrdtHead(path, head); // crdtHead persists under the vault path
+				// No gap is still not proof of `head` (ops whose fan-out was lost
+				// leave no gap): server-known, head unverified. See CRDT_HEAD_UNVERIFIED.
+				this.setCrdtHead(path, CRDT_HEAD_UNVERIFIED); // persists under the vault path
 			} else {
-				const adopted = await this.adoptHistoryLessNote(path, noteId, update, head);
+				const adopted = await this.adoptHistoryLessNote(
+					path,
+					noteId,
+					update,
+					CRDT_HEAD_UNVERIFIED,
+				);
 				if (adopted !== "applied") return "deferred";
 			}
 			this.hibernateIfIdle(path, noteId);

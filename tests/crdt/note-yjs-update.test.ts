@@ -9,7 +9,7 @@ import "fake-indexeddb/auto";
 import type { EngramApi } from "../../src/api";
 import { NoteIdMap } from "../../src/crdt/note-id-map";
 import type { ProviderRegistry as CrdtManager } from "../../src/crdt/provider-registry";
-import { SyncEngine } from "../../src/sync";
+import { CRDT_HEAD_UNVERIFIED, SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
 /** Mark a note_id as server-confirmed — same pattern as tests/sync-cold-receive.test.ts. */
@@ -80,7 +80,7 @@ describe("applyPushedNoteUpdate (note_yjs_update)", () => {
 		await (e as any).applyPushedNoteUpdate("id-a", update, "SRV");
 
 		expect(applied).toEqual([{ id: "id-a", update }]);
-		expect((e as any).getCrdtHead("a.md")).toBe("SRV");
+		expect((e as any).getCrdtHead("a.md")).toBe(CRDT_HEAD_UNVERIFIED);
 		expect(closed).toEqual(["id-a"]); // idle doc freed after the head is durably set
 	});
 
@@ -99,22 +99,23 @@ describe("applyPushedNoteUpdate (note_yjs_update)", () => {
 		await (e as any).applyPushedNoteUpdate("id-a", update, "SRV");
 
 		expect(applied).toEqual([{ id: "id-a", update }]);
-		expect((e as any).getCrdtHead("a.md")).toBe("SRV"); // converged → head recorded
+		expect((e as any).getCrdtHead("a.md")).toBe(CRDT_HEAD_UNVERIFIED); // server-known, head unproven
 		// STILL never hibernated: the editor owns an open note's doc lifecycle.
 		expect(closed).toEqual([]);
 	});
 
 	test("a live-bound note records a non-null crdtHead after applying (write-routing)", async () => {
 		// A fan-out is authoritative proof the server holds the row, so hasServerNote
-		// must see a non-null head. The head's VALUE gates no convergence path (its
-		// only reader tests != null), so a still-gapped doc is not stranded.
+		// must see a non-null head. Never the broadcast head: the live-bound heal
+		// skips a note whose head equals the manifest's, and one delta does not
+		// prove the doc has it (tests/crdt/fanout-head-unproven.test.ts).
 		const { e, applied } = noteEngine({ live: () => true });
 		markConfirmed(e, "id-a");
 
 		await (e as any).applyPushedNoteUpdate("id-a", new Uint8Array([1]), "SRV");
 
 		expect(applied).toEqual([{ id: "id-a", update: new Uint8Array([1]) }]);
-		expect((e as any).getCrdtHead("a.md")).toBe("SRV");
+		expect((e as any).getCrdtHead("a.md")).toBe(CRDT_HEAD_UNVERIFIED);
 	});
 
 	test("a note that becomes live-bound DURING the apply is NOT hibernated (re-checked after the await)", async () => {
@@ -132,7 +133,7 @@ describe("applyPushedNoteUpdate (note_yjs_update)", () => {
 		await (e as any).applyPushedNoteUpdate("id-a", new Uint8Array([1]), "SRV");
 
 		expect(applied).toEqual([{ id: "id-a", update: new Uint8Array([1]) }]);
-		expect((e as any).getCrdtHead("a.md")).toBe("SRV"); // head still recorded
+		expect((e as any).getCrdtHead("a.md")).toBe(CRDT_HEAD_UNVERIFIED); // server-known still recorded
 		expect(closed).toEqual([]); // but the doc stays resident for the editor
 	});
 
@@ -149,7 +150,7 @@ describe("applyPushedNoteUpdate (note_yjs_update)", () => {
 		await (e as any).applyPushedNoteUpdate("id-a", new Uint8Array([1]), "SRV");
 
 		expect(applied).toEqual([{ id: "id-a", update: new Uint8Array([1]) }]);
-		expect((e as any).getCrdtHead("a.md")).toBe("SRV");
+		expect((e as any).getCrdtHead("a.md")).toBe(CRDT_HEAD_UNVERIFIED);
 		expect((e as any).isNoteConfirmed("id-a")).toBe(true);
 	});
 
@@ -185,7 +186,7 @@ describe("applyPushedNoteUpdate (note_yjs_update)", () => {
 		expect(r).toBe("applied");
 		expect(applied).toEqual([{ id: "id-x", update: new Uint8Array([7]) }]);
 		expect((e as any).noteIdMap.pathForId("id-x")).toBe("x.md");
-		expect((e as any).getCrdtHead("x.md")).toBe("SRV");
+		expect((e as any).getCrdtHead("x.md")).toBe(CRDT_HEAD_UNVERIFIED);
 	});
 
 	test("applyRemoteUpdate failure leaves the head unadvanced and the doc NOT hibernated (isolated, no throw, retry-safe)", async () => {
@@ -260,7 +261,7 @@ describe("applyPushedNoteUpdate — gap heal (missed-open reconnect)", () => {
 		expect((e as any).getCrdtHead("a.md")).toBe("server-head");
 	});
 
-	test("no gap → advances to the broadcast head without any re-handshake", async () => {
+	test("no gap → server-known (head unverified) without any re-handshake", async () => {
 		const { e, applied, enroll } = gapEngine({
 			hasPendingGap: async () => false,
 		});
@@ -269,7 +270,7 @@ describe("applyPushedNoteUpdate — gap heal (missed-open reconnect)", () => {
 
 		expect(applied).toEqual([{ id: "id-a", update: new Uint8Array([1]) }]);
 		expect(enroll).not.toHaveBeenCalled();
-		expect((e as any).getCrdtHead("a.md")).toBe("SRV");
+		expect((e as any).getCrdtHead("a.md")).toBe(CRDT_HEAD_UNVERIFIED);
 	});
 });
 
