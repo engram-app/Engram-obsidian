@@ -30,6 +30,10 @@ async function setup(getManifest: () => Promise<unknown>, wire: "test" | "prod" 
 		tree.set(f.path, f);
 		(tree.get(parentOf(f.path)) as TFolder | undefined)?.children.push(f);
 	};
+	const detach = (f: TFolder | TFile) => {
+		const up = tree.get(parentOf(f.path)) as TFolder | undefined;
+		if (up) up.children = up.children.filter((c) => c !== f);
+	};
 	for (const p of ["E2E", ROOT, `${ROOT}/src`]) attach(new TFolder(p, []));
 	attach(new TFile(`${ROOT}/src/n.md`));
 	attach(new TFile(`${ROOT}/src/img.png`));
@@ -46,6 +50,8 @@ async function setup(getManifest: () => Promise<unknown>, wire: "test" | "prod" 
 			rename: async (f: TFolder, to: string) => {
 				const from = f.path;
 				renames.push([from, to]);
+				detach(f);
+				(tree.get(parentOf(to)) as TFolder | undefined)?.children.push(f);
 				for (const [p, node] of [...tree]) {
 					if (p === from || p.startsWith(`${from}/`)) {
 						tree.delete(p);
@@ -56,6 +62,12 @@ async function setup(getManifest: () => Promise<unknown>, wire: "test" | "prod" 
 				}
 			},
 			createFolder: async (p: string) => attach(new TFolder(p, [])),
+		},
+		fileManager: {
+			trashFile: async (f: TFolder | TFile) => {
+				detach(f);
+				tree.delete(f.path);
+			},
 		},
 		workspace: { getActiveViewOfType: () => null },
 	} as any;
@@ -389,4 +401,46 @@ test("the manifest pass leaves a child of a folder with our pending rename in pl
 	expect(renames).toEqual([]);
 	expect(tree.has(`${ROOT}/src/n.md`)).toBe(true);
 	expect(engine.folderOps.index.pathFor("fD")).toBe(`${ROOT}/src`);
+});
+
+// 0.106.0 staging matrix B, 10/11 rerun on plugin main 5ab09b77 (#742): after
+// the move into new parents above, the server moves the folder BACK. The disk
+// follow is one vault.rename, which left the emptied new parents (`NP`,
+// `NP/Inner`) on disk. The next catch-up's seedEmptyFolders then pushed them
+// as explicit server folders (explicit f -> t at 01:37:46Z), so they spread
+// to every device. Plugin 1.40.0 moved the notes one by one, whose
+// removeEmptyFolders walk removed them.
+async function moveIntoNewParentsAndBack(explicit: string[] = []) {
+	const s = await setup(async () => NEW_PARENTS_MANIFEST);
+	(s.engine as any).explicitFolders = {
+		has: (p: string) => explicit.includes(p),
+		add: async () => {},
+		delete: async () => {},
+		all: () => explicit,
+	};
+	s.engine.learnFolders([...FOLDERS.slice(0, 2), { id: "fD", parent_id: "fR", name: "src" }]);
+	const rows = new Map(NEW_PARENTS.map((r) => [r.id, r]));
+	for (const id of ["fN", "fI", "fD"])
+		await s.engine.onFolderChanged({ ...rows.get(id)!, seq: 9 });
+	await s.engine.onFolderChanged({ id: "fD", parent_id: "fR", name: "src", seq: 10 });
+	return s;
+}
+
+test("a folder moved into new parents and back leaves no empty new parents", async () => {
+	const { renames, tree } = await moveIntoNewParentsAndBack();
+	expect(renames).toEqual([
+		[`${ROOT}/src`, `${ROOT}/NP/Inner/src`],
+		[`${ROOT}/NP/Inner/src`, `${ROOT}/src`],
+	]);
+	expect(tree.has(`${ROOT}/src/n.md`)).toBe(true);
+	expect(tree.has(`${ROOT}/NP/Inner`)).toBe(false);
+	expect(tree.has(`${ROOT}/NP`)).toBe(false);
+	expect(tree.has(ROOT)).toBe(true);
+});
+
+test("a folder moved back out keeps an explicit (user-made) empty parent", async () => {
+	const { tree } = await moveIntoNewParentsAndBack([`${ROOT}/NP`]);
+	expect(tree.has(`${ROOT}/src/n.md`)).toBe(true);
+	expect(tree.has(`${ROOT}/NP/Inner`)).toBe(false);
+	expect(tree.has(`${ROOT}/NP`)).toBe(true);
 });
