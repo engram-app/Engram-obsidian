@@ -35,6 +35,14 @@ export type CrdtOp = {
 };
 
 /** Why an op was dropped without being acked. */
+/** May a bound (TTL, `maxQueue`, `maxAttempts`) drop `op`? Never a delete
+ *  (#745): it has no fallback, so dropping one lets the next pull resurrect
+ *  the note. Staleness is the server's call instead (`base_sv`). The ONE rule
+ *  every bound in this queue applies. */
+function droppable(op: CrdtOp): boolean {
+	return op.kind !== "delete";
+}
+
 export type DropReason = "ttl" | "overflow" | "max-attempts" | "vault-changed";
 
 /** Result of an outbound send attempt. `held`: not sent because a known,
@@ -69,7 +77,8 @@ export interface RateLimitedReply {
 }
 
 /** Max distinct pending docId ops. Bounds memory across long offline spells;
- *  overflow drops the oldest pending op rather than growing unbounded. */
+ *  overflow drops the oldest pending create or msg rather than growing
+ *  unbounded. Deletes are never dropped, so they alone may exceed it. */
 export const MAX_QUEUE = 500;
 
 /** Ops older than this (by `enqueuedAt`) are stale and dropped, never sent.
@@ -276,18 +285,23 @@ export class CrdtOpQueue {
 		await this.flush();
 	}
 
-	/** Evict the oldest CREATE if there is one, else the oldest op. A dropped
-	 *  create is recoverable (its file stays untracked, so the self-heal sweep
-	 *  re-pushes it); a dropped delete has no fallback and resurrects the note. */
+	/** Evict the oldest CREATE if there is one, else the oldest droppable op.
+	 *  A dropped create is recoverable (its file stays untracked, so the
+	 *  self-heal sweep re-pushes it). A delete is never evicted (`droppable`):
+	 *  a queue holding only deletes grows past `maxQueue`, bounded by the
+	 *  notes in the vault (an offline 600-note folder delete lost its oldest
+	 *  100 deletes here, and those notes came back on the next pull). */
 	private evictOldest(): void {
 		let victim: string | undefined;
+		let oldest: string | undefined;
 		for (const [docId, e] of this.entries) {
 			if (e.op.kind === "create") {
 				victim = docId;
 				break;
 			}
+			if (oldest === undefined && droppable(e.op)) oldest = docId;
 		}
-		victim ??= this.entries.keys().next().value;
+		victim ??= oldest;
 		if (victim === undefined) return;
 		const entry = this.entries.get(victim);
 		this.entries.delete(victim);
@@ -343,7 +357,7 @@ export class CrdtOpQueue {
 	 *  state this device last saw (`baseSv`), and the server refuses it if the
 	 *  note changed since. The ONE rule both `load` and the send loop apply. */
 	private expired(op: CrdtOp, now: number): boolean {
-		return op.kind !== "delete" && now - op.enqueuedAt > this.opts.opTtlMs;
+		return droppable(op) && now - op.enqueuedAt > this.opts.opTtlMs;
 	}
 
 	/** Flat snapshot of pending ops, for persistence. */
@@ -428,7 +442,9 @@ export class CrdtOpQueue {
 			return;
 		}
 		entry.op.attempts += 1;
-		if (entry.op.attempts >= this.opts.maxAttempts) {
+		// A delete keeps retrying at the backoff ceiling (`droppable`): 8 failed
+		// sends (a deploy, a shed `busy`) used to drop it for good.
+		if (entry.op.attempts >= this.opts.maxAttempts && droppable(entry.op)) {
 			this.entries.delete(docId);
 			this.onDrop?.(entry.op, "max-attempts");
 			this.schedulePersist();

@@ -25,8 +25,9 @@
  *      (`isNameTaken`) is also parked by the caller so it is not re-sent until
  *      the file changes; a `stale_base` delete restores the note.
  *
- * A truly-stuck retryable/limit op is still bounded: the queue drops it after
- * MAX_ATTEMPTS (onDrop "max-attempts") or OP_TTL_MS, so nothing retries forever.
+ * A truly-stuck retryable/limit create is still bounded: the queue drops it
+ * after MAX_ATTEMPTS (onDrop "max-attempts") or OP_TTL_MS. A delete is never
+ * dropped (#745): it retries at MAX_BACKOFF_MS until the server takes it.
  */
 
 import { rateLimitWaitMs } from "./backoff";
