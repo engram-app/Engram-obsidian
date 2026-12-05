@@ -313,3 +313,80 @@ test("a failed folder rename does not undo a server re-key of a data.json note",
 	expect(ids.pathForId("n1")).toBe(`${ROOT}/dst/n.md`);
 	expect(ids.store.doc!.getMap<any>("filemeta_v0").get(`${ROOT}/src/n.md`)).toBeUndefined();
 });
+
+// 0.106.0 staging matrix part B, control row (plugin 097848ee): a REST move of
+// a KNOWN folder into parents that do not exist yet (`Ctl106/Src ->
+// Ctl106/NP/Inner/Src`) writes the two new parents and the moved row. The
+// unknown parent sends the change through the manifest pass, which followed
+// the known folder by its index paths: its new parent was not learned yet, so
+// it read no target, learned the row and moved nothing on disk. The notes then
+// followed one by one and the emptied old folder stayed for good. Plugin
+// 1.40.0 learned the parents first and renamed the folder.
+const NEW_PARENTS = [
+	...FOLDERS.slice(0, 2),
+	{ id: "fN", parent_id: "fR", name: "NP" },
+	{ id: "fI", parent_id: "fN", name: "Inner" },
+	{ id: "fD", parent_id: "fI", name: "src" },
+];
+const NEW_PARENTS_MANIFEST = {
+	notes: [{ id: "n1", path: `${ROOT}/NP/Inner/src/n.md`, content_hash: "h" }],
+	attachments: [{ path: `${ROOT}/NP/Inner/src/img.png`, content_hash: "a" }],
+	total_notes: 1,
+	total_attachments: 1,
+	folders: NEW_PARENTS,
+};
+
+for (const order of [
+	["fN", "fI", "fD"],
+	["fD", "fN", "fI"],
+]) {
+	test(`a known folder moved into parents not made yet leaves no old folder (${order.join(",")})`, async () => {
+		const { engine, renames, tree } = await setup(async () => NEW_PARENTS_MANIFEST);
+		engine.learnFolders([...FOLDERS.slice(0, 2), { id: "fD", parent_id: "fR", name: "src" }]);
+		const rows = new Map(NEW_PARENTS.map((r) => [r.id, r]));
+		for (const id of order) await engine.onFolderChanged({ ...rows.get(id)!, seq: 9 });
+		expect(renames).toEqual([[`${ROOT}/src`, `${ROOT}/NP/Inner/src`]]);
+		expect(tree.has(`${ROOT}/src`)).toBe(false);
+		expect(tree.has(`${ROOT}/NP/Inner/src/n.md`)).toBe(true);
+		expect(tree.has(`${ROOT}/NP/Inner/src/img.png`)).toBe(true);
+		expect(engine.folderOps.index.pathFor("fD")).toBe(`${ROOT}/NP/Inner/src`);
+	});
+}
+
+test("the manifest pass moves a known folder into parents not made yet", async () => {
+	const { engine, renames, tree } = await setup(async () => null);
+	engine.learnFolders([...FOLDERS.slice(0, 2), { id: "fD", parent_id: "fR", name: "src" }]);
+	await (engine as any).syncManifestFolders(NEW_PARENTS_MANIFEST);
+	expect(renames).toEqual([[`${ROOT}/src`, `${ROOT}/NP/Inner/src`]]);
+	expect(tree.has(`${ROOT}/src`)).toBe(false);
+	expect(engine.folderOps.index.pathFor("fD")).toBe(`${ROOT}/NP/Inner/src`);
+});
+
+// Review of the fix above: following by the server's path must not undo the
+// user's own pending rename of a PARENT. The manifest predates that op, so it
+// still names the old parent; only the parent's row is skipped as pending, and
+// its child read the server path under the old parent name.
+test("the manifest pass leaves a child of a folder with our pending rename in place", async () => {
+	const { engine, renames, tree } = await setup(async () => null);
+	engine.learnFolders([
+		FOLDERS[0],
+		{ id: "fR", parent_id: "fE", name: "Old" },
+		{ id: "fD", parent_id: "fR", name: "src" },
+	]);
+	// The user renamed E2E/Old -> E2E/Att108 here; the op is not answered yet.
+	engine.folderOps.move("fR", "fE", "Att108", "E2E/Old", ROOT);
+	await (engine as any).syncManifestFolders({
+		notes: [{ id: "n1", path: "E2E/Old/src/n.md", content_hash: "h" }],
+		attachments: [],
+		total_notes: 1,
+		total_attachments: 0,
+		folders: [
+			FOLDERS[0],
+			{ id: "fR", parent_id: "fE", name: "Old" },
+			{ id: "fD", parent_id: "fR", name: "src" },
+		],
+	});
+	expect(renames).toEqual([]);
+	expect(tree.has(`${ROOT}/src/n.md`)).toBe(true);
+	expect(engine.folderOps.index.pathFor("fD")).toBe(`${ROOT}/src`);
+});
