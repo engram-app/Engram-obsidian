@@ -153,6 +153,19 @@ export const CRDT_HEAD_CREATED = "__crdt_created__";
  *  means "never merged a server op" (`isUnconvergedEmptyPlaceholder`). */
 export const CRDT_HEAD_UNVERIFIED = "__crdt_unverified__";
 
+/** A real head read back from data.json is not proof: builds before
+ *  CRDT_HEAD_UNVERIFIED stored the fan-out's whole-doc head, so a device that
+ *  already missed an edit saved a head equal to the server's. While no one
+ *  edits that note the manifest head never moves, and the live-bound heal
+ *  would skip it forever. Demote it to "server-known, unproven" (still
+ *  non-null for `hasServerNote`); cost is one heal per open note per start.
+ *  The sentinels keep their meaning. */
+function distrustPersistedHead(state: FileSyncState): FileSyncState {
+	const head = state.crdtHead;
+	if (head == null || head === CRDT_HEAD_CREATED || head === CRDT_HEAD_UNVERIFIED) return state;
+	return { ...state, crdtHead: CRDT_HEAD_UNVERIFIED };
+}
+
 /** Most re-uploads of a lost attachment blob one catch-up pass may start
  *  (see handleBlobMissing). The rest stay Sync Center issues until a later
  *  pass, so a full replay of a vault that lost its bytes is not an upload
@@ -4641,7 +4654,7 @@ export class SyncEngine {
 	/** Import sync state from persisted data. */
 	importSyncState(data: Record<string, FileSyncState>): void {
 		for (const [path, state] of Object.entries(data)) {
-			this.stampSyncedRow(path, state);
+			this.stampSyncedRow(path, distrustPersistedHead(state));
 		}
 	}
 

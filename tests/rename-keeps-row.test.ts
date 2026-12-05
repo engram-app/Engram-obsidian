@@ -16,10 +16,12 @@ import { TFile } from "obsidian";
 import type { EngramApi } from "../src/api";
 import { fnv1a } from "../src/content-hash";
 import { NoteIdMap } from "../src/crdt/note-id-map";
-import { SyncEngine } from "../src/sync";
+import { CRDT_HEAD_UNVERIFIED, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
 
-const ROW = { hash: 1234, crdtHead: "head-1", seq: 7, version: 3, serverHash: "H" };
+// A current build persists the unverified sentinel (a saved real head is
+// demoted on import, see distrustPersistedHead).
+const ROW = { hash: 1234, crdtHead: CRDT_HEAD_UNVERIFIED, seq: 7, version: 3, serverHash: "H" };
 
 function engineWith(files: Record<string, string> = {}) {
 	const tfile = (path: string) => ({ path, extension: "md", stat: { size: 10 } });

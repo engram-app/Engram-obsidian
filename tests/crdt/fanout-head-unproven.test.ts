@@ -15,7 +15,7 @@ import * as Y from "yjs";
 import type { EngramApi } from "../../src/api";
 import { NoteIdMap } from "../../src/crdt/note-id-map";
 import type { ProviderRegistry as CrdtManager } from "../../src/crdt/provider-registry";
-import { SyncEngine } from "../../src/sync";
+import { CRDT_HEAD_CREATED, SyncEngine } from "../../src/sync";
 import type { ManifestResponse } from "../../src/types";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
@@ -139,5 +139,27 @@ describe("fan-out head is never stored unless the doc provably has it", () => {
 		expect(a.store.pendingStructs).not.toBeNull();
 		expect((e as any).getCrdtHead("a.md")).not.toBe(SERVER_HEAD_WITH_B);
 		expect((e as any).getCrdtHead("a.md")).not.toBeUndefined();
+	});
+
+	test("a head persisted by an older build is not trusted: the heal still re-pulls the open note", async () => {
+		// A device that already hit the bug saved the server head to data.json.
+		// If nothing else edits the note, the manifest head never moves, so a
+		// trusted saved head would skip the heal forever and B's edit stays lost.
+		const { a } = scenario();
+		const e = engineFor(a, true);
+		const converge = mock();
+		(e as any).stageAndConverge = converge;
+		e.importSyncState({
+			"a.md": { hash: 1, crdtHead: SERVER_HEAD_WITH_B },
+			"b.md": { hash: 2, crdtHead: CRDT_HEAD_CREATED },
+		});
+
+		const poked = await (e as any).healDivergedLiveBoundNotes(manifest(SERVER_HEAD_WITH_B));
+
+		expect(poked).toBe(1);
+		expect(converge).toHaveBeenCalledWith("id-a", "a.md", "srv-hash", null);
+		// Server-known stays server-known, and the create placeholder keeps its meaning.
+		expect((e as any).getCrdtHead("a.md")).not.toBeUndefined();
+		expect((e as any).getCrdtHead("b.md")).toBe(CRDT_HEAD_CREATED);
 	});
 });

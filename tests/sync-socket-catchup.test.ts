@@ -731,11 +731,11 @@ describe("healDivergedLiveBoundNotes (cursor-independent live-bound re-converge)
 	test("E1: skips when the manifest crdt_head equals the recorded crdtHead — op-level converged, no STEP1 refire", async () => {
 		const engine = makeEngineWithCrdt({ closeDoc: () => {} });
 		engine.setLiveBoundCheck((p) => p === "Notes/a.md");
-		// serverHash is stale (a fan-out recorded crdtHead but not serverHash),
-		// yet the head matches — the doc provably holds the server state.
-		engine.importSyncState({
-			"Notes/a.md": { hash: 1, serverHash: "H1", crdtHead: "HEAD-X" },
-		});
+		// serverHash is stale, yet a head proven this session (the load gate's
+		// full server state) matches: the doc provably holds the server state.
+		// Seeded in memory: a head read back from data.json is not trusted.
+		engine.importSyncState({ "Notes/a.md": { hash: 1, serverHash: "H1" } });
+		(engine as any).setCrdtHead("Notes/a.md", "HEAD-X");
 		const converge = spyOn(engine as any, "socketConverge").mockImplementation(() => {});
 
 		await (engine as any).healDivergedLiveBoundNotes({
