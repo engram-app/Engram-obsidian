@@ -2869,7 +2869,15 @@ export default class EngramSyncPlugin extends Plugin {
 				channel.currentVaultId = () => this.settings.vaultId ?? null;
 
 				channel.onEvent = (event) => {
-					void this.syncEngine.handleStreamEvent(event);
+					// Never awaited (frames keep arriving), but never silent: a
+					// rejected event used to vanish here, so a failed apply left no
+					// trace at all (0.106.0 staging matrix row 12).
+					this.syncEngine.handleStreamEvent(event).catch((e: unknown) => {
+						rlog().warn(
+							"ws",
+							`Stream event failed: ${event.event_type} ${event.kind ?? "note"} ${noteRef(event.path)}: ${errMsg(e, event.path)}`,
+						);
+					});
 				};
 
 				channel.onStatusChange = (connected) => {
