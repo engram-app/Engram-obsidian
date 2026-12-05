@@ -92,6 +92,17 @@ describe("a delete refused as stale_base restores the note", () => {
 		expect(apply).toHaveBeenCalledWith(row);
 	});
 
+	test("a vault switch inside the deferral restores nothing into the new vault", async () => {
+		const { e } = makeEngine(new Uint8Array([0]));
+		const apply = mock(async () => true);
+		(e as any).applySyncChange = apply;
+
+		e.onCrdtOpTerminal(op, "stale_base", { reason: "stale_base", change: row });
+		(e as any).vaultGeneration++; // what wipePerVaultState does first on a switch
+		await new Promise((r) => setTimeout(r, 5));
+		expect(apply).not.toHaveBeenCalled();
+	});
+
 	test("a refusal without a row still tells the user, and applies nothing", async () => {
 		const { e } = makeEngine(new Uint8Array([0]));
 		const apply = mock(async () => true);

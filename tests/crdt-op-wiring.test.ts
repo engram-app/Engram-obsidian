@@ -268,6 +268,33 @@ describe("makeCrdtOpSend dispatch + taxonomy", () => {
 		expect(onTerminal.mock.calls[0]?.[2]?.change).toEqual(row);
 	});
 
+	// A refusal that lands after a vault switch is about the OLD vault: its
+	// row must not be restored (nor a file parked) in the new one, as a create
+	// acked after a switch is not bound in it.
+	test("a stale_base reply landing after a vault switch is not handed on", async () => {
+		const row = { type: "note", id: "d1", seq: 9, path: "d1.md", content: "vault A text" };
+		let vault = "vault-a";
+		const crdtDeleteAcked = mock(async (_docId: string, _baseSv?: string) => {
+			vault = "vault-b"; // the user switches vaults while the delete is in flight
+			throw new Error(
+				`request failed: ${JSON.stringify({ reason: "stale_base", change: row })}`,
+			);
+		});
+		const onTerminal = mock(
+			(_op: CrdtOp, _reason: string, _reply?: Record<string, unknown>) => {},
+		);
+		const send = makeCrdtOpSend({
+			channel: () => fakeChannel({ crdtDeleteAcked }),
+			currentVaultId: () => vault,
+			onCreated: () => {},
+			onTerminal,
+		});
+		const del: CrdtOp = { ...op("delete", "d1"), payload: { path: "d1.md", baseSv: "AQID" } };
+
+		await expect(send(del)).resolves.toBe("ok");
+		expect(onTerminal).not.toHaveBeenCalled();
+	});
+
 	test("notes_cap_reached → error (retryable), routed to onLimit not onTerminal", async () => {
 		const onTerminal = mock(() => {});
 		const onLimit = mock(() => {});
