@@ -108,6 +108,8 @@ export type CrdtOpQueueDeps = {
 	options?: Partial<CrdtOpQueueOptions>;
 	/** Debounce window for persist writes, coalescing rapid mutations. */
 	persistDelayMs?: number;
+	/** Jitter source for the rate-limit pause (default Math.random). Tests pin it. */
+	rng?: () => number;
 };
 
 /** Default persist debounce (matches OfflineQueue). */
@@ -159,6 +161,7 @@ export class CrdtOpQueue {
 		this.rateLimit = new RateLimitPause(this.now, {
 			baseMs: this.opts.baseBackoffMs,
 			maxMs: this.opts.maxBackoffMs,
+			rng: deps.rng,
 		});
 	}
 

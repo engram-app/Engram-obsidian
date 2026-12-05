@@ -629,6 +629,9 @@ describe("rate_limited replies", () => {
 				return "ok";
 			},
 			now: clock.now,
+			// Full jitter: each pause is the whole 30 s step the loop advances. Unpinned,
+			// a low draw leaves up to 15 s per tick uncredited and ~3% of runs hit the TTL.
+			rng: () => 1,
 			onDrop: (_op, r) => drops.push(r),
 		});
 		for (let i = 0; i < 400; i++) q.enqueue(makeOp(`n${i}`, "delete"));
