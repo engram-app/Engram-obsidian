@@ -805,8 +805,9 @@ export class NoteChannel {
 		void this.sendRequest("crdt_release", { doc_id: docId }).catch(() => {});
 	}
 
-	async crdtDeleteAcked(docId: string): Promise<{ doc_id: string }> {
-		return (await this.sendRequest("crdt_delete", { doc_id: docId })) as {
+	async crdtDeleteAcked(docId: string, baseSv?: string): Promise<{ doc_id: string }> {
+		const payload = baseSv ? { doc_id: docId, base_sv: baseSv } : { doc_id: docId };
+		return (await this.sendRequest("crdt_delete", payload)) as {
 			doc_id: string;
 		};
 	}
