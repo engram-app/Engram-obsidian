@@ -14968,6 +14968,9 @@ export class SyncEngine {
 		for (const name of names) {
 			if (switched()) return;
 			if (this.shouldIgnore(name)) continue;
+			// Fenced above, but a delete can start during the awaits since: a
+			// rename while this loop makes another folder must not re-make it.
+			if (this.ownDeleteCovers(name, poll)) continue;
 			// The server lists it, so the folder exists now (a user re-made it,
 			// e.g. in the web app): no moved-away record may still cover it.
 			if (this.isMovedAway(name)) this.forgetMovedAway(name);
@@ -15059,16 +15062,20 @@ export class SyncEngine {
 		}
 	}
 
+	/** True if this device deleted `name`'s marker and poll `poll` may
+	 *  predate that delete: its listing of `name` is stale. */
+	private ownDeleteCovers(name: string, poll: number): boolean {
+		const w = this.ownFolderWrites.get(cleanFolderPath(name));
+		return w !== undefined && !w.present && poll <= w.landedAt;
+	}
+
 	/** The list of poll `poll`, with this device's own writes it may predate
 	 *  applied on top: a deleted marker is dropped, a created one the local
 	 *  set holds is kept. */
 	private fenceOwnFolderWrites(names: string[], poll: number): string[] {
 		if (this.ownFolderWrites.size === 0) return names;
 		const stale = (w: FolderWrite | undefined) => w !== undefined && poll <= w.landedAt;
-		const out = names.filter((n) => {
-			const w = this.ownFolderWrites.get(cleanFolderPath(n));
-			return !(stale(w) && !w?.present);
-		});
+		const out = names.filter((n) => !this.ownDeleteCovers(n, poll));
 		const listed = new Set(out.map(cleanFolderPath));
 		for (const w of this.ownFolderWrites.values()) {
 			if (stale(w) && w.present && !listed.has(w.path) && this.explicitFolders?.has(w.path)) {

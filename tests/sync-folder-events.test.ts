@@ -1238,6 +1238,30 @@ describe("explicit-list poll older than this device's own folder write", () => {
 		expect(explicit.all().sort()).toEqual(["CTL/H", "CTL/H2"]);
 	});
 
+	test("poll fenced before the rename, still applying its list: H is not re-made", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("CTL/H");
+		const disk = diskAfterRename(["CTL", "CTL/H2"], ["CTL/H2"]);
+		// The poll read its list before the rename and stalls making "A".
+		const makeA = deferred<void>();
+		const make = mockApp.vault.createFolder.getMockImplementation();
+		mockApp.vault.createFolder.mockImplementation(async (p: string) => {
+			if (p === "A") await makeA.promise;
+			await make?.(p);
+		});
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce(["A", "CTL/H"]);
+
+		const poll = engine.resyncFolders();
+		await until(() => mockApp.vault.createFolder.mock.calls.some((c: any[]) => c[0] === "A"));
+		await engine.handleRename(new TFolder("CTL/H2", []), "CTL/H");
+		makeA.resolve();
+		await poll;
+		await engine.seedEmptyFolders();
+
+		expect(disk.has("CTL/H")).toBe(false);
+		expect(created()).toEqual(["CTL/H2"]);
+	});
+
 	test("another device re-makes H after the delete landed: a fresh poll re-makes it here", async () => {
 		const { engine, explicit } = await createEngine();
 		await explicit.add("CTL/H");
