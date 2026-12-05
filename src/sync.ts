@@ -854,6 +854,8 @@ export class SyncEngine {
 	 *  Without it a backoff only ended when something unrelated flushed. */
 	private queueRetryTimer: number | null = null;
 	private ready = false;
+	/** Callers of whenReady() parked until setReady. */
+	private readyWaiters: Array<() => void> = [];
 	/** When true, all sync actions (file events, stream events, bulk methods)
 	 *  short-circuit to a no-op. Controlled by the plugin layer based on
 	 *  whether the user has accepted a sync direction in SyncPreviewModal for
@@ -3977,6 +3979,20 @@ export class SyncEngine {
 		this.ready = true;
 		devLog().log("lifecycle", "setReady — event handlers enabled");
 		rlog().info("lifecycle", "Engine ready — event handlers enabled");
+		const waiters = this.readyWaiters;
+		this.readyWaiters = [];
+		for (const resolve of waiters) resolve();
+	}
+
+	/** True once setReady has run: the vault is indexed (#738). */
+	isReady(): boolean {
+		return this.ready;
+	}
+
+	/** Resolves once setReady has run (at once if it already has). */
+	whenReady(): Promise<void> {
+		if (this.ready) return Promise.resolve();
+		return new Promise((resolve) => this.readyWaiters.push(resolve));
 	}
 
 	/** A restart with a folder op still pending: the op is persisted with its
