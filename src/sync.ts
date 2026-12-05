@@ -5949,15 +5949,44 @@ export class SyncEngine {
 	 *  this device's own vault-delete event is echo-suppressed), prune any
 	 *  now-empty parent folders, and drop its sync/merge-base state. This
 	 *  four-line block existed verbatim at three sites plus partial variants.
-	 *  `dropBase` is false only for attachments, which have no merge base. */
+	 *  `dropBase` is false only for attachments, which have no merge base.
+	 *  `seq` is the server tombstone's, when known (`serverTombstones`). */
 	private async applyRemoteRemoval(
 		file: TAbstractFile,
-		opts?: { dropBase?: boolean },
+		opts?: { dropBase?: boolean; seq?: number },
 	): Promise<void> {
 		const normalized = normalizePath(file.path);
+		this.noteServerTombstone(normalized, opts?.seq);
 		await this.trashRemotelyDeleted(file);
 		await this.removeEmptyFolders(normalized);
 		this.dropPath(normalized, opts);
+	}
+
+	/** Path -> when (engine clock, ms) this device applied a server tombstone
+	 *  for it that was NEWER than the row seq it held there. A file still at
+	 *  that path, with no sync row and not modified since, is the server-deleted
+	 *  copy, not a new file: the self-heal sweep must not upload it
+	 *  (`pushCandidates`). Engram 0.106.0 staging row 12: a trash that did not
+	 *  remove the file dropped its row, and the sweep uploaded the old copy as a
+	 *  second attachment. Cleared by any vault create or modify of the path
+	 *  (`handleModify`), a vault switch, and destroy; an entry for a path that
+	 *  is gone costs one map slot until then. */
+	private serverTombstones = this.track(["vault", "destroy"], new Map<string, number>());
+
+	/** Record a server tombstone at `seq` for `path` (see `serverTombstones`).
+	 *  A tombstone no newer than the row this device holds is history it
+	 *  already reflects, and fences nothing; no seq, nothing to compare. */
+	private noteServerTombstone(path: string, seq: number | undefined): void {
+		if (typeof seq !== "number") return;
+		const view = this.syncState.get(path)?.seq;
+		if (typeof view === "number" && seq <= view) return;
+		this.serverTombstones.set(path, this.time.now());
+	}
+
+	/** An untracked file the server deleted and nobody touched since. */
+	private isServerDeletedCopy(file: TFile): boolean {
+		const at = this.serverTombstones.get(file.path);
+		return at !== undefined && file.stat.mtime <= at;
 	}
 
 	/** Injected-clock sleep: tests advance time instead of spending it. The
@@ -6038,6 +6067,9 @@ export class SyncEngine {
 
 	/** Handle a vault modify/create event with debounce. */
 	handleModify(file: TAbstractFile): void {
+		// Written since the server's delete (by the user, or by sync bringing
+		// the path back): no longer the deleted copy.
+		this.serverTombstones.delete(normalizePath(file.path));
 		if (this.gateHolds()) {
 			if (this.syncBlocked) {
 				devLog().log("sync-blocked", "handleModify journaled — gate closed");
@@ -11889,7 +11921,7 @@ export class SyncEngine {
 					// revive a destroyed Y.Doc), which is the live half of the
 					// 2026-08-18 "rename lands, then typing stops syncing" report.
 					this.files.mark(normalized, "renamedAway", ECHO_COOLDOWN_MS);
-					await this.applyRemoteRemoval(existing);
+					await this.applyRemoteRemoval(existing, { seq: event.seq });
 				}
 				// Only clear a stale old-path→id mapping if one still points at the
 				// relocated room; leave the id's room mapping (new path) intact.
@@ -11936,7 +11968,7 @@ export class SyncEngine {
 				// trashRemotelyDeleted marks remotelyDeleted, so this device's own
 				// vault-delete event is echo-suppressed and never re-pushed (the
 				// 2026-07-08 wipe-echo invariant, test_86).
-				await this.applyRemoteRemoval(existing);
+				await this.applyRemoteRemoval(existing, { seq: event.seq });
 			}
 			// Tear down the CRDT doc for md paths regardless of whether the file
 			// existed locally. The ghost lineage in IDB/memory must be cleared so a
@@ -12675,6 +12707,7 @@ export class SyncEngine {
 				mtime: c.mtime,
 				updated_at: c.updated_at,
 				deleted: c.deleted,
+				seq: c.seq,
 				...(c.content_hash ? { content_hash: c.content_hash } : {}),
 			};
 			return this.applyAttachmentChange(ac);
@@ -13202,7 +13235,7 @@ export class SyncEngine {
 					}
 					// fall through to trash below
 				}
-				await this.applyRemoteRemoval(existing);
+				await this.applyRemoteRemoval(existing, { seq: change.seq });
 				rlog().info("pull", `Deleted: ${noteRef(change.path)}`);
 				// Tear the CRDT room down so a note recreated at this path starts
 				// fresh (no ghost lineage). Gated on note_id + .md — a legacy note
@@ -13914,7 +13947,7 @@ export class SyncEngine {
 		if (change.deleted) {
 			const existing = this.app.vault.getFileByPath(normalized);
 			if (existing) {
-				await this.applyRemoteRemoval(existing, { dropBase: false });
+				await this.applyRemoteRemoval(existing, { dropBase: false, seq: change.seq });
 				rlog().info("pull", `Attachment deleted: ${noteRef(change.path)}`);
 				return true;
 			}
@@ -15131,6 +15164,10 @@ export class SyncEngine {
 		return this.app.vault.getFiles().filter((f: TFile) => {
 			if (!this.isSyncable(f) || this.shouldIgnore(f.path)) return false;
 			if (!this.syncState.has(f.path)) {
+				// The server deleted this path after the row we held, and the file
+				// was not touched since: a copy the delete failed to remove, never a
+				// new file. Uploading it re-creates what the server deleted.
+				if (this.isServerDeletedCopy(f)) return false;
 				// At the note cap, or under the create backoff, an untracked file
 				// that would go out as a crdt_create is held: skip it here, before
 				// pushFile reads it. Attachments and REST-routed notes are not.

@@ -446,6 +446,9 @@ export interface AttachmentChange {
 	 *  `FileSyncState.serverHash` so the next broadcast for this path can be
 	 *  answered without re-downloading the blob. */
 	content_hash?: string;
+	/** The row's vault seq, when the source carried one: a tombstone's seq
+	 *  fences the self-heal sweep (`SyncEngine.serverTombstones`). */
+	seq?: number;
 }
 
 /** A single entry in the sync manifest (path + content hash). */

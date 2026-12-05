@@ -32,8 +32,9 @@ const PIC_BYTES = "\x89PNG-bytes";
 
 /** How the fake Obsidian trash behaves: `ok` removes; `systemFails` is
  *  Obsidian 1.15 with the system trash refusing (resolves false, file kept;
- *  `vault.trash(f, false)` still moves it to the vault's .trash). */
-type TrashMode = "ok" | "systemFails";
+ *  `vault.trash(f, false)` still moves it to the vault's .trash); `noop`
+ *  resolves as if it worked but leaves the file. */
+type TrashMode = "ok" | "systemFails" | "noop";
 
 async function setup(trash: TrashMode = "ok") {
 	const tree = new Map<string, TFolder | TFile>();
@@ -125,6 +126,7 @@ async function setup(trash: TrashMode = "ok") {
 		fileManager: {
 			trashFile: async (f: TFolder | TFile): Promise<boolean | undefined> => {
 				if (trash === "systemFails") return false;
+				if (trash === "noop") return undefined;
 				detach(f.path);
 				bodies.delete(f.path);
 				return true;
@@ -235,4 +237,35 @@ test("system trash refused: the cascade still removes the old copy and folders, 
 	expect(underOld(tree)).toEqual([]);
 	expect(localTrash).toContain(`${OLD}/${PIC}`);
 	expect(sweepPics(engine)).toEqual([]);
+});
+
+// The sweep's own fence: whatever leaves a server-deleted file on disk with no
+// sync row, the sweep must not upload it as a new file.
+test("self-heal sweep skips an untracked file the server tombstoned after the device's view", async () => {
+	const { engine, tree } = await setup("noop");
+	await cascade(engine);
+	expect(tree.has(`${OLD}/${PIC}`)).toBe(true);
+	expect((engine as any).syncState.has(`${OLD}/${PIC}`)).toBe(false);
+	expect(sweepPics(engine)).toEqual([]);
+});
+
+test("self-heal sweep still pushes a file the user edited after the tombstone", async () => {
+	const { engine, tree } = await setup("noop");
+	await cascade(engine);
+	const old = tree.get(`${OLD}/${PIC}`) as TFile;
+	(old as any).stat = { ...(old as any).stat, mtime: Date.now() + 60_000 };
+	expect(sweepPics(engine)).toEqual([`${OLD}/${PIC}`]);
+});
+
+test("a tombstone no newer than the device's own row does not fence the path", async () => {
+	const { engine, tree } = await setup("noop");
+	(engine as any).syncState.set(`${OLD}/${PIC}`, { hash: 1, serverHash: "H-pic", seq: 200 });
+	await engine.handleStreamEvent({
+		event_type: "delete",
+		kind: "attachment",
+		path: `${OLD}/${PIC}`,
+		seq: 108,
+	} as any);
+	expect(tree.has(`${OLD}/${PIC}`)).toBe(true);
+	expect(sweepPics(engine)).toEqual([`${OLD}/${PIC}`]);
 });
