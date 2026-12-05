@@ -25,6 +25,7 @@ import type { ProviderRegistry } from "./crdt/provider-registry";
 import { encodeUpdateFrame, fromB64 } from "./crdt/wire";
 import {
 	crdtOpFailureReason,
+	crdtOpRetryAfterMs,
 	type GenesisFrame,
 	isNameTaken,
 	LIMIT_REASONS,
@@ -8747,12 +8748,18 @@ export class SyncEngine {
 						// Anything else retryable (create_failed, rate-limit, timeout,
 						// transport) is the server's state, not this note's: hold EVERY
 						// create, or the sweep re-sends the whole vault into it (prod
-						// 2026-10-22). Terminal reasons are per-op and do not.
+						// 2026-10-22). Terminal reasons are per-op and do not. A
+						// rate limit that named its wait holds for exactly that.
 						if (
 							reachedServer &&
 							(!createReason || !TERMINAL_REASONS.has(createReason))
 						) {
-							this.notesCapGate?.backoff(noteId);
+							this.notesCapGate?.backoff(
+								noteId,
+								createReason === "rate_limited"
+									? crdtOpRetryAfterMs(err)
+									: undefined,
+							);
 						}
 						// Anything else (rate-limit, transport): enqueue a durable
 						// crdt_create so the genesis is HELD and retried (transient) or

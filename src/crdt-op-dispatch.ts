@@ -28,6 +28,7 @@
  * MAX_ATTEMPTS (onDrop "max-attempts") or OP_TTL_MS, so nothing retries forever.
  */
 
+import { rateLimitWaitMs } from "./backoff";
 import type { GenesisOutcome } from "./channel";
 import type { CrdtOp, SendResult } from "./crdt-op-queue";
 import { clampRetryAfterMs } from "./error-util";
@@ -105,6 +106,8 @@ export class NotesCapGate {
 	private windowStart = 0;
 	private windowIds = new Set<string>();
 	private windowEscalated = false;
+	/** End of a hold whose length the SERVER named (`retry_after_ms`). */
+	private namedUntil = 0;
 
 	constructor(
 		private readonly now: () => number,
@@ -114,7 +117,18 @@ export class NotesCapGate {
 
 	/** Closed for BULK creates: the cap, or the create backoff. */
 	isClosed(): boolean {
-		return this.isCapClosed() || this.now() < this.backoffUntil;
+		const now = this.now();
+		return this.isCapClosed() || now < this.backoffUntil || now < this.namedUntil;
+	}
+
+	/** How long bulk creates stay held when ONLY a server-named rate limit holds
+	 *  them, so the op queue waits exactly that instead of its 30 s held
+	 *  re-check; undefined when the gate is open or held by anything else. */
+	namedWaitMs(): number | undefined {
+		const now = this.now();
+		if (this.isCapClosed() || now < this.backoffUntil || now >= this.namedUntil)
+			return undefined;
+		return this.namedUntil - now;
 	}
 
 	/** Closed by the plan note cap alone. What a single user push checks. */
@@ -125,9 +139,20 @@ export class NotesCapGate {
 	/** `noteId`'s create was refused by the server for a retryable reason.
 	 *  Opens a hold at the current level if none is running. Inside a running
 	 *  hold, a SECOND distinct id doubles it once (from the window's start):
-	 *  that is a server failing every note, not one note failing. */
-	backoff(noteId: string): void {
+	 *  that is a server failing every note, not one note failing.
+	 *
+	 *  `retryAfterMs` is the wait a `rate_limited` reply named. The server said
+	 *  when it takes creates again, so hold exactly that (within the shared
+	 *  1 s floor and 5 min cap, no jitter) and never escalate: a first sync
+	 *  must resume as soon as the server allows (staging t106: a 5.3 s wait
+	 *  became a 60 s hold, resent after 76.8 s). */
+	backoff(noteId: string, retryAfterMs?: number): void {
 		const now = this.now();
+		if (retryAfterMs !== undefined) {
+			const until = now + rateLimitWaitMs(retryAfterMs, 1, { rng: () => 0 });
+			this.namedUntil = Math.max(this.namedUntil, until);
+			return;
+		}
 		if (now >= this.backoffUntil) {
 			this.backoffMs ||= CREATE_BACKOFF_BASE_MS;
 			this.windowStart = now;
@@ -147,6 +172,7 @@ export class NotesCapGate {
 	createAcked(): void {
 		this.backoffUntil = 0;
 		this.backoffMs = 0;
+		this.namedUntil = 0;
 		this.windowIds.clear();
 	}
 
@@ -311,7 +337,13 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 		const sentFor = hooks.currentVaultId?.() ?? null;
 		const path = (op.payload as { path?: string })?.path ?? "";
 		// The account is at its note cap: the server would refuse this create too.
-		if (op.kind === "create" && hooks.capBlocksCreate?.(path)) return "held";
+		if (op.kind === "create" && hooks.capBlocksCreate?.(path)) {
+			// Held by a server-named rate limit alone: retry this create when it
+			// ends, not at the 30 s held re-check. "held", not "rate_limited": the
+			// named wait is the per-vault CREATE limiter, so deletes keep flowing.
+			const retryAfterMs = hooks.capGate?.namedWaitMs();
+			return retryAfterMs === undefined ? "held" : { kind: "held", retryAfterMs };
+		}
 		if (op.kind === "create" && hooks.waitsForFolderOp?.(path)) return "held";
 		try {
 			if (op.kind === "create") {
@@ -385,10 +417,11 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 			}
 			// Retryable and not the op's fault (create_failed, rate_limited, a
 			// timeout, transport): hold EVERY create, not just this one.
-			if (op.kind === "create" && reachedServer) hooks.capGate?.backoff(op.docId);
+			const retryAfterMs = reason === "rate_limited" ? crdtOpRetryAfterMs(err) : undefined;
+			if (op.kind === "create" && reachedServer)
+				hooks.capGate?.backoff(op.docId, retryAfterMs);
 			if (reason === "rate_limited") {
 				// Uncharged; the queue pauses, for the server's wait if it named one.
-				const retryAfterMs = crdtOpRetryAfterMs(err);
 				return retryAfterMs === undefined
 					? "rate_limited"
 					: { kind: "rate_limited", retryAfterMs };

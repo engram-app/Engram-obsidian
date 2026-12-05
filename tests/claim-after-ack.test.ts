@@ -475,6 +475,9 @@ function harness(paths: string[]) {
 	const gate = new NotesCapGate(() => clock);
 	const server = {
 		fail: true,
+		/** Refuse creates `rate_limited` until this clock time, naming the
+		 *  remaining wait in `retry_after_ms` (the per-vault bulk-create cap). */
+		rateLimitedUntil: 0,
 		poison: new Set<string>(),
 		created: new Map<string, string>(), // docId -> path
 		sent: [] as Array<{ at: number; docId: string; path: string }>,
@@ -482,6 +485,10 @@ function harness(paths: string[]) {
 	};
 	const crdtCreate = async (docId: string, path: string) => {
 		server.sent.push({ at: clock, docId, path });
+		if (clock < server.rateLimitedUntil) {
+			const wait = server.rateLimitedUntil - clock;
+			throw new Error(`request failed: {"reason":"rate_limited","retry_after_ms":${wait}}`);
+		}
 		if (server.fail || server.poison.has(path)) {
 			throw new Error(`request failed: {"reason":"create_failed"}`);
 		}
@@ -731,6 +738,82 @@ describe("(c) engine: the distinct-id rule, through the real sweep and queue", (
 		expect(h.gate.isClosed()).toBe(true);
 		h.advance(CREATE_BACKOFF_BASE_MS);
 		expect(h.gate.isClosed()).toBe(false);
+	});
+});
+
+describe("(c) engine: a server-named retry_after_ms is honoured, not the 30-60 s create backoff", () => {
+	// Staging t106 row 3: five new notes refused `rate_limited` with
+	// retry_after_ms ~5,300 were resent 76.8 s later. Each inline refusal fed
+	// the create backoff (30 s, doubled to 60 s by the 2nd distinct id) and the
+	// queue re-checked its held creates only every 30 s.
+	test("five refused creates resume within retry_after plus one 5 s queue tick", async () => {
+		const paths = Array.from({ length: 5 }, (_, i) => `forced/x${i}.md`);
+		const h = harness(paths);
+		h.server.fail = false;
+		h.server.rateLimitedUntil = 5_300;
+		await h.queue.onJoined();
+		for (const p of paths) await (h.engine as any).pushFile(h.file(p));
+		expect(h.server.created.size).toBe(0);
+		expect(h.queue.size()).toBe(5);
+		// main.ts drives the queue on a 5 s interval.
+		while (h.queue.size() > 0 && h.clock < 5 * 60_000) {
+			h.advance(5_000);
+			await h.queue.tick();
+		}
+		expect(h.server.created.size).toBe(5);
+		// retry_after (5.3 s) + up to 20% jitter (6.36 s), then the next tick.
+		expect(h.clock).toBeLessThanOrEqual(10_000);
+	});
+
+	test("a create held by the named wait does not pause a queued delete", async () => {
+		// The named wait is the per-vault CREATE limiter (sync_rate_limit.ex);
+		// a held create must not stop the queue, or every delete waits up to
+		// the 5 min cap behind it (an erased note lingers on the server).
+		const h = harness(["forced/a.md"]);
+		h.server.fail = false;
+		h.server.rateLimitedUntil = 60_000;
+		await h.queue.onJoined();
+		await (h.engine as any).pushFile(h.file("forced/a.md"));
+		expect(h.queue.size()).toBe(1);
+		h.queue.enqueue({
+			id: "del-1",
+			kind: "delete",
+			docId: "srv-gone",
+			payload: { path: "gone.md" },
+			enqueuedAt: h.clock,
+			attempts: 0,
+			vaultId: "v1",
+		});
+		h.advance(5_000);
+		await h.queue.tick();
+		expect(h.queue.all().some((op) => op.kind === "delete")).toBe(false);
+		// The create still waits for the server's window, then goes out.
+		expect(h.server.created.size).toBe(0);
+		while (h.queue.size() > 0 && h.clock < 5 * 60_000) {
+			h.advance(5_000);
+			await h.queue.tick();
+		}
+		expect(h.server.created.size).toBe(1);
+		expect(h.clock).toBeLessThanOrEqual(65_000);
+	});
+
+	test("the named wait is bounded to [1 s, 5 min] and never escalates", () => {
+		const c = { now: 0 };
+		const gate = new NotesCapGate(() => c.now);
+		const holdFor = () => {
+			const start = c.now;
+			while (gate.isClosed()) c.now += 100;
+			return c.now - start;
+		};
+		gate.backoff("a", 0);
+		expect(holdFor()).toBe(1_000);
+		for (const id of ["a", "b", "c"]) gate.backoff(id, 5_300);
+		expect(holdFor()).toBe(5_300);
+		gate.backoff("a", 60 * 60_000);
+		expect(holdFor()).toBe(5 * 60_000);
+		// An unnamed failure afterwards still starts at the base, not escalated.
+		gate.backoff("z");
+		expect(holdFor()).toBe(CREATE_BACKOFF_BASE_MS);
 	});
 });
 
