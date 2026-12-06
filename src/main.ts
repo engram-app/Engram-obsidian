@@ -534,6 +534,8 @@ export default class EngramSyncPlugin extends Plugin {
 	 *  a genuine reconnect after a real gap still reconciles and discovers.
 	 *  Reset to 0 on vault change so the new vault reconciles immediately. */
 	private lastMapReconcileAt = 0;
+	/** Bumped per crdt: join; a join parked until setReady runs only if still latest. */
+	private crdtJoinGen = 0;
 
 	private static readonly RECONCILE_THROTTLE_MS = 30_000;
 
@@ -3302,7 +3304,23 @@ export default class EngramSyncPlugin extends Plugin {
 						// sole convergence trigger on (re)connect; wiring it here (not the
 						// sync-topic onStatusChange, which acks first) is what fixes the
 						// deaf-note race. See onCrdtTopicJoined.
+						// #738: a restart's join can land while Obsidian is still
+						// indexing the vault, and every step below reads it (folder
+						// moves, the manifest reconcile's orphan sweep, the catch-up,
+						// the queue flush). Run them only once setReady has run. A later
+						// join supersedes a parked one, and a socket that dropped while
+						// waiting leaves the work to the next join.
+						const joinGen = ++this.crdtJoinGen;
 						void (async () => {
+							if (!this.syncEngine.isReady()) {
+								rlog().info(
+									"crdt",
+									"crdt join before vault indexed: rejoin deferred",
+								);
+								await this.syncEngine.whenReady();
+								if (joinGen !== this.crdtJoinGen || !channel.isCrdtConnected())
+									return;
+							}
 							// Folder ops FIRST: a queued create under a folder this device
 							// moved offline would otherwise make the server mint a second
 							// folder row at the target, and the op is then refused as a
