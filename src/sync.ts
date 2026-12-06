@@ -518,6 +518,10 @@ const DOC_STATE_FRAME = "crdt_doc_state";
 /** A server folder move as paths on this device; null for an end it cannot place. */
 type FolderMovePaths = { from: string | null; to: string | null };
 
+/** A marker write this device sent: `present` after it, and the number of
+ *  the last poll started when it landed (infinite while in flight). */
+type FolderWrite = { path: string; present: boolean; landedAt: number };
+
 type CrdtDocStateFn = (docId: string) => Promise<{ b64: string; head: string }>;
 
 /** Byte size at or below which a `Yjs.encodeStateAsUpdate` result carries no
@@ -8002,6 +8006,7 @@ export class SyncEngine {
 		for (let i = 0; i < paths.length; i += MAX_BATCH_FOLDERS) {
 			const chunk = paths.slice(i, i + MAX_BATCH_FOLDERS);
 			const one = chunk.length === 1 ? chunk[0] : undefined;
+			const writes = chunk.map((p) => this.beginFolderWrite(p, true));
 			try {
 				let ok = chunk;
 				if (one !== undefined) {
@@ -8018,7 +8023,10 @@ export class SyncEngine {
 				if (one !== undefined) await explicit.add(one);
 				else await explicit.addAll(ok);
 				landed.push(...ok);
+				const stored = new Set(ok);
+				for (const w of writes) this.endFolderWrite(w, stored.has(w.path));
 			} catch (e) {
+				for (const w of writes) this.endFolderWrite(w, false);
 				// Offline or a server hiccup: retry on the next good explicit-list
 				// poll (`syncExplicitFolders`), the twin of `failedFolderDeletes`.
 				// A 422 is the server refusing the name for good: never retried.
@@ -8150,10 +8158,13 @@ export class SyncEngine {
 			this.explicitMoves.delete(key);
 		}
 
+		const write = this.beginFolderWrite(key, false);
 		try {
 			await this.api.deleteFolder(path);
 			this.failedFolderDeletes.delete(key);
+			this.endFolderWrite(write, true);
 		} catch (e) {
+			this.endFolderWrite(write, false);
 			// The server still lists the marker; remember it so the next pull does
 			// not recreate the folder the user just deleted (syncExplicitFolders).
 			// Edge only: re-deleting a folder already waiting must not log again.
@@ -8195,13 +8206,16 @@ export class SyncEngine {
 			if (this.droppedExplicitFolders.has(path)) continue; // the server just dropped it
 			if (this.subtreeHasSyncableFile(f)) continue; // appears via its notes
 
+			const write = this.beginFolderWrite(cleanFolderPath(path), true);
 			try {
 				const resp = await this.api.createFolder(path);
 				this.learnFolderChain(resp?.folders);
 				await this.explicitFolders.add(path);
+				this.endFolderWrite(write, true);
 				reportRateLimitCleared("folder_seed", this.folderSeedStreak);
 				this.folderSeedStreak = 0;
 			} catch (e) {
+				this.endFolderWrite(write, false);
 				devLog().log("push", `seedEmptyFolders("${path}") failed: ${errMsg(e)}`);
 				rlog().warn(
 					"push",
@@ -14874,6 +14888,18 @@ export class SyncEngine {
 	 *  the broader pull. */
 	private async syncExplicitFolders(): Promise<void> {
 		if (!this.explicitFolders) return;
+		const poll = ++this.folderPolls;
+		this.activeFolderPolls.add(poll);
+		try {
+			await this.pullExplicitFolders(poll);
+		} finally {
+			this.activeFolderPolls.delete(poll);
+			this.pruneFolderWrites();
+		}
+	}
+
+	private async pullExplicitFolders(poll: number): Promise<void> {
+		if (!this.explicitFolders) return;
 		// Adopted after a switch, the old vault's list becomes the new vault's
 		// tracked set, and the new vault's next pass trashes every folder on it
 		// that the new vault does not list.
@@ -14887,6 +14913,7 @@ export class SyncEngine {
 			return;
 		}
 		if (switched()) return;
+		names = this.fenceOwnFolderWrites(names, poll);
 
 		// Online again: send the creates that failed (an offline local create
 		// or rename), so the list below names them and nothing trashes them.
@@ -14899,7 +14926,14 @@ export class SyncEngine {
 			if (!keep) this.failedFolderCreates.delete(p);
 			return keep;
 		});
-		if (owed.length > 0) names.push(...(await this.createFoldersNow(owed)));
+		if (owed.length > 0) {
+			names.push(...(await this.createFoldersNow(owed)));
+			if (switched()) return;
+			// A create of this device's that landed during that await is in the
+			// local set but not in this list: fence again, or the trash pass
+			// below drops and trashes the folder the user just made.
+			names = this.fenceOwnFolderWrites(names, poll);
+		}
 		if (switched()) return;
 
 		// A folder we previously tracked that the server no longer lists was
@@ -14941,6 +14975,9 @@ export class SyncEngine {
 		for (const name of names) {
 			if (switched()) return;
 			if (this.shouldIgnore(name)) continue;
+			// Fenced above, but a delete can start during the awaits since: a
+			// rename while this loop makes another folder must not re-make it.
+			if (this.ownDeleteCovers(name, poll)) continue;
 			// The server lists it, so the folder exists now (a user re-made it,
 			// e.g. in the web app): no moved-away record may still cover it.
 			if (this.isMovedAway(name)) this.forgetMovedAway(name);
@@ -14960,12 +14997,15 @@ export class SyncEngine {
 					this.failedFolderDeletes.delete(cleanFolderPath(name));
 					continue;
 				}
+				const write = this.beginFolderWrite(cleanFolderPath(name), false);
 				try {
 					await this.api.deleteFolder(name);
 					this.failedFolderDeletes.delete(cleanFolderPath(name));
 					await this.explicitFolders.delete(name);
+					this.endFolderWrite(write, true);
 					reportFolderDeleteCleared(this.failedFolderDeletes.size);
 				} catch (e) {
+					this.endFolderWrite(write, false);
 					devLog().log("pull", `deleteFolder retry(${name}) failed: ${errMsg(e)}`);
 				}
 				continue;
@@ -14982,6 +15022,74 @@ export class SyncEngine {
 			if (!nowListed.has(old)) this.explicitMoves.delete(old);
 		}
 		await this.leaveRenamedFolders();
+	}
+
+	/** Explicit-list polls started so far; numbers each poll. */
+	private folderPolls = 0;
+
+	/** Polls whose list is fetched or being applied right now. */
+	private activeFolderPolls = this.track(["vault", "destroy"], new Set<number>());
+
+	/** Marker writes this device sent (cleaned path -> the write). A poll
+	 *  whose list was read before a write landed can hold the state from
+	 *  before it, so for these paths `fenceOwnFolderWrites` lets the local
+	 *  answer win: a delete in flight or just landed is not re-made on disk
+	 *  (the staging H -> H2 ghost: the create's broadcast poll listed H, the
+	 *  engine re-made it, and `seedEmptyFolders` pushed it back), and a
+	 *  create just landed is not trashed. Cleared once no running poll is
+	 *  older than the write (`pruneFolderWrites`), when the write fails (the
+	 *  failed-create and failed-delete sets own it then), and on vault
+	 *  switch. */
+	private ownFolderWrites = this.track(["vault", "destroy"], new Map<string, FolderWrite>());
+
+	private beginFolderWrite(path: string, present: boolean): FolderWrite {
+		const write: FolderWrite = { path, present, landedAt: Number.POSITIVE_INFINITY };
+		this.ownFolderWrites.set(path, write);
+		return write;
+	}
+
+	/** The write answered: landed (polls numbered up to now may predate it)
+	 *  or not (forgotten). A newer write to the same path replaces it. */
+	private endFolderWrite(write: FolderWrite, landed: boolean): void {
+		if (this.ownFolderWrites.get(write.path) !== write) return;
+		if (!landed) {
+			this.ownFolderWrites.delete(write.path);
+			return;
+		}
+		write.landedAt = this.folderPolls;
+		this.pruneFolderWrites();
+	}
+
+	/** Forget landed writes that no running poll can predate: every later
+	 *  poll reads a list that already has them. */
+	private pruneFolderWrites(): void {
+		const oldest = Math.min(...this.activeFolderPolls);
+		for (const [path, w] of this.ownFolderWrites) {
+			if (w.landedAt < oldest) this.ownFolderWrites.delete(path);
+		}
+	}
+
+	/** True if this device deleted `name`'s marker and poll `poll` may
+	 *  predate that delete: its listing of `name` is stale. */
+	private ownDeleteCovers(name: string, poll: number): boolean {
+		const w = this.ownFolderWrites.get(cleanFolderPath(name));
+		return w !== undefined && !w.present && poll <= w.landedAt;
+	}
+
+	/** The list of poll `poll`, with this device's own writes it may predate
+	 *  applied on top: a deleted marker is dropped, a created one the local
+	 *  set holds is kept. */
+	private fenceOwnFolderWrites(names: string[], poll: number): string[] {
+		if (this.ownFolderWrites.size === 0) return names;
+		const stale = (w: FolderWrite | undefined) => w !== undefined && poll <= w.landedAt;
+		const out = names.filter((n) => !this.ownDeleteCovers(n, poll));
+		const listed = new Set(out.map(cleanFolderPath));
+		for (const w of this.ownFolderWrites.values()) {
+			if (stale(w) && w.present && !listed.has(w.path) && this.explicitFolders?.has(w.path)) {
+				out.push(w.path);
+			}
+		}
+		return out;
 	}
 
 	/** Old folders of `folders.batch` renames, waiting for a good explicit
