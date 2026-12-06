@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.41.1](https://github.com/engram-app/Engram-obsidian/compare/1.41.0...1.41.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* sweep again when a named create wait ends ([#743](https://github.com/engram-app/Engram-obsidian/issues/743)) ([8854d56](https://github.com/engram-app/Engram-obsidian/commit/8854d560dc015366412e480b0efd6853017df034))
+* **sync:** move explicit folders on rename, clean dropped chains ([#750](https://github.com/engram-app/Engram-obsidian/issues/750)) ([e4867c6](https://github.com/engram-app/Engram-obsidian/commit/e4867c65a259b2da10f190d5733ca4021cfc8177))
+* **sync:** never record an unproven fan-out head ([#748](https://github.com/engram-app/Engram-obsidian/issues/748)) ([470c375](https://github.com/engram-app/Engram-obsidian/commit/470c37506f9b0fae0f3d02b82b1c32c7bca3ba94))
+* **sync:** stale explicit-list poll must not revive a renamed folder ([#751](https://github.com/engram-app/Engram-obsidian/issues/751)) ([bb180a4](https://github.com/engram-app/Engram-obsidian/commit/bb180a4e20daa770d5e5b7e9db3ed3c647739e17))
+
 ## [1.41.0](https://github.com/engram-app/Engram-obsidian/compare/1.40.0...1.41.0) (2026-12-05)
 
 
