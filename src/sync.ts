@@ -14926,7 +14926,14 @@ export class SyncEngine {
 			if (!keep) this.failedFolderCreates.delete(p);
 			return keep;
 		});
-		if (owed.length > 0) names.push(...(await this.createFoldersNow(owed)));
+		if (owed.length > 0) {
+			names.push(...(await this.createFoldersNow(owed)));
+			if (switched()) return;
+			// A create of this device's that landed during that await is in the
+			// local set but not in this list: fence again, or the trash pass
+			// below drops and trashes the folder the user just made.
+			names = this.fenceOwnFolderWrites(names, poll);
+		}
 		if (switched()) return;
 
 		// A folder we previously tracked that the server no longer lists was

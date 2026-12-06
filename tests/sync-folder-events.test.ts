@@ -1262,6 +1262,46 @@ describe("explicit-list poll older than this device's own folder write", () => {
 		expect(created()).toEqual(["CTL/H2"]);
 	});
 
+	/** An offline create of `Off` is owed; the next poll (stale list `[]`)
+	 *  retries it, and while that retry is in flight the user makes an empty
+	 *  folder `P`, whose create lands first. */
+	async function owedCreateRaceWithOwnCreate(engine: SyncEngine) {
+		const offline = new Error("net::ERR_INTERNET_DISCONNECTED");
+		(mockApi.createFolder as jest.Mock).mockRejectedValueOnce(offline);
+		await engine.handleFolderCreate({ path: "Off" });
+		(mockApi.createFolder as jest.Mock).mockImplementation(async (p: string) => {
+			if (p === "Off") {
+				await mockApp.vault.createFolder("P");
+				await engine.handleFolderCreate({ path: "P" });
+			}
+			return {};
+		});
+		(mockApi.listExplicitFolders as jest.Mock).mockResolvedValueOnce([]);
+		await engine.resyncFolders();
+	}
+
+	test("own create landing during the owed-create retry is not trashed by the stale list", async () => {
+		const { engine, explicit } = await createEngine();
+		const disk = diskAfterRename(["Off"], []);
+
+		await owedCreateRaceWithOwnCreate(engine);
+
+		expect(disk.has("P")).toBe(true);
+		expect(explicit.all().sort()).toEqual(["Off", "P"]);
+	});
+
+	test("owed-create retry still trashes a folder the server genuinely dropped", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("Gone");
+		const disk = diskAfterRename(["Off", "Gone"], []);
+
+		await owedCreateRaceWithOwnCreate(engine);
+
+		expect(disk.has("Gone")).toBe(false);
+		expect(disk.has("P")).toBe(true);
+		expect(explicit.all().sort()).toEqual(["Off", "P"]);
+	});
+
 	test("another device re-makes H after the delete landed: a fresh poll re-makes it here", async () => {
 		const { engine, explicit } = await createEngine();
 		await explicit.add("CTL/H");
