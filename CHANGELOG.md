@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.41.2](https://github.com/engram-app/Engram-obsidian/compare/1.41.1...1.41.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* deliver offline deletes, restore if stale ([#746](https://github.com/engram-app/Engram-obsidian/issues/746)) ([ae6f70a](https://github.com/engram-app/Engram-obsidian/commit/ae6f70a79aaed366fa75c0f0ae395bdf8e5005a7))
+
 ## [1.41.1](https://github.com/engram-app/Engram-obsidian/compare/1.41.0...1.41.1) (2026-12-06)
 
 
