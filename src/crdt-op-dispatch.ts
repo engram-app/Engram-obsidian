@@ -21,11 +21,13 @@
  *  - TERMINAL reject                 → "ok" to REMOVE it (retrying cannot help)
  *      BUT routed through onTerminal so it is logged/surfaced, never silently
  *      vanished: id_conflict, version_conflict, bad_doc_id,
- *      implausible_state_vector. A name conflict (`isNameTaken`) is also
- *      parked by the caller so it is not re-sent until the file changes.
+ *      implausible_state_vector, stale_base, bad_base. A name conflict
+ *      (`isNameTaken`) is also parked by the caller so it is not re-sent until
+ *      the file changes; a `stale_base` delete restores the note.
  *
- * A truly-stuck retryable/limit op is still bounded: the queue drops it after
- * MAX_ATTEMPTS (onDrop "max-attempts") or OP_TTL_MS, so nothing retries forever.
+ * A truly-stuck retryable/limit create is still bounded: the queue drops it
+ * after MAX_ATTEMPTS (onDrop "max-attempts") or OP_TTL_MS. A delete is never
+ * dropped (#745): it retries at MAX_BACKOFF_MS until the server takes it.
  */
 
 import { rateLimitWaitMs } from "./backoff";
@@ -44,6 +46,10 @@ export const TERMINAL_REASONS: ReadonlySet<string> = new Set([
 	"bad_doc_id",
 	"implausible_state_vector",
 	"recently_deleted",
+	// A delete refused because the note gained content this device never saw
+	// (#745). The note stays; the reply carries its row to restore it.
+	"stale_base",
+	"bad_base",
 ]);
 
 /** Server reasons meaning another note or folder already holds the NAME:
@@ -232,7 +238,20 @@ export type CrdtOpChannel = {
 		path: string,
 		b64?: string,
 	): Promise<{ docId: string; seeded: boolean; genesisOutcome: GenesisOutcome }>;
-	crdtDeleteAcked(docId: string): Promise<{ doc_id: string }>;
+	crdtDeleteAcked(docId: string, baseSv?: string): Promise<{ doc_id: string }>;
+};
+
+/** What a queued note op carries besides its docId. `baseSv` (deletes only):
+ *  base64 Yjs state vector of the note as this device last saw it, so the
+ *  server can refuse a delete that would lose an edit made elsewhere since. */
+export type CrdtOpPayload = { path?: string; baseSv?: string };
+
+/** A create/delete handed to the durable queue (`SyncEngine.crdtEnqueue`). */
+export type CrdtEnqueueOp = {
+	kind: "create" | "delete";
+	docId: string;
+	path: string;
+	baseSv?: string;
 };
 
 /** The bytes a genesis frame was built from, kept alongside the wire frame so
@@ -302,8 +321,10 @@ export type CrdtSendHooks = {
 	 *  `creatingPaths`). `endCreate` runs on every exit. */
 	beginCreate?: (path: string) => void;
 	endCreate?: (path: string) => Promise<void>;
-	/** A terminally-failed op about to be dropped. surface it (error log). */
-	onTerminal: (op: CrdtOp, reason: string) => void;
+	/** A terminally-failed op about to be dropped. surface it (error log).
+	 *  `reply` is the server's whole error body (a `stale_base` delete's
+	 *  carries the live note row as `change`). */
+	onTerminal: (op: CrdtOp, reason: string, reply?: Record<string, unknown>) => void;
 	/** A retryable PLAN-LIMIT reject (e.g. notes_cap_reached). Surface to the user
 	 *  (limit toast) so they know the op is blocked; the op is still RETRIED
 	 *  (bounded) so it delivers once they free a note / upgrade. */
@@ -335,7 +356,11 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 		const ch = hooks.channel();
 		if (!ch) return "error"; // no socket yet. hold and retry on the next tick
 		const sentFor = hooks.currentVaultId?.() ?? null;
-		const path = (op.payload as { path?: string })?.path ?? "";
+		// The vault changed while this op was in flight: its reply is about the
+		// OLD vault, so nothing may act on it in the new one.
+		const vaultSwitched = () => (hooks.currentVaultId?.() ?? null) !== sentFor;
+		const payload = op.payload as CrdtOpPayload | undefined;
+		const path = payload?.path ?? "";
 		// The account is at its note cap: the server would refuse this create too.
 		if (op.kind === "create" && hooks.capBlocksCreate?.(path)) {
 			// Held by a server-named rate limit alone: retry this create when it
@@ -360,7 +385,7 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 						: await ch.crdtCreate(op.docId, path);
 					// The server is taking creates again: reopen bulk resends.
 					hooks.capGate?.createAcked();
-					if ((hooks.currentVaultId?.() ?? null) !== sentFor) {
+					if (vaultSwitched()) {
 						limitSurfaced.delete(op.id);
 						return "ok";
 					}
@@ -390,7 +415,7 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 					await hooks.endCreate?.(path);
 				}
 			} else if (op.kind === "delete") {
-				await ch.crdtDeleteAcked(op.docId);
+				await ch.crdtDeleteAcked(op.docId, payload?.baseSv);
 				hooks.capGate?.open(); // a note was freed, so a create may fit again
 			} else {
 				// crdt_msg is a separate task; this queue never enqueues it. Drop
@@ -411,8 +436,11 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 				return "error"; // RETRYABLE (bounded): the cap clears when a note is freed
 			}
 			if (reason && TERMINAL_REASONS.has(reason)) {
-				hooks.onTerminal(op, reason); // must not vanish; must not retry forever
 				limitSurfaced.delete(op.id); // dropped — no more retries to throttle
+				// Acting on it would restore a `stale_base` row, or park a name,
+				// in the wrong vault.
+				if (vaultSwitched()) return "ok";
+				hooks.onTerminal(op, reason, crdtOpFailureBody(err) ?? undefined); // must not vanish; must not retry forever
 				return "ok"; // remove from the queue
 			}
 			// Retryable and not the op's fault (create_failed, rate_limited, a

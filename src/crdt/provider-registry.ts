@@ -1787,6 +1787,16 @@ export class ProviderRegistry {
 		return this.lift(noteId);
 	}
 
+	/** This device's own delete of `noteId` was refused by the server
+	 *  (`stale_base`, #745): the note never died, so the fence the local
+	 *  teardown set is lifted whatever the seq. The refusal is the clearing
+	 *  event, as a newer row is for `revive`: the refused note's row can sit
+	 *  AT the fence (a live edit not yet checkpointed, or one that left the
+	 *  text as it was), and `revive` would hide it for good. */
+	reviveRefused(noteId: string): boolean {
+		return this.lift(noteId);
+	}
+
 	private lift(noteId: string): boolean {
 		this.removedAtSeq.delete(noteId);
 		this.removedAtPath.delete(noteId);

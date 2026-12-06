@@ -35,6 +35,14 @@ export type CrdtOp = {
 };
 
 /** Why an op was dropped without being acked. */
+/** May a bound (TTL, `maxQueue`, `maxAttempts`) drop `op`? Never a delete
+ *  (#745): it has no fallback, so dropping one lets the next pull resurrect
+ *  the note. Staleness is the server's call instead (`base_sv`). The ONE rule
+ *  every bound in this queue applies. */
+function droppable(op: CrdtOp): boolean {
+	return op.kind !== "delete";
+}
+
 export type DropReason = "ttl" | "overflow" | "max-attempts" | "vault-changed";
 
 /** Result of an outbound send attempt. `held`: not sent because a known,
@@ -69,7 +77,8 @@ export interface RateLimitedReply {
 }
 
 /** Max distinct pending docId ops. Bounds memory across long offline spells;
- *  overflow drops the oldest pending op rather than growing unbounded. */
+ *  overflow drops the oldest pending create or msg rather than growing
+ *  unbounded. Deletes are never dropped, so they alone may exceed it. */
 export const MAX_QUEUE = 500;
 
 /** Ops older than this (by `enqueuedAt`) are stale and dropped, never sent.
@@ -77,7 +86,7 @@ export const MAX_QUEUE = 500;
  *  back, so an outage cannot expire the outbox. A dropped CREATE is not lost:
  *  pushFile never stamps sync state for a queued create, so the file stays
  *  untracked and the self-heal sweep (`SyncEngine.selfHealSweep`) re-pushes it
- *  against current disk truth. */
+ *  against current disk truth. A DELETE never expires (`expired`). */
 export const OP_TTL_MS = 5 * 60 * 1000;
 
 /** Give up (drop + notify) after this many failed send attempts. */
@@ -102,6 +111,12 @@ export type CrdtOpQueueDeps = {
 	send: (op: CrdtOp) => Promise<SendResult>;
 	now: () => number;
 	onDrop?: (op: CrdtOp, reason: DropReason) => void;
+	/** A delete just failed its `maxAttempts`th send. It keeps retrying (it is
+	 *  never dropped); this fires once per retry budget so the caller can show
+	 *  it without a line per failure. */
+	onDeleteStuck?: (op: CrdtOp) => void;
+	/** A delete left the queue: delivered, refused, superseded or discarded. */
+	onDeleteSettled?: (op: CrdtOp) => void;
 	/** The vault the plugin is syncing RIGHT NOW. Ops stamped with a different
 	 *  vault are dropped at send time rather than delivered on its topic. */
 	currentVaultId?: () => string | null;
@@ -143,6 +158,8 @@ export class CrdtOpQueue {
 	private readonly send: (op: CrdtOp) => Promise<SendResult>;
 	private readonly now: () => number;
 	private readonly onDrop?: (op: CrdtOp, reason: DropReason) => void;
+	private readonly onDeleteStuck?: (op: CrdtOp) => void;
+	private readonly onDeleteSettled?: (op: CrdtOp) => void;
 	private readonly currentVaultId?: () => string | null;
 	private readonly opts: CrdtOpQueueOptions;
 
@@ -154,6 +171,8 @@ export class CrdtOpQueue {
 		this.send = deps.send;
 		this.now = deps.now;
 		this.onDrop = deps.onDrop;
+		this.onDeleteStuck = deps.onDeleteStuck;
+		this.onDeleteSettled = deps.onDeleteSettled;
 		this.currentVaultId = deps.currentVaultId;
 		this.opts = { ...DEFAULT_OPTIONS, ...deps.options };
 		this.persistDelayMs = deps.persistDelayMs ?? PERSIST_DELAY_MS;
@@ -194,7 +213,8 @@ export class CrdtOpQueue {
 
 	/**
 	 * Restore persisted ops on startup. Prunes any op already past `opTtlMs`
-	 * (fires onDrop "ttl") so a long downtime never resurrects stale ops, and
+	 * (fires onDrop "ttl") so a long downtime never resurrects stale ops (a
+	 * delete never expires, see `expired`), and
 	 * never restores more than `maxQueue` (oldest-first, dropping the excess).
 	 * `attempts`/`nextAttemptAt` are transient scheduling state and are reset:
 	 * a reloaded op gets a fresh retry budget and is due immediately.
@@ -203,7 +223,7 @@ export class CrdtOpQueue {
 		this.entries.clear();
 		const now = this.now();
 		for (const op of ops) {
-			if (now - op.enqueuedAt > this.opts.opTtlMs) {
+			if (this.expired(op, now)) {
 				this.onDrop?.(op, "ttl");
 				continue;
 			}
@@ -231,6 +251,7 @@ export class CrdtOpQueue {
 		if (existing) {
 			// Supersede in place; Map keeps the original FIFO slot for this docId.
 			this.entries.set(op.docId, { op, nextAttemptAt: 0 });
+			if (op.kind !== "delete") this.settled(existing.op);
 			this.schedulePersist();
 			return;
 		}
@@ -275,18 +296,23 @@ export class CrdtOpQueue {
 		await this.flush();
 	}
 
-	/** Evict the oldest CREATE if there is one, else the oldest op. A dropped
-	 *  create is recoverable (its file stays untracked, so the self-heal sweep
-	 *  re-pushes it); a dropped delete has no fallback and resurrects the note. */
+	/** Evict the oldest CREATE if there is one, else the oldest droppable op.
+	 *  A dropped create is recoverable (its file stays untracked, so the
+	 *  self-heal sweep re-pushes it). A delete is never evicted (`droppable`):
+	 *  a queue holding only deletes grows past `maxQueue`, bounded by the
+	 *  notes in the vault (an offline 600-note folder delete lost its oldest
+	 *  100 deletes here, and those notes came back on the next pull). */
 	private evictOldest(): void {
 		let victim: string | undefined;
+		let oldest: string | undefined;
 		for (const [docId, e] of this.entries) {
 			if (e.op.kind === "create") {
 				victim = docId;
 				break;
 			}
+			if (oldest === undefined && droppable(e.op)) oldest = docId;
 		}
-		victim ??= this.entries.keys().next().value;
+		victim ??= oldest;
 		if (victim === undefined) return;
 		const entry = this.entries.get(victim);
 		this.entries.delete(victim);
@@ -312,6 +338,7 @@ export class CrdtOpQueue {
 		if (!owner || !current || owner === current) return false;
 		this.entries.delete(docId);
 		this.onDrop?.(entry.op, "vault-changed");
+		this.settled(entry.op);
 		this.schedulePersist();
 		return true;
 	}
@@ -328,11 +355,21 @@ export class CrdtOpQueue {
 
 	/** Drop and notify if the op has aged past its TTL. Returns true if dropped. */
 	private dropIfExpired(docId: string, entry: Entry): boolean {
-		if (this.now() - entry.op.enqueuedAt <= this.opts.opTtlMs) return false;
+		if (!this.expired(entry.op, this.now())) return false;
 		this.entries.delete(docId);
 		this.onDrop?.(entry.op, "ttl");
 		this.schedulePersist();
 		return true;
+	}
+
+	/** Has `op` aged out? A delete never does, however old (#745): it has no
+	 *  fallback, so dropping it lets the next pull resurrect the note, and a TTL
+	 *  by wall clock dropped every delete queued before the app was closed for
+	 *  5+ min. Staleness is the server's call instead: the delete carries the
+	 *  state this device last saw (`baseSv`), and the server refuses it if the
+	 *  note changed since. The ONE rule both `load` and the send loop apply. */
+	private expired(op: CrdtOp, now: number): boolean {
+		return droppable(op) && now - op.enqueuedAt > this.opts.opTtlMs;
 	}
 
 	/** Flat snapshot of pending ops, for persistence. */
@@ -402,6 +439,7 @@ export class CrdtOpQueue {
 		if (result === "ok") {
 			this.rateLimit.delivered();
 			this.entries.delete(docId);
+			this.settled(entry.op);
 			this.schedulePersist();
 			return;
 		}
@@ -417,13 +455,20 @@ export class CrdtOpQueue {
 			return;
 		}
 		entry.op.attempts += 1;
-		if (entry.op.attempts >= this.opts.maxAttempts) {
+		// A delete keeps retrying at the backoff ceiling (`droppable`): 8 failed
+		// sends (a deploy, a shed `busy`) used to drop it for good.
+		if (entry.op.attempts >= this.opts.maxAttempts && droppable(entry.op)) {
 			this.entries.delete(docId);
 			this.onDrop?.(entry.op, "max-attempts");
 			this.schedulePersist();
 			return;
 		}
+		if (entry.op.attempts === this.opts.maxAttempts) this.onDeleteStuck?.(entry.op);
 		entry.nextAttemptAt = this.now() + this.backoffFor(entry.op.attempts);
+	}
+
+	private settled(op: CrdtOp): void {
+		if (op.kind === "delete") this.onDeleteSettled?.(op);
 	}
 }
 

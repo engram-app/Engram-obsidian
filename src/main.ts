@@ -904,7 +904,7 @@ export default class EngramSyncPlugin extends Plugin {
 						"crdt",
 						`crdt_create post-ack step failed for ${docId} ${noteRef(path)}: ${errMsg(error, path)}`,
 					),
-				onTerminal: (op, reason) => {
+				onTerminal: (op, reason, reply) => {
 					// A create/delete that retrying cannot fix. Surface it (error log) so
 					// it never silently vanishes; the queue then drops it (no infinite retry).
 					rlog().error(
@@ -912,7 +912,7 @@ export default class EngramSyncPlugin extends Plugin {
 						`crdt_${op.kind} terminally failed (${reason}), dropping op for ${op.docId}`,
 					);
 					// A name conflict also parks the file and tells the user.
-					this.syncEngine.onCrdtOpTerminal(op, reason);
+					this.syncEngine.onCrdtOpTerminal(op, reason, reply);
 				},
 				onLimit: (op, reason) => {
 					// The user toast lives on notesCapGate's onTrip (once per closure,
@@ -933,6 +933,8 @@ export default class EngramSyncPlugin extends Plugin {
 				if (op.kind === "create") this.syncEngine.forgetOwnGenesis(op.docId);
 				this.syncEngine.onCrdtOpDropped(op, reason);
 			},
+			onDeleteStuck: (op) => this.syncEngine.onCrdtDeleteStuck(op),
+			onDeleteSettled: (op) => this.syncEngine.onCrdtDeleteSettled(op),
 		});
 		// Persist on every mutation (mirrors OfflineQueue); the flat op list is
 		// re-listed in savePluginData's wholesale blob via crdtOpQueue.all().
@@ -979,7 +981,7 @@ export default class EngramSyncPlugin extends Plugin {
 					id: crypto.randomUUID(),
 					kind: op.kind,
 					docId: op.docId,
-					payload: { path: op.path },
+					payload: { path: op.path, baseSv: op.baseSv },
 					enqueuedAt: Date.now(),
 					attempts: 0,
 					// A docId only means anything inside its vault; stamp the op so a

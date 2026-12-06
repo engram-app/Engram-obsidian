@@ -148,6 +148,7 @@ const ptBR: Dict = {
 		many: "Excluindo {count} na nuvem.",
 		other: "Excluindo {count} na nuvem.",
 	},
+	"Deletion not delivered yet, retrying": "Exclusão não entregue ainda, tentando novamente",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Limite de dispositivos atingido. Desconecte um dispositivo ou faça um upgrade.",
 	"Device swap cooldown active. Wait or upgrade.":

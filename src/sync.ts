@@ -22,8 +22,10 @@ import { flushTarget, splitFrontmatter } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
 import type { NoteIdMap } from "./crdt/note-id-map";
 import type { ProviderRegistry } from "./crdt/provider-registry";
-import { encodeUpdateFrame, fromB64 } from "./crdt/wire";
+import { encodeUpdateFrame, fromB64, toB64 } from "./crdt/wire";
 import {
+	type CrdtEnqueueOp,
+	type CrdtOpPayload,
 	crdtOpFailureReason,
 	crdtOpRetryAfterMs,
 	type GenesisFrame,
@@ -63,11 +65,13 @@ import { userErrorMessage } from "./i18n/user-error";
 import { IgnoredFiles } from "./ignored-files";
 import {
 	categorizeError,
+	clearDeleteRetrying,
 	healthCheckDelay,
 	IssueStore,
 	isBlobMissing,
 	issueDisposition,
 	parseStatusToIssue,
+	recordDeleteRetrying,
 	shouldGoOffline,
 	shouldRetryAfterFailure,
 } from "./issue-store";
@@ -583,7 +587,7 @@ export interface CrdtPorts {
 		  ) => Promise<{ docId: string; seeded: boolean; genesisOutcome: GenesisOutcome }>)
 		| null;
 	delete?: ((docId: string) => Promise<{ doc_id: string }>) | null;
-	enqueue?: ((op: { kind: "create" | "delete"; docId: string; path: string }) => void) | null;
+	enqueue?: ((op: CrdtEnqueueOp) => void) | null;
 	/** Shared with the durable queue: while closed, the account is at its note
 	 *  cap and no create (direct or queued) is sent. */
 	capGate?: NotesCapGate | null;
@@ -2281,9 +2285,7 @@ export class SyncEngine {
 	 *  to the still-functional REST path. Never fires for a delete APPLIED locally
 	 *  because it arrived FROM the server: handleDelete's remote-echo early-return
 	 *  runs first. */
-	private crdtEnqueue:
-		| ((op: { kind: "create" | "delete"; docId: string; path: string }) => void)
-		| null = null;
+	private crdtEnqueue: ((op: CrdtEnqueueOp) => void) | null = null;
 
 	/** Wired by main.ts to the durable CrdtOpQueue: true when an op for this
 	 *  docId is still pending (unsent create/edit). Consulted by the evidence
@@ -2313,9 +2315,7 @@ export class SyncEngine {
 		this.crdtHasPendingDelete = fn;
 	}
 
-	setCrdtEnqueue(
-		fn: ((op: { kind: "create" | "delete"; docId: string; path: string }) => void) | null,
-	): void {
+	setCrdtEnqueue(fn: ((op: CrdtEnqueueOp) => void) | null): void {
 		this.setCrdtPorts({ enqueue: fn });
 	}
 
@@ -6075,6 +6075,26 @@ export class SyncEngine {
 	 *  which is a separate object only in test harnesses. This pair was
 	 *  hand-written at 6 call sites; a missed pair left a tombstoned id
 	 *  enrolled forever. */
+	/** What a queued delete is based on (#745): this device's Yjs state vector
+	 *  for the note, base64. The delete is delivered however old, so the
+	 *  server refuses it (`stale_base`) if the note gained an insert this
+	 *  device never saw. Read BEFORE `teardownCrdtDoc` destroys the doc.
+	 *  Undefined (an unconditional delete, as before) with no doc state: an
+	 *  empty vector claims "saw nothing" and would get every delete refused. */
+	private async deleteBase(noteId: string): Promise<string | undefined> {
+		try {
+			const sv = await this.crdt?.encodeStateVector(noteId);
+			// A Yjs state vector opens with its client count; [0] is empty.
+			return sv && sv.byteLength > 1 ? toB64(sv) : undefined;
+		} catch (e) {
+			rlog().warn(
+				"crdt",
+				`delete base unreadable, sent unconditional: ${noteId}: ${errMsg(e)}`,
+			);
+			return undefined;
+		}
+	}
+
 	private async teardownCrdtDoc(
 		noteId: string,
 		deleteSeq?: number,
@@ -6590,7 +6610,12 @@ export class SyncEngine {
 			// note resurrects when the queued create fires (review finding 5).
 			if (crdtNoteId && this.crdtHasPendingOp?.(crdtNoteId)) {
 				this.markRecentlyDeleted(crdtNoteId, path);
-				this.crdtEnqueue?.({ kind: "delete", docId: crdtNoteId, path: path });
+				this.crdtEnqueue?.({
+					kind: "delete",
+					docId: crdtNoteId,
+					path: path,
+					baseSv: await this.deleteBase(crdtNoteId),
+				});
 				if (this.isCrdtEligiblePath(path))
 					await this.teardownCrdtDoc(crdtNoteId, deleteSeq, normalizePath(path));
 				rlog().info("push", `Delete superseded pending create: ${noteRef(path)}`);
@@ -6624,7 +6649,12 @@ export class SyncEngine {
 				// remotely, so there is nothing to delete on the server: do nothing
 				// rather than fall back to REST.
 				if (crdtNoteId) {
-					this.crdtEnqueue?.({ kind: "delete", docId: crdtNoteId, path: path });
+					this.crdtEnqueue?.({
+						kind: "delete",
+						docId: crdtNoteId,
+						path: path,
+						baseSv: await this.deleteBase(crdtNoteId),
+					});
 				}
 			} else {
 				// Defensive fallback: no non-binary syncable type is CRDT-ineligible
@@ -9399,14 +9429,83 @@ export class SyncEngine {
 	 *  A queued create refused for its name parks the file the same way a
 	 *  direct push does, but only when that file is still this note: the path
 	 *  may hold another note by now. */
-	onCrdtOpTerminal(op: CrdtOp, reason: string): void {
+	onCrdtOpTerminal(op: CrdtOp, reason: string, reply?: Record<string, unknown>): void {
+		if (op.kind === "delete" && reason === "stale_base") {
+			this.restoreRefusedDelete(op, reply?.change);
+			return;
+		}
 		if (op.kind !== "create" || !isNameTaken(reason)) return;
-		const path = (op.payload as { path?: string } | undefined)?.path;
+		const path = (op.payload as CrdtOpPayload | undefined)?.path;
 		if (!path) return;
 		const mapped = this.noteIdMap?.get(normalizePath(path));
 		if (mapped && mapped !== op.docId) return;
 		const file = this.app.vault.getFileByPath(normalizePath(path));
 		if (file) this.parkNameTaken(file);
+	}
+
+	/** A queued delete failed MAX_ATTEMPTS sends and keeps retrying (main.ts
+	 *  `onDeleteStuck`): one Sync Center row and one log line, not one per try. */
+	onCrdtDeleteStuck(op: CrdtOp): void {
+		const path = (op.payload as CrdtOpPayload | undefined)?.path ?? op.docId;
+		if (!recordDeleteRetrying(this.issues, path, Date.now())) return;
+		rlog().warn(
+			"crdt",
+			`delete not delivered after ${op.attempts} tries, retrying: ${op.docId}`,
+		);
+		this.emitStatus();
+	}
+
+	/** The delete left the queue (main.ts `onDeleteSettled`): its row goes. */
+	onCrdtDeleteSettled(op: CrdtOp): void {
+		const path = (op.payload as CrdtOpPayload | undefined)?.path ?? op.docId;
+		if (clearDeleteRetrying(this.issues, path)) this.emitStatus();
+	}
+
+	/** The server refused this device's delete: the note gained content this
+	 *  device never saw (#745). An old offline delete must not silently lose
+	 *  someone else's later edit, so the note comes back, from the live row
+	 *  the refusal carries, through the feed's own apply (`applySyncChange`),
+	 *  and the Sync Center says why. The refusal lifts this device's delete
+	 *  fence, which the row's seq may not pass (`reviveRefused`).
+	 *
+	 *  Deferred one turn: the op is still queued until this hook returns, and a
+	 *  queued delete blocks every upsert of its id. The 60 s delete tombstone
+	 *  would block it too, so it comes off. */
+	private restoreRefusedDelete(op: CrdtOp, change: unknown): void {
+		const path = (op.payload as CrdtOpPayload | undefined)?.path ?? op.docId;
+		const tomb = this.recentlyDeleted.get(op.docId);
+		if (tomb) {
+			this.time.clearTimeout(tomb.timer);
+			this.recentlyDeleted.delete(op.docId);
+		}
+		// The registry's seq fence too: the row may sit at it (`reviveRefused`).
+		this.crdt?.reviveRefused?.(op.docId);
+		const now = Date.now();
+		this.issues.record({
+			path,
+			kind: "note",
+			category: "conflict",
+			message:
+				"Not deleted: this note was edited on another device after this one last saw it. " +
+				"It was restored; delete it again to remove it everywhere.",
+			firstFailedAt: now,
+			lastFailedAt: now,
+			attempts: 1,
+		});
+		this.emitStatus();
+		const row = change as SyncChange | undefined;
+		if (row?.id !== op.docId) {
+			rlog().warn("crdt", `delete refused (stale_base) with no row to restore: ${op.docId}`);
+			return;
+		}
+		rlog().info("crdt", `delete refused (stale_base), restoring: ${op.docId}`);
+		const switched = this.vaultFence();
+		this.time.setTimeout(() => {
+			if (switched()) return; // the row is the old vault's
+			void this.applySyncChange(row).catch((e: unknown) =>
+				rlog().error("crdt", `restore after stale_base failed: ${op.docId}: ${errMsg(e)}`),
+			);
+		}, 0);
 	}
 
 	/** What a permanent attachment refusal depends on: the file's content

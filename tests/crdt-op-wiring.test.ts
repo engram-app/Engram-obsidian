@@ -239,6 +239,62 @@ describe("makeCrdtOpSend dispatch + taxonomy", () => {
 		expect(onTerminal.mock.calls[0]?.[1]).toBe("id_conflict");
 	});
 
+	// #745: a delete carries the state this device last saw; a server that
+	// finds a later edit refuses it with the live row, and the op is dropped
+	// (no retry storm) with the row handed on so the note can be restored.
+	test("a delete sends its baseSv; stale_base → ok (removed) with the row surfaced", async () => {
+		const row = { type: "note", id: "d1", seq: 9, path: "d1.md", content: "edited elsewhere" };
+		const crdtDeleteAcked = mock(async (_docId: string, _baseSv?: string) =>
+			Promise.reject(
+				new Error(
+					`request failed: ${JSON.stringify({ reason: "stale_base", change: row })}`,
+				),
+			),
+		);
+		const onTerminal = mock(
+			(_op: CrdtOp, _reason: string, _reply?: Record<string, unknown>) => {},
+		);
+		const send = makeCrdtOpSend({
+			channel: () => fakeChannel({ crdtDeleteAcked }),
+			onCreated: () => {},
+			onTerminal,
+		});
+		const del: CrdtOp = { ...op("delete", "d1"), payload: { path: "d1.md", baseSv: "AQID" } };
+
+		await expect(send(del)).resolves.toBe("ok");
+		expect(crdtDeleteAcked).toHaveBeenCalledWith("d1", "AQID");
+		expect(onTerminal).toHaveBeenCalledTimes(1);
+		expect(onTerminal.mock.calls[0]?.[1]).toBe("stale_base");
+		expect(onTerminal.mock.calls[0]?.[2]?.change).toEqual(row);
+	});
+
+	// A refusal that lands after a vault switch is about the OLD vault: its
+	// row must not be restored (nor a file parked) in the new one, as a create
+	// acked after a switch is not bound in it.
+	test("a stale_base reply landing after a vault switch is not handed on", async () => {
+		const row = { type: "note", id: "d1", seq: 9, path: "d1.md", content: "vault A text" };
+		let vault = "vault-a";
+		const crdtDeleteAcked = mock(async (_docId: string, _baseSv?: string) => {
+			vault = "vault-b"; // the user switches vaults while the delete is in flight
+			throw new Error(
+				`request failed: ${JSON.stringify({ reason: "stale_base", change: row })}`,
+			);
+		});
+		const onTerminal = mock(
+			(_op: CrdtOp, _reason: string, _reply?: Record<string, unknown>) => {},
+		);
+		const send = makeCrdtOpSend({
+			channel: () => fakeChannel({ crdtDeleteAcked }),
+			currentVaultId: () => vault,
+			onCreated: () => {},
+			onTerminal,
+		});
+		const del: CrdtOp = { ...op("delete", "d1"), payload: { path: "d1.md", baseSv: "AQID" } };
+
+		await expect(send(del)).resolves.toBe("ok");
+		expect(onTerminal).not.toHaveBeenCalled();
+	});
+
 	test("notes_cap_reached → error (retryable), routed to onLimit not onTerminal", async () => {
 		const onTerminal = mock(() => {});
 		const onLimit = mock(() => {});

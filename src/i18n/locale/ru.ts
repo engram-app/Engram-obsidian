@@ -153,6 +153,7 @@ const ru: Dict = {
 		many: "Удаление {count} файлов из облака.",
 		other: "Удаление версии {count} из облака.",
 	},
+	"Deletion not delivered yet, retrying": "Удаление не выполнено, повторная попытка",
 	"Device limit reached. Disconnect a device or upgrade.":
 		"Достигнут лимит устройств. Отключите устройство или обновите подписку.",
 	"Device swap cooldown active. Wait or upgrade.":
