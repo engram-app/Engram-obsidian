@@ -51,6 +51,7 @@ import {
 	type FolderRow,
 	HOLD_MAX_MS,
 	isFolderRow,
+	movedBy,
 	parentFolder,
 	type StuckMove,
 } from "./folder-ops";
@@ -4274,6 +4275,43 @@ export class SyncEngine {
 				for (const [path, id] of known) if (path.startsWith(`${op.to}/`)) ids.set(path, id);
 			}
 		});
+		for (const op of pending) this.opsAwaitingIndex.add(op.folder_id);
+	}
+
+	/** Restored ops (folder_id) not sent until the index room's state lands.
+	 *  The room is in memory only, so after a reload it is empty, and the
+	 *  claims re-staged above could not remove the old paths' claims (nothing
+	 *  held them yet). Sent first, the op's ack published the new paths, then
+	 *  the room's state arrived still naming the old ones, and with two keys
+	 *  for one id the later key won: every moved note resolved to its old
+	 *  path, and the next inbound row for one re-created it there (e2e
+	 *  test_107 restart case, backend run 48183325145). Cleared by
+	 *  `onIndexRoomSynced` and on vault switch. */
+	private opsAwaitingIndex = this.track(["vault", "destroy"], new Set<string>());
+
+	/** The index room's state landed. Stage each restored op's move against
+	 *  the room's old claims, exactly as a live move does (`rekeyMoved`), so
+	 *  the ack's commit removes them, then send the ops. Only a note the
+	 *  restored claim still puts at the op's target is re-keyed: a different
+	 *  note at an old path is not ours to move. O(id map) once per reload. */
+	async onIndexRoomSynced(): Promise<void> {
+		if (this.opsAwaitingIndex.size === 0) return;
+		const ops = this.folderOps.all().filter((op) => this.opsAwaitingIndex.has(op.folder_id));
+		this.opsAwaitingIndex.clear();
+		const ids = this.noteIdMap;
+		if (ids) {
+			const known = Object.entries(ids.toJSON());
+			ids.batch(() => {
+				for (const op of ops) {
+					if (op.from === op.to) continue;
+					for (const [path, id] of known) {
+						const to = movedBy(op, path);
+						if (to !== null && ids.pathForId(id) === to) ids.rename(path, to);
+					}
+				}
+			});
+		}
+		await this.folderOps.flush();
 	}
 
 	/** Unanswered folder ops, for the wholesale plugin-data save. */
@@ -6872,6 +6910,8 @@ export class SyncEngine {
 	 *  a refusal may have left wrong): put each child's bookkeeping back where
 	 *  the server still has it, then run today's per-file rename for it. */
 	private async folderOpFallback(op: FolderOp, why: string): Promise<void> {
+		// The op is gone: a later move of this folder must not wait for the room.
+		this.opsAwaitingIndex.delete(op.folder_id);
 		const { from, to } = op;
 		const index = this.folderOps.index;
 		// The server still has the folder at `from`, unless an inbound change
@@ -6939,7 +6979,9 @@ export class SyncEngine {
 
 	/** Engram#2523 S4: one op per folder rename. Exposed for main.ts wiring. */
 	readonly folderOps = new FolderOps({
-		send: (op) => this.folderOpPort?.(op) ?? Promise.resolve({ kind: "held" } as const),
+		send: (op) =>
+			(!this.opsAwaitingIndex.has(op.folder_id) && this.folderOpPort?.(op)) ||
+			Promise.resolve({ kind: "held" } as const),
 		now: () => this.time.now(),
 		vaultId: () => this.settings.vaultId ?? null,
 		fallback: (op, why) => this.folderOpFallback(op, why),

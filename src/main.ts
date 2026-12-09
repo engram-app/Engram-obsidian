@@ -366,7 +366,15 @@ export default class EngramSyncPlugin extends Plugin {
 	/** `?.` alone: before the first connectChannel there is no channel, and the
 	 *  provider correctly BUFFERS the frame for the next connect. */
 	private makeIndexRoom(): IndexRoom {
-		return new IndexRoom({ send: (b64) => this.indexChannel?.sendIndexCrdt(b64) ?? false });
+		return new IndexRoom({
+			send: (b64) => this.indexChannel?.sendIndexCrdt(b64) ?? false,
+			// Releases folder ops restored from data.json (see onIndexRoomSynced).
+			onSynced: () => {
+				void this.syncEngine?.onIndexRoomSynced().catch((e: unknown) => {
+					rlog().warn("sync", `Folder op release after index sync failed: ${errMsg(e)}`);
+				});
+			},
+		});
 	}
 
 	/** REPLACE the index room when the vault changes.

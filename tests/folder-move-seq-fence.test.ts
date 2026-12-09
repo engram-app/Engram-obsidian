@@ -9,11 +9,13 @@
  */
 import { expect, mock, test } from "bun:test";
 import { TFile } from "obsidian";
+import * as Y from "yjs";
 import type { EngramApi } from "../src/api";
 import { fnv1a } from "../src/content-hash";
 import { NoteIdMap } from "../src/crdt/note-id-map";
+import { OP_TTL_MS } from "../src/crdt-op-queue";
 import { SyncEngine } from "../src/sync";
-import type { ManualTimeProvider } from "../src/time-provider";
+import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS, type SyncOp } from "../src/types";
 
 const ID = "01a011f9-3b85-79b3-af2f-de167b256949";
@@ -228,7 +230,7 @@ async function restartedOpAcked() {
 			vaultId: null,
 		},
 	]);
-	await engine.folderOps.flush();
+	await engine.onIndexRoomSynced(); // the room's state lands: the op is sent
 	expect(engine.folderOps.hasPending("f1")).toBe(false); // acked: the persisted fence is gone
 	h.vault.rename.mockClear();
 	h.vault.create.mockClear();
@@ -293,12 +295,167 @@ test("a no-op folder op ack (renamed away and back) does not fence a real move i
 				vaultId: null,
 			},
 		]);
-		await engine.folderOps.flush();
+		await engine.onIndexRoomSynced();
 		expect(engine.folderOps.hasPending("f1")).toBe(false);
 		await engine.applyOp(row("Proj/b.md", 7, "original"));
 		await settle();
 		expect(map.pathForId(ID)).toBe("Proj/b.md");
 		expect(h.present.has("Proj/b.md")).toBe(true);
+	} finally {
+		engine.destroy();
+	}
+});
+
+/** e2e test_107 restart case, third failure (backend run 48183325145,
+ *  Engram-obsidian#756). The index room is in memory only, so after a reload
+ *  it is empty until the server's state lands. The restored op was replayed
+ *  and acked first: its held claims (the new paths) were published, then the
+ *  room's state arrived still naming the OLD paths, and with two committed
+ *  keys for one id the later one (OLD) won. A's map put every moved note back
+ *  at the old path, and the next inbound row for the note B had edited
+ *  re-created it there. The restored op must wait for the room, and its move
+ *  must then be staged against the room's old claims, as a live move is. */
+test("restart: the room's old claims landing after the replayed op cannot move notes back", async () => {
+	const B = "01a011f9-3b85-79b3-af2f-de167b25694b";
+	const h = makeVault({ "Done/a.md": "original", "Done/b.md": "b" });
+	const engine = makeEngine(h.app);
+	h.attach(engine);
+	try {
+		const ids = new NoteIdMap();
+		ids.seed({ "Done/a.md": ID, "Done/b.md": B }); // data.json, saved before the reload
+		engine.setNoteIdMap(ids);
+		engine.learnFolders([{ id: "f1", parent_id: null, name: "Done" }]);
+		await engine.setFolderOpsEnabled(true);
+		const send = mock(async () => ({ kind: "ok", seq: 6 }) as const);
+		engine.setCrdtPorts({ noteIdMap: ids, folderOp: send });
+		engine.restoreFolderOps([
+			{
+				op: "move",
+				op_id: "op1",
+				folder_id: "f1",
+				parent_id: null,
+				name: "Done",
+				from: "Proj",
+				to: "Done",
+				vaultId: null,
+			},
+		]);
+		// The socket is up and the queue flushes before the room has synced.
+		await engine.folderOps.flush();
+		// The room's state lands: the server still names the old paths, and
+		// a.md carries B's edit.
+		const server = new Y.Doc();
+		const sm = server.getMap<any>("filemeta_v0");
+		sm.set("Proj/a.md", { note_id: ID, hash: "h2" });
+		sm.set("Proj/b.md", { note_id: B });
+		Y.applyUpdate(ids.store.doc!, Y.encodeStateAsUpdate(server), "remote");
+		await engine.onIndexRoomSynced();
+		await engine.folderOps.flush();
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(engine.folderOps.hasPending("f1")).toBe(false);
+		expect(ids.pathForId(ID)).toBe("Done/a.md");
+		expect(ids.pathForId(B)).toBe("Done/b.md");
+		// Our commit removed the old claims, as a live move's does.
+		const local = ids.store.doc!.getMap<any>("filemeta_v0");
+		expect(local.has("Proj/a.md")).toBe(false);
+		expect(local.get("Done/a.md")?.note_id).toBe(ID);
+		// The server's re-key, crossing our commit, changes nothing.
+		Y.applyUpdate(server, Y.encodeStateAsUpdate(ids.store.doc!), "remote");
+		server.transact(() => {
+			sm.delete("Proj/a.md");
+			sm.delete("Proj/b.md");
+			sm.set("Done/a.md", { note_id: ID, hash: "h2" });
+			sm.set("Done/b.md", { note_id: B });
+		});
+		Y.applyUpdate(ids.store.doc!, Y.encodeStateAsUpdate(server), "remote");
+		expect(ids.pathForId(ID)).toBe("Done/a.md");
+		// B's edit arrives through the pull lane: it lands at the new path.
+		(engine as any).stageConvergence = mock();
+		await engine.applyOp(row("Proj/a.md", 5, "B's edit"));
+		await settle();
+		expect(h.present.has("Proj/a.md")).toBe(false);
+		expect(ids.pathForId(ID)).toBe("Done/a.md");
+	} finally {
+		engine.destroy();
+	}
+});
+
+test("restart: a restored op waits for the index room, then is sent once", async () => {
+	const h = makeVault({ "Done/a.md": "original" });
+	const engine = makeEngine(h.app);
+	h.attach(engine);
+	try {
+		const ids = new NoteIdMap();
+		ids.seed({ "Done/a.md": ID });
+		engine.learnFolders([{ id: "f1", parent_id: null, name: "Done" }]);
+		await engine.setFolderOpsEnabled(true);
+		const send = mock(async () => ({ kind: "ok", seq: 6 }) as const);
+		engine.setCrdtPorts({ noteIdMap: ids, folderOp: send });
+		engine.restoreFolderOps([
+			{
+				op: "move",
+				op_id: "op1",
+				folder_id: "f1",
+				parent_id: null,
+				name: "Done",
+				from: "Proj",
+				to: "Done",
+				vaultId: null,
+			},
+		]);
+		await engine.folderOps.flush();
+		expect(send).not.toHaveBeenCalled();
+		expect(engine.folderOps.hasPending("f1")).toBe(true);
+		await engine.onIndexRoomSynced();
+		await engine.onIndexRoomSynced(); // idempotent
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(engine.folderOps.hasPending("f1")).toBe(false);
+	} finally {
+		engine.destroy();
+	}
+});
+
+/** The index room never syncs (its start fails server-side while the crdt
+ *  topic stays joined): the restored op ends in the TTL give-up, per file.
+ *  Its folder must not stay marked as waiting for the room, or every later
+ *  rename of that folder this session is held too, along with every op
+ *  queued behind it (runFlush stops at a held op), each for another
+ *  OP_TTL_MS before going per file. */
+test("restart: a restored op that gives up does not hold later moves of its folder", async () => {
+	const time = new ManualTimeProvider(1_000_000);
+	const h = makeVault({ "Done/a.md": "original" });
+	const engine = makeEngine(h.app, time);
+	h.attach(engine);
+	try {
+		const ids = new NoteIdMap();
+		ids.seed({ "Done/a.md": ID });
+		engine.setNoteIdMap(ids);
+		engine.learnFolders([{ id: "f1", parent_id: null, name: "Done" }]);
+		await engine.setFolderOpsEnabled(true);
+		const send = mock(async () => ({ kind: "ok", seq: 6 }) as const);
+		engine.setCrdtPorts({ noteIdMap: ids, folderOp: send });
+		engine.restoreFolderOps([
+			{
+				op: "move",
+				op_id: "op1",
+				folder_id: "f1",
+				parent_id: null,
+				name: "Done",
+				from: "Proj",
+				to: "Done",
+				vaultId: null,
+			},
+		]);
+		engine.folderOps.onSyncStatus(true);
+		time.advance(OP_TTL_MS + 1);
+		await engine.folderOps.tick(); // never synced: per-file give-up
+		expect(engine.folderOps.hasPending("f1")).toBe(false);
+		expect(send).not.toHaveBeenCalled();
+		// Later this session the user renames the same folder again.
+		engine.folderOps.move("f1", null, "Later", "Done", "Later");
+		await engine.folderOps.flush();
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(engine.folderOps.hasPending("f1")).toBe(false);
 	} finally {
 		engine.destroy();
 	}

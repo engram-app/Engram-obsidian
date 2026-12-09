@@ -13,6 +13,7 @@ import {
 	type FolderOpResult,
 	FolderOps,
 	HOLD_MAX_MS,
+	movedBy,
 } from "../src/folder-ops";
 
 function harness(results: FolderOpResult[] = []) {
@@ -507,4 +508,12 @@ describe("not_found is retried inside the budget (Engram#2533: a move racing a m
 		await h.ops.flush();
 		expect(h.fallbacks).toEqual([["fa", "conflict"]]);
 	});
+});
+
+test("movedBy: the one remap rule, strictly under the op's source", () => {
+	const op = { from: "Proj", to: "Done/Proj" };
+	expect(movedBy(op, "Proj/a.md")).toBe("Done/Proj/a.md");
+	expect(movedBy(op, "Proj/x/y.md")).toBe("Done/Proj/x/y.md");
+	expect(movedBy(op, "Proj")).toBeNull(); // the folder itself is not under it
+	expect(movedBy(op, "Project/a.md")).toBeNull(); // a prefix, not a child
 });
