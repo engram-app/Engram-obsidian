@@ -6910,6 +6910,8 @@ export class SyncEngine {
 	 *  a refusal may have left wrong): put each child's bookkeeping back where
 	 *  the server still has it, then run today's per-file rename for it. */
 	private async folderOpFallback(op: FolderOp, why: string): Promise<void> {
+		// The op is gone: a later move of this folder must not wait for the room.
+		this.opsAwaitingIndex.delete(op.folder_id);
 		const { from, to } = op;
 		const index = this.folderOps.index;
 		// The server still has the folder at `from`, unless an inbound change

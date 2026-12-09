@@ -13,8 +13,9 @@ import * as Y from "yjs";
 import type { EngramApi } from "../src/api";
 import { fnv1a } from "../src/content-hash";
 import { NoteIdMap } from "../src/crdt/note-id-map";
+import { OP_TTL_MS } from "../src/crdt-op-queue";
 import { SyncEngine } from "../src/sync";
-import type { ManualTimeProvider } from "../src/time-provider";
+import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS, type SyncOp } from "../src/types";
 
 const ID = "01a011f9-3b85-79b3-af2f-de167b256949";
@@ -407,6 +408,52 @@ test("restart: a restored op waits for the index room, then is sent once", async
 		expect(engine.folderOps.hasPending("f1")).toBe(true);
 		await engine.onIndexRoomSynced();
 		await engine.onIndexRoomSynced(); // idempotent
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(engine.folderOps.hasPending("f1")).toBe(false);
+	} finally {
+		engine.destroy();
+	}
+});
+
+/** The index room never syncs (its start fails server-side while the crdt
+ *  topic stays joined): the restored op ends in the TTL give-up, per file.
+ *  Its folder must not stay marked as waiting for the room, or every later
+ *  rename of that folder this session is held too, along with every op
+ *  queued behind it (runFlush stops at a held op), each for another
+ *  OP_TTL_MS before going per file. */
+test("restart: a restored op that gives up does not hold later moves of its folder", async () => {
+	const time = new ManualTimeProvider(1_000_000);
+	const h = makeVault({ "Done/a.md": "original" });
+	const engine = makeEngine(h.app, time);
+	h.attach(engine);
+	try {
+		const ids = new NoteIdMap();
+		ids.seed({ "Done/a.md": ID });
+		engine.setNoteIdMap(ids);
+		engine.learnFolders([{ id: "f1", parent_id: null, name: "Done" }]);
+		await engine.setFolderOpsEnabled(true);
+		const send = mock(async () => ({ kind: "ok", seq: 6 }) as const);
+		engine.setCrdtPorts({ noteIdMap: ids, folderOp: send });
+		engine.restoreFolderOps([
+			{
+				op: "move",
+				op_id: "op1",
+				folder_id: "f1",
+				parent_id: null,
+				name: "Done",
+				from: "Proj",
+				to: "Done",
+				vaultId: null,
+			},
+		]);
+		engine.folderOps.onSyncStatus(true);
+		time.advance(OP_TTL_MS + 1);
+		await engine.folderOps.tick(); // never synced: per-file give-up
+		expect(engine.folderOps.hasPending("f1")).toBe(false);
+		expect(send).not.toHaveBeenCalled();
+		// Later this session the user renames the same folder again.
+		engine.folderOps.move("f1", null, "Later", "Done", "Later");
+		await engine.folderOps.flush();
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(engine.folderOps.hasPending("f1")).toBe(false);
 	} finally {
