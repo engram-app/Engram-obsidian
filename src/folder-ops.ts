@@ -226,6 +226,12 @@ export type FolderOpsDeps = {
 	persist: () => void;
 };
 
+/** Where `op` moves `path`: the same relative path under `op.to` for a path
+ *  strictly under `op.from`, else null. The one remap rule for a folder op. */
+export function movedBy(op: Pick<FolderOp, "from" | "to">, path: string): string | null {
+	return path.startsWith(`${op.from}/`) ? op.to + path.slice(op.from.length) : null;
+}
+
 export class FolderOps {
 	readonly index = new FolderIndex();
 	/** Pending ops, keyed by folder id, in send order. */
@@ -290,7 +296,8 @@ export class FolderOps {
 	 *  The same path under several pending ops resolves through the first. */
 	movedPathFor(path: string): string | null {
 		for (const op of this.queue.values()) {
-			if (path.startsWith(`${op.from}/`)) return `${op.to}${path.slice(op.from.length)}`;
+			const moved = movedBy(op, path);
+			if (moved !== null) return moved;
 		}
 		return null;
 	}

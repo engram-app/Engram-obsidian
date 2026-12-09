@@ -51,6 +51,7 @@ import {
 	type FolderRow,
 	HOLD_MAX_MS,
 	isFolderRow,
+	movedBy,
 	parentFolder,
 	type StuckMove,
 } from "./folder-ops";
@@ -4304,9 +4305,8 @@ export class SyncEngine {
 				for (const op of ops) {
 					if (op.from === op.to) continue;
 					for (const [path, id] of known) {
-						if (!path.startsWith(`${op.from}/`)) continue;
-						const to = op.to + path.slice(op.from.length);
-						if (ids.pathForId(id) === to) ids.rename(path, to);
+						const to = movedBy(op, path);
+						if (to !== null && ids.pathForId(id) === to) ids.rename(path, to);
 					}
 				}
 			});
