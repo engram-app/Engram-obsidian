@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.41.3](https://github.com/engram-app/Engram-obsidian/compare/1.41.2...1.41.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **sync:** hold restored folder op until index sync ([#757](https://github.com/engram-app/Engram-obsidian/issues/757)) ([e6bac2f](https://github.com/engram-app/Engram-obsidian/commit/e6bac2fb0b1dcb7ef6ec647a8cc39256e937bc21))
+
 ## [1.41.2](https://github.com/engram-app/Engram-obsidian/compare/1.41.1...1.41.2) (2026-12-06)
 
 
