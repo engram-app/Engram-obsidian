@@ -278,6 +278,8 @@ const it: Dict = {
 	"Engram: syncing ({count})": "Engram: sincronizzando ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: il server accetta di nuovo questo dispositivo. La sincronizzazione è in ripresa.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: il server ha inviato un link di accesso non https, quindi non è stato aperto.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: questo accounto è in pausa, quindi la sincronizzazione è disattivata. Le tue modifiche rimangono su questo dispositivo. Contatta {email} per riattivarlo.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -288,6 +290,8 @@ const it: Dict = {
 		"Engram: questo plugin è troppo vecchio per la sincronizzazione. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: questo Vault non esiste più sul server. Seleziona o crea un Vault per continuare.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: questa versione di Obsidian non può memorizzare in modo sicuro le tue credenziali, quindi vengono salvate nelle impostazioni del plugin nel Vault. Aggiorna Obsidian per evitare che finisca nella cartella del Vault.",
 	"Engram: update required": "Engram: aggiornamento necessario",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: la tua sessione è scaduta: apri le impostazioni di Engram per ricollegarti.",

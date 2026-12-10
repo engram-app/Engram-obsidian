@@ -231,6 +231,8 @@ const ja: Dict = {
 	"Engram: syncing ({count})": "Engram: 同期中 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: サーバーがこのデバイスを再度許可しました。同期を再開します。",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: サーバーから送信されたサインインリンクがhttpsでないため、開けませんでした。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: このアカウントは一時停止されており、同期はオフになっています。変更内容は、このデバイスに保存されます。復旧のためは {email} までご連絡ください。",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -241,6 +243,8 @@ const ja: Dict = {
 		"Engram: このプラグインは古く、同期できません。{versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: この保管庫はサーバー上に存在しません。利用可能な保管庫を選択するか、新規作成して続行してください。",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: このバージョンのObsidianでは、サインイン情報を安全に保存できません。保管庫のプラグイン設定に保存されます。Obsidianをアップデートして、保管庫のフォルダから取り出してください。",
 	"Engram: update required": "Engram: 更新が必要です",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: ログインが期限切れです。Engram の設定を開いて再接続してください。",

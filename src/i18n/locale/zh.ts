@@ -210,6 +210,8 @@ const zh: Dict = {
 	"Engram: syncing ({count})": "Engram：同步中 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: 服务器已重新接受此设备。同步正在恢复。",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: 服务器发送的登录链接不是 https，因此未打开。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: 此账户已暂停，因此同步已关闭。您的更改将保留在此设备上。联系 {email} 以恢复。",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -220,6 +222,8 @@ const zh: Dict = {
 		"Engram: 此插件版本过旧，无法同步。{versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: 此仓库不再存在于服务器上。选择或创建仓库以继续。",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: 此版本的 Obsidian 无法安全存储您的登录信息，因此保存在仓库的插件设置中。更新 Obsidian 以将其移出仓库文件夹。",
 	"Engram: update required": "Engram: 需要更新",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram：您的登录已过期，请在 Engram 设置中重新连接。",

@@ -234,6 +234,8 @@ const id: Dict = {
 	"Engram: syncing ({count})": "Engram: sedang menyinkronkan ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: server menerima perangkat ini lagi. Sinkronisasi sedang dilanjutkan.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: server mengirim tautan masuk yang bukan https, sehingga tidak dibuka.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: akun ini ditangguhkan, sehingga sinkronisasi dimatikan. Perubahan Anda tetap di perangkat ini. Hubungi {email} untuk mengaktifkannya kembali.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -244,6 +246,8 @@ const id: Dict = {
 		"Engram: plugin ini terlalu lama untuk melakukan sinkronisasi. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: vault ini tidak lagi ada di server. Pilih atau buat vault untuk melanjutkan.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: versi Obsidian ini tidak dapat menyimpan informasi masuk Anda dengan aman, jadi disimpan di pengaturan plugin Vault. Perbarui Obsidian agar tidak berada di folder Vault.",
 	"Engram: update required": "Engram: pembaruan diperlukan",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: sesi login Anda telah berakhir — buka pengaturan Engram untuk menghubungkan kembali.",

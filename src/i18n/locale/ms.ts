@@ -231,6 +231,8 @@ const ms: Dict = {
 	"Engram: syncing ({count})": "Engram: sedang disinkronkan ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: pelayan menerima peranti ini semula. Proses sync sedang disambung semula.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: pelayan menghantar pautan log masuk yang bukan https, jadi ia tidak dibuka.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: akaun ini ditangguhkan, jadi proses sync dimatikan. Perubahan anda kekal pada peranti ini. Hubungi {email} untuk memulihkannya.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -241,6 +243,8 @@ const ms: Dict = {
 		"Engram: plugin ini terlalu lama untuk disegerakkan. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: peti nota ini tidak lagi wujud di server. Pilih atau cipta peti nota untuk meneruskan.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: versi Obsidian ini tidak dapat menyimpan maklumat log masuk anda dengan selamat, jadi ia disimpan dalam tetapan plugin peti nota. Kemas kini Obsidian untuk menyimpannya di luar folder peti nota.",
 	"Engram: update required": "Engram: kemas kini diperlukan",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: log masuk anda telah tamat tempoh — buka tetapan Engram untuk menyambung semula.",

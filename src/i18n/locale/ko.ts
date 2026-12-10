@@ -227,6 +227,8 @@ const ko: Dict = {
 	"Engram: syncing ({count})": "Engram: 동기화 중 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: 서버가 이 장치를 다시 허용합니다. 동기화가 재개됩니다.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: 서버에서 전송된 로그인 링크가 https가 아니어서 열리지 않았습니다.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: 이 계정은 일시 중지되어 동기화가 꺼져 있습니다. 변경 내용은 이 기기에만 저장됩니다. 복구를 원하시면 {email}에게 문의하세요.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -237,6 +239,8 @@ const ko: Dict = {
 		"Engram: 이 플러그인은 너무 오래되어 동기화할 수 없습니다. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: 이 보관함은 더 이상 서버에 존재하지 않습니다. 계속하려면 보관함을 선택하거나 새로 만드세요.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: Obsidian의 이 버전은 로그인 정보를 안전하게 저장할 수 없습니다. 따라서 보관함의 플러그인 설정에 저장됩니다. Obsidian을 업데이트하여 보관함 폴더에 저장되지 않도록 하세요.",
 	"Engram: update required": "Engram: 업데이트 필요",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: 로그인 만료되었습니다. 다시 연결하려면 Engram 설정으로 이동하세요.",

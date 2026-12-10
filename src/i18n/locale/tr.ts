@@ -257,6 +257,8 @@ const tr: Dict = {
 	"Engram: syncing ({count})": "Engram: senkronize ediliyor ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: Sunucu bu cihazı tekrar kabul etti. Senkronizasyon devam ediyor.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: Sunucu, güvenli olmayan bir https bağlantısı gönderdi, bu yüzden açılmadı.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: bu hesap askıya alındığı için senkronizasyon kapalı. Değişiklikleriniz bu cihazda kalacaktır. Hesabın yeniden etkinleştirilmesi için {email} ile iletişime geçin.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -267,6 +269,8 @@ const tr: Dict = {
 		"Engram: Bu eklenti çok eski, senkronize edilemiyor. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: bu kasa artık sunucuda bulunmuyor. Devam etmek için bir kasa seçin veya oluşturun.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: Obsidian sürümü, giriş bilgilerinizi güvenli bir şekilde saklayamaz, bu yüzden kasa eklentisi ayarlarında kaydedildi. Obsidian sürümünü güncelleyin, böylece kasa klasöründe kalmaz.",
 	"Engram: update required": "Engram: güncelleme gerekiyor",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: oturum açma süreniz doldu — yeniden bağlanmak için Engram ayarlarını açın.",

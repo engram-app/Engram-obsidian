@@ -228,6 +228,8 @@ const vi: Dict = {
 	"Engram: syncing ({count})": "Engram: đang đồng bộ hóa ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: máy chủ chấp nhận thiết bị này. Quá trình đồng bộ hóa đang được tiếp tục.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: máy chủ đã gửi một liên kết đăng nhập không phải là https, vì vậy nó không được mở.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: tài khoản này đang bị tạm dừng, do đó đồng bộ hóa đã bị tắt. Các thay đổi của bạn sẽ chỉ lưu trên thiết bị này. Liên hệ {email} để khôi phục lại.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -238,6 +240,8 @@ const vi: Dict = {
 		"Engram: phiên bản plugin này quá cũ để đồng bộ hóa. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: kho lưu trữ này không còn tồn tại trên máy chủ. Chọn hoặc tạo một kho lưu trữ để tiếp tục.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: phiên bản Obsidian này không thể lưu trữ thông tin đăng nhập của bạn một cách an toàn, vì vậy nó được lưu trong cài đặt plugin của kho lưu trữ. Cập nhật Obsidian để giữ nó ra khỏi thư mục kho lưu trữ.",
 	"Engram: update required": "Engram: cần cập nhật",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: phiên đăng nhập của bạn đã hết hạn — mở cài đặt Engram để kết nối lại.",
