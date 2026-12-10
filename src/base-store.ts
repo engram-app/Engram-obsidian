@@ -7,6 +7,8 @@
  * Lazy-loaded after plugin ready to avoid blocking Obsidian startup.
  */
 
+import { logDroppedNonVault, withoutNonVaultKeys } from "./vault-path";
+
 /** Minimal subset of Obsidian's DataAdapter used by BaseStore. */
 export interface BaseStoreAdapter {
 	read(path: string): Promise<string>;
@@ -84,10 +86,13 @@ export class BaseStore {
 	async load(): Promise<void> {
 		try {
 			const raw = await this.adapter.read(this.storagePath);
-			const obj = JSON.parse(raw) as Record<string, BaseEntry>;
+			const { kept, dropped } = withoutNonVaultKeys(
+				JSON.parse(raw) as Record<string, BaseEntry>,
+			);
+			logDroppedNonVault("the merge-base store", dropped);
 			this.entries.clear();
 			this.bytes = 0;
-			for (const [path, entry] of Object.entries(obj)) {
+			for (const [path, entry] of Object.entries(kept)) {
 				this.entries.set(path, entry);
 				this.bytes += this.entryBytes(path, entry);
 			}

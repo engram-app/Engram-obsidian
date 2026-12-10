@@ -1,4 +1,5 @@
 import type * as Y from "yjs";
+import { isNoteKey } from "../vault-path";
 import { uuid7 } from "./uuid7";
 
 /** One entry in `filemeta_v0`: what the vault knows about a path.
@@ -282,7 +283,7 @@ export class SyncStore {
 	 *  it lets ids resolve offline, before the room has synced, without asserting
 	 *  anything to other devices. */
 	seed(path: string, meta: FileMeta): void {
-		if (!path || path === "null" || path === "undefined" || !meta?.note_id) return;
+		if (!isNoteKey(path) || !meta?.note_id) return;
 		this.cache.set(path, meta);
 		this.reverse = null;
 		this.cacheById = null;
@@ -353,7 +354,7 @@ export class SyncStore {
 	 *  file that does not exist, so the caller's null-path bug must surface here
 	 *  rather than downstream. */
 	getOrMint(path: string): string {
-		if (!path || path === "null" || path === "undefined") {
+		if (!isNoteKey(path)) {
 			throw new Error(`SyncStore.getOrMint: invalid path ${JSON.stringify(path)}`);
 		}
 
@@ -447,6 +448,9 @@ export class SyncStore {
 	 *  mint is never published. Before claim-after-ack the race was the same,
 	 *  only both mints were published to the index first. */
 	mint(path: string): string {
+		if (!isNoteKey(path)) {
+			throw new Error(`SyncStore.mint: invalid path ${JSON.stringify(path)}`);
+		}
 		const note_id = uuid7();
 		this.set(path, { note_id });
 		this.pendingUpload.add(note_id);

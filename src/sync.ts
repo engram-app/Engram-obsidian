@@ -126,6 +126,12 @@ import type {
 	SyncStatus,
 } from "./types";
 import { isUpgradeRequired } from "./upgrade-required";
+import {
+	assertVaultPath,
+	isVaultPath,
+	logDroppedNonVault,
+	withoutNonVaultKeys,
+} from "./vault-path";
 
 /**
  * Pure routing helper: for a markdown note, apply the disk content into the
@@ -1336,6 +1342,9 @@ export class SyncEngine {
 		for (const candidate of candidates) {
 			const at = normalizePath(candidate);
 			if (at === target) continue;
+			// A non-vault prior path is a file opened from outside the vault
+			// whose id leaked into the map: never a move source.
+			if (!isVaultPath(at)) continue;
 			// The remembered path may have been REUSED by a different note since
 			// the snapshot was taken. Moving it then would hand one note's file to
 			// another -- silent data loss, and worse than the recreate this exists
@@ -1367,6 +1376,10 @@ export class SyncEngine {
 		const src = normalizePath(from);
 		const dest = normalizePath(to);
 		if (src === dest) return true;
+		// Never move a file that is not in the vault (one opened from outside
+		// it), and never move one out. Nothing of ours is at `src`, so true.
+		if (!isVaultPath(src)) return true;
+		if (!isVaultPath(dest)) return false;
 		const file = this.app.vault.getFileByPath?.(src);
 		if (!file) return true;
 		if (this.app.vault.getAbstractFileByPath?.(dest)) {
@@ -1385,7 +1398,7 @@ export class SyncEngine {
 			// a guard reads depends on the caller.
 			this.files.mark(src, "remotelyRenamed", ECHO_COOLDOWN_MS);
 			this.files.mark(dest, "remotelyRenamed", ECHO_COOLDOWN_MS);
-			await this.app.vault.rename(file, dest);
+			await this.renameInVault(file, dest);
 			// The move step: having moved the bytes, move the
 			// bookkeeping that was filed under the old path. Skipping it is not
 			// harmless — the rename echo guard below returns early precisely
@@ -3737,6 +3750,7 @@ export class SyncEngine {
 		const file = this.app.vault.getFileByPath(normalized);
 		try {
 			if (file) {
+				assertVaultPath(file.path, "write");
 				await this.app.vault.modify(file, text);
 				rlog().warn(
 					"conflict",
@@ -4711,7 +4725,9 @@ export class SyncEngine {
 
 	/** Import sync state from persisted data. */
 	importSyncState(data: Record<string, FileSyncState>): void {
-		for (const [path, state] of Object.entries(data)) {
+		const { kept, dropped } = withoutNonVaultKeys(data);
+		logDroppedNonVault("sync state", dropped);
+		for (const [path, state] of Object.entries(kept)) {
 			this.stampSyncedRow(path, distrustPersistedHead(state));
 		}
 	}
@@ -4800,7 +4816,9 @@ export class SyncEngine {
 
 	/** Import legacy hash-only format (migration from old plugin versions). */
 	importHashes(data: Record<string, number>): void {
-		for (const [path, hash] of Object.entries(data)) {
+		const { kept, dropped } = withoutNonVaultKeys(data);
+		logDroppedNonVault("sync state", dropped);
+		for (const [path, hash] of Object.entries(kept)) {
 			this.stampSyncedRow(path, { hash });
 		}
 	}
@@ -6182,7 +6200,7 @@ export class SyncEngine {
 
 	/** Check if a file should be synced (markdown, canvas, or binary attachment). */
 	isSyncable(file: TAbstractFile): file is TFile {
-		if (!(file instanceof TFile)) return false;
+		if (!(file instanceof TFile) || !isVaultPath(file.path)) return false;
 		return TEXT_EXTENSIONS.has(file.extension) || BINARY_EXTENSIONS.has(file.extension);
 	}
 
@@ -7339,7 +7357,7 @@ export class SyncEngine {
 			let followed = false;
 			try {
 				if (parent) await this.ensureFolder(parent);
-				await this.app.vault.rename(folder, to);
+				await this.renameInVault(folder, to);
 				followed = true;
 				this.recordFolderMove(from, change.seq);
 				rlog().info(
@@ -7652,7 +7670,7 @@ export class SyncEngine {
 	 *  Anything else at the target, or the retry cap reached: a conflict copy
 	 *  of the old file beside it, never a claim on it. */
 	private async resolveStuckMove(from: string, rec: StuckRecord): Promise<boolean> {
-		const file = this.app.vault.getFileByPath?.(from);
+		const file = isVaultPath(from) ? this.app.vault.getFileByPath?.(from) : null;
 		if (!file) {
 			this.clearStuckIssue(from);
 			return true;
@@ -9222,7 +9240,7 @@ export class SyncEngine {
 				} else if (serverPath && serverPath !== pushedPath) {
 					const localFile = this.app.vault.getFileByPath(pushedPath);
 					if (localFile) {
-						await this.app.vault.rename(localFile, serverPath);
+						await this.renameInVault(localFile, serverPath);
 						new Notice(
 							t('Engram Sync: renamed "{name}" (unsupported characters)', {
 								name: pushedPath.split("/").pop() ?? pushedPath,
@@ -9749,6 +9767,14 @@ export class SyncEngine {
 		);
 	}
 
+	/** Every engine rename: `vault.rename`, refusing to move anything into or
+	 *  out of a non-vault path (a file opened from outside the vault). */
+	private async renameInVault(file: TAbstractFile, to: string): Promise<void> {
+		assertVaultPath(file.path, "move");
+		assertVaultPath(to, "move a file to");
+		await this.app.vault.rename(file, to);
+	}
+
 	/** Every engine trash: Obsidian's `fileManager.trashFile`, so the user's
 	 *  "Deleted files" option is honoured, then the local `.trash` when the
 	 *  system trash refuses. Throws when the file could not be removed.
@@ -9770,6 +9796,7 @@ export class SyncEngine {
 	 *  just honoured and could not carry out). `trashFile` also answers false
 	 *  for the vault root, so the root guard is ours here. */
 	private async trashInVault(file: TAbstractFile): Promise<void> {
+		assertVaultPath(file.path, "trash");
 		const trashed: unknown = await this.app.fileManager.trashFile(file);
 		if (trashed !== false) return;
 		if (file.path === "" || file.path === "/" || file === this.app.vault.getRoot?.()) {
@@ -12992,7 +13019,7 @@ export class SyncEngine {
 				// call because the event can dispatch synchronously inside it.
 				this.files.mark(normalizePath(priorPath), "remotelyRenamed", ECHO_COOLDOWN_MS);
 				this.files.mark(normalizePath(newPath), "remotelyRenamed", ECHO_COOLDOWN_MS);
-				await this.app.vault.rename(oldFile, normalizePath(newPath));
+				await this.renameInVault(oldFile, normalizePath(newPath));
 				rlog().info(
 					"pull",
 					`Id-keyed move (true rename): ${noteRef(priorPath)} -> ${noteRef(newPath)} (id=${id})`,
@@ -14732,6 +14759,7 @@ export class SyncEngine {
 	/** Modify a file using vault.process() when available (scroll-safe),
 	 *  falling back to vault.modify() for older Obsidian versions. */
 	private async modifyFile(file: TFile, content: string): Promise<void> {
+		assertVaultPath(file.path, "write");
 		if (this.app.vault.process) {
 			// vault.process() does an atomic read-modify-write that updates
 			// the editor in-place without resetting scroll position.
@@ -14776,6 +14804,7 @@ export class SyncEngine {
 		if (!(file instanceof TFile)) {
 			return this.createFileWithFolders(normalized, content, latest, mark);
 		}
+		assertVaultPath(file.path, "write");
 		const text = await this.textForWrite(content, latest, mark);
 		await this.app.vault.modify(file, text);
 		return text;
@@ -16967,7 +16996,9 @@ export class SyncEngine {
 	/** Load the persisted queue at startup. REST replays in it may target paths
 	 *  the server moved while the app was closed: gate them like an offline
 	 *  spell. The single place the persisted queue enters the engine. */
-	loadQueue(entries: QueueEntry[]): void {
+	loadQueue(saved: QueueEntry[]): void {
+		const entries = saved.filter((e) => isVaultPath(e.path));
+		logDroppedNonVault("the offline queue", saved.length - entries.length);
 		// Entries saved by an older plugin carry no note id. Resolve it NOW, from the
 		// id map, while the map still names the path the entry was made under: once
 		// a pull moves the file the old path no longer resolves.
