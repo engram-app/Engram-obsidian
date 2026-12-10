@@ -166,3 +166,19 @@ describe("ignoredPathProblem: local ignore", () => {
 		expect(inboundPathProblem("Notes/What? Why: How*.md", CFG)).not.toBeNull();
 	});
 });
+
+describe("inboundFileProblem: fullwidth colon", () => {
+	// U+FF1A is an ordinary name character on every filesystem (no NTFS
+	// stream), Obsidian allows it, and the server keeps it. It is the usual
+	// stand-in for ":" in titles, so refusing it strands notes on one device.
+	test("accepts a server path whose name holds U+FF1A", () => {
+		expect(inboundFileProblem("会议：周一.md", CFG)).toBeNull();
+		expect(inboundFileProblem("Notes/Q1： plan.md", CFG)).toBeNull();
+		expect(inboundPathProblem("Meetings：2026/a.md", CFG)).toBeNull();
+	});
+
+	test("still refuses a reserved folder spelled with it", () => {
+		expect(inboundFileProblem(".git：x/a.md", CFG)).not.toBeNull();
+		expect(inboundFileProblem("．obsidian：x/a.png", CFG)).not.toBeNull();
+	});
+});

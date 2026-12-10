@@ -141,9 +141,11 @@ export function ignoredPathProblem(path: string, configDir?: string): string | n
 
 /** Why server data must not be written at `path`: `ignoredPathProblem` plus
  *  ":", which Obsidian forbids and Windows reads as an NTFS stream. Not part
- *  of the local ignore: a local file with ":" is renamed on push instead. */
+ *  of the local ignore: a local file with ":" is renamed on push instead.
+ *  Fullwidth U+FF1A is an ordinary name character (users type it in place of
+ *  ":") and stays allowed; reserved folders spelled with it fold above. */
 export function inboundPathProblem(path: string, configDir?: string): string | null {
-	if (path.includes(":") || path.includes("\uff1a")) return "colon";
+	if (path.includes(":")) return "colon";
 	return ignoredPathProblem(path, configDir);
 }
 
