@@ -132,7 +132,11 @@ describe("inbound note paths", () => {
 		// default config dir can never carry config (.json), CSS or code.
 		const { engine, vault } = makeEngine(".obsidian-mobile");
 		expect(engine.shouldIgnore(".obsidian-mobile/snippets/x.md")).toBe(true);
-		for (const p of [".obsidian/plugins/x/main.js", ".obsidian/app.json", ".obsidian/snippets/x.css"]) {
+		for (const p of [
+			".obsidian/plugins/x/main.js",
+			".obsidian/app.json",
+			".obsidian/snippets/x.css",
+		]) {
 			expect(await pullAttachment(engine, p)).toBe(false);
 		}
 		expect(vault.createBinary).not.toHaveBeenCalled();
