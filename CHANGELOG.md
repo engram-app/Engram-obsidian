@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.41.4](https://github.com/engram-app/Engram-obsidian/compare/1.41.3...1.41.4) (2026-12-10)
+
+
+### Bug Fixes
+
+* defer catch-up and self-heal until ready ([#740](https://github.com/engram-app/Engram-obsidian/issues/740)) ([164d999](https://github.com/engram-app/Engram-obsidian/commit/164d9994735ffe138fb04702644ee09d4f89e54d))
+
 ## [1.41.3](https://github.com/engram-app/Engram-obsidian/compare/1.41.2...1.41.3) (2026-12-09)
 
 
