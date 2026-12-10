@@ -16,7 +16,8 @@
  * (`notes/a:b.md`, `todo:list.md`) is allowed. Rejected:
  * - empty
  * - a URL scheme followed by a slash (`file:/`, `obsidian://`, `app://`), or
- *   one of the schemes Obsidian/Capacitor use for files, with anything after
+ *   one of the schemes Obsidian/Capacitor use for files, with anything but a
+ *   space after (`App: ideas.md` is a title and syncs)
  * - a Windows drive (`C:`, `C:\`, `C:/`)
  * - an absolute path (leading `/` or `\`)
  * - any `..` segment
@@ -24,7 +25,9 @@
 import { rlog } from "./remote-log";
 
 const SCHEME_THEN_SLASH = /^[A-Za-z][A-Za-z0-9+.-]*:[\\/]/;
-const FILE_SCHEMES = /^(?:file|obsidian|app|capacitor|content):/i;
+// "App: ideas.md" is a title, not a URL: a space after the ':' never
+// follows a scheme, so those names stay syncable.
+const FILE_SCHEMES = /^(?:file|obsidian|app|capacitor|content):(?!\s)/i;
 const DRIVE = /^[A-Za-z]:(?:[\\/]|$)/;
 
 export function isVaultPath(path: string): boolean {

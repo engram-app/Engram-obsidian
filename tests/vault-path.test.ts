@@ -14,6 +14,12 @@ describe("isVaultPath", () => {
 		["..md"],
 		["a..b/c.md"],
 		[".obsidian/x.md"],
+		// Root names that START with a scheme word then ": " are titles, not
+		// URLs: rejecting them stopped them syncing and threw in getOrMint.
+		["App: ideas.md"],
+		["Content: Q3 plan.md"],
+		["File: taxes.md"],
+		["Obsidian: tips.md"],
 	])("accepts %s", (path) => {
 		expect(isVaultPath(path)).toBe(true);
 	});
