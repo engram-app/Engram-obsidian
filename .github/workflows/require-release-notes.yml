@@ -18,7 +18,7 @@ permissions:
 jobs:
   require-notes:
     if: startsWith(github.head_ref, 'release-please--')
-    runs-on: [self-hosted, linux, x64, isolated]
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","isolated"]') }}
     steps:
       - uses: actions/checkout@v7
       - name: Assert CHANGELOG has notes for this version
