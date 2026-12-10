@@ -35,14 +35,26 @@ function hasControlChar(s: string): boolean {
 	return false;
 }
 
+/** A segment ending in "." or " " can fold to a different (or empty) name. */
+const SEGMENT_ENDS_DOT_OR_SPACE = /[. ](\/|$)/;
+/** A segment Windows trims to nothing (`...`, `. `), once normalized. */
+const DOT_SPACE_ONLY = /^[. ]*$/;
+
+/** NFKC with default-ignorable code points removed; ASCII is already final. */
+function normalizeSegment(s: string): string {
+	return PRINTABLE_ASCII.test(s) ? s : s.normalize("NFKC").replace(DEFAULT_IGNORABLE, "");
+}
+
 /** The name a case-insensitive, normalizing filesystem (Windows, macOS) sees
  *  for one segment. Windows also drops an NTFS stream suffix
  *  (`x::$INDEX_ALLOCATION` is folder `x`), then trailing dots and spaces. */
-/** A segment ending in "." or " " can fold to a different (or empty) name. */
-const SEGMENT_ENDS_DOT_OR_SPACE = /[. ](\/|$)/;
-
 function foldSegment(s: string): string {
-	let n = PRINTABLE_ASCII.test(s) ? s : s.normalize("NFKC").replace(DEFAULT_IGNORABLE, "");
+	return foldNormalized(normalizeSegment(s));
+}
+
+/** `foldSegment` for a segment already through `normalizeSegment`. */
+function foldNormalized(normalized: string): string {
+	let n = normalized;
 	const colon = n.indexOf(":");
 	if (colon >= 0) n = n.slice(0, colon);
 	let end = n.length;
@@ -113,9 +125,10 @@ export function inboundPathProblem(path: string, configDir?: string): string | n
 		const seg = raw[i] as string;
 		if (seg === "." || seg === "..") return "dot segment";
 		if (i < raw.length - 1 && seg.includes("~") && SHORT_NAME.test(seg)) return "short name";
-		const folded = foldSegment(seg);
-		// `...` or `. ` folds to nothing: Windows has no name to give it.
-		if (folded.length === 0) return "dot segment";
+		// `...` or `. ` trims to nothing: Windows has no name to give it.
+		const normalized = normalizeSegment(seg);
+		if (DOT_SPACE_ONLY.test(normalized)) return "dot segment";
+		const folded = foldNormalized(normalized);
 		if (RESERVED_DIRS.has(folded)) return "reserved folder";
 		segs.push(folded);
 	}

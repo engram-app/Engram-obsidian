@@ -70,6 +70,9 @@ describe("inboundPathProblem: structural", () => {
 		". /x.md",
 		"a/.. /x.md",
 		"a/ ./x.md",
+		// Full-width forms fold to the same dots and spaces.
+		"a/\u3000/x.md",
+		"a/\uff0e\uff0e/x.md",
 	];
 	for (const p of bad) {
 		test(`rejects ${JSON.stringify(p)}`, () => {
@@ -92,6 +95,11 @@ describe("inboundPathProblem: structural", () => {
 		"Acme Inc./Plan.md",
 		"Draft /a.md",
 		".obsidian.bak/a.md",
+		// A colon-led name is not dot-or-space-only: the answer must not
+		// depend on whether another segment takes the slow path.
+		"a/:x/y.md",
+		".a/:x/y.md",
+		"Caf\u00e9/:x/y.md",
 	];
 	for (const p of ok) {
 		test(`accepts ${JSON.stringify(p)}`, () => {
