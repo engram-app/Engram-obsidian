@@ -127,10 +127,14 @@ describe("inbound note paths", () => {
 		expect(vault.createBinary).toHaveBeenCalledTimes(1);
 	});
 
-	test("the default config dir stays protected under a custom one", async () => {
+	test("under a custom config dir, no config or code file lands in another device's", async () => {
+		// Sync only writes notes, canvas and media, so a server path into the
+		// default config dir can never carry config (.json), CSS or code.
 		const { engine, vault } = makeEngine(".obsidian-mobile");
-		expect(engine.shouldIgnore(".Obsidian/snippets/x.md")).toBe(true);
-		expect(await pullAttachment(engine, ".obsidian/plugins/x/a.png")).toBe(false);
+		expect(engine.shouldIgnore(".obsidian-mobile/snippets/x.md")).toBe(true);
+		for (const p of [".obsidian/plugins/x/main.js", ".obsidian/app.json", ".obsidian/snippets/x.css"]) {
+			expect(await pullAttachment(engine, p)).toBe(false);
+		}
 		expect(vault.createBinary).not.toHaveBeenCalled();
 	});
 });

@@ -13,12 +13,10 @@
  */
 import { BINARY_EXTENSIONS, TEXT_EXTENSIONS } from "./file-kind";
 
-/** Folders that sync never writes into, in folded form. Obsidian's default
- *  config dir is always one (another device on the vault may use it); the
- *  vault's own config dir is added per call (`app.vault.configDir`). */
-const RESERVED_DIRS: ReadonlySet<string> = new Set([".git", ".hg", ".svn", ".trash", ".obsidian"]);
-/** Obsidian's default, for a host that reports no config dir. */
-const DEFAULT_CONFIG_DIR = ".obsidian";
+/** Folders that sync never writes into, in folded form. The vault's own
+ *  config dir is added per call (`app.vault.configDir`). Another device's
+ *  config dir is covered by its own guard plus the extension allowlist. */
+const RESERVED_DIRS: ReadonlySet<string> = new Set([".git", ".hg", ".svn", ".trash"]);
 
 const DRIVE_LETTER = /^[a-z]:/i;
 const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
@@ -104,7 +102,9 @@ export function inboundPathProblem(path: string, configDir?: string): string | n
 	if (path.includes("\\")) return "backslash";
 	if (path.startsWith("/")) return "absolute path";
 	if (DRIVE_LETTER.test(path)) return "drive letter";
-	const cfg = configSegments(configDir || DEFAULT_CONFIG_DIR);
+	// No config dir means we cannot tell what to protect: refuse every write.
+	if (!configDir) return "no config dir";
+	const cfg = configSegments(configDir);
 	// Fast path for the common vault path: plain ASCII with no segment starting
 	// with "." and no "~" cannot be a dot segment, a short name or a dot-named
 	// reserved folder, so skip the per-segment split and fold.
