@@ -1420,8 +1420,7 @@ export default class EngramSyncPlugin extends Plugin {
 			// opens a Y.Doc here. That keeps cold start from minting a doc per
 			// markdown file on every connect (the reconnect-storm amplifier).
 			if (gateOpen && this.crdtManager) {
-				const markdownFiles = this.app.vault.getMarkdownFiles();
-				for (const file of markdownFiles) {
+				for (const file of this.coldReconcileFiles()) {
 					const crdt = this.crdtManager;
 					// Resolve-or-mint the note_id up front — reconcileColdStart (Task 6)
 					// routes every CRDT call by id, not path.
@@ -2721,6 +2720,13 @@ export default class EngramSyncPlugin extends Plugin {
 		}
 		for (const path of this.openCanvasPaths()) paths.add(path);
 		return [...paths].filter(isVaultPath).map((path) => this.noteIdMap.getOrMint(path));
+	}
+
+	/** The notes cold-start reconcile walks: vault markdown only. The loop
+	 *  resolve-or-mints per file and getOrMint throws on a non-vault path, so
+	 *  one such entry would skip every later note's reconcile. */
+	private coldReconcileFiles(): TFile[] {
+		return this.app.vault.getMarkdownFiles().filter((f) => isVaultPath(f.path));
 	}
 
 	/** Paths of the canvas files open in a leaf. */
