@@ -62,6 +62,7 @@ import {
 } from "./folder-ops";
 import { cleanFolderPath } from "./folder-path";
 import {
+	ignoredPathProblem,
 	inboundFileProblem,
 	inboundPathProblem,
 	UnsafeInboundPathError,
@@ -4892,7 +4893,7 @@ export class SyncEngine {
 	 *  dirs in any case or Unicode form, and paths no filesystem should get
 	 *  (inbound-path-guard.ts, the same rule every inbound disk write checks). */
 	private isBuiltinIgnored(path: string): boolean {
-		return path !== "" && inboundPathProblem(path, this.app.vault.configDir) !== null;
+		return path !== "" && ignoredPathProblem(path, this.app.vault.configDir) !== null;
 	}
 
 	/** True when server data for `path` must not be written as a file here:

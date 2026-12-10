@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { inboundFileProblem, inboundPathProblem } from "../src/inbound-path-guard";
+import {
+	ignoredPathProblem,
+	inboundFileProblem,
+	inboundPathProblem,
+} from "../src/inbound-path-guard";
 
 const CFG = ".obsidian";
 
@@ -153,5 +157,12 @@ describe("inboundFileProblem: extension allowlist", () => {
 	test("still applies the path rules", () => {
 		expect(inboundFileProblem(".OBSIDIAN/x.png", CFG)).not.toBeNull();
 		expect(inboundFileProblem("a/../b.png", CFG)).not.toBeNull();
+	});
+});
+
+describe("ignoredPathProblem: local ignore", () => {
+	test("a local file with ':' still syncs (renamed on push), but no server path may carry one", () => {
+		expect(ignoredPathProblem("Notes/What? Why: How*.md", CFG)).toBeNull();
+		expect(inboundPathProblem("Notes/What? Why: How*.md", CFG)).not.toBeNull();
 	});
 });

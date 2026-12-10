@@ -91,19 +91,17 @@ function containsRun(segs: string[], needle: string[]): boolean {
 	return false;
 }
 
-/** Why `path` must not be written from server data, or null when it is fine.
+/** Why `path` is never synced either way (local ignore and inbound write), or null when it is fine.
  *  `path` is vault-relative. Empty segments (`a//b`, a trailing `/`) are
  *  allowed: `normalizePath` collapses them before any write. A folder name
  *  ending in a dot or space is allowed (legal outside Windows, kept by the
  *  server); it only counts as reserved when Windows would read it as one. */
-export function inboundPathProblem(path: string, configDir?: string): string | null {
+export function ignoredPathProblem(path: string, configDir?: string): string | null {
 	if (path.length === 0) return "empty path";
 	if (hasControlChar(path)) return "control character";
 	if (path.includes("\\")) return "backslash";
 	if (path.startsWith("/")) return "absolute path";
 	if (DRIVE_LETTER.test(path)) return "drive letter";
-	// Obsidian forbids ":" in names; on Windows it names an NTFS stream.
-	if (path.includes(":") || path.includes("\uff1a")) return "colon";
 	// No config dir means we cannot tell what to protect: refuse every write.
 	if (!configDir) return "no config dir";
 	const cfg = configSegments(configDir);
@@ -139,6 +137,14 @@ export function inboundPathProblem(path: string, configDir?: string): string | n
 	}
 	if (containsRun(segs, cfg)) return "config folder";
 	return null;
+}
+
+/** Why server data must not be written at `path`: `ignoredPathProblem` plus
+ *  ":", which Obsidian forbids and Windows reads as an NTFS stream. Not part
+ *  of the local ignore: a local file with ":" is renamed on push instead. */
+export function inboundPathProblem(path: string, configDir?: string): string | null {
+	if (path.includes(":") || path.includes("\uff1a")) return "colon";
+	return ignoredPathProblem(path, configDir);
 }
 
 /** `inboundPathProblem` plus the file rule: only the extensions the plugin
