@@ -1,0 +1,119 @@
+/**
+ * Server-supplied paths never reach disk inside the vault config dir, a VCS
+ * dir, or with a file type the plugin does not sync, whatever their case or
+ * Unicode form (inbound-path-guard.ts).
+ */
+import { describe, expect, mock, test } from "bun:test";
+import "fake-indexeddb/auto";
+import { TFile } from "obsidian";
+import type { EngramApi } from "../src/api";
+import { NoteIdMap } from "../src/crdt/note-id-map";
+import { SyncEngine } from "../src/sync";
+import { DEFAULT_SETTINGS } from "../src/types";
+
+const BYTES = new Uint8Array([1, 2, 3, 4]).buffer;
+
+function makeEngine(configDir = ".obsidian") {
+	const files = new Map<string, TFile>();
+	const vault = {
+		configDir,
+		getAbstractFileByPath: (p: string) => files.get(p) ?? null,
+		getFileByPath: (p: string) => files.get(p) ?? null,
+		getFiles: () => [...files.values()],
+		createFolder: mock().mockResolvedValue(undefined),
+		createBinary: mock(async (p: string) => {
+			const f = new TFile(p, Date.now(), BYTES.byteLength);
+			files.set(p, f);
+			return f;
+		}),
+		create: mock(async (p: string) => {
+			const f = new TFile(p, Date.now(), 1);
+			files.set(p, f);
+			return f;
+		}),
+		modifyBinary: mock().mockResolvedValue(undefined),
+		readBinary: mock().mockResolvedValue(BYTES),
+		cachedRead: mock().mockResolvedValue(""),
+		getName: () => "Test Vault",
+	};
+	const app = {
+		vault,
+		fileManager: { trashFile: mock().mockResolvedValue(undefined) },
+		workspace: { getActiveViewOfType: mock().mockReturnValue(null) },
+	} as any;
+	const api = { ping: mock().mockResolvedValue({ ok: true }) } as unknown as EngramApi;
+	const engine = new SyncEngine(
+		app,
+		api,
+		{ ...DEFAULT_SETTINGS },
+		mock().mockResolvedValue(undefined),
+	);
+	engine.setReady();
+	engine.setNoteIdMap(new NoteIdMap());
+	return { engine, vault };
+}
+
+async function pullAttachment(engine: SyncEngine, path: string) {
+	return engine.applyAttachmentChange(
+		{ path, content_hash: "h", mtime: 1 } as any,
+		undefined,
+		BYTES,
+	);
+}
+
+describe("inbound attachment paths", () => {
+	const refused = [
+		".Obsidian/plugins/engram-vault-sync/main.js",
+		".OBSIDIAN/plugins/x/data.png",
+		".GIT/config",
+		".git/hooks/x.png",
+		"．obsidian/plugins/x/main.png",
+		".obsidian./plugins/x/main.png",
+		"a/../.obsidian/x.png",
+		".github/workflows/run.yml",
+		".vscode/tasks.json",
+		"notes/payload.exe",
+	];
+	for (const path of refused) {
+		test(`never writes ${JSON.stringify(path)}`, async () => {
+			const { engine, vault } = makeEngine();
+			expect(await pullAttachment(engine, path)).toBe(false);
+			expect(vault.createBinary).not.toHaveBeenCalled();
+			expect(vault.createFolder).not.toHaveBeenCalled();
+		});
+	}
+
+	test("a custom config dir is protected too", async () => {
+		const { engine, vault } = makeEngine(".cfg");
+		expect(await pullAttachment(engine, ".CFG/plugins/x/main.png")).toBe(false);
+		expect(vault.createBinary).not.toHaveBeenCalled();
+	});
+
+	test("ordinary attachments still land, any extension case", async () => {
+		const { engine, vault } = makeEngine();
+		expect(await pullAttachment(engine, "assets/img.png")).toBe(true);
+		expect(await pullAttachment(engine, "assets/Photo.JPG")).toBe(true);
+		expect(vault.createBinary).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("inbound note paths", () => {
+	test("a note under a differently cased config dir is skipped", async () => {
+		const { engine, vault } = makeEngine();
+		const applied = await engine.applyChange({
+			path: ".Obsidian/snippets/x.md",
+			content: "x",
+			mtime: 1,
+			deleted: false,
+		} as any);
+		expect(applied).toBe(false);
+		expect(vault.create).not.toHaveBeenCalled();
+	});
+
+	test("shouldIgnore covers config and VCS dirs case-insensitively", () => {
+		const { engine } = makeEngine();
+		expect(engine.shouldIgnore(".OBSIDIAN/app.json")).toBe(true);
+		expect(engine.shouldIgnore("sub/.Git/config")).toBe(true);
+		expect(engine.shouldIgnore("notes/a.md")).toBe(false);
+	});
+});

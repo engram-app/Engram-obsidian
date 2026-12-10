@@ -39,7 +39,12 @@ import { devLog } from "./dev-log";
 import { ECHO_COOLDOWN_MS } from "./echo-window";
 import { errMsg, isAlreadyGone, isHttpStatus, rateLimitOf, statusOf } from "./error-util";
 import type { ExplicitFolders } from "./explicit-folders";
-import { isCanvasPath as canvasPath, isCrdtEligiblePath as crdtEligiblePath } from "./file-kind";
+import {
+	BINARY_EXTENSIONS,
+	isCanvasPath as canvasPath,
+	isCrdtEligiblePath as crdtEligiblePath,
+	TEXT_EXTENSIONS,
+} from "./file-kind";
 import { fileTimes, msToSeconds } from "./file-times";
 import {
 	type FolderChange,
@@ -56,6 +61,11 @@ import {
 	type StuckMove,
 } from "./folder-ops";
 import { cleanFolderPath } from "./folder-path";
+import {
+	inboundFileProblem,
+	inboundPathProblem,
+	UnsafeInboundPathError,
+} from "./inbound-path-guard";
 
 /** A `stuckMoves` entry: the persisted shape keyed by `from`, plus whether it
  *  was restored from disk (checked against the file at its first retry). */
@@ -435,38 +445,9 @@ const CONVERGENCE_HOLD_MS = 120_000;
 const DEGRADED_NOTICE_DEBOUNCE_MS = 1500;
 const DEGRADED_NOTICE_DURATION_MS = 10_000;
 
-/** Paths that are always ignored regardless of user settings.
- *  Note: Obsidian's config dir defaults to `.obsidian` but can be customized;
- *  shouldIgnore() reads `app.vault.configDir` at runtime to handle that. */
-const ALWAYS_IGNORED = [".trash/", ".git/"];
-
 // Re-exported so existing importers keep working; the implementation moved to
 // content-hash.ts to stop a hash-only consumer pulling this module in.
 export { fnv1a };
-
-/** Binary file extensions that sync as attachments. */
-const BINARY_EXTENSIONS = new Set([
-	"png",
-	"jpg",
-	"jpeg",
-	"gif",
-	"bmp",
-	"svg",
-	"webp",
-	"pdf",
-	"mp3",
-	"wav",
-	"ogg",
-	"m4a",
-	"webm",
-	"flac",
-	"mp4",
-	"mov",
-	"zip",
-]);
-
-/** All syncable extensions (text + binary). Canvas files are text (JSON). */
-const TEXT_EXTENSIONS = new Set(["md", "canvas"]);
 
 /** MIME types by extension. */
 const MIME_TYPES: Record<string, string> = {
@@ -1398,6 +1379,7 @@ export class SyncEngine {
 			// a guard reads depends on the caller.
 			this.files.mark(src, "remotelyRenamed", ECHO_COOLDOWN_MS);
 			this.files.mark(dest, "remotelyRenamed", ECHO_COOLDOWN_MS);
+			this.assertInboundPath(dest, "file");
 			await this.renameInVault(file, dest);
 			// The move step: having moved the bytes, move the
 			// bookkeeping that was filed under the old path. Skipping it is not
@@ -4906,18 +4888,32 @@ export class SyncEngine {
 		return this.isBuiltinIgnored(path) || this.isUserIgnored(path);
 	}
 
-	/** Hardcoded ignores — always enforced, cannot be overridden. */
+	/** Hardcoded ignores, always enforced: the vault config dir, VCS and trash
+	 *  dirs in any case or Unicode form, and paths no filesystem should get
+	 *  (inbound-path-guard.ts, the same rule every inbound disk write checks). */
 	private isBuiltinIgnored(path: string): boolean {
-		const configDir = `${this.app.vault.configDir}/`;
-		if (path.startsWith(configDir) || path.includes(`/${configDir}`)) {
-			return true;
-		}
-		for (const pattern of ALWAYS_IGNORED) {
-			if (path.startsWith(pattern) || path.includes(`/${pattern}`)) {
-				return true;
-			}
-		}
-		return false;
+		return path !== "" && inboundPathProblem(path, this.app.vault.configDir) !== null;
+	}
+
+	/** True when server data for `path` must not be written as a file here:
+	 *  a built-in ignore, or a file type the plugin does not sync. Logged, as
+	 *  the server should never send one. */
+	private refusesInboundFile(path: string): boolean {
+		const problem = inboundFileProblem(path, this.app.vault.configDir);
+		if (!problem) return false;
+		rlog().warn("pull", `Skipped an inbound file (${problem}): ${noteRef(path)}`);
+		return true;
+	}
+
+	/** Backstop at every disk write of server data: throws for a path the
+	 *  callers' checks should already have skipped. */
+	private assertInboundPath(path: string, kind: "file" | "folder"): void {
+		const configDir = this.app.vault.configDir;
+		const problem =
+			kind === "file"
+				? inboundFileProblem(path, configDir)
+				: inboundPathProblem(path, configDir);
+		if (problem) throw new UnsafeInboundPathError(problem);
 	}
 
 	/** The user's own ignores: per-file (Sync Center) and the pattern list. */
@@ -7357,6 +7353,7 @@ export class SyncEngine {
 			let followed = false;
 			try {
 				if (parent) await this.ensureFolder(parent);
+				this.assertInboundPath(to, "folder");
 				await this.renameInVault(folder, to);
 				followed = true;
 				this.recordFolderMove(from, change.seq);
@@ -9237,7 +9234,12 @@ export class SyncEngine {
 						"push",
 						`sanitize-rename skipped: file moved during push (${pushedPath} → ${file.path})`,
 					);
-				} else if (serverPath && serverPath !== pushedPath) {
+				} else if (
+					serverPath &&
+					serverPath !== pushedPath &&
+					// A refused server path is not followed: the note stays where it is.
+					!this.refusesInboundFile(serverPath)
+				) {
 					const localFile = this.app.vault.getFileByPath(pushedPath);
 					if (localFile) {
 						await this.renameInVault(localFile, serverPath);
@@ -13019,6 +13021,7 @@ export class SyncEngine {
 				// call because the event can dispatch synchronously inside it.
 				this.files.mark(normalizePath(priorPath), "remotelyRenamed", ECHO_COOLDOWN_MS);
 				this.files.mark(normalizePath(newPath), "remotelyRenamed", ECHO_COOLDOWN_MS);
+				this.assertInboundPath(normalizePath(newPath), "file");
 				await this.renameInVault(oldFile, normalizePath(newPath));
 				rlog().info(
 					"pull",
@@ -13579,6 +13582,7 @@ export class SyncEngine {
 			devLog().log("pull", `applyChange SKIP (ignored): ${change.path}`);
 			return false;
 		}
+		if (this.refusesInboundFile(change.path)) return false;
 
 		// An op-log row is authoritative (unlike a broadcast, whose inline ""
 		// can be a fabricated meta projection — see handleStreamEvent's ingress
@@ -14397,6 +14401,7 @@ export class SyncEngine {
 		seq?: number,
 	): Promise<boolean> {
 		if (this.shouldIgnore(change.path)) return false;
+		if (this.refusesInboundFile(change.path)) return false;
 
 		// Fetched from the server's path (`change.path`), landed and recorded
 		// where the file lives here (see inboundLandingPath).
@@ -14801,6 +14806,7 @@ export class SyncEngine {
 		latest?: () => Promise<string | null>,
 		mark?: (text: string) => void,
 	): Promise<string | null> {
+		this.assertInboundPath(normalized, "file");
 		if (!(file instanceof TFile)) {
 			return this.createFileWithFolders(normalized, content, latest, mark);
 		}
@@ -14893,6 +14899,7 @@ export class SyncEngine {
 		latest?: () => Promise<string | null>,
 		mark?: (text: string) => void,
 	): Promise<string | null> {
+		this.assertInboundPath(normalized, "file");
 		const moved = this.fileMovedByPendingOp(normalized);
 		if (moved) {
 			const text = await this.textForWrite(content, latest, mark);
@@ -14979,6 +14986,7 @@ export class SyncEngine {
 		normalized: string,
 		data: ArrayBuffer,
 	): Promise<void> {
+		this.assertInboundPath(normalized, "file");
 		const moved = this.fileMovedByPendingOp(normalized);
 		if (moved) {
 			this.markRecentlyFlushed(moved.path);
@@ -15037,6 +15045,7 @@ export class SyncEngine {
 	private async ensureFolder(rawPath: string): Promise<void> {
 		const path = cleanFolderPath(rawPath);
 		if (!path) return;
+		this.assertInboundPath(path, "folder");
 		const existing = this.app.vault.getAbstractFileByPath(path);
 		if (existing) return;
 
