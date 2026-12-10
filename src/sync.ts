@@ -891,6 +891,8 @@ export class SyncEngine {
 	 *  Without it a backoff only ended when something unrelated flushed. */
 	private queueRetryTimer: number | null = null;
 	private ready = false;
+	/** Callers of whenReady() parked until setReady. */
+	private readyWaiters: Array<() => void> = [];
 	/** When true, all sync actions (file events, stream events, bulk methods)
 	 *  short-circuit to a no-op. Controlled by the plugin layer based on
 	 *  whether the user has accepted a sync direction in SyncPreviewModal for
@@ -4044,6 +4046,20 @@ export class SyncEngine {
 		this.ready = true;
 		devLog().log("lifecycle", "setReady — event handlers enabled");
 		rlog().info("lifecycle", "Engine ready — event handlers enabled");
+		const waiters = this.readyWaiters;
+		this.readyWaiters = [];
+		for (const resolve of waiters) resolve();
+	}
+
+	/** True once setReady has run: the vault is indexed (#738). */
+	isReady(): boolean {
+		return this.ready;
+	}
+
+	/** Resolves once setReady has run (at once if it already has). */
+	whenReady(): Promise<void> {
+		if (this.ready) return Promise.resolve();
+		return new Promise((resolve) => this.readyWaiters.push(resolve));
 	}
 
 	/** A restart with a folder op still pending: the op is persisted with its
@@ -10293,14 +10309,28 @@ export class SyncEngine {
 		// `complete: false` is load-bearing: we walked nothing, so the empty
 		// server sets are not evidence, and no destructive delete decision may
 		// trust them (they require ran && complete).
-		if (this.syncBlocked) {
-			devLog().log("sync-blocked", "catchupViaSeqReplay skipped — gate closed");
-			// Ships even with diagnostics off. Skipping the walk is correct, but a
-			// pull that returns nothing because a gate is shut must still be
-			// visible — silently doing nothing and reporting success is the bug
-			// this whole series came from. One line per blocked attempt, not one
-			// per note. Counts only, no paths.
-			rlog().anomaly("sync", "catch_up_skipped_sync_gate_closed", { blocked: true });
+		//
+		// Not ready yet: same rule, same reason (#738). On a restart the socket
+		// opens in onload, but Obsidian indexes the vault until layout-ready, so
+		// a crdt: join landing first replayed against a vault that answered null
+		// for every path. Each tombstone then found "no local file", the id map
+		// forgot the note, and the cursor moved past the delete for good: the
+		// file reappeared once indexed, untracked, and self-heal pushed it back.
+		// Nothing is lost by waiting: startup runs this replay itself right
+		// after setReady (main.ts, gate open), and a join after that runs it too.
+		if (this.syncBlocked || !this.ready) {
+			if (this.syncBlocked) {
+				devLog().log("sync-blocked", "catchupViaSeqReplay skipped — gate closed");
+				// Ships even with diagnostics off. Skipping the walk is correct, but a
+				// pull that returns nothing because a gate is shut must still be
+				// visible — silently doing nothing and reporting success is the bug
+				// this whole series came from. One line per blocked attempt, not one
+				// per note. Counts only, no paths.
+				rlog().anomaly("sync", "catch_up_skipped_sync_gate_closed", { blocked: true });
+			} else {
+				// Every restart passes through here once: routine, so dev log only.
+				devLog().log("sync", "catchupViaSeqReplay deferred: vault not indexed yet");
+			}
 			return {
 				applied: 0,
 				files: 0,
@@ -12054,6 +12084,17 @@ export class SyncEngine {
 	private async applyStreamEvent(event: NoteStreamEvent): Promise<void> {
 		if (this.syncBlocked) {
 			devLog().log("sync-blocked", "handleStreamEvent short-circuited — gate closed");
+			return;
+		}
+		// Before setReady the vault is still being indexed and answers null for
+		// paths that exist (#738). A delete applied now finds "no local file",
+		// forgets the id and tears the room down, so the replay after setReady
+		// no longer recognises the file and startup pushes it back as new.
+		// Dropping is safe: every broadcast is also a row in the seq-ordered
+		// op log, and the cursor has not moved, so the startup replay (or the
+		// next join's) delivers it against the indexed vault.
+		if (!this.ready) {
+			devLog().log("ws", "handleStreamEvent deferred: vault not indexed yet");
 			return;
 		}
 		if (this.shouldIgnore(event.path)) return;
@@ -15750,6 +15791,10 @@ export class SyncEngine {
 	private selfHealBlocked(): boolean {
 		return (
 			this.syncBlocked ||
+			// A half-indexed vault (before setReady) lists only some files, and
+			// pushing them would race the catch-up that applies remote deletes
+			// first (#738). Startup's own pushModifiedFiles covers this window.
+			!this.ready ||
 			this.offline ||
 			this.pulling ||
 			this.seqReplayRunning ||
