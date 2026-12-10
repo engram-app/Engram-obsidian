@@ -116,4 +116,21 @@ describe("inbound note paths", () => {
 		expect(engine.shouldIgnore("sub/.Git/config")).toBe(true);
 		expect(engine.shouldIgnore("notes/a.md")).toBe(false);
 	});
+
+	test("a folder name ending in a dot or space syncs both ways", async () => {
+		// Legal on macOS, Linux, iOS and Android, and kept by the server.
+		const { engine, vault } = makeEngine();
+		expect(engine.shouldIgnore("Acme Inc./Plan.md")).toBe(false);
+		expect(engine.shouldIgnore("Acme Inc.")).toBe(false);
+		expect(engine.shouldIgnore("Draft /a.md")).toBe(false);
+		expect(await pullAttachment(engine, "Acme Inc./logo.png")).toBe(true);
+		expect(vault.createBinary).toHaveBeenCalledTimes(1);
+	});
+
+	test("the default config dir stays protected under a custom one", async () => {
+		const { engine, vault } = makeEngine(".obsidian-mobile");
+		expect(engine.shouldIgnore(".Obsidian/snippets/x.md")).toBe(true);
+		expect(await pullAttachment(engine, ".obsidian/plugins/x/a.png")).toBe(false);
+		expect(vault.createBinary).not.toHaveBeenCalled();
+	});
 });

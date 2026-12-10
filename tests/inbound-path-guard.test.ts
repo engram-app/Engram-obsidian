@@ -61,9 +61,10 @@ describe("inboundPathProblem: structural", () => {
 		"a\nb.md",
 		".obsidian./plugins/x/main.js",
 		".obsidian /app.json",
-		"folder./note.md",
-		"note.md.",
-		"note.md ",
+		".obsidian... /app.json",
+		// An NTFS stream suffix names the folder itself on Windows.
+		".obsidian::$INDEX_ALLOCATION/plugins/x/main.js",
+		".git:$i30:$INDEX_ALLOCATION/config",
 	];
 	for (const p of bad) {
 		test(`rejects ${JSON.stringify(p)}`, () => {
@@ -81,6 +82,11 @@ describe("inboundPathProblem: structural", () => {
 		"v1.2/notes.md",
 		"draft~1.md",
 		"Version~2/a.md",
+		// Legal folder names on macOS, Linux, iOS and Android; the server keeps them.
+		"folder./note.md",
+		"Acme Inc./Plan.md",
+		"Draft /a.md",
+		".obsidian.bak/a.md",
 	];
 	for (const p of ok) {
 		test(`accepts ${JSON.stringify(p)}`, () => {
@@ -116,6 +122,12 @@ describe("inboundFileProblem: extension allowlist", () => {
 		]) {
 			expect(inboundFileProblem(p, CFG)).not.toBeNull();
 		}
+	});
+
+	test("refuses a file name that ends in a dot or space", () => {
+		expect(inboundFileProblem("note.md.", CFG)).not.toBeNull();
+		expect(inboundFileProblem("note.md ", CFG)).not.toBeNull();
+		expect(inboundFileProblem("payload.exe.", CFG)).not.toBeNull();
 	});
 
 	test("still applies the path rules", () => {

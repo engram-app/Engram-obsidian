@@ -13,9 +13,10 @@
  */
 import { BINARY_EXTENSIONS, TEXT_EXTENSIONS } from "./file-kind";
 
-/** Folders that sync never writes into, in folded form. The vault config dir
- *  is added per call (`app.vault.configDir`, customizable). */
-const RESERVED_DIRS = [".git", ".hg", ".svn", ".trash"];
+/** Folders that sync never writes into, in folded form. Obsidian's default
+ *  config dir is always one (another device on the vault may use it); the
+ *  vault's own config dir is added per call (`app.vault.configDir`). */
+const RESERVED_DIRS: ReadonlySet<string> = new Set([".git", ".hg", ".svn", ".trash", ".obsidian"]);
 /** Obsidian's default, for a host that reports no config dir. */
 const DEFAULT_CONFIG_DIR = ".obsidian";
 
@@ -34,15 +35,38 @@ function hasControlChar(s: string): boolean {
 	return false;
 }
 
-function fold(s: string): string {
-	if (PRINTABLE_ASCII.test(s)) return s.toLowerCase();
-	return s.normalize("NFKC").replace(DEFAULT_IGNORABLE, "").toLowerCase();
+/** The name a case-insensitive, normalizing filesystem (Windows, macOS) sees
+ *  for one segment. Windows also drops an NTFS stream suffix
+ *  (`x::$INDEX_ALLOCATION` is folder `x`), then trailing dots and spaces. */
+function foldSegment(s: string): string {
+	let n = PRINTABLE_ASCII.test(s) ? s : s.normalize("NFKC").replace(DEFAULT_IGNORABLE, "");
+	const colon = n.indexOf(":");
+	if (colon >= 0) n = n.slice(0, colon);
+	let end = n.length;
+	while (end > 0 && (n[end - 1] === "." || n[end - 1] === " ")) end--;
+	return n.slice(0, end).toLowerCase();
 }
 
 function foldedSegments(path: string): string[] {
-	return fold(path)
+	return path
 		.split(/[/\\]/)
-		.filter((s) => s.length > 0);
+		.filter((s) => s.length > 0)
+		.map(foldSegment);
+}
+
+/** Folded config-dir segments, cached: `shouldIgnore` runs this per path in
+ *  whole-vault scans, always with the same config dir. */
+let configKey: string | undefined;
+let configSegs: string[] = [];
+/** Every config-dir segment starts with "." (true for any normal config dir). */
+let cfgDotted = false;
+function configSegments(configDir: string): string[] {
+	if (configDir !== configKey) {
+		configKey = configDir;
+		configSegs = foldedSegments(configDir);
+		cfgDotted = configSegs.every((s) => s.startsWith("."));
+	}
+	return configSegs;
 }
 
 /** True when `segs` contains `needle` as a consecutive run. */
@@ -56,24 +80,40 @@ function containsRun(segs: string[], needle: string[]): boolean {
 
 /** Why `path` must not be written from server data, or null when it is fine.
  *  `path` is vault-relative. Empty segments (`a//b`, a trailing `/`) are
- *  allowed: `normalizePath` collapses them before any write. */
+ *  allowed: `normalizePath` collapses them before any write. A folder name
+ *  ending in a dot or space is allowed (legal outside Windows, kept by the
+ *  server); it only counts as reserved when Windows would read it as one. */
 export function inboundPathProblem(path: string, configDir?: string): string | null {
 	if (path.length === 0) return "empty path";
 	if (hasControlChar(path)) return "control character";
 	if (path.includes("\\")) return "backslash";
 	if (path.startsWith("/")) return "absolute path";
 	if (DRIVE_LETTER.test(path)) return "drive letter";
+	const cfg = configSegments(configDir || DEFAULT_CONFIG_DIR);
+	// Fast path for the common vault path: plain ASCII with no segment starting
+	// with "." and no "~" cannot be a dot segment, a short name or a dot-named
+	// reserved folder, so skip the per-segment split and fold.
+	if (
+		cfgDotted &&
+		!path.startsWith(".") &&
+		!path.includes("/.") &&
+		!path.includes("~") &&
+		PRINTABLE_ASCII.test(path)
+	) {
+		return null;
+	}
 	const raw = path.split("/").filter((s) => s.length > 0);
 	if (raw.length === 0) return "empty path";
+	const segs: string[] = [];
 	for (let i = 0; i < raw.length; i++) {
 		const seg = raw[i] as string;
 		if (seg === "." || seg === "..") return "dot segment";
-		if (seg.endsWith(".") || seg.endsWith(" ")) return "trailing dot or space";
-		if (i < raw.length - 1 && SHORT_NAME.test(seg)) return "short name";
+		if (i < raw.length - 1 && seg.includes("~") && SHORT_NAME.test(seg)) return "short name";
+		const folded = foldSegment(seg);
+		if (RESERVED_DIRS.has(folded)) return "reserved folder";
+		segs.push(folded);
 	}
-	const segs = foldedSegments(path);
-	if (segs.some((s) => RESERVED_DIRS.includes(s))) return "reserved folder";
-	if (containsRun(segs, foldedSegments(configDir || DEFAULT_CONFIG_DIR))) return "config folder";
+	if (containsRun(segs, cfg)) return "config folder";
 	return null;
 }
 
@@ -83,6 +123,8 @@ export function inboundFileProblem(path: string, configDir?: string): string | n
 	const problem = inboundPathProblem(path, configDir);
 	if (problem) return problem;
 	const name = path.slice(path.lastIndexOf("/") + 1);
+	// Windows drops a trailing dot or space, so `x.exe.` lands as `x.exe`.
+	if (name.endsWith(".") || name.endsWith(" ")) return "trailing dot or space";
 	const dot = name.lastIndexOf(".");
 	const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 	if (!TEXT_EXTENSIONS.has(ext) && !BINARY_EXTENSIONS.has(ext)) return "file type not synced";
