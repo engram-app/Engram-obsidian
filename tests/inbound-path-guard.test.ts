@@ -36,6 +36,11 @@ describe("inboundPathProblem: reserved folders", () => {
 		expect(inboundPathProblem(".obsidian-notes/a.md", ".obsidian")).toBeNull();
 	});
 
+	test("a host with no reported config dir still protects .obsidian", () => {
+		expect(inboundPathProblem(".Obsidian/app.json", undefined)).not.toBeNull();
+		expect(inboundPathProblem("notes/a.md", undefined)).toBeNull();
+	});
+
 	test("Windows 8.3 short names for a folder are refused", () => {
 		expect(inboundPathProblem("OBSIDI~1/plugins/x/main.js", CFG)).not.toBeNull();
 		expect(inboundPathProblem("GIT~1/config", CFG)).not.toBeNull();

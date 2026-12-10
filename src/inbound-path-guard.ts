@@ -16,6 +16,8 @@ import { BINARY_EXTENSIONS, TEXT_EXTENSIONS } from "./file-kind";
 /** Folders that sync never writes into, in folded form. The vault config dir
  *  is added per call (`app.vault.configDir`, customizable). */
 const RESERVED_DIRS = [".git", ".hg", ".svn", ".trash"];
+/** Obsidian's default, for a host that reports no config dir. */
+const DEFAULT_CONFIG_DIR = ".obsidian";
 
 const DRIVE_LETTER = /^[a-z]:/i;
 const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
@@ -55,7 +57,7 @@ function containsRun(segs: string[], needle: string[]): boolean {
 /** Why `path` must not be written from server data, or null when it is fine.
  *  `path` is vault-relative. Empty segments (`a//b`, a trailing `/`) are
  *  allowed: `normalizePath` collapses them before any write. */
-export function inboundPathProblem(path: string, configDir: string): string | null {
+export function inboundPathProblem(path: string, configDir?: string): string | null {
 	if (path.length === 0) return "empty path";
 	if (hasControlChar(path)) return "control character";
 	if (path.includes("\\")) return "backslash";
@@ -71,13 +73,13 @@ export function inboundPathProblem(path: string, configDir: string): string | nu
 	}
 	const segs = foldedSegments(path);
 	if (segs.some((s) => RESERVED_DIRS.includes(s))) return "reserved folder";
-	if (containsRun(segs, foldedSegments(configDir))) return "config folder";
+	if (containsRun(segs, foldedSegments(configDir || DEFAULT_CONFIG_DIR))) return "config folder";
 	return null;
 }
 
 /** `inboundPathProblem` plus the file rule: only the extensions the plugin
  *  itself syncs (notes, canvas, attachments) may be written as files. */
-export function inboundFileProblem(path: string, configDir: string): string | null {
+export function inboundFileProblem(path: string, configDir?: string): string | null {
 	const problem = inboundPathProblem(path, configDir);
 	if (problem) return problem;
 	const name = path.slice(path.lastIndexOf("/") + 1);
