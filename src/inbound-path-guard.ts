@@ -38,6 +38,9 @@ function hasControlChar(s: string): boolean {
 /** The name a case-insensitive, normalizing filesystem (Windows, macOS) sees
  *  for one segment. Windows also drops an NTFS stream suffix
  *  (`x::$INDEX_ALLOCATION` is folder `x`), then trailing dots and spaces. */
+/** A segment ending in "." or " " can fold to a different (or empty) name. */
+const SEGMENT_ENDS_DOT_OR_SPACE = /[. ](\/|$)/;
+
 function foldSegment(s: string): string {
 	let n = PRINTABLE_ASCII.test(s) ? s : s.normalize("NFKC").replace(DEFAULT_IGNORABLE, "");
 	const colon = n.indexOf(":");
@@ -98,6 +101,7 @@ export function inboundPathProblem(path: string, configDir?: string): string | n
 		!path.startsWith(".") &&
 		!path.includes("/.") &&
 		!path.includes("~") &&
+		!SEGMENT_ENDS_DOT_OR_SPACE.test(path) &&
 		PRINTABLE_ASCII.test(path)
 	) {
 		return null;
@@ -110,6 +114,8 @@ export function inboundPathProblem(path: string, configDir?: string): string | n
 		if (seg === "." || seg === "..") return "dot segment";
 		if (i < raw.length - 1 && seg.includes("~") && SHORT_NAME.test(seg)) return "short name";
 		const folded = foldSegment(seg);
+		// `...` or `. ` folds to nothing: Windows has no name to give it.
+		if (folded.length === 0) return "dot segment";
 		if (RESERVED_DIRS.has(folded)) return "reserved folder";
 		segs.push(folded);
 	}

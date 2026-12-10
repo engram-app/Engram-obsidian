@@ -65,6 +65,11 @@ describe("inboundPathProblem: structural", () => {
 		// An NTFS stream suffix names the folder itself on Windows.
 		".obsidian::$INDEX_ALLOCATION/plugins/x/main.js",
 		".git:$i30:$INDEX_ALLOCATION/config",
+		// Dot-and-space-only names have no Windows name once trimmed.
+		".../x.md",
+		". /x.md",
+		"a/.. /x.md",
+		"a/ ./x.md",
 	];
 	for (const p of bad) {
 		test(`rejects ${JSON.stringify(p)}`, () => {
