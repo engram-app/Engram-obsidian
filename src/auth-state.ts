@@ -117,6 +117,20 @@ export function isCleartextRemote(url: string): boolean {
 	return cleartextExposure(url) === "public";
 }
 
+/** `url` if it is safe to hand to `window.open` (the OS external opener on
+ *  desktop), else null. The one policy for server-supplied browser links:
+ *  https, or http only to loopback (local dev) or to the host of `serverUrl`,
+ *  the server the user chose. Any other scheme (file:, smb:, a protocol
+ *  handler) could launch something on the machine. */
+export function browserSafeUrl(url: unknown, serverUrl?: string): string | null {
+	if (typeof url !== "string" || !isHttpUrl(url)) return null;
+	const parsed = new URL(url);
+	if (parsed.protocol === "https:") return url;
+	if (cleartextExposure(url) === "none") return url;
+	if (!serverUrl || !isHttpUrl(serverUrl)) return null;
+	return new URL(serverUrl).hostname === parsed.hostname ? url : null;
+}
+
 /** Parseable absolute http(s) URL with a host. Shape only, no security policy:
  *  `isBackendChange` must still recognise an already-stored legacy http URL as a
  *  backend, or switching away from it would keep its credentials. */
