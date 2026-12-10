@@ -33,7 +33,7 @@ describe("inboundPathProblem: reserved folders", () => {
 	test("uses the vault's configured config dir, not a hardcoded .obsidian", () => {
 		expect(inboundPathProblem(".myconfig/plugins/x/main.js", ".myconfig")).not.toBeNull();
 		expect(inboundPathProblem(".MyConfig/app.json", ".myconfig")).not.toBeNull();
-		expect(inboundPathProblem(".obsidian-notes/a.md", ".obsidian")).toBeNull();
+		expect(inboundPathProblem("obsidian-notes/a.md", ".obsidian")).toBeNull();
 	});
 
 	test("a host with no reported config dir refuses every write", () => {
@@ -74,6 +74,17 @@ describe("inboundPathProblem: structural", () => {
 		// Full-width forms fold to the same dots and spaces.
 		"a/\u3000/x.md",
 		"a/\uff0e\uff0e/x.md",
+		// Any dot-led root folder may be some device's config dir
+		// (Obsidian requires config dirs to be dot-named at the root).
+		".obsidian.bak/a.md",
+		".obsidian-mobile/icons/a.svg",
+		".attachments-like/x.png",
+		"\uff0eobsidian/a.svg",
+		// Obsidian forbids ":" in names; on Windows it names an NTFS stream.
+		"a/:x/y.md",
+		".a/:x/y.md",
+		"Caf\u00e9/:x/y.md",
+		"notes/a:b.md",
 	];
 	for (const p of bad) {
 		test(`rejects ${JSON.stringify(p)}`, () => {
@@ -86,7 +97,6 @@ describe("inboundPathProblem: structural", () => {
 		"Folder/Sub/note.md",
 		"Folder/",
 		"ok//sub",
-		".attachments-like/x.png",
 		"Ünïcödé/naïve café.md",
 		"v1.2/notes.md",
 		"draft~1.md",
@@ -95,12 +105,8 @@ describe("inboundPathProblem: structural", () => {
 		"folder./note.md",
 		"Acme Inc./Plan.md",
 		"Draft /a.md",
-		".obsidian.bak/a.md",
-		// A colon-led name is not dot-or-space-only: the answer must not
-		// depend on whether another segment takes the slow path.
-		"a/:x/y.md",
-		".a/:x/y.md",
-		"Caf\u00e9/:x/y.md",
+		// A dot-led folder below the root is not a config dir.
+		"notes/.archive/a.md",
 	];
 	for (const p of ok) {
 		test(`accepts ${JSON.stringify(p)}`, () => {

@@ -102,6 +102,8 @@ export function inboundPathProblem(path: string, configDir?: string): string | n
 	if (path.includes("\\")) return "backslash";
 	if (path.startsWith("/")) return "absolute path";
 	if (DRIVE_LETTER.test(path)) return "drive letter";
+	// Obsidian forbids ":" in names; on Windows it names an NTFS stream.
+	if (path.includes(":") || path.includes("\uff1a")) return "colon";
 	// No config dir means we cannot tell what to protect: refuse every write.
 	if (!configDir) return "no config dir";
 	const cfg = configSegments(configDir);
@@ -130,6 +132,9 @@ export function inboundPathProblem(path: string, configDir?: string): string | n
 		if (DOT_SPACE_ONLY.test(normalized)) return "dot segment";
 		const folded = foldNormalized(normalized);
 		if (RESERVED_DIRS.has(folded)) return "reserved folder";
+		// Every device's config dir is a dot-led root folder, and Obsidian
+		// never shows dot paths, so no root dot folder is a user's to sync.
+		if (i === 0 && raw.length > 1 && folded.startsWith(".")) return "hidden root folder";
 		segs.push(folded);
 	}
 	if (containsRun(segs, cfg)) return "config folder";
