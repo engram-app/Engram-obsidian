@@ -4,6 +4,7 @@ import type * as Y from "yjs";
 import { devLog } from "../../dev-log";
 import { errMsg } from "../../error-util";
 import { isMarkdownPath } from "../../file-kind";
+import { isVaultPath } from "../../vault-path";
 import { isDestroyedError } from "../destroyed-error";
 import { CONTENT_KEY } from "../frontmatter-codec";
 import type { ProviderRegistry } from "../provider-registry";
@@ -288,7 +289,7 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 			const view = leaf.view;
 			if (!(view instanceof MdView)) continue;
 			const path = getMarkdownFilePath(view);
-			if (!path || !isMarkdownPath(path)) continue;
+			if (!path || !isMarkdownPath(path) || !isVaultPath(path)) continue;
 			// If this view was showing a different note (rename / reuse), detach the
 			// stale hook first so its idempotency guard does not block the rebind.
 			const prev = this.hookPaths.get(view);

@@ -3,6 +3,7 @@
 // editor. The ViewPlugin (live-binding.ts) executes whatever these return.
 import { diff_match_patch } from "diff-match-patch";
 import { isMarkdownPath } from "../../file-kind";
+import { isVaultPath } from "../../vault-path";
 import { splitFrontmatter } from "../frontmatter-codec";
 import { merge3 } from "../lca-merge";
 import { type CmChangeSpec, textDiffToChangeSpec } from "./cm-yjs-bridge";
@@ -34,7 +35,7 @@ export function ownedMarkdownPath(
 ): string | null {
 	if (!info || info.editor?.cm !== view) return null;
 	const path = info.file?.path ?? null;
-	return path && isMarkdownPath(path) ? path : null;
+	return path && isMarkdownPath(path) && isVaultPath(path) ? path : null;
 }
 
 /** A dedicated dmp instance for the 3-way merge, tuned MUCH stricter than the

@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { isNoteKey, logDroppedNonVault, withoutNonVaultKeys } from "../vault-path";
 import { FILEMETA_MAP } from "./index-room";
 import { SyncStore } from "./sync-store";
 
@@ -116,7 +117,9 @@ export class NoteIdMap {
 	/** Warm the local cache from data.json. Never published — see
 	 *  `SyncStore.seed`. */
 	seed(ids: Record<string, string> | undefined): void {
-		for (const [path, id] of Object.entries(ids ?? {})) {
+		const { kept, dropped } = withoutNonVaultKeys(ids ?? {});
+		logDroppedNonVault("the note-id cache", dropped);
+		for (const [path, id] of Object.entries(kept)) {
 			this.store.seed(path, { note_id: id });
 		}
 	}
@@ -175,7 +178,7 @@ export class NoteIdMap {
 	 *  than throwing: it arrives from pull feeds and push responses, where one
 	 *  bad row must not take down the batch. */
 	set(path: string, id: string): void {
-		if (!path || path === "null" || path === "undefined" || !id) return;
+		if (!isNoteKey(path) || !id) return;
 		const before = this.store.get(path);
 		this.store.set(path, { note_id: id });
 		this.flush();

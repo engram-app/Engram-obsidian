@@ -122,6 +122,7 @@ import {
 	stopRefusalRecheck,
 	upgradeRequiredMinVersion,
 } from "./upgrade-required";
+import { isVaultPath, logDroppedNonVault } from "./vault-path";
 import { loadWasmCore } from "./wasm-core";
 
 /** Generate a stable client ID for vault registration.
@@ -1021,7 +1022,12 @@ export default class EngramSyncPlugin extends Plugin {
 			this.syncEngine.loadQueue(saved.offlineQueue);
 		}
 		if (saved?.crdtOpQueue?.length) {
-			this.crdtOpQueue?.load(saved.crdtOpQueue);
+			const ops = saved.crdtOpQueue.filter((op) => {
+				const path = (op.payload as { path?: unknown } | null)?.path;
+				return typeof path !== "string" || isVaultPath(path);
+			});
+			logDroppedNonVault("the CRDT op queue", saved.crdtOpQueue.length - ops.length);
+			this.crdtOpQueue?.load(ops);
 		}
 		if (saved?.folderOps?.length) this.syncEngine.restoreFolderOps(saved.folderOps);
 		this.refusalAccount = saved?.refusal?.account ?? null;
@@ -1079,7 +1085,7 @@ export default class EngramSyncPlugin extends Plugin {
 			this.app.workspace.on("active-leaf-change", () => {
 				if (this.syncEngine.isSyncBlocked()) return;
 				const file = this.app.workspace.getActiveFile();
-				if (file instanceof TFile && isMarkdownPath(file.path)) {
+				if (file instanceof TFile && isMarkdownPath(file.path) && isVaultPath(file.path)) {
 					// Resolve-or-mint: opening a brand-new never-synced note has no
 					// note_id yet, and enroll (Task 6) is keyed by id, not path.
 					// Minting here (same NoteIdMap instance pushFile mints into)
@@ -1414,8 +1420,7 @@ export default class EngramSyncPlugin extends Plugin {
 			// opens a Y.Doc here. That keeps cold start from minting a doc per
 			// markdown file on every connect (the reconnect-storm amplifier).
 			if (gateOpen && this.crdtManager) {
-				const markdownFiles = this.app.vault.getMarkdownFiles();
-				for (const file of markdownFiles) {
+				for (const file of this.coldReconcileFiles()) {
 					const crdt = this.crdtManager;
 					// Resolve-or-mint the note_id up front — reconcileColdStart (Task 6)
 					// routes every CRDT call by id, not path.
@@ -2255,7 +2260,7 @@ export default class EngramSyncPlugin extends Plugin {
 	 */
 	private handleFileOpen(file: TFile | null): void {
 		this.crdtLiveViews?.refresh();
-		if (file && isMarkdownPath(file.path)) {
+		if (file && isMarkdownPath(file.path) && isVaultPath(file.path)) {
 			void this.syncEngine.healNoteOnOpen(file.path);
 		}
 	}
@@ -2714,7 +2719,14 @@ export default class EngramSyncPlugin extends Plugin {
 			if (file instanceof TFile && file.extension === "md") paths.add(file.path);
 		}
 		for (const path of this.openCanvasPaths()) paths.add(path);
-		return [...paths].map((path) => this.noteIdMap.getOrMint(path));
+		return [...paths].filter(isVaultPath).map((path) => this.noteIdMap.getOrMint(path));
+	}
+
+	/** The notes cold-start reconcile walks: vault markdown only. The loop
+	 *  resolve-or-mints per file and getOrMint throws on a non-vault path, so
+	 *  one such entry would skip every later note's reconcile. */
+	private coldReconcileFiles(): TFile[] {
+		return this.app.vault.getMarkdownFiles().filter((f) => isVaultPath(f.path));
 	}
 
 	/** Paths of the canvas files open in a leaf. */
