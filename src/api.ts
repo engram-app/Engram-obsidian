@@ -7,7 +7,7 @@
 import { type RequestUrlResponse, requestUrl } from "obsidian";
 import { AttachmentDeleteBatcher } from "./attachment-delete-batcher";
 import type { AuthProvider } from "./auth";
-import { interpretHealthProbe, type PreflightResult } from "./auth-state";
+import { browserSafeUrl, interpretHealthProbe, type PreflightResult } from "./auth-state";
 import {
 	errorBody,
 	headerLookup,
@@ -1212,24 +1212,12 @@ function parseLimitExceededError(e: unknown): LimitExceededError {
 			: typeof body.error === "string" && body.error !== "limit_exceeded"
 				? body.error
 				: "unknown",
-		sanitizeUpgradeUrl(body.upgrade_url),
+		// Handed to window.open, so only a browser-safe link survives.
+		browserSafeUrl(body.upgrade_url),
 		pick<string>("limit_key"),
 		pick<number | boolean>("limit"),
 		pick<number>("current"),
 	);
-}
-
-/** The 402 body's upgrade_url is handed to window.open (Electron external-open
- *  on desktop), so a malicious self-host backend must not be able to launch
- *  arbitrary protocol handlers. Only absolute http(s) URLs survive. */
-function sanitizeUpgradeUrl(v: unknown): string | null {
-	if (typeof v !== "string") return null;
-	try {
-		const u = new URL(v);
-		return u.protocol === "http:" || u.protocol === "https:" ? v : null;
-	} catch {
-		return null;
-	}
 }
 
 /** Encode a vault path for use in a URL path segment list. Encodes each

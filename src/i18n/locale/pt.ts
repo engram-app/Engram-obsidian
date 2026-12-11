@@ -284,6 +284,8 @@ const pt: Dict = {
 	"Engram: syncing ({count})": "Engram: a sincronizar ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: o servidor aceitou novamente este dispositivo. A sincronização está a ser retomada.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: o servidor enviou um link de início de sessão que não é HTTPS, pelo que não foi aberto.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: esta conta está suspensa, portanto a sincronização está desativada. As suas alterações permanecem neste dispositivo. Contacte {email} para que seja reativada.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -294,6 +296,8 @@ const pt: Dict = {
 		"Engram: este plugin está demasiado desatualizado para sincronizar. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: este cofre já não existe no servidor. Escolha ou crie um cofre para continuar.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: esta versão do Obsidian não consegue armazenar as suas credenciais de forma segura, pelo que são guardadas nas definições do plugin do Cofre. Atualize o Obsidian para que não fique na pasta do Cofre.",
 	"Engram: update required": "Engram: atualização necessária",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: a sua sessão expirou — abra as definições de Engram para reconectar.",

@@ -14,7 +14,7 @@
  * ## Why the server's `update_url` is ignored
  *
  * The 426 body carries one, and this module deliberately does not read it.
- * `api.ts`'s `sanitizeUpgradeUrl` already refuses any non-http(s) URL from a
+ * `auth-state.ts`'s `browserSafeUrl` already refuses any non-http(s) URL from a
  * 402 body precisely because a malicious self-host backend must not be able to
  * launch arbitrary protocol handlers — and the natural update target here IS a
  * non-http scheme (`obsidian://`). Rather than carve an exception into that

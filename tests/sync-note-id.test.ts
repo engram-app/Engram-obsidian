@@ -2097,3 +2097,30 @@ describe("a re-minted id must never be treated as server-known (e2e test_27, not
 		expect(applyLocalEdit).toHaveBeenCalled();
 	});
 });
+
+describe("moveIfIdRelocated never follows a move to a path it refuses to write", () => {
+	for (const target of ["New:Draft.md", "New.exe", ".git/New.md"]) {
+		test(`keeps Old.md in place for ${JSON.stringify(target)}`, async () => {
+			const engine = createEngine();
+			const noteIdMap = new NoteIdMap();
+			noteIdMap.set("Old.md", "id-refused-move");
+			engine.setNoteIdMap(noteIdMap);
+			manifestWith([{ id: "id-refused-move", path: target }]);
+			const fs = modelVaultFs({ "Old.md": "body that must survive" });
+			(mockApp.fileManager.trashFile as ReturnType<typeof mock>).mockClear();
+			(mockApp.vault.rename as ReturnType<typeof mock>).mockClear();
+			engine.setCrdtManager({
+				isSynced: mock().mockReturnValue(false),
+				projectedText: mock().mockResolvedValue(""),
+			} as any);
+			engine.setCrdtEnrollment({ enroll: mock(() => {}), reset: mock(() => {}) } as any);
+
+			await (engine as any).moveIfIdRelocated("id-refused-move", target, 2);
+
+			expect(mockApp.fileManager.trashFile).not.toHaveBeenCalled();
+			expect(mockApp.vault.rename).not.toHaveBeenCalled();
+			expect(fs.bodies.get("Old.md")).toBe("body that must survive");
+			expect(noteIdMap.pathForId("id-refused-move")).toBe("Old.md");
+		});
+	}
+});

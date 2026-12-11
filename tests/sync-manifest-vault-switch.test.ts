@@ -15,6 +15,7 @@ import { DEFAULT_SETTINGS } from "../src/types";
 
 const app = {
 	vault: {
+		configDir: ".obsidian",
 		getFiles: () => [],
 		getAbstractFileByPath: () => null,
 		getFileByPath: () => null,
@@ -214,7 +215,13 @@ describe("a server read for one vault never trashes in the next", () => {
 		});
 		const createBinary = mock(async () => {});
 		const engine = new SyncEngine(
-			{ vault: { getFileByPath: () => null, getAbstractFileByPath: () => null } } as any,
+			{
+				vault: {
+					configDir: ".obsidian",
+					getFileByPath: () => null,
+					getAbstractFileByPath: () => null,
+				},
+			} as any,
 			{ getAttachment } as any,
 			{ ...DEFAULT_SETTINGS, vaultId: "vault-A" },
 			mock(async () => {}),
@@ -250,7 +257,11 @@ describe("a server read for one vault never trashes in the next", () => {
 		});
 		const engine = new SyncEngine(
 			{
-				vault: { getAbstractFileByPath: () => null, getFileByPath: () => null },
+				vault: {
+					configDir: ".obsidian",
+					getAbstractFileByPath: () => null,
+					getFileByPath: () => null,
+				},
 				fileManager: { trashFile: mock(async () => {}) },
 			} as any,
 			{ listExplicitFolders } as any,

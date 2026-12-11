@@ -217,8 +217,42 @@ describe("verificationUrlWithCode", () => {
 		).toBe("https://app.engram.page/link?code=ENGR-7X4K");
 	});
 
-	test("falls back to the bare URL when the backend sends something unparseable", () => {
-		expect(verificationUrlWithCode("not a url", "ENGR-7X4K")).toBe("not a url");
+	test("refuses an unparseable URL instead of handing it to the OS opener", () => {
+		expect(verificationUrlWithCode("not a url", "ENGR-7X4K")).toBeNull();
+	});
+
+	test("refuses every scheme but https (and http where allowed)", () => {
+		for (const url of [
+			"file:///C:/Windows/System32/calc.exe",
+			"smb://host/share/x",
+			"javascript:alert(1)",
+			"ms-settings:",
+			"ftp://host/link",
+		]) {
+			expect(verificationUrlWithCode(url, "ENGR-7X4K")).toBeNull();
+		}
+	});
+
+	test("http is refused for a public host", () => {
+		expect(verificationUrlWithCode("http://app.engram.page/link", "C")).toBeNull();
+	});
+
+	test("http is allowed for localhost dev", () => {
+		expect(verificationUrlWithCode("http://localhost:5173/link", "C")).toBe(
+			"http://localhost:5173/link?code=C",
+		);
+		expect(verificationUrlWithCode("http://127.0.0.1:4000/link", "C")).toBe(
+			"http://127.0.0.1:4000/link?code=C",
+		);
+	});
+
+	test("http is allowed on the host of the server the user configured", () => {
+		expect(
+			verificationUrlWithCode("http://192.168.1.5:4000/link", "C", "http://192.168.1.5:4000"),
+		).toBe("http://192.168.1.5:4000/link?code=C");
+		expect(
+			verificationUrlWithCode("http://192.168.1.9:4000/link", "C", "http://192.168.1.5:4000"),
+		).toBeNull();
 	});
 });
 

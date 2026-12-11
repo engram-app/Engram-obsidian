@@ -2115,6 +2115,7 @@ describe("upgrade_url scheme validation", () => {
 		expect(await upgradeUrlFrom402("javascript:alert(1)")).toBeNull();
 		expect(await upgradeUrlFrom402("file:///etc/passwd")).toBeNull();
 		expect(await upgradeUrlFrom402("not a url")).toBeNull();
+		expect(await upgradeUrlFrom402("http://evil.example/upgrade")).toBeNull();
 	});
 
 	test("http(s) upgrade_url is preserved", async () => {
