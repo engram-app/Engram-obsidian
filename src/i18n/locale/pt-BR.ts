@@ -210,8 +210,8 @@ const ptBR: Dict = {
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
 			one: "Engram encontrou {count} arquivo que foi importado de fora do seu cofre para a pasta {folders} devido a um erro de sincronização, agora corrigido.",
-			many: "Engram encontrou {count} arquivos que foram importados de fora do seu cofre para a pasta {folders} devido a um erro de sincronização, que agora foi corrigido.",
-			other: "Engram encontrou {count} arquivos que foram importados de fora do seu cofre para a pasta {folders} devido a um erro de sincronização, que agora foi corrigido.",
+			many: "Engram encontrou {count} arquivos que foram importados de fora do seu Cofre para a pasta {folders} devido a um erro de sincronização, que agora foi corrigido.",
+			other: "Engram encontrou {count} arquivos que foram importados de fora do seu cofre para a pasta {folders} devido a um erro de sincronização, agora corrigido.",
 		},
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram é o backend que alimenta a sincronização e a busca semântica.",

@@ -169,7 +169,7 @@ const ja: Dict = {
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} が利用可能です。{link}.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
-		"Engram は、同期のエラーにより、{folders} フォルダに保管庫外からインポートされた {count} 個のファイルが見つかりました。この問題は修正されました。",
+		"Engram が、同期の不具合により、お客様の保管庫外から {folders} フォルダにインポートされた {count} 個のファイルを検出しました。この不具合は修正済みです。",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engramは、同期とセマンティック検索を支えるバックエンドです。",
 	"Engram search": "Engram 検索",

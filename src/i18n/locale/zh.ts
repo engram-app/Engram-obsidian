@@ -151,7 +151,7 @@ const zh: Dict = {
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} 可用。{link}。",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
-		"发现 Engram 个文件，因同步错误被导入到 {folders} 文件夹，现已修复。共 {count} 个文件。",
+		"Engram 发现 {count} 个文件，这些文件由于同步错误被导入到 {folders} 文件夹，现在已修复。",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram 是提供同步和语义搜索的后端。",
 	"Engram search": "Engram 搜索",
