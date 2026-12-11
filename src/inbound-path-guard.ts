@@ -12,13 +12,13 @@
  * Pure string logic with no Obsidian imports, so tests and every layer share it.
  */
 import { BINARY_EXTENSIONS, TEXT_EXTENSIONS } from "./file-kind";
+import { isVaultPath } from "./vault-path";
 
 /** Folders that sync never writes into, in folded form. The vault's own
  *  config dir is added per call (`app.vault.configDir`). Another device's
  *  config dir is covered by its own guard plus the extension allowlist. */
 const RESERVED_DIRS: ReadonlySet<string> = new Set([".git", ".hg", ".svn", ".trash"]);
 
-const DRIVE_LETTER = /^[a-z]:/i;
 const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
 const PRINTABLE_ASCII = /^[ -~]*$/;
 /** Windows 8.3 short name (`OBSIDI~1`), which can alias a reserved folder. */
@@ -100,8 +100,9 @@ export function ignoredPathProblem(path: string, configDir?: string): string | n
 	if (path.length === 0) return "empty path";
 	if (hasControlChar(path)) return "control character";
 	if (path.includes("\\")) return "backslash";
-	if (path.startsWith("/")) return "absolute path";
-	if (DRIVE_LETTER.test(path)) return "drive letter";
+	// Absolute, drive, URL-scheme and ".." paths: the one vault-path rule, so
+	// the ignore and the outside-vault guard never disagree ("Q:A.md" syncs).
+	if (!isVaultPath(path)) return "not a vault path";
 	// No config dir means we cannot tell what to protect: refuse every write.
 	if (!configDir) return "no config dir";
 	const cfg = configSegments(configDir);

@@ -182,3 +182,19 @@ describe("inboundFileProblem: fullwidth colon", () => {
 		expect(inboundFileProblem("．obsidian：x/a.png", CFG)).not.toBeNull();
 	});
 });
+
+describe("ignoredPathProblem agrees with isVaultPath (vault-path.ts)", () => {
+	// A one-letter name before ":" is a title, not a drive (macOS Finder
+	// writes "Q/A" as "Q:A"). vault-path.ts syncs it; the local ignore must too.
+	test("a local 'Q:A' note is not ignored as a drive letter", () => {
+		expect(ignoredPathProblem("Q:A session.md", CFG)).toBeNull();
+		expect(ignoredPathProblem("x:y.md", CFG)).toBeNull();
+	});
+
+	test("real drive paths stay refused both ways", () => {
+		for (const p of ["C:/Windows/x.md", "c:", "C:\\x.md"]) {
+			expect(ignoredPathProblem(p, CFG)).not.toBeNull();
+		}
+		expect(inboundPathProblem("c:x.md", CFG)).not.toBeNull();
+	});
+});
