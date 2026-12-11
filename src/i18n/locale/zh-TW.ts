@@ -254,6 +254,7 @@ const zhTW: Dict = {
 		"已完成，但有部分錯誤。開啟同步記錄以查看失敗的原因。",
 	"First sync, this may take a moment.": "首次同步，可能需要一些時間。",
 	Free: "免费",
+	"From {path}": "來自 {path}",
 	"Frontmatter could not be parsed": "無法解析 Frontmatter",
 	"Frontmatter isn't valid YAML.": "YAML 前置區塊格式無效。",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -274,6 +275,7 @@ const zhTW: Dict = {
 	"Ignored ({count})": "已忽略 ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"已忽略 {path} — 除非從同步中心恢復，否則不會同步。",
+	"Imported from outside your vault": "從儲存庫外部匯入",
 	Info: "資訊",
 	"Invalid API key": "API 金鑰無效",
 	"It's OK to email me about this": "您可以透過電子郵件與我聯繫",
@@ -439,6 +441,8 @@ const zhTW: Dict = {
 	"Sign-in required to load vaults": "登入後才能載入知識庫",
 	"Signed in as {email}": "已登入：{email}",
 	Skipped: "已跳過",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"其中一些可能是被移動到那裡的原始檔案。開啟資料夾檢查它們，並將任何檔案移回其應在的位置。Engram 不會更改它們。",
 	"Source: {link}": "來源：{link}",
 	"Start syncing": "開始同步",
 	Starter: "Starter",
@@ -495,6 +499,7 @@ const zhTW: Dict = {
 		"載入期間，儲存庫發生變更。請關閉並重新嘗試。",
 	"These files are fine. Each card below says why they did not sync.":
 		"這些檔案沒有問題。下方卡片說明了為何未同步。",
+	"They came from:": "來源：",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"此帳戶已暫停，因此筆記不會傳送或接收。在本裝置上做的變更會保留在此處。請聯絡 {email} 以恢復同步。當帳戶恢復正常後，同步將自動恢復。",
 	"This account was deleted. Contact support if that is wrong.":

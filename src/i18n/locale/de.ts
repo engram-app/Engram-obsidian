@@ -190,6 +190,11 @@ const de: Dict = {
 	"Engram URL": "Engram-URL",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} verfügbar. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		{
+			one: "Engram hat {count} Datei gefunden, die aufgrund eines Synchronisierungsfehlers von außerhalb deines Vaults in den Ordner {folders} importiert wurde. Dieser Fehler wurde jetzt behoben.",
+			other: "Engram hat {count} Dateien gefunden, die aufgrund eines Synchronisierungsfehlers von außerhalb deines Vaults in den Ordner {folders} importiert wurden. Dieser Fehler wurde jetzt behoben.",
+		},
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram ist das Backend, das die Synchronisierung und die semantische Suche ermöglicht.",
 	"Engram search": "Engram-Suche",
@@ -313,6 +318,7 @@ const de: Dict = {
 		"Beendet mit Fehlern. Öffne das Synchronprotokoll, um zu sehen, was fehlgeschlagen ist.",
 	"First sync, this may take a moment.": "Erste Synchronisierung, das kann einen Moment dauern.",
 	Free: "Kostenlos",
+	"From {path}": "Von {path}",
 	"Frontmatter could not be parsed": "Frontmatter konnte nicht analysiert werden",
 	"Frontmatter isn't valid YAML.": "Das Frontmatter ist kein gültiges YAML.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -333,6 +339,7 @@ const de: Dict = {
 	"Ignored ({count})": "Ignoriert ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Ignoriert {path} – wird erst wieder synchronisiert, wenn du sie in der Sync-Zentrale wiederherstellst.",
+	"Imported from outside your vault": "Importiert von außerhalb deines Vaults",
 	Info: "Informationen",
 	"Invalid API key": "Ungültiger API-Schlüssel",
 	"It's OK to email me about this": "Du kannst mir gerne eine E-Mail dazu schreiben",
@@ -513,6 +520,8 @@ const de: Dict = {
 	"Sign-in required to load vaults": "Anmeldung erforderlich, um Vaults zu laden",
 	"Signed in as {email}": "Angemeldet als {email}",
 	Skipped: "Übersprungen",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Einige könnten Originale sein, die dorthin verschoben wurden. Öffne den Ordner, um sie zu prüfen und verschiebe sie gegebenenfalls zurück an ihren ursprünglichen Ort. Engram ändert sie nicht.",
 	"Source: {link}": "Quelle: {link}",
 	"Start syncing": "Synchronisierung starten",
 	Starter: "Starter",
@@ -572,6 +581,7 @@ const de: Dict = {
 		"Der Vault hat sich während des Ladens geändert. Schließe das Fenster und versuche es erneut.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Diese Dateien sind in Ordnung. Jede Karte unten erklärt, warum sie nicht synchronisiert wurden.",
+	"They came from:": "Sie stammen von:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Dieses Konto ist pausiert, daher werden keine Notizen gesendet oder empfangen. Änderungen, die du auf diesem Gerät vornimmst, bleiben hier. Kontaktiere {email}, um es wieder zu aktivieren. Die Synchronisierung wird automatisch fortgesetzt, sobald dies geschehen ist.",
 	"This account was deleted. Contact support if that is wrong.":
