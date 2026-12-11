@@ -9,7 +9,12 @@ import { errMsg } from "./error-util";
 import { t } from "./i18n";
 import { userErrorMessage } from "./i18n/user-error";
 import type EngramSyncPlugin from "./main";
-import { type PlannedPhase, phaseFallbackLabel, settingsBarCounts } from "./sync-progress-modal";
+import {
+	describeChecked,
+	type PlannedPhase,
+	phaseFallbackLabel,
+	settingsBarCounts,
+} from "./sync-progress-modal";
 import { renderAboutTab } from "./tabs/about-tab";
 import { renderAdvancedTab } from "./tabs/advanced-tab";
 import { renderConnectionTab } from "./tabs/connection-tab";
@@ -61,12 +66,14 @@ export function makeProgressBarRender(
 		prevTotals.set(progress.phase, total);
 		const phaseLabel = phaseFallbackLabel()[progress.phase] ?? progress.phase;
 		const failedSuffix = progress.failed > 0 ? ` (${progress.failed} failed)` : "";
+		const checked = describeChecked(progress.checked);
+		const checkedSuffix = checked ? ` · ${checked}` : "";
 		// total 0 = indeterminate (unknown-length incremental pull): show the
 		// running count as activity, no misleading "N / 0".
 		progressLabel.setText(
 			total > 0
-				? `${phaseLabel}... ${current}/${total}${failedSuffix}`
-				: `${phaseLabel}... ${current}${failedSuffix}`,
+				? `${phaseLabel}... ${current}/${total}${failedSuffix}${checkedSuffix}`
+				: `${phaseLabel}... ${current}${failedSuffix}${checkedSuffix}`,
 		);
 		progressBarInner.style.width = `${pct}%`;
 	};

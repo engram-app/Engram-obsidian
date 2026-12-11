@@ -730,6 +730,10 @@ const de: Dict = {
 		other: '{count} fehlgeschlagen. Starte "{command}", um Details zu sehen.',
 	},
 	"{count} files": { one: "{count} Datei", other: "{count} Dateien" },
+	"{count} files already up to date": {
+		one: "{count} Datei ist bereits aktuell",
+		other: "{count} Dateien sind bereits aktuell",
+	},
 	"{count} files not included in your plan": {
 		one: "{count} Datei nicht in deinem Plan enthalten",
 		other: "{count} Dateien nicht in deinem Plan enthalten",

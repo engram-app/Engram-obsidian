@@ -783,6 +783,11 @@ const it: Dict = {
 		other: '{count} falliti. Consulta "{command}" per i dettagli.',
 	},
 	"{count} files": { one: "{count} file", many: "{count} file", other: "{count} file" },
+	"{count} files already up to date": {
+		one: "{count} file già aggiornato",
+		many: "{count} file già aggiornati",
+		other: "{count} file già aggiornati",
+	},
 	"{count} files not included in your plan": {
 		one: "{count} file non incluso nel tuo piano",
 		many: "{count} file non inclusi nel tuo piano",

@@ -784,6 +784,11 @@ const pt: Dict = {
 		many: "{count} ficheiros",
 		other: "{count} ficheiros",
 	},
+	"{count} files already up to date": {
+		one: "{count} ficheiro já está atualizado",
+		many: "{count} ficheiros já sincronizados",
+		other: "{count} ficheiros já estão atualizados",
+	},
 	"{count} files not included in your plan": {
 		one: "{count} ficheiro não incluído no plano",
 		many: "{count} ficheiros não incluídos no seu plano",

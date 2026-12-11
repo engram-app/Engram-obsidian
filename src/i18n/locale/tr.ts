@@ -722,6 +722,10 @@ const tr: Dict = {
 		other: '{count} başarısız. Detaylar için "{command}"\'ı çalıştırın.',
 	},
 	"{count} files": { one: "{count} dosya", other: "{count} dosya" },
+	"{count} files already up to date": {
+		one: "{count} dosya zaten güncel",
+		other: "{count} dosya zaten güncel",
+	},
 	"{count} files not included in your plan": {
 		one: "Planınızda olmayan {count} dosya",
 		other: "Planınızda yer almayan {count} dosya",

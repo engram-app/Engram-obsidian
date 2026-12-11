@@ -12,6 +12,9 @@ const enPlurals: Dict = {
 		{
 			one: "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 		},
+	"{count} files already up to date": {
+		one: "{count} file already up to date",
+	},
 	"Engram Sync: pushed {count} files": {
 		one: "Engram Sync: pushed {count} file",
 	},

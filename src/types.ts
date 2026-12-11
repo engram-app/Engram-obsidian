@@ -601,6 +601,10 @@ export interface SyncProgress {
 	 *  three-way ✓ synced · ⤳ skipped (plan) · ✕ failed tally. Optional —
 	 *  non-complete phases and older callers omit it (treated as 0). */
 	skipped?: number;
+	/** "pulling" only: live files found already current on this device, so
+	 *  nothing was downloaded for them. Never part of `current`, which counts
+	 *  downloads (the plan's unit, the recap's number). Absent when 0. */
+	checked?: number;
 	/** Current file being processed (optional, for display). */
 	currentPath?: string;
 }
