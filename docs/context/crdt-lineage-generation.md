@@ -48,6 +48,14 @@ Single-flight per note. Not started while the sync gate is shut.
 3. `lineage_current {gen}` (gen >= local): the doc already is that lineage
    (its record was lost). Record the gen, re-handshake, keep the doc, no copy.
    A gen BELOW local (database restore) is handled like expired.
+   Any mismatch is a hint: a LOWER gen on a frame, or a `room_unavailable`
+   naming a gen, makes recovery read the row (adopt read) first. Equal: a late
+   frame, nothing touched. Lower: a restore; skip the rebase, keep the text as
+   a copy if it differs, adopt the server's lineage into an empty doc.
+   Open editor: a reset destroys the bound doc before the new one exists.
+   The live binding treats a destroyed doc like a generation change and keeps
+   keystrokes typed in that window (dirty flag and base carried across the
+   re-attach), so the reconcile forwards them into the new doc.
 4. `lineage_expired` / `frame_too_large`: read the server state with
    `adopt: true`; if its projection differs from the local text, keep a
    conflict copy (`keepConflictCopy`). A failed copy aborts: never a silent
