@@ -12,7 +12,9 @@ import zhTW from "../src/i18n/locale/zh-TW";
 const COUNTER_AFTER_LATIN = /[A-Za-z]\s*[个個]/u;
 
 function forms(value: Dict[string]): string[] {
-	return typeof value === "string" ? [value] : Object.values(value).filter((v) => v !== undefined);
+	return typeof value === "string"
+		? [value]
+		: Object.values(value).filter((v) => v !== undefined);
 }
 
 describe("CJK counters follow a number", () => {
