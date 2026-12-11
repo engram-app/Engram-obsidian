@@ -434,9 +434,10 @@ export class NoteChannel {
 	onIndexV1: ((on: boolean) => void) | null = null;
 	/** Inbound CRDT frames from the server. `docId` is the note's bare note_id. */
 	onCrdtMessage: ((docId: string, b64: string, gen: number) => void) | null = null;
-	/** The server refused a frame for `docId` with `lineage_stale`: the note is
-	 *  at generation `gen`, newer than this device's doc. Nothing was applied;
-	 *  the doc must recover (docs/context/crdt-lineage-generation.md). */
+	/** The server refused a frame for `docId` because the note is at another
+	 *  generation `gen` (`lineage_stale`: newer; a `room_unavailable` naming a
+	 *  gen: older). Nothing was applied; recovery decides
+	 *  (docs/context/crdt-lineage-generation.md). */
 	onLineageStale: ((docId: string, gen: number) => void) | null = null;
 
 	/** A frame from the per-VAULT index room (`filemeta_v0`). No doc_id: there is
@@ -1431,15 +1432,22 @@ export class NoteChannel {
 	}
 
 	/** A `lineage_stale` error reply (`{reason, gen, doc_id}`) on any of the
-	 *  three byte frames: hand it to recovery. True when it was one. */
+	 *  three byte frames: hand it to recovery. True when it was one. A
+	 *  `room_unavailable` that names a `gen` (this doc is AHEAD of the room: a
+	 *  room bound just before a compaction, or a restored server) also goes to
+	 *  recovery, which asks the server's row which; false, so the reply still
+	 *  takes its usual retry. */
 	private noteLineageStale(response: unknown): boolean {
 		const r = response as { reason?: unknown; gen?: unknown; doc_id?: unknown } | undefined;
-		if (r?.reason !== "lineage_stale" || typeof r.doc_id !== "string") return false;
+		const stale = r?.reason === "lineage_stale";
+		if ((!stale && r?.reason !== "room_unavailable") || typeof r?.doc_id !== "string")
+			return false;
 		const gen = frameGeneration(r.gen);
-		if (gen === null) return false;
-		rlog().info("channel", `lineage_stale for ${r.doc_id}: server is at gen ${gen}`);
+		// A room_unavailable with no gen is the ordinary room race: not ours.
+		if (gen === null || (!stale && !Number.isInteger(r.gen))) return false;
+		rlog().info("channel", `${String(r.reason)} for ${r.doc_id}: server is at gen ${gen}`);
 		this.onLineageStale?.(r.doc_id, gen);
-		return true;
+		return stale;
 	}
 
 	private handleMessage(raw: string): void {

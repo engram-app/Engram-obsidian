@@ -319,7 +319,7 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		void recovery.recover(noteId, gen);
 	};
 	const registry = new ProviderRegistry({
-		onLineageAhead: recoverLineage,
+		onLineageMismatch: recoverLineage,
 		dbPrefix: deps.dbPrefix,
 		resendStore: deps.resendStore,
 		ackScope: deps.ackScope,

@@ -304,9 +304,10 @@ export interface ProviderRegistryOpts {
 	 *  `"handshake"` traffic from an originated `"op"` so the create-ack gate
 	 *  holds ops only. */
 	send: (noteId: string, frame: string, kind: FrameKind, gen: number) => boolean;
-	/** Server bytes of a NEWER generation reached this note: its doc is an old
-	 *  lineage and must recover (`LineageRecovery`). The bytes were dropped. */
-	onLineageAhead?: (noteId: string, gen: number) => void;
+	/** Server bytes of ANOTHER generation reached this note (dropped). Newer:
+	 *  this doc is an old lineage. Older: a late frame, or a server restored
+	 *  from before a compaction. `LineageRecovery` tells which and recovers. */
+	onLineageMismatch?: (noteId: string, gen: number) => void;
 	/** Write a REMOTE-merged doc back to disk (echo-suppressed). Returns false /
 	 *  throws on a real write failure so applyRemoteUpdate can propagate it. */
 	onFlushToDisk: (
@@ -1790,16 +1791,16 @@ export class ProviderRegistry {
 	// --- Lineage generation (docs/context/crdt-lineage-generation.md) ----------
 
 	/** False when `gen` is not this doc's generation: the bytes must be
-	 *  dropped. A NEWER one also means this doc is an old lineage, so the
-	 *  caller is told to recover. An older one is a frame from before a
-	 *  compaction this device already adopted. */
+	 *  dropped, and the caller is told (`onLineageMismatch`). A NEWER one
+	 *  means this doc is an old lineage; an older one is a late frame from
+	 *  before a compaction this device adopted, or a restored server. */
 	private sameGeneration(noteId: string, e: Entry, gen: number): boolean {
 		if (gen === e.gen) return true;
 		rlog().info(
 			"crdt",
 			`lineage: dropped gen ${gen} bytes for ${noteId} (doc is gen ${e.gen})`,
 		);
-		if (gen > e.gen) this.opts.onLineageAhead?.(noteId, gen);
+		this.opts.onLineageMismatch?.(noteId, gen);
 		return false;
 	}
 
@@ -1815,10 +1816,10 @@ export class ProviderRegistry {
 		return this.entries.get(noteId)?.gen ?? this.forcedGen.get(noteId) ?? 0;
 	}
 
-	/** A server frame or reply named a generation newer than this device's
+	/** A server frame or reply named a generation other than this device's
 	 *  doc (lineage_stale, a pushed frame): start recovery. */
-	noteLineageAhead(noteId: string, gen: number): void {
-		this.opts.onLineageAhead?.(noteId, gen);
+	noteLineageMismatch(noteId: string, gen: number): void {
+		this.opts.onLineageMismatch?.(noteId, gen);
 	}
 
 	/** The doc's full state, its generation, its projected text and a

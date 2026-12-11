@@ -68,6 +68,8 @@ type RebaseResult =
 	| { kind: "merged"; gen: number }
 	| { kind: "expired"; gen: number }
 	| { kind: "current"; gen: number }
+	/** The server's row is at an OLDER generation than this doc (a restore). */
+	| { kind: "behind"; gen: number }
 	| { kind: "stop" };
 
 export class LineageRecovery {
@@ -104,15 +106,31 @@ export class LineageRecovery {
 		return run;
 	}
 
-	private async runOnce(noteId: string, serverGen: number): Promise<void> {
+	private async runOnce(noteId: string, hint: number): Promise<void> {
 		const { registry } = this.deps;
 		const local = await registry.generation(noteId);
 		// Equal: a late reply about a generation this doc already holds.
-		if (serverGen === local) return;
+		if (hint === local) return;
+		// A LOWER generation is either a late frame from before a compaction
+		// this device already adopted (harmless), or a server restored from a
+		// backup taken before that compaction: its doc is not this doc's
+		// lineage and never will be, and every frame of this doc is refused.
+		// Only the server's row can tell them apart.
+		let behind: number | null = null;
+		if (hint < local) {
+			const actual = await this.currentGen(noteId);
+			if (actual === null || actual === local) return;
+			if (actual < local) behind = actual;
+		}
 		await this.deps.captureDrift(noteId);
 		for (let round = 0; round < MAX_ROUNDS; round++) {
 			const state = await registry.encodeLineage(noteId);
-			const result = await this.rebase(noteId, state.gen, state.update);
+			// Behind: nothing to rebase onto (the server never had this lineage's
+			// archive, or lost it); keep the text, then adopt the server's lineage.
+			const result: RebaseResult =
+				behind === null
+					? await this.rebase(noteId, state.gen, state.update)
+					: { kind: "behind", gen: behind };
 			if (result.kind === "stop") return;
 			if (result.kind === "current") {
 				// lineage_current: the server says this doc already IS its
@@ -125,6 +143,13 @@ export class LineageRecovery {
 				}
 				// The server is BEHIND this doc (a database restore): this doc
 				// cannot be its lineage. Keep the text, then adopt.
+				behind = result.gen;
+			}
+			if (behind !== null) {
+				rlog().warn(
+					"crdt",
+					`lineage: server is at gen ${behind}, behind ${noteId}'s gen ${state.gen} (restore?); adopting`,
+				);
 			}
 			if (result.kind !== "merged") {
 				const server = await this.deps.readAdoptState(noteId, result.gen);

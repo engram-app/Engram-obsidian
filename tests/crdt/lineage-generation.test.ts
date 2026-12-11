@@ -10,7 +10,8 @@
  * recovery (rebase, conflict copy, reset without tombstone, adopt) against a
  * small server model that does what CrdtCompaction.rebase does.
  */
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { EditorState, type TransactionSpec } from "@codemirror/state";
 import "fake-indexeddb/auto";
 import * as Y from "yjs";
 import type { EngramApi } from "../../src/api";
@@ -18,6 +19,7 @@ import { NoteChannel } from "../../src/channel";
 import { CONTENT_KEY } from "../../src/crdt/frontmatter-codec";
 import { merge3 } from "../../src/crdt/lca-merge";
 import { LineageRecovery, type LineageRecoveryDeps } from "../../src/crdt/lineage-recovery";
+import { LiveBindingValue, setLiveBindingCoordinator } from "../../src/crdt/live/live-binding";
 import { needsReattach } from "../../src/crdt/live/live-binding-decisions";
 import { NoteIdMap } from "../../src/crdt/note-id-map";
 import { ProviderRegistry } from "../../src/crdt/provider-registry";
@@ -183,7 +185,7 @@ function device(opts: { onAhead?: (id: string, gen: number) => void } = {}) {
 				return false;
 			},
 			onFlushToDisk: () => undefined,
-			onLineageAhead: opts.onAhead,
+			onLineageMismatch: opts.onAhead,
 		});
 	return { reg: make(), make, sent };
 }
@@ -216,7 +218,7 @@ describe("registry: bytes of another generation never meet the doc", () => {
 		await reg.destroyAll();
 	});
 
-	test("an older gen is dropped without asking for recovery", async () => {
+	test("an older gen is dropped and handed to recovery, which asks the row", async () => {
 		const ahead: unknown[] = [];
 		const { reg } = device({ onAhead: (id, g) => ahead.push([id, g]) });
 		await reg.applyRemoteUpdate("n1", Y.encodeStateAsUpdate(serverDoc("x\n", 7)), 0);
@@ -225,7 +227,8 @@ describe("registry: bytes of another generation never meet the doc", () => {
 		expect(
 			await reg.applyRemoteUpdate("n1", Y.encodeStateAsUpdate(serverDoc("y\n", 9)), 1),
 		).toBe(false);
-		expect(ahead).toEqual([]);
+		expect(ahead).toEqual([["n1", 1]]);
+		expect(await reg.generation("n1")).toBe(2);
 		await reg.destroyAll();
 	});
 
@@ -528,7 +531,7 @@ describe("note_yjs_update_gen", () => {
 		const ahead: number[] = [];
 		const crdt = {
 			generation: async () => localGen,
-			noteLineageAhead: (_id: string, g: number) => ahead.push(g),
+			noteLineageMismatch: (_id: string, g: number) => ahead.push(g),
 			applyRemoteUpdate: async (_id: string, _u: Uint8Array, g: number) => {
 				applied.push(g);
 				return true;
@@ -565,7 +568,7 @@ describe("note_yjs_update_gen", () => {
 		expect(await e.applyPushedNoteUpdate("id-a", new Uint8Array([1]), "h", 1)).toBe("applied");
 		expect(await e.applyPushedNoteUpdate("id-a", new Uint8Array([1]), "h", 0)).toBe("deferred");
 		expect(applied).toEqual([1]);
-		expect(ahead).toEqual([]);
+		expect(ahead).toEqual([0]);
 	});
 
 	test("a higher gen is dropped and starts recovery", async () => {
@@ -582,5 +585,208 @@ describe("live binding", () => {
 		const bound = { path: "a.md", noteId: "n1", coordinator: c, gen: 0 };
 		expect(needsReattach(bound, "a.md", "n1", c, 0)).toBe(false);
 		expect(needsReattach(bound, "a.md", "n1", c, 1)).toBe(true);
+	});
+});
+
+// --- the open editor across a lineage reset ----------------------------------
+
+/** Enough of EditorView for the binding: a real CM6 state, dispatch -> update(). */
+function boundEditor(path: string, initial: string) {
+	let binding: LiveBindingValue | null = null;
+	const ed: any = { composing: false };
+	const info = { file: { path }, editor: { cm: ed } };
+	let state = EditorState.create({ doc: initial });
+	Object.defineProperty(ed, "state", {
+		get: () =>
+			new Proxy(state, {
+				get: (t, k) => (k === "field" ? () => info : Reflect.get(t, k, t)),
+			}),
+	});
+	ed.dispatch = (spec: TransactionSpec) => {
+		const tr = state.update(spec);
+		const startState = state;
+		state = tr.state;
+		binding?.update({
+			docChanged: tr.docChanged,
+			transactions: [tr],
+			state,
+			startState,
+		} as any);
+	};
+	ed.type = (at: number, s: string) =>
+		ed.dispatch({ changes: { from: at, insert: s }, userEvent: "input.type" });
+	ed.text = () => state.doc.toString();
+	return { ed, bind: (b: LiveBindingValue) => (binding = b) };
+}
+
+function coordinatorFor(reg: ProviderRegistry, path: string, id: string) {
+	setLiveBindingCoordinator({
+		resolveId: (p) => (p === path ? id : p),
+		residentText: (n) => reg.residentText(n),
+		generation: (n) => reg.generationSync(n),
+		enroll: () => {},
+		onBind: () => {},
+		onRelease: () => {},
+		awaitsServer: (n) => reg.awaitsServerState(n),
+		onLoadGateOpen: (n, cb) => reg.onLoadGateOpen(n, cb),
+		loadMergeBase: async () => null,
+		keepConflictCopy: async () => true,
+		restoreLocalText: async () => {},
+	});
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
+describe("live binding across a lineage reset", () => {
+	afterEach(() => setLiveBindingCoordinator(null));
+
+	/** A device bound to gen-0 "alpha\n", recovering onto the compacted gen 1.
+	 *  `typeAt` fires one keystroke at a point inside the reset. */
+	async function recoverWhileTyping(typeAt: "doc-dropped" | "new-doc-before-rebind") {
+		const { reg } = device();
+		const s0 = serverDoc("alpha\n", 7);
+		await reg.applyRemoteUpdate("n1", Y.encodeStateAsUpdate(s0), 0);
+		coordinatorFor(reg, "a.md", "n1");
+		const { ed, bind } = boundEditor("a.md", "alpha\n");
+		const binding = new LiveBindingValue(ed);
+		bind(binding);
+		await settle(); // reconcile: noop, live
+
+		const server = compactedServer(s0);
+		const oldDoc = await reg.getDoc("n1");
+		const registry = {
+			generation: (n: string) => reg.generation(n),
+			encodeLineage: (n: string) => reg.encodeLineage(n),
+			previewUpdate: (n: string, u: Uint8Array) => reg.previewUpdate(n, u),
+			setGeneration: (n: string, g: number) => reg.setGeneration(n, g),
+			resetLineage: async (n: string, g: number, snap: Uint8Array) => {
+				const reset = reg.resetLineage(n, g, snap);
+				if (typeAt === "doc-dropped") {
+					// The old doc is gone; the new one does not exist yet.
+					for (let i = 0; i < 50 && !oldDoc.isDestroyed; i++) await Promise.resolve();
+					expect(oldDoc.isDestroyed).toBe(true);
+					ed.type(0, "X");
+				}
+				return reset;
+			},
+		};
+		const { deps } = recoveryDeps(reg, server, {
+			registry: registry as never,
+			afterReset: async (id) => {
+				if (typeAt === "new-doc-before-rebind") ed.type(0, "X");
+				queueMicrotask(() => ed.dispatch({})); // CrdtLiveViews.rebindPath
+				const s = await server.adoptState();
+				await reg.applyRemoteUpdate(id, fromB64(s.b64), s.gen);
+			},
+		});
+		await new LineageRecovery(deps).recover("n1", 1);
+		await settle();
+		expect(await reg.generation("n1")).toBe(1);
+		expect(ed.text()).toBe("Xalpha\n");
+		expect(await reg.projectedText("n1")).toBe("Xalpha\n");
+		binding.destroy();
+		await reg.destroyAll();
+	}
+
+	test("a keystroke while the old doc is dropped reaches the new doc", async () => {
+		await recoverWhileTyping("doc-dropped");
+	});
+
+	test("a keystroke before the editor re-attaches reaches the new doc", async () => {
+		await recoverWhileTyping("new-doc-before-rebind");
+	});
+});
+
+// --- a server restored from a backup taken before a compaction ---------------
+
+describe("server generation goes down (database restore)", () => {
+	/** A device that adopted gen 1 (lineage `s1`, rebuilt from `s0`), then
+	 *  edited offline. */
+	async function adoptedDevice() {
+		const { reg } = device();
+		const s0 = serverDoc("alpha\n", 7);
+		await reg.applyRemoteUpdate("n1", Y.encodeStateAsUpdate(s0), 0);
+		const snap = (await reg.encodeLineage("n1")).snapshot;
+		expect(await reg.resetLineage("n1", 1, snap)).toBe(true);
+		const s1 = serverDoc("alpha\n", 4242);
+		expect(await reg.applyRemoteUpdate("n1", Y.encodeStateAsUpdate(s1), 1)).toBe(true);
+		(await reg.getDoc("n1")).getText(CONTENT_KEY).insert("alpha".length, " beta");
+		return { reg, s0 };
+	}
+
+	/** The restored server: the note is back at gen 0, lineage `s0`, and has
+	 *  no record of gen 1. */
+	function restoredServer(s0: Y.Doc) {
+		const state = { rebases: 0, reads: 0 };
+		return {
+			state,
+			rebase: async () => {
+				state.rebases++;
+				throw new Error('request failed: {"reason":"lineage_current","gen":0}');
+			},
+			adoptState: async () => {
+				state.reads++;
+				return { b64: toB64(Y.encodeStateAsUpdate(s0)), gen: 0 };
+			},
+		};
+	}
+
+	test("keeps the local text as a copy and adopts the server's lineage, unmerged", async () => {
+		const { reg, s0 } = await adoptedDevice();
+		const server = restoredServer(s0);
+		const { deps, events, copies } = recoveryDeps(reg, server as never);
+		// The hint: a gen-0 frame, or a room_unavailable naming gen 0.
+		await new LineageRecovery(deps).recover("n1", 0);
+
+		expect(server.state.rebases).toBe(0); // nothing to rebase onto
+		expect(copies).toEqual(["alpha beta\n"]);
+		expect(events).toEqual(["drift", "copy", "prepare", "adopt:0"]);
+		expect(await reg.generation("n1")).toBe(0);
+		// The server's lineage alone: no byte of the gen-1 doc met it.
+		expect(await reg.projectedText("n1")).toBe("alpha\n");
+		expect(reg.removedIds.has("n1")).toBe(false);
+		await reg.destroyAll();
+	});
+
+	test("same text: adopts without a conflict copy", async () => {
+		const { reg } = device();
+		const s0 = serverDoc("alpha\n", 7);
+		await reg.applyRemoteUpdate("n1", Y.encodeStateAsUpdate(s0), 0);
+		const snap = (await reg.encodeLineage("n1")).snapshot;
+		await reg.resetLineage("n1", 1, snap);
+		await reg.applyRemoteUpdate("n1", Y.encodeStateAsUpdate(serverDoc("alpha\n", 4242)), 1);
+		const { deps, copies } = recoveryDeps(reg, restoredServer(s0) as never);
+		await new LineageRecovery(deps).recover("n1", 0);
+		expect(copies).toEqual([]);
+		expect(await reg.generation("n1")).toBe(0);
+		expect(await reg.projectedText("n1")).toBe("alpha\n");
+		await reg.destroyAll();
+	});
+
+	test("a late older frame on a current server touches nothing", async () => {
+		const { reg, s0 } = await adoptedDevice();
+		const server = compactedServer(s0); // the row is at gen 1, like this doc
+		const { deps, events } = recoveryDeps(reg, server);
+		await new LineageRecovery(deps).recover("n1", 0);
+		expect(events).toEqual([]);
+		expect(await reg.generation("n1")).toBe(1);
+		expect(await reg.projectedText("n1")).toBe("alpha beta\n");
+		await reg.destroyAll();
+	});
+
+	test("a room_unavailable naming a gen reaches recovery; one without does not", async () => {
+		const { channel, ws } = await joinedChannel();
+		const seen: unknown[] = [];
+		channel.onLineageStale = (id, g) => seen.push([id, g]);
+		for (const [id, extra] of [
+			["n1", { gen: 0 }],
+			["n2", {}],
+		] as const) {
+			channel.sendCrdt(id, "AAAA", 1);
+			const msg = lastFrame(ws);
+			const response = { reason: "room_unavailable", doc_id: id, ...extra };
+			push(ws, [msg[0], msg[1], "crdt:u1:v1", "phx_reply", { status: "error", response }]);
+		}
+		expect(seen).toEqual([["n1", 0]]);
 	});
 });

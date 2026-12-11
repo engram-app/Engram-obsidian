@@ -5372,9 +5372,9 @@ export class SyncEngine {
 			const state = { ...reply, gen: reply.gen ?? 0 };
 			if (state.gen !== gen) {
 				// Only an adopt asks for another generation's bytes, and it asks
-				// right after the reset that set `gen`. A newer one compacted
-				// again meanwhile: recover again rather than apply.
-				if (state.gen > gen) this.crdt?.noteLineageAhead?.(noteId, state.gen);
+				// right after the reset that set `gen`. Another one (compacted
+				// again, or a restored server): recover again rather than apply.
+				this.crdt?.noteLineageMismatch?.(noteId, state.gen);
 				rlog().info(
 					"crdt",
 					`crdt_doc_state for ${noteRef(path)} is gen ${state.gen}, doc is gen ${gen}: not applied`,
@@ -11149,14 +11149,14 @@ export class SyncEngine {
 		gen: number,
 	): Promise<"applied" | "deferred"> {
 		if (!this.crdt) return "deferred";
-		// Bytes of another lineage generation never meet this doc (#958): a
-		// newer one means this doc must recover, an older one is from before a
-		// compaction this device already adopted. Checked before any side
+		// Bytes of another lineage generation never meet this doc (#958). Either
+		// way recovery decides: a newer one means this doc must rebase, an older
+		// one is a late frame or a restored server. Checked before any side
 		// effect (drift capture, head); the registry re-checks atomically.
 		if (typeof this.crdt.generation === "function" && !this.isLocallyDeleted(noteId)) {
 			const local = await this.crdt.generation(noteId);
 			if (local !== gen) {
-				if (gen > local) this.crdt.noteLineageAhead?.(noteId, gen);
+				this.crdt.noteLineageMismatch?.(noteId, gen);
 				rlog().info(
 					"crdt",
 					`fan-out drop: gen ${gen} bytes, doc is gen ${local} (${noteId})`,
