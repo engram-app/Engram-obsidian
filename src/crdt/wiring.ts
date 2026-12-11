@@ -5,6 +5,7 @@ import { rlog } from "../remote-log";
 import type { SyncEngine } from "../sync";
 import { isDestroyedError } from "./destroyed-error";
 import { InvariantChecker, type InvariantViolation } from "./invariants";
+import { LineageRecovery } from "./lineage-recovery";
 import type { NoteIdMap } from "./note-id-map";
 import { ProviderRegistry, type ResendStore } from "./provider-registry";
 import { fromB64 } from "./wire";
@@ -30,6 +31,10 @@ type WiringSyncEngine = Pick<
 	| "commitCrdtConvergence"
 	| "recordUndeliveredCrdtEdit"
 	| "loadServerState"
+	| "captureLineageDrift"
+	| "prepareLineageReset"
+	| "adoptResetLineage"
+	| "readLineageAdoptState"
 >;
 
 /** How often the structural invariants are swept. Cheap (set arithmetic over
@@ -43,7 +48,17 @@ export interface CrdtWiringDeps {
 	syncEngine: WiringSyncEngine;
 	/** Outbound transport for CRDT frames (the note WS channel's `sendCrdt`).
 	 *  Return value (P1: a delivered/dropped boolean) is ignored by the codec. */
-	sendCrdt: (docId: string, frame: string) => unknown;
+	sendCrdt: (docId: string, frame: string, gen: number) => unknown;
+	/** `crdt_rebase` over the current socket (`NoteChannel.crdtRebase`). Absent:
+	 *  lineage recovery cannot run (tests that do not exercise it). */
+	crdtRebase?: (
+		docId: string,
+		gen: number,
+		b64: string,
+	) => Promise<{ gen: number; outcome: string }>;
+	/** A note's doc was replaced by a newer lineage: re-bind any editor showing
+	 *  `path` to the new doc (`CrdtLiveViews.rebindPath`). */
+	onLineageReset?: (path: string) => void;
 	/** True when a live editor binding owns `path` on disk — flushes skip it so
 	 *  the binding stays authoritative. Backed lazily by CrdtLiveViews (which is
 	 *  constructed after this wiring), so it must be a closure, not a value. */
@@ -106,7 +121,9 @@ export interface CrdtWiring {
 	channel: ProviderRegistry;
 	enrollment: ProviderRegistry;
 	/** Inbound CRDT frame handler (channel.onCrdtMessage). */
-	onCrdtMessage: (docId: string, b64: string) => void;
+	onCrdtMessage: (docId: string, b64: string, gen: number) => void;
+	/** The server refused a frame with `lineage_stale` (channel.onLineageStale). */
+	onLineageStale: (docId: string, gen: number) => void;
 	/** Remote room-open announce handler (channel.onCrdtDocReady). `path` is
 	 *  carried on the announce (backend addition) so an empty note can be
 	 *  discovered immediately; absent on pre-path backends. */
@@ -119,7 +136,13 @@ export interface CrdtWiring {
 	 *  channel regardless of CRDT-room enrollment (channel.onNoteYjsUpdate).
 	 *  `seq` (Phase D2 gap-heal, Task 3) routes through
 	 *  SyncEngine.applyLiveOpWithSeq — see its definition for the decision. */
-	onNoteYjsUpdate: (noteId: string, b64: string, head: string, seq?: number | null) => void;
+	onNoteYjsUpdate: (
+		noteId: string,
+		b64: string,
+		head: string,
+		seq: number | null | undefined,
+		gen: number,
+	) => void;
 	/** Reconcile the noteIdMap from the manifest, then retry every stranded
 	 *  flush. Exposed for tests + teardown; production fires it via the debounce
 	 *  timer set in the manager's onFlushToDisk. */
@@ -286,7 +309,17 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 	// the create-ack gate and durable recording of refused ops; a refused frame
 	// also buffers in the provider and flushes on rejoin. There is NO onUpdate/box indirection: the
 	// provider sends its own local updates through this `send`.
+	// Lineage recovery (docs/context/crdt-lineage-generation.md). Late-bound:
+	// it needs the registry built just below.
+	let recovery: LineageRecovery | null = null;
+	const recoverLineage = (noteId: string, gen: number): void => {
+		// Gate shut: the adopt could not write disk. The next refused frame
+		// after the gate opens starts it again.
+		if (!recovery || syncEngine.isSyncBlocked()) return;
+		void recovery.recover(noteId, gen);
+	};
 	const registry = new ProviderRegistry({
+		onLineageAhead: recoverLineage,
 		dbPrefix: deps.dbPrefix,
 		resendStore: deps.resendStore,
 		ackScope: deps.ackScope,
@@ -309,7 +342,7 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 				? syncEngine.keepConflictCopy(path, diskText, "disk edit overlaps the doc")
 				: false;
 		},
-		send: (docId, frame, kind) => {
+		send: (docId, frame, kind, gen) => {
 			// Create-before-edit: hold OPS until the note's server row exists. Never
 			// hold a "handshake" frame (syncStep1, or the syncStep2 written in reply
 			// to one) — see FrameKind in note-provider.ts. Holding the pull made
@@ -327,7 +360,7 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			}
 			// sendCrdt's return is P1's delivered/dropped signal (unknown-typed on the
 			// dep); false === the socket refused the frame.
-			const ok = deps.sendCrdt(docId, frame) !== false;
+			const ok = deps.sendCrdt(docId, frame, gen) !== false;
 			if (!ok && kind === "op") syncEngine.recordUndeliveredCrdtEdit(docId);
 			return ok;
 		},
@@ -400,14 +433,42 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		docKind: (noteId) => docKindFor(noteIdMap.pathForId(noteId) ?? ""),
 	});
 
+	const rebase = deps.crdtRebase;
+	if (rebase) {
+		recovery = new LineageRecovery({
+			registry,
+			rebase,
+			captureDrift: (noteId) => syncEngine.captureLineageDrift(noteId),
+			readAdoptState: (noteId, gen) => syncEngine.readLineageAdoptState(noteId, gen),
+			keepConflictCopy: async (noteId, text) => {
+				const path = noteIdMap.pathForId(noteId);
+				return path
+					? syncEngine.keepConflictCopy(path, text, "lineage expired, local text differs")
+					: false;
+			},
+			prepareReset: (noteId, text) => syncEngine.prepareLineageReset(noteId, text),
+			afterReset: async (noteId, gen) => {
+				const path = noteIdMap.pathForId(noteId);
+				if (path) deps.onLineageReset?.(path);
+				await syncEngine.adoptResetLineage(noteId, gen);
+			},
+			rehandshake: (noteId) => {
+				if (registry.enrolled.has(noteId)) {
+					registry.reset(noteId);
+					registry.enroll(noteId, "lineage_current");
+				} else void registry.flushHeldState(noteId).catch(() => undefined);
+			},
+		});
+	}
+
 	// The one engine plays all three old roles.
 	const manager = registry;
 	const channel = registry;
 	const enrollment = registry;
 
 	// docId is the bare note_id (Task 6) — forwarded to handleFrame directly.
-	const onCrdtMessage = (docId: string, b64: string): void => {
-		channel.receive(docId, b64).catch((e) => {
+	const onCrdtMessage = (docId: string, b64: string, gen: number): void => {
+		channel.receive(docId, b64, gen).catch((e) => {
 			// A frame for a DELETED note is expected, not a fault: the server can
 			// fan out or reply for a note this device just tore down. Swallow
 			// exactly this error and nothing else — dropping it here is the whole
@@ -437,10 +498,11 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		noteId: string,
 		b64: string,
 		head: string,
-		seq?: number | null,
+		seq: number | null | undefined,
+		gen: number,
 	): void => {
 		void syncEngine.applyLiveOpWithSeq(noteId, seq, () =>
-			syncEngine.applyPushedNoteUpdate(noteId, fromB64(b64), head),
+			syncEngine.applyPushedNoteUpdate(noteId, fromB64(b64), head, gen),
 		);
 	};
 
@@ -544,6 +606,7 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		channel,
 		enrollment,
 		onCrdtMessage,
+		onLineageStale: recoverLineage,
 		onCrdtDocReady,
 		onCrdtNoteNotFound,
 		onNoteYjsUpdate,

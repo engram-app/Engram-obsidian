@@ -18,7 +18,7 @@ import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
 import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
-import { flushTarget, splitFrontmatter } from "./crdt/frontmatter-codec";
+import { flushTarget, sameNoteMeaning, splitFrontmatter } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
 import type { NoteIdMap } from "./crdt/note-id-map";
 import type { ProviderRegistry } from "./crdt/provider-registry";
@@ -533,7 +533,13 @@ type FolderMovePaths = { from: string | null; to: string | null };
  *  the last poll started when it landed (infinite while in flight). */
 type FolderWrite = { path: string; present: boolean; landedAt: number };
 
-type CrdtDocStateFn = (docId: string) => Promise<{ b64: string; head: string }>;
+/** `gen`: the local doc's lineage generation; `adopt`: take the server's
+ *  bytes whatever their generation (only after the local doc was dropped). */
+type CrdtDocStateFn = (
+	docId: string,
+	gen: number,
+	adopt?: boolean,
+) => Promise<{ b64: string; head: string; gen?: number }>;
 
 /** Byte size at or below which a `Yjs.encodeStateAsUpdate` result carries no
  *  content. An empty v1 update is a 2-byte header (`0x00 0x00`) and the
@@ -554,7 +560,12 @@ const DOC_UPDATE_FRAME = "crdt_doc_update";
  *  `CrdtChannel.crdtDocUpdate`. `updateId` names the exact bytes
  *  (`docUpdateId`), so a server that already applied them can drop a repeat
  *  without opening the doc. */
-type CrdtDocUpdateFn = (docId: string, b64: string, updateId: string) => Promise<{ head: string }>;
+type CrdtDocUpdateFn = (
+	docId: string,
+	b64: string,
+	updateId: string,
+	gen: number,
+) => Promise<{ head: string }>;
 
 /** Id of one room-free update: SHA-256 of its frame. Same bytes, same id, so a
  *  re-send whose ack died with the socket is an exact duplicate the server can
@@ -3497,10 +3508,12 @@ export class SyncEngine {
 		noteId: string,
 		update: Uint8Array,
 		head: string,
+		/** Lineage generation of `update`. */
+		gen: number,
 	): Promise<"applied" | "deferred"> {
 		if (!this.crdt) return "deferred";
 		const normalized = normalizePath(path);
-		await this.crdt.applyRemoteUpdate(noteId, update);
+		await this.crdt.applyRemoteUpdate(noteId, update, gen);
 		const gapped =
 			typeof this.crdt.hasPendingGap === "function" &&
 			(await this.crdt.hasPendingGap(noteId));
@@ -3693,13 +3706,16 @@ export class SyncEngine {
 			}
 			if (this.isLiveBound(normalized)) {
 				// The binding holds the keystrokes and resolves them on this apply.
-				if (await crdt.applyRemoteUpdate(noteId, update)) {
+				if (await crdt.applyRemoteUpdate(noteId, update, state.gen)) {
 					this.setCrdtHead(normalized, state.head);
 					this.heldForServer.delete(noteId);
 				}
 				return;
 			}
-			if ((await this.adoptHistoryLessNote(path, noteId, update, state.head)) === "applied") {
+			if (
+				(await this.adoptHistoryLessNote(path, noteId, update, state.head, state.gen)) ===
+				"applied"
+			) {
 				this.heldForServer.delete(noteId);
 			}
 		} catch (e) {
@@ -3835,7 +3851,7 @@ export class SyncEngine {
 	): Promise<boolean> {
 		const state = await this.readServerDocState(noteId, path, opts);
 		if (state === null || !this.crdt) return false;
-		return this.crdt.applyRemoteUpdate(noteId, fromB64(state.b64));
+		return this.crdt.applyRemoteUpdate(noteId, fromB64(state.b64), state.gen);
 	}
 
 	/** Write `localDisk` to a dated `<name> (conflict <date>).md` copy beside
@@ -5003,6 +5019,9 @@ export class SyncEngine {
 		path: string,
 		/** The note's file, to report what the apply's flush left on it. */
 		file?: TFile,
+		/** The local doc was just dropped for a newer lineage generation
+		 *  (`adoptResetLineage`): read the server's bytes with `adopt: true`. */
+		{ adopt = false }: { adopt?: boolean } = {},
 	): Promise<string | null> {
 		// Capture the registry BEFORE the await. `setCrdtPorts` reassigns
 		// `this.crdt` on a vault change, so re-reading it after the round trip
@@ -5014,7 +5033,7 @@ export class SyncEngine {
 		const crdt = this.crdt;
 		if (!crdt) return null;
 
-		const state = await this.readServerDocState(noteId, path);
+		const state = await this.readServerDocState(noteId, path, { adopt });
 		if (state === null) return null;
 
 		if (this.crdt !== crdt) {
@@ -5030,7 +5049,7 @@ export class SyncEngine {
 		// adopt. Reporting it as one is the doubling: the caller falls through and
 		// diffs the body into a doc that never received the server's lineage, and
 		// `applyLocalEdit` reads that as history-less and mints a rival.
-		if (!(await crdt.applyRemoteUpdate(noteId, fromB64(state.b64)))) {
+		if (!(await crdt.applyRemoteUpdate(noteId, fromB64(state.b64), state.gen))) {
 			rlog().warn(
 				"crdt",
 				`create: server state for ${noteRef(path)} was refused by the registry ` +
@@ -5040,6 +5059,76 @@ export class SyncEngine {
 		}
 		rlog().info("crdt", `create: adopted server lineage for ${noteRef(path)}`);
 		return (await this.flushedProjection(crdt, noteId, file)).onDisk;
+	}
+
+	// --- Lineage recovery hooks (src/crdt/lineage-recovery.ts) -----------------
+
+	/** Recovery step 1: put an un-pushed disk edit into the old-lineage doc
+	 *  through the existing drift ingest, so `crdt_rebase` carries it. Not for
+	 *  an open note (the editor already forwards every keystroke) nor a doc
+	 *  with no history (the ingest's precondition). */
+	async captureLineageDrift(noteId: string): Promise<void> {
+		const path = this.noteIdMap?.pathForId(noteId);
+		if (!path || !this.crdt || this.isLiveBound(normalizePath(path))) return;
+		if (typeof this.crdt.hasHistory === "function" && !(await this.crdt.hasHistory(noteId)))
+			return;
+		await this.captureDiskDriftBeforeRemote(path, noteId);
+	}
+
+	/** Just before the old doc is dropped: the server now holds `text` (the
+	 *  doc's text it merged, or a conflict copy holds it). If disk still holds
+	 *  it, record disk as synced, so the adopt's first-load write replaces it
+	 *  with the server's projection instead of treating it as held local input
+	 *  (`resolveDriftOnLoad`). Disk that moved since stays protected. */
+	async prepareLineageReset(noteId: string, text: string): Promise<void> {
+		const path = this.noteIdMap?.pathForId(noteId);
+		if (!path) return;
+		const normalized = normalizePath(path);
+		const file = this.app.vault.getAbstractFileByPath(normalized);
+		if (!(file instanceof TFile)) return;
+		let disk: string;
+		try {
+			disk = await this.app.vault.cachedRead(file);
+		} catch {
+			return;
+		}
+		if (disk === text || sameNoteMeaning(disk, text)) {
+			this.recordCrdtBaseline(normalized, disk, { mergeBase: false });
+		}
+	}
+
+	/** `crdt_doc_state` with `adopt: true`: the server's bytes whatever their
+	 *  generation, for a recovery deciding whether to keep a conflict copy. */
+	async readLineageAdoptState(
+		noteId: string,
+		gen: number,
+	): Promise<{ b64: string; head: string; gen?: number }> {
+		const fetchState = this.crdtDocState;
+		if (!fetchState) throw new Error("crdt_doc_state unavailable");
+		return fetchState(noteId, gen, true);
+	}
+
+	/** The old-lineage doc was dropped and an empty doc of generation `gen`
+	 *  stands in its place. Drop the note's queued delivery nudge (its ops
+	 *  were in the doc the rebase carried), then adopt the server's state
+	 *  through the one adopt path, which writes disk. If the read fails the
+	 *  empty doc's load gate holds local input until `loadServerState` fills
+	 *  it, exactly as for a note this device never loaded. */
+	async adoptResetLineage(noteId: string, gen: number): Promise<void> {
+		const path = this.noteIdMap?.pathForId(noteId);
+		if (!path) return;
+		const queued = this.queue.get(path, this.settings.vaultId ?? undefined);
+		if (queued?.crdt && queued.noteId === noteId) await this.queue.dequeue(queued);
+		const normalized = normalizePath(path);
+		const found = this.app.vault.getAbstractFileByPath(normalized);
+		const file = found instanceof TFile ? found : undefined;
+		const adopted = await this.adoptServerLineage(noteId, normalized, file, { adopt: true });
+		if (adopted === null) {
+			rlog().warn(
+				"crdt",
+				`lineage: adopt of gen ${gen} for ${noteRef(normalized)} deferred to the load gate`,
+			);
+		}
 	}
 
 	/** THE guarded write of a note's doc after a merge, and the only place one
@@ -5266,13 +5355,32 @@ export class SyncEngine {
 	private async readServerDocState(
 		noteId: string,
 		path: string,
-		{ honorLatch = true, strike = true }: { honorLatch?: boolean; strike?: boolean } = {},
-	): Promise<{ b64: string; head: string } | null> {
+		{
+			honorLatch = true,
+			strike = true,
+			adopt = false,
+		}: { honorLatch?: boolean; strike?: boolean; adopt?: boolean } = {},
+	): Promise<{ b64: string; head: string; gen: number } | null> {
 		const fetchState = this.crdtDocState;
 		if (!fetchState || (honorLatch && this.frameLatched(DOC_STATE_FRAME))) return null;
 
 		try {
-			const state = await fetchState(noteId);
+			// The generation of the doc the bytes are for, read BEFORE the
+			// request: the reply must be of exactly this generation (#958).
+			const gen = (await this.crdt?.generation?.(noteId)) ?? 0;
+			const reply = await fetchState(noteId, gen, adopt);
+			const state = { ...reply, gen: reply.gen ?? 0 };
+			if (state.gen !== gen) {
+				// Only an adopt asks for another generation's bytes, and it asks
+				// right after the reset that set `gen`. A newer one compacted
+				// again meanwhile: recover again rather than apply.
+				if (state.gen > gen) this.crdt?.noteLineageAhead?.(noteId, state.gen);
+				rlog().info(
+					"crdt",
+					`crdt_doc_state for ${noteRef(path)} is gen ${state.gen}, doc is gen ${gen}: not applied`,
+				);
+				return null;
+			}
 			// A success proves the frame is supported — clear any partial strike
 			// count so one slow reply mid-import cannot accumulate toward a latch
 			// across an otherwise healthy session.
@@ -5359,7 +5467,12 @@ export class SyncEngine {
 
 		let frame: string;
 		let receipt: Uint8Array | undefined;
+		let gen: number;
 		try {
+			// The generation BEFORE the bytes: a reset between the two then sends
+			// new bytes under the old generation, which the server refuses,
+			// never old bytes under the new one (#958).
+			gen = (await crdt.generation?.(noteId)) ?? 0;
 			// BEFORE the state, not after — see `encodeDeliveryReceipt`. An edit
 			// landing between the two then makes the receipt under-claim (one
 			// wasted room) instead of covering an op that never went.
@@ -5374,6 +5487,7 @@ export class SyncEngine {
 				: undefined;
 			const state = await crdt.encodeStateAsUpdate(noteId, base);
 			if (this.crdt !== crdt) return false;
+			if (((await crdt.generation?.(noteId)) ?? 0) !== gen) return false;
 			// A doc's full state carries its history and tombstones, so it can
 			// dwarf the note's text. Same budget the genesis frame is held to
 			// rather than putting an unbounded frame on an 8 MB socket — an
@@ -5418,7 +5532,7 @@ export class SyncEngine {
 		}
 
 		try {
-			await send(noteId, frame, await docUpdateId(frame));
+			await send(noteId, frame, await docUpdateId(frame), gen);
 			this.frameStrikes.delete(DOC_UPDATE_FRAME);
 			this.unsupportedFrames.delete(DOC_UPDATE_FRAME);
 			// THE receipt (#1493). The ack proves the server holds everything the
@@ -5642,7 +5756,8 @@ export class SyncEngine {
 				} catch {
 					// unreadable — proceed without drift protection
 				}
-				await this.crdt.applyRemoteUpdate(effectiveId, opts.genesisUpdate);
+				// Genesis lands on a lineage-less row: generation 0 by construction.
+				await this.crdt.applyRemoteUpdate(effectiveId, opts.genesisUpdate, 0);
 				// The baseline is what the apply's flush left on disk, not
 				// `genesisContent`: the codec canonicalizes frontmatter (`key:` ->
 				// `key: null`, flow lists, quotes, comments), and the flush writes
@@ -6041,7 +6156,7 @@ export class SyncEngine {
 						);
 					}
 				}
-				if (!(await this.crdt.applyRemoteUpdate(noteId, update))) {
+				if (!(await this.crdt.applyRemoteUpdate(noteId, update, state.gen))) {
 					throw new Error("the registry refused the crdt_doc_state update");
 				}
 				// `onSynced` fires ONLY from NoteProvider.handleFrame on an
@@ -10993,6 +11108,9 @@ export class SyncEngine {
 		// The server's whole-doc head. Deliberately never recorded: one delta
 		// cannot prove the doc reached it (see CRDT_HEAD_UNVERIFIED).
 		_serverHead: string,
+		/** Lineage generation of `update`: 0 for `note_yjs_update`, the
+		 *  frame's for `note_yjs_update_gen`. */
+		gen = 0,
 	): Promise<"applied" | "deferred"> {
 		// An unmapped id starts its manifest heal NOW, outside the lane, so a
 		// burst of updates for it joins one in-flight fetch.
@@ -11019,7 +11137,7 @@ export class SyncEngine {
 			this.serial.run(noteId, async () =>
 				// Queued before a vault switch: it belongs to the old vault.
 				vault === this.settings.vaultId
-					? this.applyPushedNoteUpdateNow(noteId, update)
+					? this.applyPushedNoteUpdateNow(noteId, update, gen)
 					: "deferred",
 			),
 		);
@@ -11028,8 +11146,24 @@ export class SyncEngine {
 	private async applyPushedNoteUpdateNow(
 		noteId: string,
 		update: Uint8Array,
+		gen: number,
 	): Promise<"applied" | "deferred"> {
 		if (!this.crdt) return "deferred";
+		// Bytes of another lineage generation never meet this doc (#958): a
+		// newer one means this doc must recover, an older one is from before a
+		// compaction this device already adopted. Checked before any side
+		// effect (drift capture, head); the registry re-checks atomically.
+		if (typeof this.crdt.generation === "function" && !this.isLocallyDeleted(noteId)) {
+			const local = await this.crdt.generation(noteId);
+			if (local !== gen) {
+				if (gen > local) this.crdt.noteLineageAhead?.(noteId, gen);
+				rlog().info(
+					"crdt",
+					`fan-out drop: gen ${gen} bytes, doc is gen ${local} (${noteId})`,
+				);
+				return "deferred";
+			}
+		}
 		// A fan-out for a note THIS device just deleted must not resurrect it —
 		// the tombstone (backend #970 delete-wins window) wins regardless of
 		// whether a racing catch-up has re-learned the id's mapping. Checked
@@ -11089,7 +11223,7 @@ export class SyncEngine {
 			// bare delta on a history-LESS doc can partially integrate. Both need
 			// their own e2e coverage; a broad guard regressed the proven delivery.
 			try {
-				await this.crdt.applyRemoteUpdate(noteId, update);
+				await this.crdt.applyRemoteUpdate(noteId, update, gen);
 				// A fan-out is authoritative proof the server holds this note's row, so
 				// record a non-null crdtHead for hasServerNote's write-routing. Never
 				// the broadcast `head`: the live-bound heal skips a note whose stored
@@ -11120,7 +11254,7 @@ export class SyncEngine {
 				// Merge any un-pushed disk drift into the Y.Doc first, so this remote
 				// apply merges with it instead of overwriting it (BUG 2).
 				await this.captureDiskDriftBeforeRemote(path, noteId);
-				await this.crdt.applyRemoteUpdate(noteId, update);
+				await this.crdt.applyRemoteUpdate(noteId, update, gen);
 				// Gap heal: if the applied delta references state this device missed
 				// while offline (another device edited the note while this one was off
 				// the channel), Yjs PENDS it — the doc has NOT reached `head`.
@@ -11150,6 +11284,7 @@ export class SyncEngine {
 					noteId,
 					update,
 					CRDT_HEAD_UNVERIFIED,
+					gen,
 				);
 				if (adopted !== "applied") return "deferred";
 			}

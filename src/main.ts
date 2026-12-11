@@ -3064,21 +3064,21 @@ export default class EngramSyncPlugin extends Plugin {
 					// Room-free full-state read for a diverged COLD note (#1409).
 					// Same vault guard as catchupSince: a stale channel would
 					// answer out of the WRONG vault's rows (#314).
-					docState: (id) => {
+					docState: (id, gen, adopt) => {
 						if (channel.getVaultId() !== this.settings.vaultId) {
 							throw new Error("crdt_doc_state: channel vault mismatch");
 						}
-						return channel.crdtDocState(id);
+						return channel.crdtDocState(id, gen, adopt);
 					},
 					// Room-free delivery of a queued edit for an IDLE note (#1493).
 					// Same vault guard, and it matters MORE here than on the read:
 					// a stale channel would apply this device's ops into the WRONG
 					// vault's note, which is a write, not a wasted fetch.
-					docUpdate: (id, b64, updateId) => {
+					docUpdate: (id, b64, updateId, gen) => {
 						if (channel.getVaultId() !== this.settings.vaultId) {
 							throw new Error("crdt_doc_update: channel vault mismatch");
 						}
-						return channel.crdtDocUpdate(id, b64, updateId);
+						return channel.crdtDocUpdate(id, b64, updateId, gen);
 					},
 					docUpdateDiffs: () => this.api.refusesUnappliableDocUpdate(),
 					// #1409: release the server's room as soon as this device is
@@ -3171,8 +3171,20 @@ export default class EngramSyncPlugin extends Plugin {
 							// `?? false`: a null socket (mid-reconnect) must read as REFUSED so
 							// the edit is recorded in the durable queue and delivered on
 							// rejoin — never silently dropped as if sent.
-							sendCrdt: (docId, frame) =>
-								this.noteStream?.sendCrdt(docId, frame) ?? false,
+							sendCrdt: (docId, frame, gen) =>
+								this.noteStream?.sendCrdt(docId, frame, gen) ?? false,
+							// Lineage recovery's rebase (a write): same vault guard as
+							// docUpdate, read off the CURRENT socket.
+							crdtRebase: (docId, gen, b64) => {
+								const stream = this.noteStream;
+								if (!stream || stream.getVaultId() !== this.settings.vaultId) {
+									return Promise.reject(
+										new Error("crdt_rebase: no channel for this vault"),
+									);
+								}
+								return stream.crdtRebase(docId, gen, b64);
+							},
+							onLineageReset: (path) => this.crdtLiveViews?.rebindPath(path),
 							// crdtLiveViews is constructed just below; read the field at call
 							// time, never capture a value.
 							isBound: (path) => this.crdtLiveViews?.isBound(path) ?? false,
@@ -3239,6 +3251,7 @@ export default class EngramSyncPlugin extends Plugin {
 					const wiring = this.crdtWiring;
 					if (wiring) {
 						channel.onCrdtMessage = wiring.onCrdtMessage;
+						channel.onLineageStale = wiring.onLineageStale;
 						channel.onCrdtDocReady = wiring.onCrdtDocReady;
 						channel.onCrdtNoteNotFound = wiring.onCrdtNoteNotFound;
 						channel.onNoteYjsUpdate = wiring.onNoteYjsUpdate;

@@ -212,7 +212,7 @@ export function crdtOpFailureReason(err: unknown): string | null {
 }
 
 /** The structured error reply a sendRequest rejection carries, or null. */
-function crdtOpFailureBody(err: unknown): Record<string, unknown> | null {
+export function crdtOpFailureBody(err: unknown): Record<string, unknown> | null {
 	const msg = err instanceof Error ? err.message : String(err);
 	const m = msg.match(/request failed: (\{.*\})/s);
 	if (!m?.[1]) return null;

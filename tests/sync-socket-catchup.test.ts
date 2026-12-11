@@ -1303,7 +1303,7 @@ describe("convergeColdNoteRoomFree (#1409 — cold notes converge without a room
 			"H2",
 		);
 
-		expect(docState).toHaveBeenCalledWith("id-a");
+		expect(docState).toHaveBeenCalledWith("id-a", 0, false);
 		expect(converge).not.toHaveBeenCalled();
 	});
 
@@ -1375,7 +1375,7 @@ describe("convergeColdNoteRoomFree (#1409 — cold notes converge without a room
 			"H2",
 		);
 
-		expect(docState).toHaveBeenCalledWith("id-a");
+		expect(docState).toHaveBeenCalledWith("id-a", 0, false);
 		expect(applied).toEqual([["id-a", new Uint8Array([1, 2, 3])]]);
 		// THE assertion this whole change exists for.
 		expect(converge).not.toHaveBeenCalled();

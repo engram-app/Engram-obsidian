@@ -225,6 +225,17 @@ function toStreamEvent(
 /** The WS origin for an API base: trailing slashes and the `/api` suffix
  *  stripped (the socket lives at `<origin>/socket/websocket`, not under /api).
  *  Distinct from EngramApi.normalizeBaseUrl, which APPENDS /api. */
+/** `crdt_rebase` ok reply: `outcome` is "unchanged" or "rebased". */
+export type CrdtRebaseReply = { doc_id: string; gen: number; outcome: string };
+
+/** A frame's lineage generation (`gen`): absent is 0 (every frame from a
+ *  backend that predates generations), a non-negative integer is itself,
+ *  anything else is null and the frame is dropped. */
+export function frameGeneration(raw: unknown): number | null {
+	if (raw === undefined || raw === null) return 0;
+	return Number.isInteger(raw) && (raw as number) >= 0 ? (raw as number) : null;
+}
+
 function wsOrigin(baseUrl: string): string {
 	return baseUrl.replace(/\/+$/, "").replace(/\/api$/, "");
 }
@@ -422,7 +433,11 @@ export class NoteChannel {
 	/** The sync join reply's `index_v1` (S5 stamps it per vault). */
 	onIndexV1: ((on: boolean) => void) | null = null;
 	/** Inbound CRDT frames from the server. `docId` is the note's bare note_id. */
-	onCrdtMessage: ((docId: string, b64: string) => void) | null = null;
+	onCrdtMessage: ((docId: string, b64: string, gen: number) => void) | null = null;
+	/** The server refused a frame for `docId` with `lineage_stale`: the note is
+	 *  at generation `gen`, newer than this device's doc. Nothing was applied;
+	 *  the doc must recover (docs/context/crdt-lineage-generation.md). */
+	onLineageStale: ((docId: string, gen: number) => void) | null = null;
 
 	/** A frame from the per-VAULT index room (`filemeta_v0`). No doc_id: there is
 	 *  exactly one index room per vault, so the topic identifies it. */
@@ -473,7 +488,15 @@ export class NoteChannel {
 	 *  gap-heal, Task 1) — undefined/null on an old backend or a note deleted
 	 *  mid-flight. */
 	onNoteYjsUpdate:
-		| ((noteId: string, b64: string, head: string, seq?: number | null) => void)
+		| ((
+				noteId: string,
+				b64: string,
+				head: string,
+				seq: number | undefined,
+				/** Lineage generation of the bytes: 0 for `note_yjs_update`, the
+				 *  frame's `gen` for `note_yjs_update_gen`. */
+				gen: number,
+		  ) => void)
 		| null = null;
 
 	constructor(
@@ -599,7 +622,7 @@ export class NoteChannel {
 	 *  Returns false without sending until the crdt: join is server-acked —
 	 *  a frame with a stale/absent join_ref is silently dropped server-side
 	 *  (the plugin #179 failure shape), so refusing locally is the honest signal. */
-	sendCrdt(docId: string, b64: string): boolean {
+	sendCrdt(docId: string, b64: string, gen = 0): boolean {
 		const t = this.crdtTopic;
 		if (!t || !this.crdtJoined) {
 			// The frame is HELD, not lost: the edit stays in the Y.Doc and the durable
@@ -634,7 +657,7 @@ export class NoteChannel {
 			String(++this.ref),
 			t,
 			"crdt_msg",
-			{ doc_id: docId, b64, ...this.editTimes(docId, b64) },
+			{ doc_id: docId, b64, gen, ...this.editTimes(docId, b64) },
 		]);
 	}
 
@@ -830,11 +853,38 @@ export class NoteChannel {
 	 *  Callers fall back to the room re-handshake — including on an
 	 *  `unmatched_topic`-shaped reject from a backend too old to know the
 	 *  frame, so a new plugin against an old server still converges. */
-	async crdtDocState(docId: string): Promise<{ b64: string; head: string }> {
-		return (await this.sendRequest("crdt_doc_state", { doc_id: docId })) as {
+	async crdtDocState(
+		docId: string,
+		/** Generation of the local doc the bytes are for. A server at another
+		 *  generation refuses with `lineage_stale` instead of sending them. */
+		gen = 0,
+		/** The local doc was just dropped (lineage reset): take the server's
+		 *  bytes whatever their generation. The reply's `gen` names it. */
+		adopt = false,
+	): Promise<{ b64: string; head: string; gen?: number }> {
+		return (await this.sendRequest("crdt_doc_state", {
+			doc_id: docId,
+			gen,
+			...(adopt ? { adopt: true } : {}),
+		})) as {
 			b64: string;
 			head: string;
+			gen?: number;
 		};
+	}
+
+	/** Recover a doc of an OLD lineage generation (`lineage_stale`): send the
+	 *  whole local doc of generation `gen` so the server merges its unsynced
+	 *  ops into the archived old lineage and three-way merges the difference
+	 *  onto the current text. `b64` is a raw v1 update of the full doc, not a
+	 *  sync frame. Idempotent server-side. Long timeout: the server merges and
+	 *  writes before it answers. */
+	async crdtRebase(docId: string, gen: number, b64: string): Promise<CrdtRebaseReply> {
+		return (await this.sendRequest(
+			"crdt_rebase",
+			{ doc_id: docId, gen, b64 },
+			30000,
+		)) as CrdtRebaseReply;
 	}
 
 	/** ROOM-FREE delivery of this device's pending ops for an IDLE note (#1493) —
@@ -870,11 +920,17 @@ export class NoteChannel {
 	 *  that follows a reset (the client re-sends after `note_not_found`) is
 	 *  acked as a repeat and never applied, and the client then stops
 	 *  re-sending: a silently lost edit. */
-	async crdtDocUpdate(docId: string, b64: string, updateId: string): Promise<{ head: string }> {
+	async crdtDocUpdate(
+		docId: string,
+		b64: string,
+		updateId: string,
+		gen = 0,
+	): Promise<{ head: string }> {
 		return (await this.sendRequest("crdt_doc_update", {
 			doc_id: docId,
 			b64,
 			update_id: updateId,
+			gen,
 			...this.fileTimes(docId),
 		})) as {
 			head: string;
@@ -1374,6 +1430,18 @@ export class NoteChannel {
 		this.send([null, this.pendingHeartbeatRef, "phoenix", "heartbeat", {}]);
 	}
 
+	/** A `lineage_stale` error reply (`{reason, gen, doc_id}`) on any of the
+	 *  three byte frames: hand it to recovery. True when it was one. */
+	private noteLineageStale(response: unknown): boolean {
+		const r = response as { reason?: unknown; gen?: unknown; doc_id?: unknown } | undefined;
+		if (r?.reason !== "lineage_stale" || typeof r.doc_id !== "string") return false;
+		const gen = frameGeneration(r.gen);
+		if (gen === null) return false;
+		rlog().info("channel", `lineage_stale for ${r.doc_id}: server is at gen ${gen}`);
+		this.onLineageStale?.(r.doc_id, gen);
+		return true;
+	}
+
 	private handleMessage(raw: string): void {
 		let msg: unknown[];
 		try {
@@ -1435,6 +1503,7 @@ export class NoteChannel {
 					window.clearTimeout(pending.timer);
 					const status = (payload as { status?: string })?.status;
 					const response = (payload as { response?: unknown })?.response;
+					if (status !== "ok") this.noteLineageStale(response);
 					if (status === "ok") pending.resolve(response);
 					else pending.reject(new Error(`request failed: ${JSON.stringify(response)}`));
 					return;
@@ -1538,6 +1607,8 @@ export class NoteChannel {
 					this.onCrdtJoined?.();
 				}
 			} else if (status === "error") {
+				// A crdt_msg refused because the note moved to a newer lineage.
+				if (topic === this.crdtTopic && this.noteLineageStale(payload.response)) return;
 				// A dropped crdt_msg for an unknown note_id (backend #955): the
 				// sender must heal its id map NOW — the create-race cross-wire
 				// signature. Not a join failure; handle before join-error logging.
@@ -1707,8 +1778,11 @@ export class NoteChannel {
 		if (event === "crdt_msg" && payload) {
 			const docId = payload.doc_id as string | undefined;
 			const b64 = payload.b64 as string | undefined;
-			if (docId && b64) {
-				this.onCrdtMessage?.(docId, b64);
+			// Absent = generation 0 (an older backend). Malformed = dropped: its
+			// lineage is unknown, so it may not meet any doc.
+			const gen = frameGeneration(payload.gen);
+			if (docId && b64 && gen !== null) {
+				this.onCrdtMessage?.(docId, b64, gen);
 			}
 			return;
 		}
@@ -1721,7 +1795,7 @@ export class NoteChannel {
 			return;
 		}
 
-		if (event === "note_yjs_update" && payload) {
+		if ((event === "note_yjs_update" || event === "note_yjs_update_gen") && payload) {
 			const noteId = payload.note_id as string | undefined;
 			const b64 = payload.b64 as string | undefined;
 			const head = payload.head as string | undefined;
@@ -1736,8 +1810,16 @@ export class NoteChannel {
 			// Number.isInteger becomes undefined before it reaches the decision fn.
 			const rawSeq = payload.seq;
 			const seq = Number.isInteger(rawSeq) ? (rawSeq as number) : undefined;
-			if (noteId && b64 && head) {
-				this.onNoteYjsUpdate?.(noteId, b64, head, seq);
+			// `note_yjs_update` is always generation 0; a compacted note's bytes
+			// come as `note_yjs_update_gen` and must name theirs.
+			const gen =
+				event === "note_yjs_update"
+					? 0
+					: payload.gen === undefined
+						? null
+						: frameGeneration(payload.gen);
+			if (noteId && b64 && head && gen !== null) {
+				this.onNoteYjsUpdate?.(noteId, b64, head, seq, gen);
 			}
 			return;
 		}
