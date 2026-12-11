@@ -436,11 +436,13 @@ describe("connectChannel server-features wiring", () => {
 		const setRaw = mock((_on: boolean) => {});
 		const setRawDown = mock((_on: boolean) => {});
 		const setBatch = mock((_on: boolean) => {});
+		const setHashMatch = mock((_on: boolean) => {});
 		const learnVersion = mock(async () => {});
 		Object.assign(fakeThis.api as object, {
 			setRawAttachmentUpload: setRaw,
 			setRawAttachmentDownload: setRawDown,
 			setAttachmentBatchDelete: setBatch,
+			setAttachmentHashMatch: setHashMatch,
 			learnServerVersion: learnVersion,
 		});
 
@@ -451,11 +453,17 @@ describe("connectChannel server-features wiring", () => {
 			onServerFeatures: (f: {
 				rawAttachmentUpload: boolean;
 				rawAttachmentDownload: boolean;
+				attachmentHashMatch?: boolean;
 			}) => void;
 		};
 
-		stale.onServerFeatures({ rawAttachmentUpload: true, rawAttachmentDownload: false });
+		stale.onServerFeatures({
+			rawAttachmentUpload: true,
+			rawAttachmentDownload: false,
+			attachmentHashMatch: true,
+		});
 		expect(setRaw).toHaveBeenCalledWith(true);
+		expect(setHashMatch).toHaveBeenCalledWith(true);
 		expect(setRawDown).toHaveBeenCalledWith(false);
 		// The backend release (gates room-free diffs) is learned once per join.
 		expect(learnVersion).toHaveBeenCalledTimes(1);
@@ -466,13 +474,16 @@ describe("connectChannel server-features wiring", () => {
 		setRawDown.mockClear();
 		fakeThis.channelEpoch++;
 		setBatch.mockClear();
+		setHashMatch.mockClear();
 		stale.onServerFeatures({
 			rawAttachmentUpload: true,
 			rawAttachmentDownload: true,
 			attachmentBatchDeleteOrigin: true,
+			attachmentHashMatch: true,
 		});
 		expect(setRaw).not.toHaveBeenCalled();
 		expect(setBatch).not.toHaveBeenCalled();
+		expect(setHashMatch).not.toHaveBeenCalled();
 		expect(setRawDown).not.toHaveBeenCalled();
 		expect(learnVersion).toHaveBeenCalledTimes(1);
 	});

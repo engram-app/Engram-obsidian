@@ -121,3 +121,29 @@ describe("settings progress-bar render (teardown-without-hide, #375)", () => {
 		expect(els.label.text).toBe("Uploading... 1");
 	});
 });
+
+// A first sync into a vault that already holds most files: the files it only
+// checked must show up as movement, without being counted as downloads.
+describe("settings progress-bar: checked files", () => {
+	const pulling = (current: number, checked?: number): SyncProgress => ({
+		phase: "pulling",
+		current,
+		total: 0,
+		failed: 0,
+		...(checked === undefined ? {} : { checked }),
+	});
+
+	test("appends the checked count beside the download count", () => {
+		const els = makeEls();
+		const render = makeRender(els);
+		render(pulling(2, 40));
+		expect(els.label.text).toBe("Downloading... 2 · 40 files already up to date");
+	});
+
+	test("no checked files: the label is unchanged", () => {
+		const els = makeEls();
+		const render = makeRender(els);
+		render(pulling(2));
+		expect(els.label.text).toBe("Downloading... 2");
+	});
+});
