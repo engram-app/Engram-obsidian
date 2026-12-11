@@ -356,6 +356,7 @@ const pl: Dict = {
 		"Zakończono z błędami. Otwórz dziennik synchronizacji, aby zobaczyć, co się nie udało.",
 	"First sync, this may take a moment.": "Pierwsza synchronizacja, może to potrwać chwilę.",
 	Free: "Bezpłatny",
+	"From {path}": "Z {path}",
 	"Frontmatter could not be parsed": "Nie można przetworzyć nagłówka",
 	"Frontmatter isn't valid YAML.": "Nagłówek nie jest poprawnym YAML.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -376,6 +377,7 @@ const pl: Dict = {
 	"Ignored ({count})": "Ignorowane ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Zignorowano {path} — synchronizacja zostanie wznowiona po przywróceniu z Centrum synchronizacji.",
+	"Imported from outside your vault": "Importowane spoza twojego sejfu",
 	Info: "Informacje",
 	"Invalid API key": "Nieprawidłowy klucz API",
 	"It's OK to email me about this": "Możesz śmiało napisać do mnie w sprawie tego",
@@ -559,6 +561,8 @@ const pl: Dict = {
 	"Sign-in required to load vaults": "Logowanie wymagane do ładowania sejfów",
 	"Signed in as {email}": "Zalogowany jako {email}",
 	Skipped: "Pominięto",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Niektóre mogą być oryginalnymi plikami, które zostały przeniesione tam. Otwórz folder, aby je sprawdzić i przenieś te, które powinny być w innym miejscu. Engram nie modyfikuje ich.",
 	"Source: {link}": "Źródło: {link}",
 	"Start syncing": "Rozpocznij synchronizację",
 	Starter: "Starter",
@@ -618,6 +622,7 @@ const pl: Dict = {
 		"Sejf został zmieniony podczas ładowania. Zamknij to okno i spróbuj ponownie.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Te pliki są w porządku. Każda karta poniżej wyjaśnia, dlaczego nie zostały zsynchronizowane.",
+	"They came from:": "Pochodzą z:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"To konto jest wstrzymane, więc notatki nie są wysyłane ani odbierane. Zmiany wprowadzone na tym urządzeniu pozostają tutaj. Skontaktuj się z {email}, aby przywrócić synchronizację. Synchronizacja zostanie wznowiona automatycznie, gdy konto zostanie odblokowane.",
 	"This account was deleted. Contact support if that is wrong.":

@@ -171,6 +171,8 @@ const id: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} tersedia. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		"Engram menemukan {count} berkas yang diimpor dari luar Vault Anda ke folder {folders} karena kesalahan sinkronisasi, yang sekarang sudah diperbaiki.",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram adalah backend yang mendukung sinkronisasi dan pencarian semantik.",
 	"Engram search": "Engram pencarian",
@@ -283,6 +285,7 @@ const id: Dict = {
 		"Selesai dengan beberapa kesalahan. Buka log sinkronisasi untuk melihat apa yang gagal.",
 	"First sync, this may take a moment.": "Sinkronisasi pertama, ini mungkin memerlukan waktu.",
 	Free: "Gratis",
+	"From {path}": "Dari {path}",
 	"Frontmatter could not be parsed": "Frontmatter tidak dapat diproses",
 	"Frontmatter isn't valid YAML.": "Frontmatter bukan YAML yang valid.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -303,6 +306,7 @@ const id: Dict = {
 	"Ignored ({count})": "Diabaikan ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Diabaikan {path} — tidak akan disinkronkan sampai dipulihkan dari Pusat Sinkronisasi.",
+	"Imported from outside your vault": "Diimpor dari luar Vault Anda",
 	Info: "Informasi",
 	"Invalid API key": "Kunci API tidak valid",
 	"It's OK to email me about this": "Tidak apa-apa untuk mengirim email kepada saya tentang ini",
@@ -482,6 +486,8 @@ const id: Dict = {
 	"Sign-in required to load vaults": "Login diperlukan untuk memuat Vault",
 	"Signed in as {email}": "Masuk sebagai {email}",
 	Skipped: "Dilewati",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Beberapa mungkin adalah file asli yang dipindahkan ke sana. Buka folder untuk memeriksanya dan pindahkan kembali ke tempat yang seharusnya. Engram tidak akan mengubahnya.",
 	"Source: {link}": "Sumber: {link}",
 	"Start syncing": "Mulai sinkronisasi",
 	Starter: "Starter",
@@ -541,6 +547,7 @@ const id: Dict = {
 		"Vault berubah saat sedang dimuat. Tutup ini dan coba lagi.",
 	"These files are fine. Each card below says why they did not sync.":
 		"File-file ini tidak masalah. Setiap kartu di bawah menjelaskan mengapa tidak disinkronkan.",
+	"They came from:": "Berasal dari:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Akun ini ditangguhkan, sehingga catatan tidak dikirim atau diterima. Perubahan yang dibuat di perangkat ini tetap di sini. Hubungi {email} untuk mengaktifkannya kembali. Sinkronisasi akan berlanjut secara otomatis setelah itu.",
 	"This account was deleted. Contact support if that is wrong.":

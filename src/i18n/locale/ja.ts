@@ -168,6 +168,8 @@ const ja: Dict = {
 	"Engram URL": "EngramのURL",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} が利用可能です。{link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		"Engram は、同期のエラーにより、{folders} フォルダに保管庫外からインポートされた {count} 個のファイルが見つかりました。この問題は修正されました。",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engramは、同期とセマンティック検索を支えるバックエンドです。",
 	"Engram search": "Engram 検索",
@@ -278,6 +280,7 @@ const ja: Dict = {
 		"一部のエラーで完了しました。エラーの詳細については、同期ログをご確認ください。",
 	"First sync, this may take a moment.": "初回同期のため、しばらく時間がかかる場合があります。",
 	Free: "無料",
+	"From {path}": "{path} から",
 	"Frontmatter could not be parsed": "フロントマターを解析できませんでした",
 	"Frontmatter isn't valid YAML.": "YAML として無効な Frontmatter です。",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -298,6 +301,7 @@ const ja: Dict = {
 	"Ignored ({count})": "除外 ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"{path} を除外しました。同期センターから復元するまで同期されません。",
+	"Imported from outside your vault": "保管庫外からインポートされたもの",
 	Info: "情報",
 	"Invalid API key": "無効なAPIキー",
 	"It's OK to email me about this": "この件について、メールでご連絡いただいても構いません",
@@ -474,6 +478,8 @@ const ja: Dict = {
 	"Sign-in required to load vaults": "保管庫を読み込むにはサインインが必要です",
 	"Signed in as {email}": "{email} としてサインインしました",
 	Skipped: "スキップ",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"一部は、移動された元のファイルである可能性があります。フォルダを開いて確認し、必要に応じて元の場所に移動してください。Engram は変更しません。",
 	"Source: {link}": "情報源: {link}",
 	"Start syncing": "同期を開始します",
 	Starter: "Starter",
@@ -533,6 +539,7 @@ const ja: Dict = {
 		"保管庫が読み込み中に変更されました。閉じ、再度お試しください。",
 	"These files are fine. Each card below says why they did not sync.":
 		"これらのファイルは問題ありません。各カードには、同期されなかった理由が記載されています。",
+	"They came from:": "以下の場所から:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"このアカウントは一時停止されているため、ノートの送受信が行われません。このデバイス上で行った変更は、ここで保持されます。復旧のためは {email} までご連絡ください。自動的に同期が再開されます。",
 	"This account was deleted. Contact support if that is wrong.":

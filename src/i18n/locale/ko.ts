@@ -165,6 +165,8 @@ const ko: Dict = {
 	"Engram URL": "Engram URL",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version}이 사용 가능합니다. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		"Engram에서 {folders} 폴더로 동기화 오류로 인해 외부에서 가져온 {count}개의 파일이 발견되었습니다. 이제 해당 오류는 수정되었습니다.",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram은 동기화 및 의미 검색 기능을 제공하는 백엔드입니다.",
 	"Engram search": "Engram 검색",
@@ -274,6 +276,7 @@ const ko: Dict = {
 		"오류와 함께 완료되었습니다. 실패 원인을 보려면 동기화 로그를 확인하세요.",
 	"First sync, this may take a moment.": "첫 번째 동기화, 잠시 시간이 걸릴 수 있습니다.",
 	Free: "무료",
+	"From {path}": "{path}에서 가져옴",
 	"Frontmatter could not be parsed": "frontmatter 분석 실패",
 	"Frontmatter isn't valid YAML.": "Frontmatter가 유효한 YAML 형식이 아닙니다.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -294,6 +297,7 @@ const ko: Dict = {
 	"Ignored ({count})": "제외됨 ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"{path}을 무시함 — 동기화 센터에서 복원할 때까지 동기화되지 않습니다.",
+	"Imported from outside your vault": "보관함 외부에서 가져옴",
 	Info: "정보",
 	"Invalid API key": "잘못된 API 키입니다",
 	"It's OK to email me about this": "이 문제에 대해 이메일로 문의하셔도 괜찮습니다",
@@ -467,6 +471,8 @@ const ko: Dict = {
 	"Sign-in required to load vaults": "보관함을 로드하려면 로그인 필요합니다",
 	"Signed in as {email}": "{email}으로 로그인됨",
 	Skipped: "건너뜀",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"일부는 이동된 원본 파일일 수 있습니다. 폴더를 열어 확인하고, 필요한 파일을 원래 위치로 옮기세요. Engram은 파일을 변경하지 않습니다.",
 	"Source: {link}": "출처: {link}",
 	"Start syncing": "동기화 시작",
 	Starter: "Starter",
@@ -526,6 +532,7 @@ const ko: Dict = {
 		"로드 중 보관함이 변경되었습니다. 닫고 다시 시도하세요.",
 	"These files are fine. Each card below says why they did not sync.":
 		"이 파일들은 문제가 없습니다. 아래 각 항목에서 동기화되지 않은 이유를 확인하세요.",
+	"They came from:": "다음 위치에서 가져옴:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"이 계정은 일시 중지되어 노트를 보내거나 받을 수 없습니다. 이 기기에서 변경한 내용은 여기에만 저장됩니다. 복구를 원하시면 {email}에게 문의하세요. 계정이 복구되면 자동으로 동기화가 재개됩니다.",
 	"This account was deleted. Contact support if that is wrong.":

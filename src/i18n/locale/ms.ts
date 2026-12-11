@@ -167,6 +167,8 @@ const ms: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} tersedia. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		"Engram menemui {count} fail yang diimport dari luar peti nota anda ke folder {folders} oleh ralat sync, yang kini telah diperbaiki.",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram ialah sistem belakang yang menyokong sync dan carian semantik.",
 	"Engram search": "Carian Engram",
@@ -280,6 +282,7 @@ const ms: Dict = {
 		"Selesai dengan beberapa ralat. Buka log sync untuk melihat apa yang gagal.",
 	"First sync, this may take a moment.": "Sync pertama, ini mungkin mengambil masa.",
 	Free: "Percuma",
+	"From {path}": "Daripada {path}",
 	"Frontmatter could not be parsed": "Frontmatter tidak dapat diproses",
 	"Frontmatter isn't valid YAML.": "Frontmatter bukan YAML yang sah.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -300,6 +303,7 @@ const ms: Dict = {
 	"Ignored ({count})": "Diabaikan ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Dielakkan {path} — tidak akan disegerakkan sehingga dipulihkan dari Pusat Sync.",
+	"Imported from outside your vault": "Diimport dari luar peti nota anda",
 	Info: "Maklumat",
 	"Invalid API key": "Kunci API tidak sah",
 	"It's OK to email me about this": "Anda boleh emel saya tentang ini",
@@ -479,6 +483,8 @@ const ms: Dict = {
 	"Sign-in required to load vaults": "Sediakan log masuk untuk memuatkan peti nota",
 	"Signed in as {email}": "Log masuk sebagai {email}",
 	Skipped: "Dilewatkan",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Sesetengah mungkin adalah fail asal yang telah dipindahkan ke sana. Buka folder untuk menyemak dan pindahkan mana-mana fail kembali ke tempat yang sepatutnya. Engram tidak akan mengubahnya.",
 	"Source: {link}": "Sumber: {link}",
 	"Start syncing": "Mulakan sync",
 	Starter: "Starter",
@@ -538,6 +544,7 @@ const ms: Dict = {
 		"Peti nota berubah semasa memuatkan. Tutup dan cuba lagi.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Fail-fail ini adalah betul. Setiap kad di bawah menyatakan mengapa ia tidak disegerakkan.",
+	"They came from:": "Ia datang daripada:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Akaun ini ditangguhkan, jadi nota tidak dihantar atau diterima. Perubahan yang dibuat pada peranti ini kekal di sini. Hubungi {email} untuk memulihkannya. Proses sync akan berterusan secara automatik setelah ia dipulihkan.",
 	"This account was deleted. Contact support if that is wrong.":

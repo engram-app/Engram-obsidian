@@ -208,6 +208,12 @@ const es: Dict = {
 	"Engram URL": "URL de Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} está disponible. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		{
+			one: "Se encontró Engram archivo que fue importado desde fuera de tu bóveda a la carpeta {folders} debido a un error de sincronización, ahora corregido.",
+			many: "Engram encontró {count} archivos que fueron importados desde fuera de tu bóveda a la carpeta {folders} debido a un error de sincronización, ahora corregido.",
+			other: "Engram encontró {count} archivos que fueron importados desde fuera de tu bóveda a la carpeta {folders} debido a un error de sincronización, ahora corregido.",
+		},
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram es el servidor que permite la sincronización y la búsqueda semántica.",
 	"Engram search": "Búsqueda en Engram",
@@ -341,6 +347,7 @@ const es: Dict = {
 		"Finalizado con algunos errores. Abre el registro de sincronización para ver qué falló.",
 	"First sync, this may take a moment.": "Primer sincronización, esto puede tardar un momento.",
 	Free: "Gratuito",
+	"From {path}": "Desde {path}",
 	"Frontmatter could not be parsed": "No se pudo analizar el frontmatter",
 	"Frontmatter isn't valid YAML.": "El frontmatter no es un YAML válido.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -361,6 +368,7 @@ const es: Dict = {
 	"Ignored ({count})": "Ignorados ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Ignorado {path} — no se sincronizará hasta que se restaure desde el Centro de sincronización.",
+	"Imported from outside your vault": "Importados desde fuera de tu bóveda",
 	Info: "Información",
 	"Invalid API key": "Clave API inválida",
 	"It's OK to email me about this": "Puedes enviarme un correo electrónico sobre esto",
@@ -544,6 +552,8 @@ const es: Dict = {
 	"Sign-in required to load vaults": "Inicio de sesión requerido para cargar las bóvedas",
 	"Signed in as {email}": "Iniciado sesión como {email}",
 	Skipped: "Omitido",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Algunos podrían ser originales que fueron movidos allí. Abre la carpeta para revisarlos y mueve los que correspondan a su lugar. Engram no los modificará.",
 	"Source: {link}": "Origen: {link}",
 	"Start syncing": "Empezar la sincronización",
 	Starter: "Starter",
@@ -603,6 +613,7 @@ const es: Dict = {
 		"La bóveda cambió mientras se cargaba. Cierra esto e inténtalo de nuevo.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Estos archivos están bien. Cada tarjeta a continuación explica por qué no se sincronizaron.",
+	"They came from:": "Provienen de:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Esta cuenta está pausada, por lo que las notas no se están enviando ni recibiendo. Los cambios realizados en este dispositivo permanecen aquí. Contacta a {email} para que la reactiven. La sincronización se reanudará automáticamente cuando se reactive.",
 	"This account was deleted. Contact support if that is wrong.":

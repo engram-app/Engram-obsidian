@@ -357,6 +357,7 @@ const ru: Dict = {
 	"First sync, this may take a moment.":
 		"Первая синхронизация, это может занять некоторое время.",
 	Free: "Бесплатно",
+	"From {path}": "Из {path}",
 	"Frontmatter could not be parsed": "Не удалось обработать метаданные",
 	"Frontmatter isn't valid YAML.": "Заголовок не является допустимым YAML.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -377,6 +378,7 @@ const ru: Dict = {
 	"Ignored ({count})": "Исключено ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Игнорировано {path} — синхронизация будет возобновлена после восстановления из Центра синхронизации.",
+	"Imported from outside your vault": "Импортированы извне вашего хранилища",
 	Info: "Информация",
 	"Invalid API key": "Неверный ключ API",
 	"It's OK to email me about this": "Вы можете написать мне об этом по электронной почте",
@@ -561,6 +563,8 @@ const ru: Dict = {
 	"Sign-in required to load vaults": "Для загрузки хранилищ требуется авторизация",
 	"Signed in as {email}": "Вошли как {email}",
 	Skipped: "Пропущено",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Некоторые из них могут быть оригинальными файлами, которые были перемещены туда. Откройте папку, чтобы проверить их и переместить обратно, если это необходимо. Engram не изменит их.",
 	"Source: {link}": "Источник: {link}",
 	"Start syncing": "Начать синхронизацию",
 	Starter: "Starter",
@@ -620,6 +624,7 @@ const ru: Dict = {
 		"Хранилище изменилось во время загрузки. Закройте это окно и попробуйте снова.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Эти файлы в порядке. Каждая карточка ниже объясняет, почему они не были синхронизированы.",
+	"They came from:": "Они были импортированы из:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Эта учётная запись приостановлена, поэтому заметки не отправляются и не получаются. Изменения, сделанные на этом устройстве, остаются здесь. Свяжитесь с {email}, чтобы восстановить синхронизацию. Синхронизация возобновится автоматически после этого.",
 	"This account was deleted. Contact support if that is wrong.":

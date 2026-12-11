@@ -207,6 +207,12 @@ const it: Dict = {
 	"Engram URL": "URL di Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} disponibile. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		{
+			one: "Engram ha trovato {count} file importato da fuori dal tuo Vault nella cartella {folders} a causa di un bug di sincronizzazione, ora corretto.",
+			many: "Engram ha trovato {count} file importati da fonti esterne al tuo Vault nella cartella {folders} a causa di un bug di sincronizzazione, ora corretto.",
+			other: "Engram ha trovato {count} file importati da fuori dal tuo Vault nella cartella {folders} a causa di un bug di sincronizzazione, ora corretto.",
+		},
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram è il backend che alimenta la sincronizzazione e la ricerca semantica.",
 	"Engram search": "Ricerca Engram",
@@ -341,6 +347,7 @@ const it: Dict = {
 	"First sync, this may take a moment.":
 		"Prima sincronizzazione, potrebbe richiedere un momento.",
 	Free: "Gratuito",
+	"From {path}": "Da {path}",
 	"Frontmatter could not be parsed": "Impossibile analizzare il frontmatter",
 	"Frontmatter isn't valid YAML.": "Il frontmatter non è un YAML valido.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -361,6 +368,7 @@ const it: Dict = {
 	"Ignored ({count})": "Ignorato ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Ignorato {path} — non verrà sincronizzato finché non verrà ripristinato dal Centro di sincronizzazione.",
+	"Imported from outside your vault": "Importati dall'esterno del tuo Vault",
 	Info: "Informazioni",
 	"Invalid API key": "Chiave API non valida",
 	"It's OK to email me about this": "Puoi scrivermi via email a riguardo",
@@ -544,6 +552,8 @@ const it: Dict = {
 	"Sign-in required to load vaults": "Richiede l'accesso per caricare gli archivi",
 	"Signed in as {email}": "Accesso come {email}",
 	Skipped: "Saltato",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Alcuni potrebbero essere originali spostati lì. Apri la cartella per controllarli e spostali dove devono essere. Engram non li modificherà.",
 	"Source: {link}": "Sorgente: {link}",
 	"Start syncing": "Inizia la sincronizzazione",
 	Starter: "Starter",
@@ -603,6 +613,7 @@ const it: Dict = {
 		"Il Vault è cambiato durante il caricamento. Chiudi e riprova.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Questi file sono corretti. Ogni scheda qui sotto spiega perché non sono stati sincronizzati.",
+	"They came from:": "Provengono da:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Questo accounto è in pausa, quindi le note non vengono inviate o ricevute. Le modifiche effettuate su questo dispositivo rimangono qui. Contatta {email} per riattivarlo. La sincronizzazione riprenderà automaticamente quando sarà attivo.",
 	"This account was deleted. Contact support if that is wrong.":
