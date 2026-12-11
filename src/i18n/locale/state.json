@@ -1072,7 +1072,6 @@
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
 		},
 		"failed": {
-			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "2026-12-11",
 			"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.": "2026-12-03",
 			"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.": "2026-12-03",
 			"{count} attachments skipped. See Sync Center.": "2026-11-12"
@@ -1100,6 +1099,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
