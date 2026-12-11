@@ -806,6 +806,12 @@ const pl: Dict = {
 		many: "{count} plików",
 		other: "{count} plików",
 	},
+	"{count} files already up to date": {
+		one: "{count} plik jest już aktualny",
+		few: "{count} pliki są już aktualne",
+		many: "{count} plików już zaktualizowanych",
+		other: "{count} plików już zsynchronizowanych",
+	},
 	"{count} files not included in your plan": {
 		one: "{count} plik nie jest uwzględniony w twoim planie",
 		few: "{count} pliki nie wchodzą w zakres twojej subskrypcji",

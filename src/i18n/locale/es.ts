@@ -786,6 +786,11 @@ const es: Dict = {
 		many: "{count} archivos",
 		other: "{count} archivos",
 	},
+	"{count} files already up to date": {
+		one: "{count} archivo ya está actualizado",
+		many: "{count} archivos ya están actualizados",
+		other: "{count} archivos ya están actualizados",
+	},
 	"{count} files not included in your plan": {
 		one: "{count} archivo no incluido en tu plan",
 		many: "{count} archivos no incluidos en tu plan",

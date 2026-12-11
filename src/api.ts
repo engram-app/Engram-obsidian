@@ -98,6 +98,10 @@ export type CreateFoldersResponse = {
 /** `POST /folders/batch` takes at most this many folders per call. */
 export const MAX_BATCH_FOLDERS = 500;
 
+/** `POST /attachments/hash-match` takes at most this many pairs per call
+ *  (the server's `Engram.Batch.batch_request_max/0`). */
+export const ATTACHMENT_HASH_MATCH_MAX = 500;
+
 export async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 	let timer: number | undefined;
 	const deadline = new Promise<never>((_, reject) => {
@@ -937,6 +941,47 @@ export class EngramApi {
 	/** The server advertised `features.attachment_batch_delete_origin`. Until
 	 *  then (or on an older backend) deletes go out one by one, serially. */
 	private attachmentBatchDelete = false;
+
+	/** The server advertised `features.attachment_hash_match`. Until then (or
+	 *  on an older backend) `matchAttachmentDigests` asks nothing and matches
+	 *  nothing, so every attachment row downloads as before. */
+	private attachmentHashMatch = false;
+
+	setAttachmentHashMatch(enabled: boolean): void {
+		this.attachmentHashMatch = enabled;
+	}
+
+	/** Whether `matchAttachmentDigests` would ask the server anything, so a
+	 *  caller can skip computing digests for a backend that cannot compare. */
+	canMatchAttachmentDigests(): boolean {
+		return this.attachmentHashMatch;
+	}
+
+	/** Which local attachments the server holds byte-identical: `path ->
+	 *  content_hash` for the pairs whose live row has exactly those bytes
+	 *  (`POST /attachments/hash-match`; `plaintext_digest` from
+	 *  `plaintextDigestHex`). Read-only, so no idempotency key. Split into
+	 *  requests of at most ATTACHMENT_HASH_MATCH_MAX pairs (the server's batch
+	 *  cap). Throws on an HTTP error; the caller falls back to downloading. */
+	async matchAttachmentDigests(
+		items: Array<{ path: string; plaintext_digest: string }>,
+	): Promise<Map<string, string>> {
+		const out = new Map<string, string>();
+		if (!this.attachmentHashMatch) return out;
+		for (let i = 0; i < items.length; i += ATTACHMENT_HASH_MATCH_MAX) {
+			const resp = await this.request("POST", "/attachments/hash-match", {
+				items: items.slice(i, i + ATTACHMENT_HASH_MATCH_MAX),
+			});
+			const { matches } = resp.json as {
+				matches?: Array<{ path?: unknown; content_hash?: unknown }>;
+			};
+			for (const m of matches ?? []) {
+				if (typeof m.path === "string" && typeof m.content_hash === "string")
+					out.set(m.path, m.content_hash);
+			}
+		}
+		return out;
+	}
 
 	setAttachmentBatchDelete(enabled: boolean): void {
 		this.attachmentBatchDelete = enabled;

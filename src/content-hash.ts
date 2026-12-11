@@ -64,6 +64,36 @@ export function bytesToHex(bytes: Uint8Array): string {
 	return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Plaintext chunk size of the v2 attachment digest. Fixed by the server
+ *  (`HASH_CHUNK` in engram_core), independent of any transfer part size. */
+const DIGEST_CHUNK = 8 * 1024 * 1024;
+
+/** The v2 plaintext digest of an attachment, lowercase hex: SHA-256 over the
+ *  4-byte big-endian chunk count followed by each 8 MiB chunk's SHA-256 (an
+ *  empty file has count 0 and no chunks). The server keys it into the row's
+ *  `content_hash`, which this client cannot compute; sending the digest lets
+ *  the server compare for us (`POST /attachments/hash-match`).
+ *
+ *  Web Crypto, not the wasm core: SHA-256 is native there and runs per chunk,
+ *  which is the whole reason the format hashes chunks (spec 2026-12-09
+ *  section 4); only the 4-byte framing is ours. Pinned to the server's golden
+ *  vectors in tests/attachment-digest.test.ts. */
+export async function plaintextDigestHex(buffer: ArrayBuffer): Promise<string> {
+	const count = Math.ceil(buffer.byteLength / DIGEST_CHUNK);
+	const framed = new Uint8Array(4 + 32 * count);
+	new DataView(framed.buffer).setUint32(0, count, false);
+	for (let i = 0; i < count; i++) {
+		const start = i * DIGEST_CHUNK;
+		const end = Math.min(start + DIGEST_CHUNK, buffer.byteLength);
+		const chunk = await crypto.subtle.digest(
+			"SHA-256",
+			new Uint8Array(buffer, start, end - start),
+		);
+		framed.set(new Uint8Array(chunk), 4 + 32 * i);
+	}
+	return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", framed)));
+}
+
 /** SHA-256 of a UTF-8 string as lowercase hex (Web Crypto). */
 export async function sha256Hex(input: string): Promise<string> {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));

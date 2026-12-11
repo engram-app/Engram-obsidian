@@ -16,7 +16,7 @@ import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi, MAX_BATCH_FOL
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
-import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
+import { fnv1a, fnv1aBase64, plaintextDigestHex, sha256Hex } from "./content-hash";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import { flushTarget, splitFrontmatter } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
@@ -510,6 +510,10 @@ const DOC_STATE_FRAME = "crdt_doc_state";
 /** Room-free full Yjs state for one note — see `CrdtChannel.crdtDocState`. */
 /** A server folder move as paths on this device; null for an end it cannot place. */
 type FolderMovePaths = { from: string | null; to: string | null };
+
+/** One FILE-unit tick of a replay: a live row written to disk, or, with
+ *  `checked`, one that was already current here (nothing downloaded). */
+type FileTick = (path: string, checked?: boolean) => void;
 
 /** A marker write this device sent: `present` after it, and the number of
  *  the last poll started when it landed (infinite while in flight). */
@@ -10066,7 +10070,7 @@ export class SyncEngine {
 	 *  vault switch would drop a listener out from under a replay that is still
 	 *  unwinding; the replay itself is what a switch has to stop, not its
 	 *  subscribers. */
-	private seqReplayFileListeners = this.track(["destroy"], new Set<(path: string) => void>());
+	private seqReplayFileListeners = this.track(["destroy"], new Set<FileTick>());
 	private seqHealLastAt = 0;
 	private seqHealTimer: number | null = null;
 	private static readonly SEQ_HEAL_COOLDOWN_MS = 4_000;
@@ -10135,6 +10139,8 @@ export class SyncEngine {
 	private async walkOpLog(opts: {
 		seq: number;
 		id: string | null;
+		/** Each fetched page's rows, before any of them reaches `onRow`. */
+		onPageRows?: (rows: SyncChange[]) => Promise<void>;
 		onRow: (c: SyncChange) => void | Promise<void>;
 		onPage?: (seq: number, id: string | null) => void | Promise<void>;
 	}): Promise<void> {
@@ -10161,6 +10167,8 @@ export class SyncEngine {
 				// in its own onRow/onPage work. Both used to look identical.
 				throw new OpLogFetchError(cursor, e);
 			}
+			if (switched()) stop();
+			await opts.onPageRows?.(resp.changes);
 			for (const c of resp.changes) {
 				if (switched()) stop();
 				await opts.onRow(c);
@@ -10280,8 +10288,9 @@ export class SyncEngine {
 			enumerateOnly?: boolean;
 			/** Fired once per non-deleted note/attachment row successfully applied —
 			 *  FILE units (the plan's denominator), not op-log rows. Drives the
-			 *  per-file "pulling" progress the UI seeds from the plan. */
-			onFileApplied?: (path: string) => void;
+			 *  per-file "pulling" progress the UI seeds from the plan. A live row
+			 *  that was already current here ticks with `checked` instead. */
+			onFileApplied?: FileTick;
 			/** When this call COALESCES behind an in-flight replay: true = wait
 			 *  for the running session and return its real counts (the sync
 			 *  modal's honest-recap path); false/absent = return zeros instantly
@@ -10452,10 +10461,10 @@ export class SyncEngine {
 			// starve every later subscriber — including the exclusive owner's own
 			// progress. Pre-fan-out that blast radius was one caller; now it is
 			// all of them, so the guard is load-bearing, not defensive noise.
-			const emitFileApplied = (path: string): void => {
+			const emitFileApplied: FileTick = (path, checked) => {
 				for (const listener of [...this.seqReplayFileListeners]) {
 					try {
-						listener(path);
+						listener(path, checked);
 					} catch (e) {
 						devLog().log("sync", `progress subscriber threw for ${path}: ${errMsg(e)}`);
 					}
@@ -10570,7 +10579,7 @@ export class SyncEngine {
 	private async catchupViaSeqReplayExclusive(opts: {
 		fromZero?: boolean;
 		enumerateOnly?: boolean;
-		onFileApplied?: (path: string) => void;
+		onFileApplied?: FileTick;
 	}): Promise<{
 		applied: number;
 		files: number;
@@ -10598,6 +10607,28 @@ export class SyncEngine {
 			await this.sleep(50);
 		}
 		return null;
+	}
+
+	/** FILE-unit "pulling" progress for the sync UI, one emitter per pull.
+	 *  `current` counts files written to disk, the plan's unit and the one the
+	 *  recap reports. `checked` counts live files found already current here
+	 *  (nothing downloaded), so a pull over a matching vault visibly moves
+	 *  without the download count claiming files it never fetched. */
+	private pullProgress(): FileTick {
+		let pulled = 0;
+		let checked = 0;
+		return (path, isChecked) => {
+			if (isChecked) checked += 1;
+			else pulled += 1;
+			this.onSyncProgress?.({
+				phase: "pulling",
+				current: pulled,
+				total: 0,
+				failed: 0,
+				currentPath: path,
+				...(checked > 0 ? { checked } : {}),
+			});
+		};
 	}
 
 	/** The single catch-up path (socket-only, no REST fallback — a wedged socket
@@ -10630,18 +10661,7 @@ export class SyncEngine {
 		// FILE-unit progress for the sync UI (fullSync's pull leg). Opt-in: the
 		// background poll/reconnect callers emit nothing, exactly as before —
 		// they have no progress surface and never emit a terminal "complete".
-		let pulledFiles = 0;
-		const onFileApplied = opts.reportProgress
-			? (path: string): void => {
-					this.onSyncProgress?.({
-						phase: "pulling",
-						current: ++pulledFiles,
-						total: 0,
-						failed: 0,
-						currentPath: path,
-					});
-				}
-			: undefined;
+		const onFileApplied = opts.reportProgress ? this.pullProgress() : undefined;
 		try {
 			// #283: capture before the fetch so reconcileFromManifest can refuse its
 			// destructive pass if an OAuth swap lands while the manifest is in flight.
@@ -10736,11 +10756,12 @@ export class SyncEngine {
 		/** Note ids and attachment paths live at an IGNORED path (see the set
 		 *  update below). Disjoint from the two sets above. */
 		ignoredLive: Set<string>,
-		/** Session-scoped: keys already counted as downloaded files. Multiple
-		 *  op-log rows for the same note/attachment tick the file counter once. */
+		/** Session-scoped: keys already counted as downloaded files (and, with a
+		 *  `checked:` prefix, as checked ones). Multiple op-log rows for the same
+		 *  note/attachment tick each counter once. */
 		tickedKeys: Set<string>,
 		enumerateOnly = false,
-		onFileApplied?: (path: string) => void,
+		onFileApplied?: FileTick,
 		/** `complete` is false when the walk did NOT reach the end of the feed, so
 		 *  `serverIds`/`serverAttachmentPaths` are a PARTIAL view of the server. Any
 		 *  caller making a delete decision must refuse them: a partial set is
@@ -10801,14 +10822,35 @@ export class SyncEngine {
 		let files = 0;
 		let failed = 0;
 		let deletes = 0;
+		// This page's attachment rows whose local file is already the row's bytes
+		// (server path -> content_hash), proven before the page is applied so
+		// none of them is downloaded just to be found unchanged.
+		let identical = new Map<string, string>();
 		try {
 			await this.walkOpLog({
 				seq: cursor,
 				id: cursorId,
+				onPageRows: enumerateOnly
+					? undefined
+					: async (rows) => {
+							// A speed-up only: if proving fails, every row downloads as before.
+							identical = await this.proveIdenticalAttachments(rows).catch(
+								(e: unknown) => {
+									rlog().warn(
+										"pull",
+										`Attachment identical check skipped: ${errMsg(e)}`,
+									);
+									return new Map<string, string>();
+								},
+							);
+						},
 				onRow: async (c) => {
 					if (!enumerateOnly) {
 						try {
-							const changed = await this.applySyncChange(c);
+							const changed =
+								c.type === "attachment" && !c.deleted && identical.has(c.path)
+									? false
+									: await this.applySyncChange(c);
 							applied += 1;
 							// FILE units for the progress UI: tombstones, folder-marker rows,
 							// and no-op re-applies (rows the vault already matched — applyOp
@@ -10825,6 +10867,22 @@ export class SyncEngine {
 									tickedKeys.add(key);
 									files += 1;
 									onFileApplied?.(c.path);
+								}
+							} else if (
+								!c.deleted &&
+								c.path &&
+								// An id-less note row is a leaked folder marker, not a file.
+								(c.type === "attachment" || c.id) &&
+								!this.shouldIgnore(c.path)
+							) {
+								// Live but already matching here: CHECKED, not downloaded. Its
+								// own tick (`checked`), so the UI shows a pull over a matching
+								// vault moving without the download count (the plan's unit,
+								// which the recap reports) claiming files it never fetched.
+								const key = `${c.type === "attachment" ? "a" : "n"}:${c.id ?? c.path}`;
+								if (!tickedKeys.has(key) && !tickedKeys.has(`checked:${key}`)) {
+									tickedKeys.add(`checked:${key}`);
+									onFileApplied?.(c.path, true);
 								}
 							} else if (c.deleted && changed) {
 								// A tombstone that actually trashed a local file — surfaced
@@ -11861,16 +11919,7 @@ export class SyncEngine {
 
 			// Per-file progress in FILE units (the plan's denominator) — the raw
 			// op-count would balloon past the plan on vaults with delete history.
-			let pulledFiles = 0;
-			const onFileApplied = (path: string): void => {
-				this.onSyncProgress?.({
-					phase: "pulling",
-					current: ++pulledFiles,
-					total: 0,
-					failed: 0,
-					currentPath: path,
-				});
-			};
+			const onFileApplied = this.pullProgress();
 
 			// Destructive wipe MUST decide the trash set from an EXCLUSIVE replay
 			// (real, complete server sets). A coalesced replay returns EMPTY sets —
@@ -14393,6 +14442,94 @@ export class SyncEngine {
 		}
 		rlog().info("pull", `Created: ${noteRef(change.path)} | len=${content.length}`);
 		return true;
+	}
+
+	/** Which of one op-log page's attachment rows the vault already holds
+	 *  byte-identical: `server path -> content_hash`. The replay skips those
+	 *  rows instead of downloading each whole file only to find it unchanged
+	 *  (the slow first sync into a matching old vault).
+	 *
+	 *  Proof, never a guess, since the row hash is an HMAC this client cannot
+	 *  compute (see `serverStillHasOurBytes`):
+	 *   - the synced row already pairs that content_hash with the bytes the
+	 *     file still has (the pairing `handleBlobMissing` relies on): no request;
+	 *   - otherwise the server compares the file's v2 plaintext digest with the
+	 *     row (`matchAttachmentDigests`, one call for the page) and the match is
+	 *     recorded as this path's hash + serverHash, as a download would.
+	 *  Only a path whose rows in the page are all live counts (a tombstone
+	 *  between them must still trash), keyed to its last row's hash; earlier
+	 *  rows of a proven path are superseded and skipped with it. Anything
+	 *  unproven, including a backend without the endpoint or a failed call,
+	 *  downloads as before. */
+	private async proveIdenticalAttachments(rows: SyncChange[]): Promise<Map<string, string>> {
+		const proven = new Map<string, string>();
+		const lastHash = new Map<string, string>();
+		const ruledOut = new Set<string>();
+		for (const c of rows) {
+			if (c.type !== "attachment" || !c.path) continue;
+			if (c.deleted || !c.content_hash) ruledOut.add(c.path);
+			else lastHash.set(c.path, c.content_hash);
+		}
+		if (lastHash.size === 0) return proven;
+		const switched = this.vaultFence();
+		const ask: Array<{ path: string; plaintext_digest: string }> = [];
+		const local = new Map<string, { landing: string; hash: number }>();
+		const askServer = this.api.canMatchAttachmentDigests();
+		for (const [path, rowHash] of lastHash) {
+			if (ruledOut.has(path) || this.shouldIgnore(path) || this.refusesInboundFile(path))
+				continue;
+			const landing = this.inboundLandingPath(path);
+			const file = this.app.vault.getFileByPath(landing);
+			if (!file) continue;
+			const stored = this.syncState.get(landing);
+			if (!askServer && stored?.serverHash !== rowHash) continue;
+			let bytes: ArrayBuffer;
+			try {
+				bytes = await this.app.vault.readBinary(file);
+			} catch (e) {
+				// Unreadable here: the download path reports it as it always has.
+				devLog().log(
+					"pull",
+					`identical check: read failed for ${noteRef(path)}: ${errMsg(e, path)}`,
+				);
+				continue;
+			}
+			const hash = fnv1aBase64(bytes);
+			if (stored?.serverHash === rowHash && stored.hash === hash) {
+				proven.set(path, rowHash);
+				continue;
+			}
+			if (!askServer) continue;
+			ask.push({ path, plaintext_digest: await plaintextDigestHex(bytes) });
+			local.set(path, { landing, hash });
+		}
+		const byRecord = proven.size;
+		if (ask.length > 0) {
+			let matches: Map<string, string>;
+			try {
+				matches = await this.api.matchAttachmentDigests(ask);
+			} catch (e) {
+				rlog().warn(
+					"pull",
+					`Attachment identical check failed, downloading instead: ${errMsg(e)} | asked=${ask.length}`,
+				);
+				matches = new Map();
+			}
+			if (switched()) return new Map();
+			for (const [path, { landing, hash }] of local) {
+				const rowHash = lastHash.get(path);
+				// A match for any other hash proves a different version.
+				if (rowHash === undefined || matches.get(path) !== rowHash) continue;
+				this.patchSyncedRow(landing, { hash, serverHash: rowHash });
+				proven.set(path, rowHash);
+			}
+		}
+		if (proven.size > 0)
+			rlog().info(
+				"pull",
+				`Attachments already identical, not downloaded: ${proven.size} | by_record=${byRecord} by_server=${proven.size - byRecord} asked=${ask.length}`,
+			);
+		return proven;
 	}
 
 	/** Apply a remote attachment change to the vault.

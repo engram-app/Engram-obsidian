@@ -784,6 +784,11 @@ const ptBR: Dict = {
 		many: "{count} arquivos",
 		other: "{count} arquivos",
 	},
+	"{count} files already up to date": {
+		one: "{count} arquivo já está atualizado",
+		many: "{count} de arquivos já sincronizados",
+		other: "{count} arquivos já estão atualizados",
+	},
 	"{count} files not included in your plan": {
 		one: "{count} arquivo não incluso no seu plano",
 		many: "{count} arquivos não incluídos no seu plano",

@@ -809,6 +809,12 @@ const ru: Dict = {
 		many: "{count} файлов",
 		other: "{count} файла",
 	},
+	"{count} files already up to date": {
+		one: "{count} файл уже обновлены",
+		few: "{count} файла уже обновлены",
+		many: "{count} файлов уже обновлены",
+		other: "{count} файлов уже синхронизированы",
+	},
 	"{count} files not included in your plan": {
 		one: "{count} файл не входят в ваш план",
 		few: "{count} файла не входят в ваш план",
