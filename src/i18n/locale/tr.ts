@@ -189,6 +189,11 @@ const tr: Dict = {
 	"Engram URL": "Engram URL'si",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} mevcut. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		{
+			one: "Engram bulundu. Bir dosya, {folders} klasörüne, senkronizasyon hatası nedeniyle dışarıdan aktarılmıştı. Bu sorun artık düzeltildi.",
+			other: "Engram bulundu. {folders} klasörüne, senkronizasyon hatası nedeniyle dışarıdan aktarılmış {count} dosya var. Bu sorun artık düzeltildi.",
+		},
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram, senkronizasyonu ve anlamsal aramayı sağlayan arka uçtur.",
 	"Engram search": "Engram arama",
@@ -309,6 +314,7 @@ const tr: Dict = {
 		"Bazı hatalarla tamamlandı. Hangi işlemlerin başarısız olduğunu görmek için senkronizasyon günlüğünü açın.",
 	"First sync, this may take a moment.": "İlk senkronizasyon, bu biraz zaman alabilir.",
 	Free: "Ücretsiz",
+	"From {path}": "{path} üzerinden",
 	"Frontmatter could not be parsed": "Başlık bölümü işlenemedi",
 	"Frontmatter isn't valid YAML.": "Ön bilgi geçerli bir YAML değil.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -329,6 +335,7 @@ const tr: Dict = {
 	"Ignored ({count})": "Yoksayıldı ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"{path} yoksayıldı — Senkronizasyon Merkezi'nden geri yüklenene kadar senkronize edilmeyecek.",
+	"Imported from outside your vault": "Kasanızın dışından aktarıldı",
 	Info: "Bilgi",
 	"Invalid API key": "Geçersiz API anahtarı",
 	"It's OK to email me about this": "Bu konuyla ilgili bana e-posta gönderebilirsiniz",
@@ -509,6 +516,8 @@ const tr: Dict = {
 	"Sign-in required to load vaults": "Kasaları yüklemek için giriş yapmanız gerekir",
 	"Signed in as {email}": "{email} olarak giriş yapıldı",
 	Skipped: "Atlandı",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Bazıları oraya taşınmış olabilir. Onları kontrol etmek için klasörü açın ve gerekliyse geri taşıyın. Engram bunları değiştirmeyecektir.",
 	"Source: {link}": "Kaynak: {link}",
 	"Start syncing": "Senkronizasyonu başlat",
 	Starter: "Starter",
@@ -568,6 +577,7 @@ const tr: Dict = {
 		"Kasa yüklenirken değişti. Bu pencereyi kapatın ve tekrar deneyin.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Bu dosyalar sorunsuz. Aşağıdaki her kart, neden senkronize olmadığını belirtir.",
+	"They came from:": "Bunlar şu kaynaktan geldi:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Bu hesap askıya alındığı için notlar gönderilmiyor veya alınmıyor. Bu cihazdaki değişiklikler burada kalıyor. Hesabın yeniden etkinleştirilmesi için {email} ile iletişime geçin. Hesap otomatik olarak yeniden senkronize olacaktır.",
 	"This account was deleted. Contact support if that is wrong.":

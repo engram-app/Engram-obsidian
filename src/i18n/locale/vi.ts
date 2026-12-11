@@ -165,6 +165,8 @@ const vi: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} khả dụng. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		"Engram đã tìm thấy {count} tệp được nhập từ bên ngoài kho lưu trữ của bạn vào thư mục {folders} do một lỗi đồng bộ hóa, đã được khắc phục.",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram là backend cung cấp khả năng đồng bộ hóa và tìm kiếm ngữ nghĩa.",
 	"Engram search": "Tìm kiếm Engram",
@@ -274,6 +276,7 @@ const vi: Dict = {
 	"First sync, this may take a moment.":
 		"Lần đồng bộ hóa đầu tiên, có thể mất một chút thời gian.",
 	Free: "Miễn phí",
+	"From {path}": "Từ {path}",
 	"Frontmatter could not be parsed": "Không thể phân tích frontmatter",
 	"Frontmatter isn't valid YAML.": "Frontmatter không phải là định dạng YAML hợp lệ.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -294,6 +297,7 @@ const vi: Dict = {
 	"Ignored ({count})": "Bỏ qua ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Đã bỏ qua {path} — sẽ không đồng bộ hóa cho đến khi được khôi phục từ Trung tâm đồng bộ hóa.",
+	"Imported from outside your vault": "Nhập từ bên ngoài kho lưu trữ của bạn",
 	Info: "Thông tin",
 	"Invalid API key": "Khóa API không hợp lệ",
 	"It's OK to email me about this": "Bạn có thể gửi email cho tôi về vấn đề này",
@@ -472,6 +476,8 @@ const vi: Dict = {
 	"Sign-in required to load vaults": "Đăng nhập là cần thiết để tải kho lưu trữ",
 	"Signed in as {email}": "Đã đăng nhập với tư cách {email}",
 	Skipped: "Bỏ qua",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Một số có thể là bản gốc đã được chuyển đến đó. Mở thư mục để kiểm tra chúng và di chuyển bất kỳ tệp nào về đúng vị trí. Engram sẽ không thay đổi chúng.",
 	"Source: {link}": "Nguồn: {link}",
 	"Start syncing": "Bắt đầu đồng bộ hóa",
 	Starter: "Starter",
@@ -530,6 +536,7 @@ const vi: Dict = {
 		"Kho lưu trữ đã thay đổi trong quá trình tải. Đóng lại và thử lại.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Các tệp này không có vấn đề gì. Mỗi mục bên dưới giải thích lý do tại sao chúng không được đồng bộ hóa.",
+	"They came from:": "Chúng đến từ:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Tài khoản này đang bị tạm dừng, vì vậy ghi chú không được gửi hoặc nhận. Các thay đổi bạn thực hiện trên thiết bị này sẽ chỉ lưu ở đây. Liên hệ {email} để khôi phục lại. Đồng bộ hóa sẽ tự động tiếp tục khi tài khoản được kích hoạt.",
 	"This account was deleted. Contact support if that is wrong.":

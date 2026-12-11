@@ -164,7 +164,12 @@ function makeMockPlugin(issues: SyncIssue[], planState?: unknown): any {
 		// vault has it; omitting it here meant the mock diverged from the
 		// interface rather than the code being wrong.
 		app: {
-			vault: { getFiles: () => [], getMarkdownFiles: () => [], getName: () => "Vault" },
+			vault: {
+				getFiles: () => [],
+				getMarkdownFiles: () => [],
+				getName: () => "Vault",
+				getRoot: () => ({ path: "/", children: [] }),
+			},
 		},
 		settings,
 		// The Remote vault stat paints the cached name, then asks the server to
@@ -216,6 +221,32 @@ describe("renderSyncCenter — Needs attention cards", () => {
 
 	beforeEach(() => {
 		parent = makeFakeEl("div");
+	});
+
+	// Files a sync bug imported from outside the vault into `file/...`: the
+	// user must be able to find them here, with where they came from.
+	test("lists files imported from outside the vault with their original paths", () => {
+		const plugin = makeMockPlugin([]);
+		plugin.app.vault.getRoot = () => ({
+			path: "/",
+			children: [
+				{
+					path: "file",
+					children: [
+						{
+							path: "file/Users",
+							children: [{ path: "file/Users/x.md" }],
+						},
+					],
+				},
+			],
+		});
+		renderSyncCenter(parent as unknown as HTMLElement, plugin, () => {});
+
+		const text = allText(parent);
+		expect(text).toContain("file/Users/x.md");
+		expect(text).toContain("/Users/x.md");
+		expect(text).toContain("Imported from outside your vault");
 	});
 
 	// Every Engram Cloud plan syncs every attachment type, so this card (a

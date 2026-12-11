@@ -92,6 +92,9 @@ export interface EngramSyncSettings {
 	/** `document@version` keys of notice-only legal changes already shown
 	 *  (legal-notices.ts), so each appears once. */
 	seenLegalNotices?: string[];
+	/** Per vault (clientId): how many outside-vault imports the notice last
+	 *  counted (outside-vault-imports.ts), so it fires once per new batch. */
+	outsideImportsShown?: Record<string, number>;
 	/** Which backend is active. Optional so `migrateBackendMode` can detect a
 	 *  pre-migration install. Deliberately absent from DEFAULT_SETTINGS for that
 	 *  reason; always present after first load. */
