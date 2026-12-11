@@ -12871,6 +12871,10 @@ export class SyncEngine {
 	private lastRelocationTs = this.track(["vault", "destroy"], new Map<string, number>());
 
 	private async moveIfIdRelocated(id: string, newPath: string, eventTs?: number): Promise<void> {
+		// A refused server path is not followed: the note stays where it is.
+		// Checked before any re-key, since the rename below would be refused
+		// and its copy fallback would trash the old file with nothing written.
+		if (this.refusesInboundFile(normalizePath(newPath))) return;
 		// Both authoritative upsert paths (the WS broadcast and the pull feed)
 		// funnel through here, and this runs BEFORE the early return below on
 		// purpose: when the delete leg was processed first it already released the
