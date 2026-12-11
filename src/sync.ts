@@ -14464,11 +14464,18 @@ export class SyncEngine {
 	private async proveIdenticalAttachments(rows: SyncChange[]): Promise<Map<string, string>> {
 		const proven = new Map<string, string>();
 		const lastHash = new Map<string, string>();
+		// The last row's plaintext size: a local file of another size cannot
+		// hold its bytes, so it is neither read nor hashed (a steady-state
+		// poll's remote edits mostly change the size).
+		const lastSize = new Map<string, number>();
 		const ruledOut = new Set<string>();
 		for (const c of rows) {
 			if (c.type !== "attachment" || !c.path) continue;
 			if (c.deleted || !c.content_hash) ruledOut.add(c.path);
-			else lastHash.set(c.path, c.content_hash);
+			else {
+				lastHash.set(c.path, c.content_hash);
+				lastSize.set(c.path, c.size_bytes);
+			}
 		}
 		if (lastHash.size === 0) return proven;
 		const switched = this.vaultFence();
@@ -14481,6 +14488,8 @@ export class SyncEngine {
 			const landing = this.inboundLandingPath(path);
 			const file = this.app.vault.getFileByPath(landing);
 			if (!file) continue;
+			const size = lastSize.get(path);
+			if (typeof size === "number" && file.stat.size !== size) continue;
 			const stored = this.syncState.get(landing);
 			if (!askServer && stored?.serverHash !== rowHash) continue;
 			let bytes: ArrayBuffer;

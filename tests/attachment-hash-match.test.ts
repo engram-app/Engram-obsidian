@@ -169,6 +169,21 @@ describe("replay skips downloading attachments the vault already holds", () => {
 		expect(res.files).toBe(1);
 	});
 
+	test("a local file whose size differs from the row is neither read nor asked about", async () => {
+		// A remote edit in a steady-state poll: the size alone proves it
+		// changed, so reading and hashing the whole local file first is waste.
+		const t = makeEngine([att("img/a.png", { size_bytes: 50 })], {
+			localFiles: { "img/a.png": LOCAL },
+			serverHolds: new Map([["img/a.png", "server-img/a.png"]]),
+		});
+
+		await t.engine.catchUp();
+
+		expect(t.matchAttachmentDigests).not.toHaveBeenCalled();
+		expect(t.app.vault.readBinary).not.toHaveBeenCalled();
+		expect(t.getAttachment).toHaveBeenCalledTimes(1);
+	});
+
 	test("a server match for a different hash than the row proves nothing", async () => {
 		const t = makeEngine([att("img/a.png")], {
 			localFiles: { "img/a.png": LOCAL },
