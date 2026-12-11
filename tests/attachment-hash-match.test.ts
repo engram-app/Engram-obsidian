@@ -234,6 +234,34 @@ describe("replay skips downloading attachments the vault already holds", () => {
 		expect(t.getAttachment).not.toHaveBeenCalled();
 	});
 
+	test("a file with an open blob_missing issue still downloads, and the issue clears", async () => {
+		// The server's blob was lost, then restored (reconcile bumps the seq).
+		// Only the download proves the blob is back; skipping it as identical
+		// would leave the issue up forever and never re-arm the heal.
+		const t = makeEngine([att("img/a.png", { size_bytes: 2 })], {
+			localFiles: { "img/a.png": OTHER },
+		});
+		(t.engine as any).syncState.set("img/a.png", {
+			hash: fnv1aBase64(OTHER),
+			serverHash: "server-img/a.png",
+		});
+		(t.engine as any).issues.record({
+			path: "img/a.png",
+			kind: "attachment",
+			category: "blob_missing",
+			status: 410,
+			message: "blob missing",
+			firstFailedAt: 1,
+			lastFailedAt: 1,
+			attempts: 1,
+		});
+
+		await t.engine.catchUp();
+
+		expect(t.getAttachment).toHaveBeenCalledTimes(1);
+		expect((t.engine as any).issues.get("img/a.png")).toBeUndefined();
+	});
+
 	test("a synced serverHash whose bytes changed locally is not proof", async () => {
 		const t = makeEngine([att("img/a.png")], {
 			localFiles: { "img/a.png": LOCAL },

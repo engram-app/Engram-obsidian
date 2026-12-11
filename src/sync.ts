@@ -14490,6 +14490,9 @@ export class SyncEngine {
 			if (!file) continue;
 			const size = lastSize.get(path);
 			if (typeof size === "number" && file.stat.size !== size) continue;
+			// A blob this device saw missing: only the download proves it is
+			// back (and clears the issue) or, still missing, re-arms the heal.
+			if (this.issues.get(landing)?.category === "blob_missing") continue;
 			const stored = this.syncState.get(landing);
 			if (!askServer && stored?.serverHash !== rowHash) continue;
 			let bytes: ArrayBuffer;
