@@ -35,7 +35,7 @@
         # ubuntu-latest 2026-06-01 to cut billable Linux minutes — language
         # toolchains are either preinstalled (bun + node 22 for js/ts) or set up
         # in-job (setup-go below for go).
-        runs-on: [self-hosted, linux, x64, isolated]
+        runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","isolated"]') }}
         steps:
           - uses: actions/checkout@v7
           - uses: github/codeql-action/init@v4
