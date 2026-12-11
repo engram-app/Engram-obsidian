@@ -25,9 +25,12 @@
 import { rlog } from "./remote-log";
 
 const SCHEME_THEN_SLASH = /^[A-Za-z][A-Za-z0-9+.-]*:[\\/]/;
+/** URL schemes Obsidian and Capacitor give files, lowercase. The one list:
+ *  the guard below and the outside-vault import notice both read it. */
+export const FILE_URL_SCHEMES = ["file", "obsidian", "app", "capacitor", "content"] as const;
 // "App: ideas.md" is a title, not a URL: a space after the ':' never
 // follows a scheme, so those names stay syncable.
-const FILE_SCHEMES = /^(?:file|obsidian|app|capacitor|content):(?!\s)/i;
+const FILE_SCHEMES = new RegExp(`^(?:${FILE_URL_SCHEMES.join("|")}):(?!\\s)`, "i");
 const DRIVE = /^[A-Za-z]:(?:[\\/]|$)/;
 
 export function isVaultPath(path: string): boolean {
