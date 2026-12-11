@@ -219,7 +219,11 @@ export class LiveBindingValue implements PluginValue {
 			gen: this.gen,
 		};
 		const gen = noteId && coordinator ? (coordinator.generation?.(noteId) ?? 0) : 0;
-		if (needsReattach(bound, path, noteId, coordinator, gen)) {
+		// The bound doc was dropped under the editor (a lineage reset destroys it
+		// before the new doc exists, with the generation not yet changed): any
+		// edit forwarded into it is lost, so this is a re-attach too.
+		const docDropped = this.ytext !== null && (this.ytext.doc?.isDestroyed ?? true);
+		if (docDropped || needsReattach(bound, path, noteId, coordinator, gen)) {
 			// If this very update carried a user keystroke, it is in the editor but NOT
 			// in the new doc yet (e.g. a genesis ADOPT remap: the key landed in the mint
 			// doc after its content was transferred to serverId). Carry the dirty flag
@@ -228,16 +232,22 @@ export class LiveBindingValue implements PluginValue {
 			const carriedUserEdit =
 				u.docChanged &&
 				u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete"));
+			// Typing already held from an earlier unbound stretch on this same file
+			// (a re-attach that found the doc mid-reset left the binding unbound):
+			// keep it and its base, or this attach adopts the doc over it.
+			const held = path === bound.path && !this.ready && this.dirtySinceAttach;
+			const heldBase = this.preEditText;
 			this.detach();
 			this.attach();
-			if (carriedUserEdit) {
+			if (carriedUserEdit || held) {
 				this.dirtySinceAttach = true;
 				// attach() snapshotted the base AFTER that keystroke, which would make
 				// the merge see "nothing typed" and adopt the doc over it. Rewind to the
 				// pre-update text. Only valid when the FILE is the same (a genesis-adopt
-				// remap); across a real file switch the old text is not this note's base,
-				// so drop it and let the two-way fallback handle it.
-				this.preEditText = path === bound.path ? u.startState.doc.toString() : null;
+				// remap, a lineage reset); across a real file switch the old text is not
+				// this note's base, so drop it and let the two-way fallback handle it.
+				if (path !== bound.path) this.preEditText = null;
+				else this.preEditText = held ? heldBase : u.startState.doc.toString();
 			}
 			return;
 		}
