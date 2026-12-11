@@ -10,12 +10,12 @@
  * Read only by design: nothing here moves, deletes, renames or uploads. The
  * files may be the user's only copy, and only they know where each belongs.
  *
- * Narrow on purpose: a top folder named after a file URL scheme is not enough
+ * Narrow on purpose: a top `file/` folder is not enough
  * (a user may own a `file/` folder), its next segment must also look like an
  * absolute filesystem root (`Users`, `home`, a drive letter, ...).
  */
 import { t, type UIText } from "./i18n";
-import { FILE_URL_SCHEMES } from "./vault-path";
+import type { FILE_URL_SCHEMES } from "./vault-path";
 
 /** The slice of Obsidian's TFolder/TFile this needs: folders have children. */
 export interface VaultNode {
@@ -30,7 +30,11 @@ export interface OutsideImport {
 	originalPath: string;
 }
 
-const SCHEMES: ReadonlySet<string> = new Set(FILE_URL_SCHEMES);
+/** Only `file:///` has no host, so only it puts an absolute root right after
+ *  the scheme. The other FILE_URL_SCHEMES always carry one (`app://host/`,
+ *  `capacitor://localhost/`, `content://authority/`), while `content/home/`
+ *  (Hugo), `app/storage/` and `content/A/` are ordinary vault folders. */
+const IMPORT_SCHEME: (typeof FILE_URL_SCHEMES)[number] = "file";
 /** First segments of an absolute path on macOS, Linux and Android. */
 const ABSOLUTE_ROOTS: ReadonlySet<string> = new Set([
 	"Users",
@@ -58,7 +62,7 @@ function lastSegment(path: string): string {
 export function findOutsideVaultImports(root: VaultNode): OutsideImport[] {
 	const found: OutsideImport[] = [];
 	for (const top of root.children ?? []) {
-		if (!top.children || !SCHEMES.has(top.path.toLowerCase())) continue;
+		if (!top.children || top.path.toLowerCase() !== IMPORT_SCHEME) continue;
 		for (const second of top.children) {
 			const seg = lastSegment(second.path);
 			if (!second.children) continue;

@@ -70,9 +70,22 @@ describe("findOutsideVaultImports", () => {
 		expect(found).toHaveLength(4);
 	});
 
-	test("another scheme the guard rejects is matched too", () => {
-		const found = findOutsideVaultImports(tree(["obsidian/Users/a/n.md"]));
-		expect(found).toHaveLength(1);
+	// Only `file:///` has no host, so only it puts an absolute root right after
+	// the scheme. `app://host/`, `capacitor://localhost/`, `content://authority/`
+	// never do, while `content/home/` (Hugo Academic), `app/storage/` and
+	// `content/A/` are ordinary vault folders a notice must not accuse.
+	test("real folders named after other schemes are not flagged", () => {
+		const found = findOutsideVaultImports(
+			tree([
+				"content/home/about.md",
+				"content/media/clip.md",
+				"Content/A/apple.md",
+				"app/storage/x.md",
+				"obsidian/Users/a/n.md",
+				"capacitor/tmp/y.md",
+			]),
+		);
+		expect(found).toEqual([]);
 	});
 
 	test("a user's own folder named file is not flagged", () => {
