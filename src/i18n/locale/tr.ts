@@ -191,8 +191,8 @@ const tr: Dict = {
 		"Engram Vault Sync {version} mevcut. {link}.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
-			one: "Engram bulundu. Bir dosya, {folders} klasörüne, senkronizasyon hatası nedeniyle dışarıdan aktarılmıştı. Bu sorun artık düzeltildi.",
-			other: "Engram bulundu. {folders} klasörüne, senkronizasyon hatası nedeniyle dışarıdan aktarılmış {count} dosya var. Bu sorun artık düzeltildi.",
+			one: "Engram tarafından, kasanızın dışından aktarılan ve {folders} klasörüne taşınan {count} dosya bulundu. Bu sorun, düzeltilmiş bir senkronizasyon hatası nedeniyle oluştu.",
+			other: "Engram düzeltilen bir senkronizasyon hatası nedeniyle, {folders} klasörüne dışarıdan aktarılan {count} dosya bulundu.",
 		},
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram, senkronizasyonu ve anlamsal aramayı sağlayan arka uçtur.",

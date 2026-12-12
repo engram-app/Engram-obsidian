@@ -210,7 +210,7 @@ const es: Dict = {
 		"Engram Vault Sync {version} está disponible. {link}.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
-			one: "Se encontró Engram archivo que fue importado desde fuera de tu bóveda a la carpeta {folders} debido a un error de sincronización, ahora corregido.",
+			one: "Engram encontró {count} archivo que fue importado desde fuera de tu bóveda a la carpeta {folders} debido a un error de sincronización, ahora corregido.",
 			many: "Engram encontró {count} archivos que fueron importados desde fuera de tu bóveda a la carpeta {folders} debido a un error de sincronización, ahora corregido.",
 			other: "Engram encontró {count} archivos que fueron importados desde fuera de tu bóveda a la carpeta {folders} debido a un error de sincronización, ahora corregido.",
 		},

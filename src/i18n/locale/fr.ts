@@ -207,9 +207,9 @@ const fr: Dict = {
 		"Engram Vault Sync {version} est disponible. {link}.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
-			one: "Engram a trouvé {count} fichier qui a été importé depuis l'extérieur de ton coffre dans le dossier {folders} à cause d'un bug de synchronisation, maintenant corrigé.",
-			many: "Engram a trouvé {count} fichiers qui ont été importés de l'extérieur de ton coffre dans le dossier {folders} à cause d'un bug de synchronisation, maintenant corrigé.",
-			other: "Engram a trouvé {count} fichiers qui ont été importés depuis l'extérieur de ton coffre dans le dossier {folders} à cause d'un bug de synchronisation, maintenant corrigé.",
+			one: "Engram a trouvé {count} fichier qui a été importé de l'extérieur de ton coffre dans le dossier {folders} à cause d'un bug de synchronisation, maintenant corrigé.",
+			many: "Engram a trouvé {count} fichiers qui ont été importés depuis l'extérieur de ton coffre dans le dossier {folders} à cause d'un bug de synchronisation, maintenant corrigé.",
+			other: "Engram a trouvé {count} fichiers qui ont été importés de l'extérieur de ton coffre dans le dossier {folders} à cause d'un bug de synchronisation, maintenant corrigé.",
 		},
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram est le serveur qui gère la synchronisation et la recherche sémantique.",

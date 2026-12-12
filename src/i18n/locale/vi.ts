@@ -166,7 +166,7 @@ const vi: Dict = {
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} khả dụng. {link}.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
-		"Engram đã tìm thấy {count} tệp được nhập từ bên ngoài kho lưu trữ của bạn vào thư mục {folders} do một lỗi đồng bộ hóa, đã được khắc phục.",
+		"Engram đã tìm thấy {count} tệp được nhập từ bên ngoài kho lưu trữ của bạn vào thư mục {folders} do lỗi đồng bộ hóa, đã được sửa.",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram là backend cung cấp khả năng đồng bộ hóa và tìm kiếm ngữ nghĩa.",
 	"Engram search": "Tìm kiếm Engram",

@@ -217,6 +217,13 @@ const pl: Dict = {
 	"Engram URL": "Engram adres URL",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} jest dostępne. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		{
+			one: "Engram znalazł {count} plik, który został zaimportowany z zewnątrz do folderu {folders} przez błąd synchronizacji, teraz naprawiony.",
+			few: "Engram znalazł {count} pliki, które zostały zaimportowane z zewnątrz do folderu {folders} przez błąd synchronizacji, który został już naprawiony.",
+			many: "Engram znalazł {count} plików, które zostały zaimportowane z zewnątrz do folderu {folders} przez błąd synchronizacji, który został już naprawiony.",
+			other: "Engram znalazł {count} plików, które zostały zaimportowane z zewnątrz do folderu {folders} przez błąd synchronizacji, który został już naprawiony.",
+		},
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram to backend, który umożliwia synchronizację i wyszukiwanie semantyczne.",
 	"Engram search": "Engram wyszukiwanie",

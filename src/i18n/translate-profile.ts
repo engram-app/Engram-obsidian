@@ -158,6 +158,10 @@ const DESCRIPTIONS: Record<string, string> = {
 		"Recovers means the server starts working normally again.",
 	"Engram: recovered plugin settings from a backup after a corrupted save.":
 		"The settings file broke while saving, and the plugin restored it from a backup copy.",
+	// zh and zh-TW put "Engram" where the number goes ("发现 Engram 个文件"), tr read
+	// "Engram was found" (tests/i18n-cjk-counter.test.ts).
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		"Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 };
 const profile: Profile<Target> = {
 	subject:
