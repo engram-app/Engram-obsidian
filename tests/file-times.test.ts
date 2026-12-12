@@ -91,7 +91,12 @@ describe("file times on the wire", () => {
 		const { channel, ws } = await joined();
 		channel.setFileTimes((docId) => (docId === "d1" ? times : {}));
 		expect(channel.sendCrdt("d1", updateFrame)).toBe(true);
-		expect(frameOf(ws, "crdt_msg")[4]).toEqual({ doc_id: "d1", b64: updateFrame, ...times });
+		expect(frameOf(ws, "crdt_msg")[4]).toEqual({
+			doc_id: "d1",
+			b64: updateFrame,
+			gen: 0,
+			...times,
+		});
 		channel.disconnect();
 	});
 
@@ -103,6 +108,7 @@ describe("file times on the wire", () => {
 			doc_id: "d1",
 			b64: "dGVzdA==",
 			update_id: "u1",
+			gen: 0,
 			...times,
 		});
 		channel.disconnect();
@@ -118,8 +124,8 @@ describe("file times on the wire", () => {
 			.filter((f: unknown[]) => f[3] === "crdt_msg")
 			.map((f: unknown[]) => f[4]);
 		expect(frames).toEqual([
-			{ doc_id: "d1", b64: updateFrame },
-			{ doc_id: "d2", b64: updateFrame },
+			{ doc_id: "d1", b64: updateFrame, gen: 0 },
+			{ doc_id: "d2", b64: updateFrame, gen: 0 },
 		]);
 		channel.disconnect();
 	});
@@ -203,6 +209,7 @@ describe("live edit frames use the live time, queued and create frames the file'
 		expect(frameOf(ws, "crdt_msg")[4]).toEqual({
 			doc_id: "d1",
 			b64: updateFrame,
+			gen: 0,
 			mtime: 200,
 			ctime: 50,
 		});
@@ -228,7 +235,7 @@ describe("live edit frames use the live time, queued and create frames the file'
 		});
 		expect(channel.sendCrdt("d1", step1Frame)).toBe(true);
 		expect(calls).toBe(0);
-		expect(frameOf(ws, "crdt_msg")[4]).toEqual({ doc_id: "d1", b64: step1Frame });
+		expect(frameOf(ws, "crdt_msg")[4]).toEqual({ doc_id: "d1", b64: step1Frame, gen: 0 });
 		channel.disconnect();
 	});
 
@@ -240,11 +247,12 @@ describe("live edit frames use the live time, queued and create frames the file'
 		expect(channel.sendCrdt("d1", updateFrame)).toBe(true);
 		void channel.crdtDocUpdate("d1", "dGVzdA==", "u1").catch(() => {});
 		void channel.crdtCreate("d2", "A.md").catch(() => {});
-		expect(frameOf(ws, "crdt_msg")[4]).toEqual({ doc_id: "d1", b64: updateFrame });
+		expect(frameOf(ws, "crdt_msg")[4]).toEqual({ doc_id: "d1", b64: updateFrame, gen: 0 });
 		expect(frameOf(ws, "crdt_doc_update")[4]).toEqual({
 			doc_id: "d1",
 			b64: "dGVzdA==",
 			update_id: "u1",
+			gen: 0,
 		});
 		expect(frameOf(ws, "crdt_create")[4]).toEqual({ doc_id: "d2", path: "A.md" });
 		channel.disconnect();

@@ -112,7 +112,9 @@ export function fmCreationBodyDiff(
 }
 
 /** True when the editor must detach from its current doc and re-attach. Catches
- *  THREE cases:
+ *  FOUR cases (the fourth: `gen` changed -> lineage recovery replaced the doc
+ *  with a newer generation's under the same path and id, and the old Y.Text
+ *  belongs to a destroyed doc):
  *   - path changed  -> Obsidian reused this editor for a different file.
  *   - noteId changed -> a genesis ADOPT remapped path -> serverId under the editor.
  *   - coordinator changed -> the whole CRDT stack was torn down + rebuilt (a real
@@ -120,12 +122,18 @@ export function fmCreationBodyDiff(
  *     without the coordinator check the editor keeps writing into the DESTROYED
  *     doc of the old stack (silent edit loss). */
 export function needsReattach(
-	bound: { path: string | null; noteId: string | null; coordinator: unknown },
+	bound: { path: string | null; noteId: string | null; coordinator: unknown; gen?: number },
 	path: string | null,
 	noteId: string | null,
 	coordinator: unknown,
+	gen = 0,
 ): boolean {
-	return path !== bound.path || noteId !== bound.noteId || coordinator !== bound.coordinator;
+	return (
+		path !== bound.path ||
+		noteId !== bound.noteId ||
+		coordinator !== bound.coordinator ||
+		gen !== (bound.gen ?? 0)
+	);
 }
 
 /** What to do on the one-shot initial reconcile once the resident doc has

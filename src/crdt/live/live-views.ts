@@ -140,6 +140,11 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 		return this.deps.manager.residentText(noteId);
 	}
 
+	generation(noteId: string): number {
+		// Optional-chained for test doubles that predate lineage generations.
+		return this.deps.manager.generationSync?.(noteId) ?? 0;
+	}
+
 	enroll(noteId: string): void {
 		this.deps.enrollment.enroll(noteId, "editor");
 	}

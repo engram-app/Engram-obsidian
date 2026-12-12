@@ -48,6 +48,11 @@ const REMOTE = Symbol("remote");
 const DISK = Symbol("disk");
 /** IndexedDB key, in the doc's own store, of the note's merge base. */
 const MERGE_BASE_KEY = "merge-base";
+/** The note's lineage generation (`notes.crdt_generation`, wire `gen`), kept
+ *  in the doc's own IndexedDB database so it is cleared together with the doc
+ *  state and can never outlive it (docs/context/crdt-lineage-generation.md).
+ *  A missing record is generation 0. */
+const GEN_KEY = "lineage-gen";
 /** Mark a non-resident note's stored base invalid when it does not hash to
  *  `hash`, in one IndexedDB transaction on y-indexeddb's `custom` store,
  *  without loading the doc. A missing database is never created: the
@@ -186,6 +191,10 @@ function snapshotOf(doc: Y.Doc): Uint8Array {
 
 interface Entry {
 	doc: Y.Doc;
+	/** Lineage generation of this doc's bytes (`GEN_KEY`). Every frame the
+	 *  provider sends carries it, and bytes of any other generation are never
+	 *  applied to this doc. Loaded before the provider activates. */
+	gen: number;
 	provider: NoteProvider;
 	persistence: IndexeddbPersistence;
 	text: Y.Text;
@@ -294,7 +303,11 @@ export interface ProviderRegistryOpts {
 	 *  call time so a reconnect is transparent. `kind` separates peer-vouched
 	 *  `"handshake"` traffic from an originated `"op"` so the create-ack gate
 	 *  holds ops only. */
-	send: (noteId: string, frame: string, kind: FrameKind) => boolean;
+	send: (noteId: string, frame: string, kind: FrameKind, gen: number) => boolean;
+	/** Server bytes of ANOTHER generation reached this note (dropped). Newer:
+	 *  this doc is an old lineage. Older: a late frame, or a server restored
+	 *  from before a compaction. `LineageRecovery` tells which and recovers. */
+	onLineageMismatch?: (noteId: string, gen: number) => void;
 	/** Write a REMOTE-merged doc back to disk (echo-suppressed). Returns false /
 	 *  throws on a real write failure so applyRemoteUpdate can propagate it. */
 	onFlushToDisk: (
@@ -381,6 +394,12 @@ export class ProviderRegistry {
 	/** The path each tombstoned id was deleted AT, when known. An upsert at a
 	 *  different path is the other leg of a rename (see `reviveRelocated`). */
 	private readonly removedAtPath = new Map<string, string>();
+	/** Generation a re-created doc starts at, set by `resetLineage` after the
+	 *  old doc's data is cleared, consumed once the new doc persisted it. */
+	private readonly forcedGen = new Map<string, number>();
+	/** Notes whose old-lineage doc is being cleared (`resetLineage`). No entry
+	 *  may open on the store while its database is being deleted. */
+	private readonly resetting = new Set<string>();
 	private connected = false;
 	/** note_ids with an OPEN room — those advertising syncStep1 (the down-sync
 	 *  pull). Only enroll/startSync adds; a cold SEND or fan-out RECEIVE never
@@ -476,7 +495,8 @@ export class ProviderRegistry {
 	/** Liveness: a tombstoned note is dead until the server brings the same id
 	 *  back (`revive`) or the stack is torn down (destroyAll). */
 	private assertAlive(noteId: string): void {
-		if (this.removed.has(noteId)) throw new NoteDestroyedError(noteId);
+		if (this.removed.has(noteId) || this.resetting.has(noteId))
+			throw new NoteDestroyedError(noteId);
 	}
 
 	/** Ingest ONLY the frontmatter of a disk read into `noteId`'s doc.
@@ -576,8 +596,9 @@ export class ProviderRegistry {
 			// production runs and what tests/crdt/wiring.test.ts pins. A duplicate
 			// here could silently drift from the shipped one (it did: the suite
 			// exercised only the duplicate, so #1130 could regress green).
+			// The frame is this doc's bytes, so it carries this doc's generation.
 			send: (frame, kind) => {
-				return this.opts.send(noteId, frame, kind);
+				return this.opts.send(noteId, frame, kind, entry.gen);
 			},
 
 			onSynced: () => {
@@ -595,6 +616,7 @@ export class ProviderRegistry {
 		persistence.on("error", (err: unknown) => this.opts.onPersistError?.(noteId, err));
 		const entry: Entry = {
 			doc,
+			gen: this.forcedGen.get(noteId) ?? 0,
 			provider,
 			persistence,
 			text,
@@ -701,6 +723,8 @@ export class ProviderRegistry {
 				});
 		});
 		entry.ready = persistence.whenSynced.then(async () => {
+			// The generation first: the provider's first frame carries it.
+			await this.loadGeneration(noteId, entry);
 			// IndexedDB replay is done: the doc holds the persisted state and the
 			// replay updates were dropped (provider was muted). NOW start broadcasting
 			// local edits, then connect — setConnected sends syncStep1 (the state
@@ -1237,10 +1261,13 @@ export class ProviderRegistry {
 	 *  nothing, so every later catch-up compared equal hashes and skipped it
 	 *  forever. A dropped update is not a failure worth throwing over; it just
 	 *  cannot be reported as success. */
-	async applyRemoteUpdate(noteId: string, update: Uint8Array): Promise<boolean> {
+	async applyRemoteUpdate(noteId: string, update: Uint8Array, gen = 0): Promise<boolean> {
 		if (this.removed.has(noteId)) return false; // deleted — a late fan-out must not resurrect
+		if (this.resetting.has(noteId)) return false; // the adopt that follows carries it
 		const e = await this.entry(noteId);
 		if (!e.lifetime.active) return false; // destroyed while we awaited hydration
+		// Never merge bytes of one lineage into a doc of another (#958).
+		if (!this.sameGeneration(noteId, e, gen)) return false;
 		// Apply with the PROVIDER as origin (NOT a distinct REMOTE symbol): the
 		// provider's update handler suppresses its own origin, so a fanned-out update
 		// is NOT re-broadcast to the server. Applying it as a foreign origin (the old
@@ -1469,8 +1496,11 @@ export class ProviderRegistry {
 
 	/** Route an inbound wire frame to its provider (creating it if a fan-out
 	 *  announced a note this device hasn't opened). */
-	async receive(noteId: string, frameB64: string): Promise<void> {
+	async receive(noteId: string, frameB64: string, gen = 0): Promise<void> {
+		if (this.resetting.has(noteId)) return; // the adopt that follows carries it
 		const e = await this.entry(noteId);
+		// A frame of another lineage is dropped whole (#958), handshake or not.
+		if (!this.sameGeneration(noteId, e, gen)) return;
 		// Only a note on the resend list needs the coverage proof; skip the
 		// decode (a whole STEP2 update) for every other frame.
 		const peer = this.resendIds.has(noteId) ? readHandshakeFrame(frameB64) : null;
@@ -1756,6 +1786,119 @@ export class ProviderRegistry {
 	 *  without re-pushing full state. */
 	async flattenIfBloated(_noteId: string): Promise<boolean> {
 		return false;
+	}
+
+	// --- Lineage generation (docs/context/crdt-lineage-generation.md) ----------
+
+	/** False when `gen` is not this doc's generation: the bytes must be
+	 *  dropped, and the caller is told (`onLineageMismatch`). A NEWER one
+	 *  means this doc is an old lineage; an older one is a late frame from
+	 *  before a compaction this device adopted, or a restored server. */
+	private sameGeneration(noteId: string, e: Entry, gen: number): boolean {
+		if (gen === e.gen) return true;
+		rlog().info(
+			"crdt",
+			`lineage: dropped gen ${gen} bytes for ${noteId} (doc is gen ${e.gen})`,
+		);
+		this.opts.onLineageMismatch?.(noteId, gen);
+		return false;
+	}
+
+	/** The generation of `noteId`'s local doc (hydrates it). */
+	async generation(noteId: string): Promise<number> {
+		return (await this.entry(noteId)).gen;
+	}
+
+	/** The generation of a RESIDENT doc, else of the doc a reset is opening,
+	 *  else 0. For synchronous callers (the live binding) that only ask about
+	 *  resident docs; anything that sends or applies bytes uses `generation`. */
+	generationSync(noteId: string): number {
+		return this.entries.get(noteId)?.gen ?? this.forcedGen.get(noteId) ?? 0;
+	}
+
+	/** A server frame or reply named a generation other than this device's
+	 *  doc (lineage_stale, a pushed frame): start recovery. */
+	noteLineageMismatch(noteId: string, gen: number): void {
+		this.opts.onLineageMismatch?.(noteId, gen);
+	}
+
+	/** The doc's full state, its generation, its projected text and a
+	 *  snapshot (state vector + delete set), all read in one synchronous step,
+	 *  so they describe the same state. `crdt_rebase` sends `update`;
+	 *  `resetLineage` refuses if the doc moved past `snapshot`. */
+	async encodeLineage(
+		noteId: string,
+	): Promise<{ gen: number; update: Uint8Array; snapshot: Uint8Array; text: string }> {
+		const e = await this.entry(noteId);
+		return {
+			gen: e.gen,
+			update: Y.encodeStateAsUpdate(e.doc),
+			snapshot: snapshotOf(e.doc),
+			text: this.project(e),
+		};
+	}
+
+	/** Record `gen` for a doc the server says is ALREADY of that generation
+	 *  (`crdt_rebase` answered `lineage_current`: the doc is an adopted newer
+	 *  lineage whose record was lost). Keeps the doc. */
+	async setGeneration(noteId: string, gen: number): Promise<void> {
+		const e = await this.entry(noteId);
+		e.gen = gen;
+		await e.persistence.set(GEN_KEY, gen);
+	}
+
+	/** Drop `noteId`'s old-lineage doc and start an EMPTY doc of generation
+	 *  `gen`, for the caller to fill from the server's state (adopt). Not a
+	 *  delete: no tombstone, so the note stays alive.
+	 *
+	 *  Refuses (false, nothing touched) when the doc moved past `expected`
+	 *  (a snapshot from `encodeLineage`): an edit made after the state the
+	 *  server merged would be lost with the doc. The check and the end of the
+	 *  doc's lifetime run with no await between them.
+	 *
+	 *  Order (#958): the old database is deleted FIRST, and the new generation
+	 *  is written only into the new database. A crash in between leaves no
+	 *  doc (recovers as an empty gen-0 doc), never the old doc tagged with the
+	 *  new generation, which would merge the old lineage into the new one. */
+	async resetLineage(noteId: string, gen: number, expected: Uint8Array): Promise<boolean> {
+		const e = await this.entry(noteId);
+		if (!e.lifetime.active) return false;
+		if (!Y.equalSnapshots(Y.snapshot(e.doc), Y.decodeSnapshot(expected))) return false;
+		this.resetting.add(noteId);
+		try {
+			await this.destroy(noteId, true);
+		} finally {
+			this.resetting.delete(noteId);
+		}
+		this.forcedGen.set(noteId, gen);
+		try {
+			await this.entry(noteId);
+		} catch (err) {
+			// The generation could not be stored: never use this doc.
+			await this.destroy(noteId, false);
+			throw err;
+		}
+		return true;
+	}
+
+	/** Read the stored generation, or store the one a reset asked for. A failed
+	 *  write of a forced generation rejects `ready`, so the doc is never used
+	 *  without its generation on record. */
+	private async loadGeneration(noteId: string, e: Entry): Promise<void> {
+		const forced = this.forcedGen.get(noteId);
+		if (forced !== undefined) {
+			e.gen = forced;
+			await e.persistence.set(GEN_KEY, forced);
+			if (this.forcedGen.get(noteId) === forced) this.forcedGen.delete(noteId);
+			return;
+		}
+		try {
+			const stored: unknown = await e.persistence.get(GEN_KEY);
+			e.gen = Number.isInteger(stored) && (stored as number) >= 0 ? (stored as number) : 0;
+		} catch (err) {
+			// Unreadable: 0, which the server fences (lineage_stale / lineage_current).
+			this.opts.onPersistError?.(noteId, err);
+		}
 	}
 
 	// --- True teardown (delete / rename / unload) -------------------------------

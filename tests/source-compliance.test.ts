@@ -407,7 +407,7 @@ describe("privacy — no content retention for export", () => {
 		// appends one. Neither loosens what is pinned: the payload object shape,
 		// the argument list and their order still have to match exactly.
 		const wireStatement =
-			/^(?:return)?this\.send\(\[this\.crdtJoinRef,[^{}]*\{\s*doc_id:\s*docId,\s*b64,\s*\.\.\.this\.editTimes\(docId,b64\)\s*\},?\]\);$/;
+			/^(?:return)?this\.send\(\[this\.crdtJoinRef,[^{}]*\{\s*doc_id:\s*docId,\s*b64,\s*gen,\s*\.\.\.this\.editTimes\(docId,b64\)\s*\},?\]\);$/;
 
 		// The per-vault index room's wire send (#362). A SECOND exact form rather
 		// than a loosened first one: it differs only by having no doc_id — there
@@ -451,7 +451,13 @@ describe("privacy — no content retention for export", () => {
 		// whole method signature: the forms are transcriptions of what the
 		// extractor actually produces, not of what the source looks like.
 		const crdtDocUpdateWireStatement =
-			/^asynccrdtDocUpdate\(docId:string,b64:string,updateId:string\):Promise<\{head:string\}>\{return\(awaitthis\.sendRequest\("",\{doc_id:docId,b64,update_id:updateId,\.\.\.this\.fileTimes\(docId\),\}\)\)as\{head:string;$/;
+			/^asynccrdtDocUpdate\(docId:string,b64:string,updateId:string,gen=0,\):Promise<\{head:string\}>\{return\(awaitthis\.sendRequest\("",\{doc_id:docId,b64,update_id:updateId,gen,\.\.\.this\.fileTimes\(docId\),\}\)\)as\{head:string;$/;
+
+		// The FIFTH (lineage generation): `NoteChannel.crdtRebase` sends the
+		// whole old-lineage doc once so the server can merge its unsynced ops.
+		// Same exact-statement principle as the two `sendRequest` forms above.
+		const crdtRebaseWireStatement =
+			/^asynccrdtRebase\(docId:string,gen:number,b64:string\):Promise<CrdtRebaseReply>\{return\(awaitthis\.sendRequest\("",\{doc_id:docId,gen,b64\},30000,\)\)asCrdtRebaseReply;$/;
 
 		const findings: Finding[] = [];
 		for (const f of sources) {
@@ -474,7 +480,8 @@ describe("privacy — no content retention for export", () => {
 						!wireStatement.test(statement) &&
 						!indexWireStatement.test(statement) &&
 						!crdtCreateWireStatement.test(statement) &&
-						!crdtDocUpdateWireStatement.test(statement)
+						!crdtDocUpdateWireStatement.test(statement) &&
+						!crdtRebaseWireStatement.test(statement)
 					) {
 						findings.push({
 							file: f.rel,

@@ -36,6 +36,7 @@ import { editorInfoField } from "obsidian";
 import type * as Y from "yjs";
 import { noteRef } from "../../note-ref";
 import { rlog } from "../../remote-log";
+import { isDestroyedError } from "../destroyed-error";
 import { merge3 } from "../lca-merge";
 import { hasCr, lfEditsToRaw, toLf } from "../line-endings";
 import { liftBodyFence } from "../note-seed";
@@ -117,6 +118,9 @@ export interface LiveBindingCoordinator {
 	resolveId(path: string): string;
 	/** Sync handle to the resident Y.Text + a ready promise (IndexedDB hydration). */
 	residentText(noteId: string): { text: Y.Text; ready: Promise<void> };
+	/** Lineage generation of the resident doc (`ProviderRegistry.generationSync`).
+	 *  A change means the doc was replaced: re-attach. Optional for doubles. */
+	generation?(noteId: string): number;
 	/** Open the note's CRDT room (syncStep1) so edits reach the server. */
 	enroll(noteId: string): void;
 	/** The load gate holds this doc (`ProviderRegistry.awaitsServerState`). */
@@ -163,6 +167,8 @@ export class LiveBindingValue implements PluginValue {
 	 *  old doc; path + noteId stay the same, so this is the only signal that the
 	 *  editor must re-attach off the now-dead doc. */
 	private boundCoordinator: LiveBindingCoordinator | null = null;
+	/** Lineage generation of the doc this editor is bound to. */
+	private gen = 0;
 	/** Forwarding local edits + painting deltas is active (post-reconcile). */
 	private ready = false;
 	/** The user typed into the editor during the async hydration/defer window
@@ -206,8 +212,18 @@ export class LiveBindingValue implements PluginValue {
 		// call to handle. Re-attaching to the new resident Y.Text covers both.
 		const path = editorPath(this.editor);
 		const noteId = path && coordinator ? coordinator.resolveId(path) : null;
-		const bound = { path: this.path, noteId: this.noteId, coordinator: this.boundCoordinator };
-		if (needsReattach(bound, path, noteId, coordinator)) {
+		const bound = {
+			path: this.path,
+			noteId: this.noteId,
+			coordinator: this.boundCoordinator,
+			gen: this.gen,
+		};
+		const gen = noteId && coordinator ? (coordinator.generation?.(noteId) ?? 0) : 0;
+		// The bound doc was dropped under the editor (a lineage reset destroys it
+		// before the new doc exists, with the generation not yet changed): any
+		// edit forwarded into it is lost, so this is a re-attach too.
+		const docDropped = this.ytext !== null && (this.ytext.doc?.isDestroyed ?? true);
+		if (docDropped || needsReattach(bound, path, noteId, coordinator, gen)) {
 			// If this very update carried a user keystroke, it is in the editor but NOT
 			// in the new doc yet (e.g. a genesis ADOPT remap: the key landed in the mint
 			// doc after its content was transferred to serverId). Carry the dirty flag
@@ -216,16 +232,22 @@ export class LiveBindingValue implements PluginValue {
 			const carriedUserEdit =
 				u.docChanged &&
 				u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete"));
+			// Typing already held from an earlier unbound stretch on this same file
+			// (a re-attach that found the doc mid-reset left the binding unbound):
+			// keep it and its base, or this attach adopts the doc over it.
+			const held = path === bound.path && !this.ready && this.dirtySinceAttach;
+			const heldBase = this.preEditText;
 			this.detach();
 			this.attach();
-			if (carriedUserEdit) {
+			if (carriedUserEdit || held) {
 				this.dirtySinceAttach = true;
 				// attach() snapshotted the base AFTER that keystroke, which would make
 				// the merge see "nothing typed" and adopt the doc over it. Rewind to the
 				// pre-update text. Only valid when the FILE is the same (a genesis-adopt
-				// remap); across a real file switch the old text is not this note's base,
-				// so drop it and let the two-way fallback handle it.
-				this.preEditText = path === bound.path ? u.startState.doc.toString() : null;
+				// remap, a lineage reset); across a real file switch the old text is not
+				// this note's base, so drop it and let the two-way fallback handle it.
+				if (path !== bound.path) this.preEditText = null;
+				else this.preEditText = held ? heldBase : u.startState.doc.toString();
 			}
 			return;
 		}
@@ -338,8 +360,18 @@ export class LiveBindingValue implements PluginValue {
 		this.boundCoordinator = coordinator;
 		if (!path || !coordinator) return;
 		const noteId = coordinator.resolveId(path);
-		const { text, ready } = coordinator.residentText(noteId);
+		let resident: { text: Y.Text; ready: Promise<void> };
+		try {
+			resident = coordinator.residentText(noteId);
+		} catch (e) {
+			// The doc is mid-reset (lineage recovery) or deleted: stay unbound.
+			// The recovery's rebind re-attaches once the new doc exists.
+			if (isDestroyedError(e)) return;
+			throw e;
+		}
+		const { text, ready } = resident;
 		this.noteId = noteId;
+		this.gen = coordinator.generation?.(noteId) ?? 0;
 		this.ytext = text;
 		coordinator.enroll(noteId);
 		coordinator.onBind(path, this.viewId);
