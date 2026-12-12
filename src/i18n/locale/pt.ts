@@ -207,6 +207,12 @@ const pt: Dict = {
 	"Engram URL": "URL do Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} está disponível. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		{
+			one: "O Engram encontrou {count} ficheiro que foi importado de fora do seu cofre para a pasta {folders} devido a um erro de sincronização, problema agora resolvido.",
+			many: "O Engram encontrou {count} ficheiros que foram importados de fora do seu cofre para a pasta {folders} devido a um erro de sincronização, problema agora resolvido.",
+			other: "O Engram encontrou {count} ficheiros que foram importados de fora do seu cofre para a pasta {folders} devido a um erro de sincronização, problema agora resolvido.",
+		},
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram é o sistema que permite a sincronização e a pesquisa semântica.",
 	"Engram search": "Engram: pesquisa",
@@ -278,6 +284,8 @@ const pt: Dict = {
 	"Engram: syncing ({count})": "Engram: a sincronizar ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: o servidor aceitou novamente este dispositivo. A sincronização está a ser retomada.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: o servidor enviou um link de início de sessão que não é HTTPS, pelo que não foi aberto.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: esta conta está suspensa, portanto a sincronização está desativada. As suas alterações permanecem neste dispositivo. Contacte {email} para que seja reativada.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -288,6 +296,8 @@ const pt: Dict = {
 		"Engram: este plugin está demasiado desatualizado para sincronizar. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: este cofre já não existe no servidor. Escolha ou crie um cofre para continuar.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: esta versão do Obsidian não consegue armazenar as suas credenciais de forma segura, pelo que são guardadas nas definições do plugin do Cofre. Atualize o Obsidian para que não fique na pasta do Cofre.",
 	"Engram: update required": "Engram: atualização necessária",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: a sua sessão expirou — abra as definições de Engram para reconectar.",
@@ -336,6 +346,7 @@ const pt: Dict = {
 		"Terminado com alguns erros. Abra o registo de sincronização para ver o que falhou.",
 	"First sync, this may take a moment.": "Primeira sincronização, isto pode demorar um momento.",
 	Free: "Gratuito",
+	"From {path}": "De {path}",
 	"Frontmatter could not be parsed": "Não foi possível analisar o frontmatter",
 	"Frontmatter isn't valid YAML.": "O frontmatter não é um YAML válido.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -356,6 +367,7 @@ const pt: Dict = {
 	"Ignored ({count})": "Ignorado ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Ignorado {path} — não será sincronizado até ser restaurado no Centro de sincronização.",
+	"Imported from outside your vault": "Importados de fora do seu cofre",
 	Info: "Informação",
 	"Invalid API key": "Chave API inválida",
 	"It's OK to email me about this": "Pode enviar-me um e-mail sobre isto",
@@ -538,6 +550,8 @@ const pt: Dict = {
 	"Sign-in required to load vaults": "É necessário iniciar sessão para carregar os cofres",
 	"Signed in as {email}": "Iniciado sessão como {email}",
 	Skipped: "Ignorado",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Alguns podem ser originais que foram movidos para lá. Abra a pasta para verificar e mova qualquer ficheiro para o local correto. O Engram não os altera.",
 	"Source: {link}": "Origem: {link}",
 	"Start syncing": "Iniciar a sincronização",
 	Starter: "Starter",
@@ -597,6 +611,7 @@ const pt: Dict = {
 		"O cofre foi alterado durante o carregamento. Feche isto e tente novamente.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Estes ficheiros estão bem. Cada cartão abaixo indica o motivo pelo qual não foram sincronizados.",
+	"They came from:": "Vieram de:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Esta conta está suspensa, portanto as notas não estão a ser enviadas ou recebidas. As alterações feitas neste dispositivo permanecem aqui. Contacte {email} para que seja reativada. A sincronização retoma automaticamente quando isso acontece.",
 	"This account was deleted. Contact support if that is wrong.":
@@ -768,6 +783,11 @@ const pt: Dict = {
 		one: "{count} ficheiro",
 		many: "{count} ficheiros",
 		other: "{count} ficheiros",
+	},
+	"{count} files already up to date": {
+		one: "{count} ficheiro já está atualizado",
+		many: "{count} ficheiros já sincronizados",
+		other: "{count} ficheiros já estão atualizados",
 	},
 	"{count} files not included in your plan": {
 		one: "{count} ficheiro não incluído no plano",

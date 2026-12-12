@@ -168,6 +168,8 @@ const ja: Dict = {
 	"Engram URL": "EngramのURL",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} が利用可能です。{link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		"Engram が、同期の不具合により、お客様の保管庫外から {folders} フォルダにインポートされた {count} 個のファイルを検出しました。この不具合は修正済みです。",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engramは、同期とセマンティック検索を支えるバックエンドです。",
 	"Engram search": "Engram 検索",
@@ -231,6 +233,8 @@ const ja: Dict = {
 	"Engram: syncing ({count})": "Engram: 同期中 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: サーバーがこのデバイスを再度許可しました。同期を再開します。",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: サーバーから送信されたサインインリンクがhttpsでないため、開けませんでした。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: このアカウントは一時停止されており、同期はオフになっています。変更内容は、このデバイスに保存されます。復旧のためは {email} までご連絡ください。",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -241,6 +245,8 @@ const ja: Dict = {
 		"Engram: このプラグインは古く、同期できません。{versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: この保管庫はサーバー上に存在しません。利用可能な保管庫を選択するか、新規作成して続行してください。",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: このバージョンのObsidianでは、サインイン情報を安全に保存できません。保管庫のプラグイン設定に保存されます。Obsidianをアップデートして、保管庫のフォルダから取り出してください。",
 	"Engram: update required": "Engram: 更新が必要です",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: ログインが期限切れです。Engram の設定を開いて再接続してください。",
@@ -274,6 +280,7 @@ const ja: Dict = {
 		"一部のエラーで完了しました。エラーの詳細については、同期ログをご確認ください。",
 	"First sync, this may take a moment.": "初回同期のため、しばらく時間がかかる場合があります。",
 	Free: "無料",
+	"From {path}": "{path} から",
 	"Frontmatter could not be parsed": "フロントマターを解析できませんでした",
 	"Frontmatter isn't valid YAML.": "YAML として無効な Frontmatter です。",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -294,6 +301,7 @@ const ja: Dict = {
 	"Ignored ({count})": "除外 ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"{path} を除外しました。同期センターから復元するまで同期されません。",
+	"Imported from outside your vault": "保管庫外からインポートされたもの",
 	Info: "情報",
 	"Invalid API key": "無効なAPIキー",
 	"It's OK to email me about this": "この件について、メールでご連絡いただいても構いません",
@@ -470,6 +478,8 @@ const ja: Dict = {
 	"Sign-in required to load vaults": "保管庫を読み込むにはサインインが必要です",
 	"Signed in as {email}": "{email} としてサインインしました",
 	Skipped: "スキップ",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"一部は、移動された元のファイルである可能性があります。フォルダを開いて確認し、必要に応じて元の場所に移動してください。Engram は変更しません。",
 	"Source: {link}": "情報源: {link}",
 	"Start syncing": "同期を開始します",
 	Starter: "Starter",
@@ -529,6 +539,7 @@ const ja: Dict = {
 		"保管庫が読み込み中に変更されました。閉じ、再度お試しください。",
 	"These files are fine. Each card below says why they did not sync.":
 		"これらのファイルは問題ありません。各カードには、同期されなかった理由が記載されています。",
+	"They came from:": "以下の場所から:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"このアカウントは一時停止されているため、ノートの送受信が行われません。このデバイス上で行った変更は、ここで保持されます。復旧のためは {email} までご連絡ください。自動的に同期が再開されます。",
 	"This account was deleted. Contact support if that is wrong.":
@@ -648,6 +659,7 @@ const ja: Dict = {
 	'{count} failed. Run "{command}" for details.':
 		'{count}件失敗しました。詳細は "{command}" をご確認ください。',
 	"{count} files": "{count} 個のファイル",
+	"{count} files already up to date": "{count} 個のファイルはすでに最新です",
 	"{count} files not included in your plan": "{count} 個のファイルはプランに含まれていません",
 	"{count} files queued": "{count}つのファイルが処理待ちです",
 	"{count} ignored": "{count}件を除外中",

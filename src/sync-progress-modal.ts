@@ -247,6 +247,8 @@ export class SyncProgressModal extends Modal {
 	private rowsWrap!: HTMLElement;
 	private statusEl!: HTMLElement;
 	private pathEl!: HTMLElement;
+	/** Files the pull found already current (not downloaded); see describeChecked. */
+	private checkedEl!: HTMLElement;
 	private recapEl!: HTMLElement;
 	private failedEl!: HTMLElement;
 	private summaryEl!: HTMLElement;
@@ -309,6 +311,9 @@ export class SyncProgressModal extends Modal {
 		for (const row of this.rows) this.createRow(row);
 
 		this.pathEl = contentEl.createEl("p", { text: "", cls: "engram-progress-path" });
+
+		this.checkedEl = contentEl.createEl("p", { text: "", cls: "engram-progress-subtext" });
+		this.checkedEl.hidden = true;
 
 		this.recapEl = contentEl.createEl("p", { text: "", cls: "engram-progress-subtext" });
 		this.recapEl.hidden = true;
@@ -431,6 +436,12 @@ export class SyncProgressModal extends Modal {
 
 		this.statusEl.setText(t("Syncing…"));
 		this.pathEl.setText(progress.currentPath ?? "");
+		// Stays up through completion: the recap counts downloads only.
+		const checked = describeChecked(progress.checked);
+		if (checked) {
+			this.checkedEl.setText(checked);
+			this.checkedEl.hidden = false;
+		}
 		this.renderRows();
 	}
 
@@ -511,6 +522,13 @@ export class SyncProgressModal extends Modal {
  *  progress bar (every phase), and the modal's fallback for a phase the plan
  *  did not predict — the two surfaces deliberately share one map so they can
  *  never disagree on wording again. */
+/** The pull's "checked, already current here" count as one line, or "" when
+ *  there is none (see `SyncProgress.checked`). Shown beside the download
+ *  count, never inside it: these files were not downloaded. */
+export function describeChecked(checked: number | undefined): string {
+	return checked ? t("{count} files already up to date", { count: checked }) : "";
+}
+
 export function phaseFallbackLabel(): Record<SyncProgress["phase"], string> {
 	return {
 		deleting: t("Deleting"),

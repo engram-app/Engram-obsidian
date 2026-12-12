@@ -1458,6 +1458,45 @@ describe("EngramApi", () => {
 		});
 	});
 
+	describe("matchAttachmentDigests", () => {
+		const item = (path: string) => ({ path, plaintext_digest: "ab".repeat(32) });
+
+		test("sends nothing until the backend advertises the endpoint", async () => {
+			expect((await api.matchAttachmentDigests([item("a.png")])).size).toBe(0);
+			expect(mockRequestUrl).not.toHaveBeenCalled();
+		});
+
+		test("POSTs the pairs and maps the matches to their server hashes", async () => {
+			mockRequestUrl.mockResolvedValueOnce({
+				status: 200,
+				json: { matches: [{ path: "a.png", content_hash: "h1" }] },
+			} as any);
+			api.setAttachmentHashMatch(true);
+
+			const out = await api.matchAttachmentDigests([item("a.png"), item("b.png")]);
+
+			const opts = mockRequestUrl.mock.calls[0][0] as any;
+			expect(opts.method).toBe("POST");
+			expect(opts.url).toContain("/attachments/hash-match");
+			expect(JSON.parse(opts.body)).toEqual({ items: [item("a.png"), item("b.png")] });
+			expect([...out]).toEqual([["a.png", "h1"]]);
+		});
+
+		test("splits a batch over the server cap into capped requests", async () => {
+			mockRequestUrl.mockResolvedValue({ status: 200, json: { matches: [] } } as any);
+			api.setAttachmentHashMatch(true);
+
+			await api.matchAttachmentDigests(
+				Array.from({ length: 1001 }, (_, i) => item(`${i}.png`)),
+			);
+
+			const sizes = mockRequestUrl.mock.calls.map(
+				(c) => JSON.parse((c[0] as any).body).items.length,
+			);
+			expect(sizes).toEqual([500, 500, 1]);
+		});
+	});
+
 	describe("deleteAttachment", () => {
 		test("sends POST /attachments/batch-delete with the path and an idempotency key", async () => {
 			mockRequestUrl.mockResolvedValueOnce({ status: 200, json: { deleted: 1 } } as any);
@@ -2115,6 +2154,7 @@ describe("upgrade_url scheme validation", () => {
 		expect(await upgradeUrlFrom402("javascript:alert(1)")).toBeNull();
 		expect(await upgradeUrlFrom402("file:///etc/passwd")).toBeNull();
 		expect(await upgradeUrlFrom402("not a url")).toBeNull();
+		expect(await upgradeUrlFrom402("http://evil.example/upgrade")).toBeNull();
 	});
 
 	test("http(s) upgrade_url is preserved", async () => {

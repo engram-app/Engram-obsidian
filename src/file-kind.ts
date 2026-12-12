@@ -24,3 +24,27 @@ export function isCrdtEligiblePath(path: string): boolean {
 export function docKindFor(path: string): "note" | "canvas" {
 	return isCanvasPath(path) ? "canvas" : "note";
 }
+
+/** Binary file extensions that sync as attachments. */
+export const BINARY_EXTENSIONS: ReadonlySet<string> = new Set([
+	"png",
+	"jpg",
+	"jpeg",
+	"gif",
+	"bmp",
+	"svg",
+	"webp",
+	"pdf",
+	"mp3",
+	"wav",
+	"ogg",
+	"m4a",
+	"webm",
+	"flac",
+	"mp4",
+	"mov",
+	"zip",
+]);
+
+/** Text extensions that sync as notes. Canvas files are text (JSON). */
+export const TEXT_EXTENSIONS: ReadonlySet<string> = new Set(["md", "canvas"]);

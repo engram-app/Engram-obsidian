@@ -217,6 +217,13 @@ const ru: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} доступен. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		{
+			one: "Engram обнаружил {count} файл, которые были импортированы извне вашего хранилища в папку {folders} из-за ошибки синхронизации, которая сейчас исправлена.",
+			few: "Engram обнаружил {count} файла, которые были импортированы извне вашего хранилища в папку {folders} из-за ошибки синхронизации, которая теперь исправлена.",
+			many: "Engram обнаружил {count} файлов, которые были импортированы извне вашего хранилища в папку {folders} из-за ошибки синхронизации, которая теперь исправлена.",
+			other: "Engram обнаружил {count} файлов, которые были импортированы извне вашего хранилища в папку {folders} из-за ошибки синхронизации, которая теперь исправлена.",
+		},
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram — это серверная часть, обеспечивающая синхронизацию и смысловой поиск.",
 	"Engram search": "Поиск по Engram",
@@ -290,6 +297,8 @@ const ru: Dict = {
 	"Engram: syncing ({count})": "Engram: синхронизация ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: сервер снова принимает это устройство. Синхронизация возобновляется.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: сервер отправил ссылку для входа, которая не использует протокол https, поэтому она не была открыта.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: эта учётная запись приостановлена, поэтому синхронизация отключена. Ваши изменения остаются на этом устройстве. Свяжитесь с {email}, чтобы восстановить синхронизацию.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -300,6 +309,8 @@ const ru: Dict = {
 		"Engram: этот плагин слишком старый для синхронизации. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: это хранилище больше не существует на сервере. Выберите или создайте хранилище, чтобы продолжить.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: эта версия Obsidian не может безопасно хранить ваши данные для входа, поэтому они сохраняются в настройках плагина хранилища. Обновите Obsidian, чтобы они не хранились в папке хранилища.",
 	"Engram: update required": "Engram: требуется обновление",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: ваш сеанс завершен — откройте настройки Engram, чтобы подключиться заново.",
@@ -353,6 +364,7 @@ const ru: Dict = {
 	"First sync, this may take a moment.":
 		"Первая синхронизация, это может занять некоторое время.",
 	Free: "Бесплатно",
+	"From {path}": "Из {path}",
 	"Frontmatter could not be parsed": "Не удалось обработать метаданные",
 	"Frontmatter isn't valid YAML.": "Заголовок не является допустимым YAML.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -373,6 +385,7 @@ const ru: Dict = {
 	"Ignored ({count})": "Исключено ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Игнорировано {path} — синхронизация будет возобновлена после восстановления из Центра синхронизации.",
+	"Imported from outside your vault": "Импортированы извне вашего хранилища",
 	Info: "Информация",
 	"Invalid API key": "Неверный ключ API",
 	"It's OK to email me about this": "Вы можете написать мне об этом по электронной почте",
@@ -557,6 +570,8 @@ const ru: Dict = {
 	"Sign-in required to load vaults": "Для загрузки хранилищ требуется авторизация",
 	"Signed in as {email}": "Вошли как {email}",
 	Skipped: "Пропущено",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Некоторые из них могут быть оригинальными файлами, которые были перемещены туда. Откройте папку, чтобы проверить их и переместить обратно, если это необходимо. Engram не изменит их.",
 	"Source: {link}": "Источник: {link}",
 	"Start syncing": "Начать синхронизацию",
 	Starter: "Starter",
@@ -616,6 +631,7 @@ const ru: Dict = {
 		"Хранилище изменилось во время загрузки. Закройте это окно и попробуйте снова.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Эти файлы в порядке. Каждая карточка ниже объясняет, почему они не были синхронизированы.",
+	"They came from:": "Они были импортированы из:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Эта учётная запись приостановлена, поэтому заметки не отправляются и не получаются. Изменения, сделанные на этом устройстве, остаются здесь. Свяжитесь с {email}, чтобы восстановить синхронизацию. Синхронизация возобновится автоматически после этого.",
 	"This account was deleted. Contact support if that is wrong.":
@@ -799,6 +815,12 @@ const ru: Dict = {
 		few: "{count} файла",
 		many: "{count} файлов",
 		other: "{count} файла",
+	},
+	"{count} files already up to date": {
+		one: "{count} файл уже обновлены",
+		few: "{count} файла уже обновлены",
+		many: "{count} файлов уже обновлены",
+		other: "{count} файлов уже синхронизированы",
 	},
 	"{count} files not included in your plan": {
 		one: "{count} файл не входят в ваш план",

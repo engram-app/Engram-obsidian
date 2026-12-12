@@ -1,6 +1,7 @@
 {
 	"de": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -31,6 +32,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -51,6 +53,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -69,6 +72,7 @@
 	},
 	"es": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -99,6 +103,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -119,6 +124,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -137,6 +143,7 @@
 	},
 	"fr": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -167,6 +174,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -187,6 +195,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -205,6 +214,7 @@
 	},
 	"id": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -235,6 +245,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -255,6 +266,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -273,6 +285,7 @@
 	},
 	"it": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -303,6 +316,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -323,6 +337,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -341,6 +356,7 @@
 	},
 	"ja": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -374,6 +390,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -394,6 +411,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -412,6 +430,7 @@
 	},
 	"ko": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -445,6 +464,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -465,6 +485,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -483,6 +504,7 @@
 	},
 	"ms": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -513,6 +535,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -533,6 +556,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -551,6 +575,7 @@
 	},
 	"pl": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -581,6 +606,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -601,6 +627,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -619,6 +646,7 @@
 	},
 	"pt": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -649,6 +677,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -669,6 +698,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -687,6 +717,7 @@
 	},
 	"pt-BR": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -717,6 +748,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -737,6 +769,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -755,6 +788,7 @@
 	},
 	"ru": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -785,6 +819,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -805,6 +840,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -823,6 +859,7 @@
 	},
 	"tr": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -856,6 +893,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -876,6 +914,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -894,6 +933,7 @@
 	},
 	"vi": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -924,6 +964,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -944,6 +985,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -962,6 +1004,7 @@
 	},
 	"zh": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -995,6 +1038,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -1015,6 +1059,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",
@@ -1033,6 +1078,7 @@
 	},
 	"zh-TW": {
 		"descriptions": {
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
@@ -1067,6 +1113,7 @@
 			"Engram Sync: pulled {count} changes": "Engram Sync: pulled {count} change",
 			"Engram Sync: pulled {count} files from server": "Engram Sync: pulled {count} file from server",
 			"Engram Sync: pushed {count} files": "Engram Sync: pushed {count} file",
+			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram found {count} file that was imported from outside your vault into the {folders} folder by a sync bug, now fixed.",
 			"Engram: offline ({count} queued)": "Engram: offline ({count} queued)",
 			"Engram: plan upgraded — syncing {count} attachments…": "Engram: plan upgraded — syncing {count} attachment…",
 			"Engram: {count} attachments skipped. See Sync Center for why.": "Engram: {count} attachment skipped. See Sync Center for why.",
@@ -1086,6 +1133,7 @@
 			"{count} diverged": "{count} diverged",
 			"{count} failed. Run \"{command}\" for details.": "{count} failed. Run \"{command}\" for details.",
 			"{count} files": "{count} file",
+			"{count} files already up to date": "{count} file already up to date",
 			"{count} files not included in your plan": "{count} file not included in your plan",
 			"{count} files queued": "{count} file queued",
 			"{count} ignored": "{count} ignored",

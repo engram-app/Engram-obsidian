@@ -219,8 +219,11 @@ export function t(key: string, vars?: Vars): UIText {
 /** The translated, unfilled template for `key`, plural form chosen by `vars.count`. */
 function lookup(key: string, vars?: Vars): string {
 	const code = currentLocale();
-	const entry = dictFor(code)?.[key] ?? enPlurals[key];
+	const own = dictFor(code)?.[key];
+	// English forms take English plural rules: ru calls 21 "one", which would
+	// pick "found 21 file" from the English fallback.
+	const [entry, rules] = own === undefined ? [enPlurals[key], "en"] : [own, code];
 	if (typeof entry === "string") return entry;
-	if (entry) return pickPlural(entry, code, vars) ?? key;
+	if (entry) return pickPlural(entry, rules, vars) ?? key;
 	return key;
 }

@@ -171,6 +171,8 @@ const id: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} tersedia. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		"Engram menemukan {count} berkas yang diimpor dari luar Vault Anda ke folder {folders} karena kesalahan sinkronisasi, yang sekarang sudah diperbaiki.",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram adalah backend yang mendukung sinkronisasi dan pencarian semantik.",
 	"Engram search": "Engram pencarian",
@@ -234,6 +236,8 @@ const id: Dict = {
 	"Engram: syncing ({count})": "Engram: sedang menyinkronkan ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: server menerima perangkat ini lagi. Sinkronisasi sedang dilanjutkan.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: server mengirim tautan masuk yang bukan https, sehingga tidak dibuka.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: akun ini ditangguhkan, sehingga sinkronisasi dimatikan. Perubahan Anda tetap di perangkat ini. Hubungi {email} untuk mengaktifkannya kembali.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -244,6 +248,8 @@ const id: Dict = {
 		"Engram: plugin ini terlalu lama untuk melakukan sinkronisasi. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: vault ini tidak lagi ada di server. Pilih atau buat vault untuk melanjutkan.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: versi Obsidian ini tidak dapat menyimpan informasi masuk Anda dengan aman, jadi disimpan di pengaturan plugin Vault. Perbarui Obsidian agar tidak berada di folder Vault.",
 	"Engram: update required": "Engram: pembaruan diperlukan",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: sesi login Anda telah berakhir — buka pengaturan Engram untuk menghubungkan kembali.",
@@ -279,6 +285,7 @@ const id: Dict = {
 		"Selesai dengan beberapa kesalahan. Buka log sinkronisasi untuk melihat apa yang gagal.",
 	"First sync, this may take a moment.": "Sinkronisasi pertama, ini mungkin memerlukan waktu.",
 	Free: "Gratis",
+	"From {path}": "Dari {path}",
 	"Frontmatter could not be parsed": "Frontmatter tidak dapat diproses",
 	"Frontmatter isn't valid YAML.": "Frontmatter bukan YAML yang valid.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -299,6 +306,7 @@ const id: Dict = {
 	"Ignored ({count})": "Diabaikan ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Diabaikan {path} — tidak akan disinkronkan sampai dipulihkan dari Pusat Sinkronisasi.",
+	"Imported from outside your vault": "Diimpor dari luar Vault Anda",
 	Info: "Informasi",
 	"Invalid API key": "Kunci API tidak valid",
 	"It's OK to email me about this": "Tidak apa-apa untuk mengirim email kepada saya tentang ini",
@@ -478,6 +486,8 @@ const id: Dict = {
 	"Sign-in required to load vaults": "Login diperlukan untuk memuat Vault",
 	"Signed in as {email}": "Masuk sebagai {email}",
 	Skipped: "Dilewati",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Beberapa mungkin adalah file asli yang dipindahkan ke sana. Buka folder untuk memeriksanya dan pindahkan kembali ke tempat yang seharusnya. Engram tidak akan mengubahnya.",
 	"Source: {link}": "Sumber: {link}",
 	"Start syncing": "Mulai sinkronisasi",
 	Starter: "Starter",
@@ -537,6 +547,7 @@ const id: Dict = {
 		"Vault berubah saat sedang dimuat. Tutup ini dan coba lagi.",
 	"These files are fine. Each card below says why they did not sync.":
 		"File-file ini tidak masalah. Setiap kartu di bawah menjelaskan mengapa tidak disinkronkan.",
+	"They came from:": "Berasal dari:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Akun ini ditangguhkan, sehingga catatan tidak dikirim atau diterima. Perubahan yang dibuat di perangkat ini tetap di sini. Hubungi {email} untuk mengaktifkannya kembali. Sinkronisasi akan berlanjut secara otomatis setelah itu.",
 	"This account was deleted. Contact support if that is wrong.":
@@ -660,6 +671,7 @@ const id: Dict = {
 	'{count} failed. Run "{command}" for details.':
 		'{count} gagal. Jalankan "{command}" untuk detailnya.',
 	"{count} files": "{count} berkas",
+	"{count} files already up to date": "{count} berkas sudah terbaru",
 	"{count} files not included in your plan": "{count} berkas tidak termasuk dalam paket Anda",
 	"{count} files queued": "{count} berkas dalam antrean",
 	"{count} ignored": "{count} diabaikan",

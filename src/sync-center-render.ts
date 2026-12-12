@@ -13,6 +13,11 @@ import { parseReasonMessage, userErrorMessage } from "./i18n/user-error";
 import { type IssueDisposition, issueDisposition, remediation } from "./issue-store";
 import type EngramSyncPlugin from "./main";
 import type { QueuedReason } from "./offline-queue";
+import {
+	findOutsideVaultImports,
+	type OutsideImport,
+	outsideImportsCopy,
+} from "./outside-vault-imports";
 import { formatBytes, planUsageRows } from "./plan-usage";
 import { reportPlanLoadFailure } from "./sync-diagnostics";
 import { ACTION_ICONS } from "./sync-log-modal";
@@ -311,26 +316,23 @@ function renderPlanSkips(parent: HTMLElement, plugin: EngramSyncPlugin, refresh:
  *  (icon + title-with-count), hint line, an actions strip filled by the
  *  caller, and the collapsed "Show files (N)" list. The two card renderers
  *  were line-for-line copies differing only in buttons and CSS modifier. */
-function renderIssueCard(
-	parent: HTMLElement,
-	plugin: EngramSyncPlugin,
-	refresh: () => void,
-	issues: SyncIssue[],
-	opts: {
-		cardCls: string;
-		icon: string;
-		title: string;
-		hint: string;
-		buttons: (actions: HTMLElement) => void;
-	},
-): void {
+interface CardOpts {
+	cardCls: string;
+	icon: string;
+	title: string;
+	hint: string;
+	buttons: (actions: HTMLElement) => void;
+}
+
+/** The card chrome alone; returns the collapsed file list to fill. */
+function renderCardShell(parent: HTMLElement, count: number, opts: CardOpts): HTMLElement {
 	const card = parent.createDiv({ cls: opts.cardCls });
 
 	const head = card.createDiv({ cls: "engram-sync-center-card-head" });
 	head.createSpan({ cls: "engram-sync-center-card-icon", text: opts.icon });
 	head.createSpan({
 		cls: "engram-sync-center-card-title",
-		text: `${opts.title} (${issues.length})`,
+		text: `${opts.title} (${count})`,
 	});
 
 	card.createEl("p", { cls: "engram-sync-center-card-hint", text: opts.hint });
@@ -339,14 +341,47 @@ function renderIssueCard(
 	opts.buttons(actions);
 
 	const toggle = actions.createEl("button", {
-		text: t("Show files ({count}) ▾", { count: issues.length }),
+		text: t("Show files ({count}) ▾", { count }),
 		cls: "engram-sync-center-card-toggle",
 	});
 	const fileList = card.createDiv({ cls: "engram-sync-center-issue-list is-collapsed" });
 	toggle.addEventListener("click", () => fileList.classList.toggle("is-collapsed"));
+	return fileList;
+}
 
+function renderIssueCard(
+	parent: HTMLElement,
+	plugin: EngramSyncPlugin,
+	refresh: () => void,
+	issues: SyncIssue[],
+	opts: CardOpts,
+): void {
+	const fileList = renderCardShell(parent, issues.length, opts);
 	for (const issue of issues) {
 		renderFileRow(fileList, plugin, refresh, issue);
+	}
+}
+
+/** Files a past sync bug imported from outside the vault (see
+ *  outside-vault-imports.ts). Read only: no buttons, the card clears itself
+ *  once the user moves the files out of `file/`. */
+function renderOutsideImportsCard(parent: HTMLElement, found: OutsideImport[]): void {
+	const copy = outsideImportsCopy(found);
+	const fileList = renderCardShell(parent, found.length, {
+		cardCls: "engram-sync-center-card",
+		icon: "📂",
+		title: copy.title,
+		hint: `${copy.headline} ${copy.guidance}`,
+		buttons: () => {},
+	});
+	for (const f of found) {
+		const row = fileList.createDiv({ cls: "engram-sync-center-issue-row" });
+		const main = row.createDiv({ cls: "engram-sync-center-issue-main" });
+		main.createDiv({ cls: "engram-sync-center-issue-path", text: f.vaultPath });
+		main.createDiv({
+			cls: "engram-sync-center-issue-meta",
+			text: t("From {path}", { path: f.originalPath }),
+		});
 	}
 }
 
@@ -395,13 +430,16 @@ function renderNeedsAttention(
 	// plan-limit issues now render in their own calm "Not synced on your plan"
 	// section above; transient ones go under "Retrying automatically".
 	const groups = groupedByCategory(plugin.syncEngine.issues.all(), ["actionable"]);
-	const total = groups.reduce((n, [, list]) => n + list.length, 0);
+	const issueTotal = groups.reduce((n, [, list]) => n + list.length, 0);
+	const imported = findOutsideVaultImports(plugin.app.vault.getRoot());
+	const total = issueTotal + imported.length;
 
 	const section = parent.createDiv({
 		cls: "engram-sync-center-section engram-sync-center-attention-section",
 	});
 	const heading = sectionHeading(section, t("Needs attention ({count})", { count: total }));
-	if (total > 0) {
+	// Clears sync issues only: imported files are files, not issues.
+	if (issueTotal > 0) {
 		heading.addButton((btn) =>
 			btn.setButtonText(t("Clear all")).onClick(() => {
 				for (const [, list] of groups) {
@@ -421,6 +459,7 @@ function renderNeedsAttention(
 		return;
 	}
 
+	if (imported.length > 0) renderOutsideImportsCard(body, imported);
 	for (const [category, list] of groups) {
 		renderAttentionCard(body, plugin, refresh, category, list);
 	}

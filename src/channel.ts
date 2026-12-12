@@ -416,6 +416,8 @@ export class NoteChannel {
 				rawAttachmentUpload: boolean;
 				rawAttachmentDownload: boolean;
 				attachmentBatchDeleteOrigin: boolean;
+				/** The server answers `POST /attachments/hash-match`. */
+				attachmentHashMatch: boolean;
 				/** Engram#2523 S4: the server takes `folder_op`. */
 				folderOps: boolean;
 		  }) => void)
@@ -1578,6 +1580,7 @@ export class NoteChannel {
 									raw_attachment_upload?: unknown;
 									raw_attachment_download?: unknown;
 									attachment_batch_delete_origin?: unknown;
+									attachment_hash_match?: unknown;
 									folder_ops?: unknown;
 								};
 							};
@@ -1588,6 +1591,7 @@ export class NoteChannel {
 						rawAttachmentDownload: response?.features?.raw_attachment_download === true,
 						attachmentBatchDeleteOrigin:
 							response?.features?.attachment_batch_delete_origin === true,
+						attachmentHashMatch: response?.features?.attachment_hash_match === true,
 						folderOps: response?.features?.folder_ops === true,
 					});
 					const plan = response?.plan;

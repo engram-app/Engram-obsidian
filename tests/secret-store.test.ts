@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { App } from "obsidian";
 import {
+	credentialsInPlaintext,
 	loadSecrets,
 	type SecretStore,
 	secretStoreOf,
@@ -185,5 +186,27 @@ describe("signedOutBySync", () => {
 		expect(
 			signedOutBySync(reload(outDisk, new MemStore()).loaded, outRaw, new MemStore()),
 		).toBe(false);
+	});
+});
+
+describe("credentialsInPlaintext", () => {
+	test("true on an Obsidian without SecretStorage while signed in", () => {
+		expect(credentialsInPlaintext(settings({ refreshToken: "rt" }), null)).toBe(true);
+		expect(credentialsInPlaintext(settings({ apiKey: "k" }), null)).toBe(true);
+	});
+
+	test("counts the stashed backend's credentials too", () => {
+		const s = settings({ inactiveBackend: { refreshToken: "rt" } as any });
+		expect(credentialsInPlaintext(s, null)).toBe(true);
+	});
+
+	test("false when signed out", () => {
+		expect(credentialsInPlaintext(settings(), null)).toBe(false);
+	});
+
+	test("false when SecretStorage holds them", () => {
+		expect(credentialsInPlaintext(settings({ refreshToken: "rt" }), new MemStore())).toBe(
+			false,
+		);
 	});
 });

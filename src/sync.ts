@@ -16,7 +16,7 @@ import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi, MAX_BATCH_FOL
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
-import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
+import { fnv1a, fnv1aBase64, plaintextDigestHex, sha256Hex } from "./content-hash";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import { flushTarget, sameNoteMeaning, splitFrontmatter } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
@@ -39,7 +39,12 @@ import { devLog } from "./dev-log";
 import { ECHO_COOLDOWN_MS } from "./echo-window";
 import { errMsg, isAlreadyGone, isHttpStatus, rateLimitOf, statusOf } from "./error-util";
 import type { ExplicitFolders } from "./explicit-folders";
-import { isCanvasPath as canvasPath, isCrdtEligiblePath as crdtEligiblePath } from "./file-kind";
+import {
+	BINARY_EXTENSIONS,
+	isCanvasPath as canvasPath,
+	isCrdtEligiblePath as crdtEligiblePath,
+	TEXT_EXTENSIONS,
+} from "./file-kind";
 import { fileTimes, msToSeconds } from "./file-times";
 import {
 	type FolderChange,
@@ -56,6 +61,12 @@ import {
 	type StuckMove,
 } from "./folder-ops";
 import { cleanFolderPath } from "./folder-path";
+import {
+	ignoredPathProblem,
+	inboundFileProblem,
+	inboundPathProblem,
+	UnsafeInboundPathError,
+} from "./inbound-path-guard";
 
 /** A `stuckMoves` entry: the persisted shape keyed by `from`, plus whether it
  *  was restored from disk (checked against the file at its first retry). */
@@ -435,38 +446,9 @@ const CONVERGENCE_HOLD_MS = 120_000;
 const DEGRADED_NOTICE_DEBOUNCE_MS = 1500;
 const DEGRADED_NOTICE_DURATION_MS = 10_000;
 
-/** Paths that are always ignored regardless of user settings.
- *  Note: Obsidian's config dir defaults to `.obsidian` but can be customized;
- *  shouldIgnore() reads `app.vault.configDir` at runtime to handle that. */
-const ALWAYS_IGNORED = [".trash/", ".git/"];
-
 // Re-exported so existing importers keep working; the implementation moved to
 // content-hash.ts to stop a hash-only consumer pulling this module in.
 export { fnv1a };
-
-/** Binary file extensions that sync as attachments. */
-const BINARY_EXTENSIONS = new Set([
-	"png",
-	"jpg",
-	"jpeg",
-	"gif",
-	"bmp",
-	"svg",
-	"webp",
-	"pdf",
-	"mp3",
-	"wav",
-	"ogg",
-	"m4a",
-	"webm",
-	"flac",
-	"mp4",
-	"mov",
-	"zip",
-]);
-
-/** All syncable extensions (text + binary). Canvas files are text (JSON). */
-const TEXT_EXTENSIONS = new Set(["md", "canvas"]);
 
 /** MIME types by extension. */
 const MIME_TYPES: Record<string, string> = {
@@ -528,6 +510,10 @@ const DOC_STATE_FRAME = "crdt_doc_state";
 /** Room-free full Yjs state for one note — see `CrdtChannel.crdtDocState`. */
 /** A server folder move as paths on this device; null for an end it cannot place. */
 type FolderMovePaths = { from: string | null; to: string | null };
+
+/** One FILE-unit tick of a replay: a live row written to disk, or, with
+ *  `checked`, one that was already current here (nothing downloaded). */
+type FileTick = (path: string, checked?: boolean) => void;
 
 /** A marker write this device sent: `present` after it, and the number of
  *  the last poll started when it landed (infinite while in flight). */
@@ -1409,6 +1395,7 @@ export class SyncEngine {
 			// a guard reads depends on the caller.
 			this.files.mark(src, "remotelyRenamed", ECHO_COOLDOWN_MS);
 			this.files.mark(dest, "remotelyRenamed", ECHO_COOLDOWN_MS);
+			this.assertInboundPath(dest, "file");
 			await this.renameInVault(file, dest);
 			// The move step: having moved the bytes, move the
 			// bookkeeping that was filed under the old path. Skipping it is not
@@ -4922,18 +4909,32 @@ export class SyncEngine {
 		return this.isBuiltinIgnored(path) || this.isUserIgnored(path);
 	}
 
-	/** Hardcoded ignores — always enforced, cannot be overridden. */
+	/** Hardcoded ignores, always enforced: the vault config dir, VCS and trash
+	 *  dirs in any case or Unicode form, and paths no filesystem should get
+	 *  (inbound-path-guard.ts, the same rule every inbound disk write checks). */
 	private isBuiltinIgnored(path: string): boolean {
-		const configDir = `${this.app.vault.configDir}/`;
-		if (path.startsWith(configDir) || path.includes(`/${configDir}`)) {
-			return true;
-		}
-		for (const pattern of ALWAYS_IGNORED) {
-			if (path.startsWith(pattern) || path.includes(`/${pattern}`)) {
-				return true;
-			}
-		}
-		return false;
+		return path !== "" && ignoredPathProblem(path, this.app.vault.configDir) !== null;
+	}
+
+	/** True when server data for `path` must not be written as a file here:
+	 *  a built-in ignore, or a file type the plugin does not sync. Logged, as
+	 *  the server should never send one. */
+	private refusesInboundFile(path: string): boolean {
+		const problem = inboundFileProblem(path, this.app.vault.configDir);
+		if (!problem) return false;
+		rlog().warn("pull", `Skipped an inbound file (${problem}): ${noteRef(path)}`);
+		return true;
+	}
+
+	/** Backstop at every disk write of server data: throws for a path the
+	 *  callers' checks should already have skipped. */
+	private assertInboundPath(path: string, kind: "file" | "folder"): void {
+		const configDir = this.app.vault.configDir;
+		const problem =
+			kind === "file"
+				? inboundFileProblem(path, configDir)
+				: inboundPathProblem(path, configDir);
+		if (problem) throw new UnsafeInboundPathError(problem);
 	}
 
 	/** The user's own ignores: per-file (Sync Center) and the pattern list. */
@@ -7472,6 +7473,7 @@ export class SyncEngine {
 			let followed = false;
 			try {
 				if (parent) await this.ensureFolder(parent);
+				this.assertInboundPath(to, "folder");
 				await this.renameInVault(folder, to);
 				followed = true;
 				this.recordFolderMove(from, change.seq);
@@ -9352,7 +9354,12 @@ export class SyncEngine {
 						"push",
 						`sanitize-rename skipped: file moved during push (${pushedPath} → ${file.path})`,
 					);
-				} else if (serverPath && serverPath !== pushedPath) {
+				} else if (
+					serverPath &&
+					serverPath !== pushedPath &&
+					// A refused server path is not followed: the note stays where it is.
+					!this.refusesInboundFile(serverPath)
+				) {
 					const localFile = this.app.vault.getFileByPath(pushedPath);
 					if (localFile) {
 						await this.renameInVault(localFile, serverPath);
@@ -10178,7 +10185,7 @@ export class SyncEngine {
 	 *  vault switch would drop a listener out from under a replay that is still
 	 *  unwinding; the replay itself is what a switch has to stop, not its
 	 *  subscribers. */
-	private seqReplayFileListeners = this.track(["destroy"], new Set<(path: string) => void>());
+	private seqReplayFileListeners = this.track(["destroy"], new Set<FileTick>());
 	private seqHealLastAt = 0;
 	private seqHealTimer: number | null = null;
 	private static readonly SEQ_HEAL_COOLDOWN_MS = 4_000;
@@ -10247,6 +10254,8 @@ export class SyncEngine {
 	private async walkOpLog(opts: {
 		seq: number;
 		id: string | null;
+		/** Each fetched page's rows, before any of them reaches `onRow`. */
+		onPageRows?: (rows: SyncChange[]) => Promise<void>;
 		onRow: (c: SyncChange) => void | Promise<void>;
 		onPage?: (seq: number, id: string | null) => void | Promise<void>;
 	}): Promise<void> {
@@ -10273,6 +10282,8 @@ export class SyncEngine {
 				// in its own onRow/onPage work. Both used to look identical.
 				throw new OpLogFetchError(cursor, e);
 			}
+			if (switched()) stop();
+			await opts.onPageRows?.(resp.changes);
 			for (const c of resp.changes) {
 				if (switched()) stop();
 				await opts.onRow(c);
@@ -10392,8 +10403,9 @@ export class SyncEngine {
 			enumerateOnly?: boolean;
 			/** Fired once per non-deleted note/attachment row successfully applied —
 			 *  FILE units (the plan's denominator), not op-log rows. Drives the
-			 *  per-file "pulling" progress the UI seeds from the plan. */
-			onFileApplied?: (path: string) => void;
+			 *  per-file "pulling" progress the UI seeds from the plan. A live row
+			 *  that was already current here ticks with `checked` instead. */
+			onFileApplied?: FileTick;
 			/** When this call COALESCES behind an in-flight replay: true = wait
 			 *  for the running session and return its real counts (the sync
 			 *  modal's honest-recap path); false/absent = return zeros instantly
@@ -10564,10 +10576,10 @@ export class SyncEngine {
 			// starve every later subscriber — including the exclusive owner's own
 			// progress. Pre-fan-out that blast radius was one caller; now it is
 			// all of them, so the guard is load-bearing, not defensive noise.
-			const emitFileApplied = (path: string): void => {
+			const emitFileApplied: FileTick = (path, checked) => {
 				for (const listener of [...this.seqReplayFileListeners]) {
 					try {
-						listener(path);
+						listener(path, checked);
 					} catch (e) {
 						devLog().log("sync", `progress subscriber threw for ${path}: ${errMsg(e)}`);
 					}
@@ -10682,7 +10694,7 @@ export class SyncEngine {
 	private async catchupViaSeqReplayExclusive(opts: {
 		fromZero?: boolean;
 		enumerateOnly?: boolean;
-		onFileApplied?: (path: string) => void;
+		onFileApplied?: FileTick;
 	}): Promise<{
 		applied: number;
 		files: number;
@@ -10710,6 +10722,28 @@ export class SyncEngine {
 			await this.sleep(50);
 		}
 		return null;
+	}
+
+	/** FILE-unit "pulling" progress for the sync UI, one emitter per pull.
+	 *  `current` counts files written to disk, the plan's unit and the one the
+	 *  recap reports. `checked` counts live files found already current here
+	 *  (nothing downloaded), so a pull over a matching vault visibly moves
+	 *  without the download count claiming files it never fetched. */
+	private pullProgress(): FileTick {
+		let pulled = 0;
+		let checked = 0;
+		return (path, isChecked) => {
+			if (isChecked) checked += 1;
+			else pulled += 1;
+			this.onSyncProgress?.({
+				phase: "pulling",
+				current: pulled,
+				total: 0,
+				failed: 0,
+				currentPath: path,
+				...(checked > 0 ? { checked } : {}),
+			});
+		};
 	}
 
 	/** The single catch-up path (socket-only, no REST fallback — a wedged socket
@@ -10742,18 +10776,7 @@ export class SyncEngine {
 		// FILE-unit progress for the sync UI (fullSync's pull leg). Opt-in: the
 		// background poll/reconnect callers emit nothing, exactly as before —
 		// they have no progress surface and never emit a terminal "complete".
-		let pulledFiles = 0;
-		const onFileApplied = opts.reportProgress
-			? (path: string): void => {
-					this.onSyncProgress?.({
-						phase: "pulling",
-						current: ++pulledFiles,
-						total: 0,
-						failed: 0,
-						currentPath: path,
-					});
-				}
-			: undefined;
+		const onFileApplied = opts.reportProgress ? this.pullProgress() : undefined;
 		try {
 			// #283: capture before the fetch so reconcileFromManifest can refuse its
 			// destructive pass if an OAuth swap lands while the manifest is in flight.
@@ -10848,11 +10871,12 @@ export class SyncEngine {
 		/** Note ids and attachment paths live at an IGNORED path (see the set
 		 *  update below). Disjoint from the two sets above. */
 		ignoredLive: Set<string>,
-		/** Session-scoped: keys already counted as downloaded files. Multiple
-		 *  op-log rows for the same note/attachment tick the file counter once. */
+		/** Session-scoped: keys already counted as downloaded files (and, with a
+		 *  `checked:` prefix, as checked ones). Multiple op-log rows for the same
+		 *  note/attachment tick each counter once. */
 		tickedKeys: Set<string>,
 		enumerateOnly = false,
-		onFileApplied?: (path: string) => void,
+		onFileApplied?: FileTick,
 		/** `complete` is false when the walk did NOT reach the end of the feed, so
 		 *  `serverIds`/`serverAttachmentPaths` are a PARTIAL view of the server. Any
 		 *  caller making a delete decision must refuse them: a partial set is
@@ -10913,14 +10937,35 @@ export class SyncEngine {
 		let files = 0;
 		let failed = 0;
 		let deletes = 0;
+		// This page's attachment rows whose local file is already the row's bytes
+		// (server path -> content_hash), proven before the page is applied so
+		// none of them is downloaded just to be found unchanged.
+		let identical = new Map<string, string>();
 		try {
 			await this.walkOpLog({
 				seq: cursor,
 				id: cursorId,
+				onPageRows: enumerateOnly
+					? undefined
+					: async (rows) => {
+							// A speed-up only: if proving fails, every row downloads as before.
+							identical = await this.proveIdenticalAttachments(rows).catch(
+								(e: unknown) => {
+									rlog().warn(
+										"pull",
+										`Attachment identical check skipped: ${errMsg(e)}`,
+									);
+									return new Map<string, string>();
+								},
+							);
+						},
 				onRow: async (c) => {
 					if (!enumerateOnly) {
 						try {
-							const changed = await this.applySyncChange(c);
+							const changed =
+								c.type === "attachment" && !c.deleted && identical.has(c.path)
+									? false
+									: await this.applySyncChange(c);
 							applied += 1;
 							// FILE units for the progress UI: tombstones, folder-marker rows,
 							// and no-op re-applies (rows the vault already matched — applyOp
@@ -10937,6 +10982,22 @@ export class SyncEngine {
 									tickedKeys.add(key);
 									files += 1;
 									onFileApplied?.(c.path);
+								}
+							} else if (
+								!c.deleted &&
+								c.path &&
+								// An id-less note row is a leaked folder marker, not a file.
+								(c.type === "attachment" || c.id) &&
+								!this.shouldIgnore(c.path)
+							) {
+								// Live but already matching here: CHECKED, not downloaded. Its
+								// own tick (`checked`), so the UI shows a pull over a matching
+								// vault moving without the download count (the plan's unit,
+								// which the recap reports) claiming files it never fetched.
+								const key = `${c.type === "attachment" ? "a" : "n"}:${c.id ?? c.path}`;
+								if (!tickedKeys.has(key) && !tickedKeys.has(`checked:${key}`)) {
+									tickedKeys.add(`checked:${key}`);
+									onFileApplied?.(c.path, true);
 								}
 							} else if (c.deleted && changed) {
 								// A tombstone that actually trashed a local file — surfaced
@@ -11993,16 +12054,7 @@ export class SyncEngine {
 
 			// Per-file progress in FILE units (the plan's denominator) — the raw
 			// op-count would balloon past the plan on vaults with delete history.
-			let pulledFiles = 0;
-			const onFileApplied = (path: string): void => {
-				this.onSyncProgress?.({
-					phase: "pulling",
-					current: ++pulledFiles,
-					total: 0,
-					failed: 0,
-					currentPath: path,
-				});
-			};
+			const onFileApplied = this.pullProgress();
 
 			// Destructive wipe MUST decide the trash set from an EXCLUSIVE replay
 			// (real, complete server sets). A coalesced replay returns EMPTY sets —
@@ -13003,6 +13055,10 @@ export class SyncEngine {
 	private lastRelocationTs = this.track(["vault", "destroy"], new Map<string, number>());
 
 	private async moveIfIdRelocated(id: string, newPath: string, eventTs?: number): Promise<void> {
+		// A refused server path is not followed: the note stays where it is.
+		// Checked before any re-key, since the rename below would be refused
+		// and its copy fallback would trash the old file with nothing written.
+		if (this.refusesInboundFile(normalizePath(newPath))) return;
 		// Both authoritative upsert paths (the WS broadcast and the pull feed)
 		// funnel through here, and this runs BEFORE the early return below on
 		// purpose: when the delete leg was processed first it already released the
@@ -13154,6 +13210,7 @@ export class SyncEngine {
 				// call because the event can dispatch synchronously inside it.
 				this.files.mark(normalizePath(priorPath), "remotelyRenamed", ECHO_COOLDOWN_MS);
 				this.files.mark(normalizePath(newPath), "remotelyRenamed", ECHO_COOLDOWN_MS);
+				this.assertInboundPath(normalizePath(newPath), "file");
 				await this.renameInVault(oldFile, normalizePath(newPath));
 				rlog().info(
 					"pull",
@@ -13714,6 +13771,7 @@ export class SyncEngine {
 			devLog().log("pull", `applyChange SKIP (ignored): ${change.path}`);
 			return false;
 		}
+		if (this.refusesInboundFile(change.path)) return false;
 
 		// An op-log row is authoritative (unlike a broadcast, whose inline ""
 		// can be a fabricated meta projection — see handleStreamEvent's ingress
@@ -14521,6 +14579,106 @@ export class SyncEngine {
 		return true;
 	}
 
+	/** Which of one op-log page's attachment rows the vault already holds
+	 *  byte-identical: `server path -> content_hash`. The replay skips those
+	 *  rows instead of downloading each whole file only to find it unchanged
+	 *  (the slow first sync into a matching old vault).
+	 *
+	 *  Proof, never a guess, since the row hash is an HMAC this client cannot
+	 *  compute (see `serverStillHasOurBytes`):
+	 *   - the synced row already pairs that content_hash with the bytes the
+	 *     file still has (the pairing `handleBlobMissing` relies on): no request;
+	 *   - otherwise the server compares the file's v2 plaintext digest with the
+	 *     row (`matchAttachmentDigests`, one call for the page) and the match is
+	 *     recorded as this path's hash + serverHash, as a download would.
+	 *  Only a path whose rows in the page are all live counts (a tombstone
+	 *  between them must still trash), keyed to its last row's hash; earlier
+	 *  rows of a proven path are superseded and skipped with it. Anything
+	 *  unproven, including a backend without the endpoint or a failed call,
+	 *  downloads as before. */
+	private async proveIdenticalAttachments(rows: SyncChange[]): Promise<Map<string, string>> {
+		const proven = new Map<string, string>();
+		const lastHash = new Map<string, string>();
+		// The last row's plaintext size: a local file of another size cannot
+		// hold its bytes, so it is neither read nor hashed (a steady-state
+		// poll's remote edits mostly change the size).
+		const lastSize = new Map<string, number>();
+		const ruledOut = new Set<string>();
+		for (const c of rows) {
+			if (c.type !== "attachment" || !c.path) continue;
+			if (c.deleted || !c.content_hash) ruledOut.add(c.path);
+			else {
+				lastHash.set(c.path, c.content_hash);
+				lastSize.set(c.path, c.size_bytes);
+			}
+		}
+		if (lastHash.size === 0) return proven;
+		const switched = this.vaultFence();
+		const ask: Array<{ path: string; plaintext_digest: string }> = [];
+		const local = new Map<string, { landing: string; hash: number }>();
+		const askServer = this.api.canMatchAttachmentDigests();
+		for (const [path, rowHash] of lastHash) {
+			if (ruledOut.has(path) || this.shouldIgnore(path) || this.refusesInboundFile(path))
+				continue;
+			const landing = this.inboundLandingPath(path);
+			const file = this.app.vault.getFileByPath(landing);
+			if (!file) continue;
+			const size = lastSize.get(path);
+			if (typeof size === "number" && file.stat.size !== size) continue;
+			// A blob this device saw missing: only the download proves it is
+			// back (and clears the issue) or, still missing, re-arms the heal.
+			if (this.issues.get(landing)?.category === "blob_missing") continue;
+			const stored = this.syncState.get(landing);
+			if (!askServer && stored?.serverHash !== rowHash) continue;
+			let bytes: ArrayBuffer;
+			try {
+				bytes = await this.app.vault.readBinary(file);
+			} catch (e) {
+				// Unreadable here: the download path reports it as it always has.
+				devLog().log(
+					"pull",
+					`identical check: read failed for ${noteRef(path)}: ${errMsg(e, path)}`,
+				);
+				continue;
+			}
+			const hash = fnv1aBase64(bytes);
+			if (stored?.serverHash === rowHash && stored.hash === hash) {
+				proven.set(path, rowHash);
+				continue;
+			}
+			if (!askServer) continue;
+			ask.push({ path, plaintext_digest: await plaintextDigestHex(bytes) });
+			local.set(path, { landing, hash });
+		}
+		const byRecord = proven.size;
+		if (ask.length > 0) {
+			let matches: Map<string, string>;
+			try {
+				matches = await this.api.matchAttachmentDigests(ask);
+			} catch (e) {
+				rlog().warn(
+					"pull",
+					`Attachment identical check failed, downloading instead: ${errMsg(e)} | asked=${ask.length}`,
+				);
+				matches = new Map();
+			}
+			if (switched()) return new Map();
+			for (const [path, { landing, hash }] of local) {
+				const rowHash = lastHash.get(path);
+				// A match for any other hash proves a different version.
+				if (rowHash === undefined || matches.get(path) !== rowHash) continue;
+				this.patchSyncedRow(landing, { hash, serverHash: rowHash });
+				proven.set(path, rowHash);
+			}
+		}
+		if (proven.size > 0)
+			rlog().info(
+				"pull",
+				`Attachments already identical, not downloaded: ${proven.size} | by_record=${byRecord} by_server=${proven.size - byRecord} asked=${ask.length}`,
+			);
+		return proven;
+	}
+
 	/** Apply a remote attachment change to the vault.
 	 *  If contentBase64 is provided (from WebSocket), use it directly. Otherwise fetch it.
 	 *  Returns true when a file was actually created, modified, or trashed. */
@@ -14532,6 +14690,7 @@ export class SyncEngine {
 		seq?: number,
 	): Promise<boolean> {
 		if (this.shouldIgnore(change.path)) return false;
+		if (this.refusesInboundFile(change.path)) return false;
 
 		// Fetched from the server's path (`change.path`), landed and recorded
 		// where the file lives here (see inboundLandingPath).
@@ -14936,6 +15095,7 @@ export class SyncEngine {
 		latest?: () => Promise<string | null>,
 		mark?: (text: string) => void,
 	): Promise<string | null> {
+		this.assertInboundPath(normalized, "file");
 		if (!(file instanceof TFile)) {
 			return this.createFileWithFolders(normalized, content, latest, mark);
 		}
@@ -15028,6 +15188,7 @@ export class SyncEngine {
 		latest?: () => Promise<string | null>,
 		mark?: (text: string) => void,
 	): Promise<string | null> {
+		this.assertInboundPath(normalized, "file");
 		const moved = this.fileMovedByPendingOp(normalized);
 		if (moved) {
 			const text = await this.textForWrite(content, latest, mark);
@@ -15114,6 +15275,7 @@ export class SyncEngine {
 		normalized: string,
 		data: ArrayBuffer,
 	): Promise<void> {
+		this.assertInboundPath(normalized, "file");
 		const moved = this.fileMovedByPendingOp(normalized);
 		if (moved) {
 			this.markRecentlyFlushed(moved.path);
@@ -15172,6 +15334,7 @@ export class SyncEngine {
 	private async ensureFolder(rawPath: string): Promise<void> {
 		const path = cleanFolderPath(rawPath);
 		if (!path) return;
+		this.assertInboundPath(path, "folder");
 		const existing = this.app.vault.getAbstractFileByPath(path);
 		if (existing) return;
 

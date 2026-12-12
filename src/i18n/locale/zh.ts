@@ -150,6 +150,8 @@ const zh: Dict = {
 	"Engram URL": "Engram 地址",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} 可用。{link}。",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		"Engram 发现 {count} 个文件，这些文件由于同步错误被导入到 {folders} 文件夹，现在已修复。",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram 是提供同步和语义搜索的后端。",
 	"Engram search": "Engram 搜索",
@@ -210,6 +212,8 @@ const zh: Dict = {
 	"Engram: syncing ({count})": "Engram：同步中 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: 服务器已重新接受此设备。同步正在恢复。",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: 服务器发送的登录链接不是 https，因此未打开。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: 此账户已暂停，因此同步已关闭。您的更改将保留在此设备上。联系 {email} 以恢复。",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -220,6 +224,8 @@ const zh: Dict = {
 		"Engram: 此插件版本过旧，无法同步。{versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: 此仓库不再存在于服务器上。选择或创建仓库以继续。",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: 此版本的 Obsidian 无法安全存储您的登录信息，因此保存在仓库的插件设置中。更新 Obsidian 以将其移出仓库文件夹。",
 	"Engram: update required": "Engram: 需要更新",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram：您的登录已过期，请在 Engram 设置中重新连接。",
@@ -253,6 +259,7 @@ const zh: Dict = {
 		"完成，但有错误。打开同步日志查看失败原因。",
 	"First sync, this may take a moment.": "首次同步，可能需要一些时间。",
 	Free: "免费",
+	"From {path}": "来自 {path}",
 	"Frontmatter could not be parsed": "无法解析前置信息",
 	"Frontmatter isn't valid YAML.": "YAML 格式错误。",
 	'Frontmatter key "{key}" could not be parsed as YAML.': '无法将 YAML 格式解析为键 "{key}"。',
@@ -272,6 +279,7 @@ const zh: Dict = {
 	"Ignored ({count})": "忽略 ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"已忽略 {path} — 在同步中心恢复后才会同步。",
+	"Imported from outside your vault": "从仓库外部导入",
 	Info: "信息",
 	"Invalid API key": "API密钥无效",
 	"It's OK to email me about this": "您可以通过邮件与我联系",
@@ -435,6 +443,8 @@ const zh: Dict = {
 	"Sign-in required to load vaults": "登录后才能加载知识库",
 	"Signed in as {email}": "已登录：{email}",
 	Skipped: "已跳过",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"某些文件可能原本就位于那里。打开该文件夹检查它们，并将任何文件移回其应在的位置。Engram 不会更改它们。",
 	"Source: {link}": "来源: {link}",
 	"Start syncing": "开始同步",
 	Starter: "Starter",
@@ -491,6 +501,7 @@ const zh: Dict = {
 		"加载时仓库发生变化。请关闭并重试。",
 	"These files are fine. Each card below says why they did not sync.":
 		"这些文件没问题。下方卡片说明了未同步的原因。",
+	"They came from:": "它们来自：",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"此账户已暂停，因此笔记不会发送或接收。在此设备上进行的更改将保留在此处。联系 {email} 以恢复。恢复后，同步会自动继续。",
 	"This account was deleted. Contact support if that is wrong.":
@@ -603,6 +614,7 @@ const zh: Dict = {
 	"{count} diverged": "{count} 发生分歧",
 	'{count} failed. Run "{command}" for details.': '{count}次失败。详情请查看 "{command}"。',
 	"{count} files": "{count} 个文件",
+	"{count} files already up to date": "{count} 文件已是最新的",
 	"{count} files not included in your plan": "{count} 文件未包含在您的计划中",
 	"{count} files queued": "{count}个文件排队中",
 	"{count} ignored": "已忽略 {count} 个",

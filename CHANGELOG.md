@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.42.0](https://github.com/engram-app/Engram-obsidian/compare/1.41.4...1.42.0) (2026-12-11)
+
+
+### Features
+
+* tell users about outside-vault imports ([#769](https://github.com/engram-app/Engram-obsidian/issues/769)) ([8cba1da](https://github.com/engram-app/Engram-obsidian/commit/8cba1daf631234a6e172ecd744c4be51855844dc))
+
+
+### Bug Fixes
+
+* harden sync path validation ([#760](https://github.com/engram-app/Engram-obsidian/issues/760)) ([84745d8](https://github.com/engram-app/Engram-obsidian/commit/84745d87f3ba59f41f1deae7d835b25ac37b32cf))
+* never sync or move files outside the vault ([#762](https://github.com/engram-app/Engram-obsidian/issues/762)) ([1da7800](https://github.com/engram-app/Engram-obsidian/commit/1da7800821df365346d8a7a6be133a7bc65aa32f))
+
 ## [1.41.4](https://github.com/engram-app/Engram-obsidian/compare/1.41.3...1.41.4) (2026-12-10)
 
 

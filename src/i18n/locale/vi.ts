@@ -165,6 +165,8 @@ const vi: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} khả dụng. {link}.",
+	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
+		"Engram đã tìm thấy {count} tệp được nhập từ bên ngoài kho lưu trữ của bạn vào thư mục {folders} do lỗi đồng bộ hóa, đã được sửa.",
 	"Engram is the backend that powers sync and semantic search.":
 		"Engram là backend cung cấp khả năng đồng bộ hóa và tìm kiếm ngữ nghĩa.",
 	"Engram search": "Tìm kiếm Engram",
@@ -228,6 +230,8 @@ const vi: Dict = {
 	"Engram: syncing ({count})": "Engram: đang đồng bộ hóa ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: máy chủ chấp nhận thiết bị này. Quá trình đồng bộ hóa đang được tiếp tục.",
+	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
+		"Engram: máy chủ đã gửi một liên kết đăng nhập không phải là https, vì vậy nó không được mở.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
 		"Engram: tài khoản này đang bị tạm dừng, do đó đồng bộ hóa đã bị tắt. Các thay đổi của bạn sẽ chỉ lưu trên thiết bị này. Liên hệ {email} để khôi phục lại.",
 	"Engram: this plugin is too old to sync (needs {version} or newer). Update it to continue.":
@@ -238,6 +242,8 @@ const vi: Dict = {
 		"Engram: phiên bản plugin này quá cũ để đồng bộ hóa. {versions}",
 	"Engram: this vault no longer exists on the server. Pick or create a vault to continue.":
 		"Engram: kho lưu trữ này không còn tồn tại trên máy chủ. Chọn hoặc tạo một kho lưu trữ để tiếp tục.",
+	"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.":
+		"Engram: phiên bản Obsidian này không thể lưu trữ thông tin đăng nhập của bạn một cách an toàn, vì vậy nó được lưu trong cài đặt plugin của kho lưu trữ. Cập nhật Obsidian để giữ nó ra khỏi thư mục kho lưu trữ.",
 	"Engram: update required": "Engram: cần cập nhật",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: phiên đăng nhập của bạn đã hết hạn — mở cài đặt Engram để kết nối lại.",
@@ -274,6 +280,7 @@ const vi: Dict = {
 	"First sync, this may take a moment.":
 		"Lần đồng bộ hóa đầu tiên, có thể mất một chút thời gian.",
 	Free: "Miễn phí",
+	"From {path}": "Từ {path}",
 	"Frontmatter could not be parsed": "Không thể phân tích frontmatter",
 	"Frontmatter isn't valid YAML.": "Frontmatter không phải là định dạng YAML hợp lệ.",
 	'Frontmatter key "{key}" could not be parsed as YAML.':
@@ -294,6 +301,7 @@ const vi: Dict = {
 	"Ignored ({count})": "Bỏ qua ({count})",
 	"Ignored {path} — won't sync until restored from Sync Center.":
 		"Đã bỏ qua {path} — sẽ không đồng bộ hóa cho đến khi được khôi phục từ Trung tâm đồng bộ hóa.",
+	"Imported from outside your vault": "Nhập từ bên ngoài kho lưu trữ của bạn",
 	Info: "Thông tin",
 	"Invalid API key": "Khóa API không hợp lệ",
 	"It's OK to email me about this": "Bạn có thể gửi email cho tôi về vấn đề này",
@@ -472,6 +480,8 @@ const vi: Dict = {
 	"Sign-in required to load vaults": "Đăng nhập là cần thiết để tải kho lưu trữ",
 	"Signed in as {email}": "Đã đăng nhập với tư cách {email}",
 	Skipped: "Bỏ qua",
+	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
+		"Một số có thể là bản gốc đã được chuyển đến đó. Mở thư mục để kiểm tra chúng và di chuyển bất kỳ tệp nào về đúng vị trí. Engram sẽ không thay đổi chúng.",
 	"Source: {link}": "Nguồn: {link}",
 	"Start syncing": "Bắt đầu đồng bộ hóa",
 	Starter: "Starter",
@@ -530,6 +540,7 @@ const vi: Dict = {
 		"Kho lưu trữ đã thay đổi trong quá trình tải. Đóng lại và thử lại.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Các tệp này không có vấn đề gì. Mỗi mục bên dưới giải thích lý do tại sao chúng không được đồng bộ hóa.",
+	"They came from:": "Chúng đến từ:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Tài khoản này đang bị tạm dừng, vì vậy ghi chú không được gửi hoặc nhận. Các thay đổi bạn thực hiện trên thiết bị này sẽ chỉ lưu ở đây. Liên hệ {email} để khôi phục lại. Đồng bộ hóa sẽ tự động tiếp tục khi tài khoản được kích hoạt.",
 	"This account was deleted. Contact support if that is wrong.":
@@ -653,6 +664,7 @@ const vi: Dict = {
 	'{count} failed. Run "{command}" for details.':
 		'{count} lần thất bại. Xem "{command}" để biết chi tiết.',
 	"{count} files": "{count} tệp",
+	"{count} files already up to date": "{count} tệp đã được cập nhật",
 	"{count} files not included in your plan": "{count} tệp không nằm trong gói của bạn",
 	"{count} files queued": "{count} tệp đang chờ xử lý",
 	"{count} ignored": "{count} bị bỏ qua",

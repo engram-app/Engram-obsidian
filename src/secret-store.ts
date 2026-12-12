@@ -134,3 +134,15 @@ export function settingsForDisk(
 	}
 	return out;
 }
+
+/** True when this device keeps a login in plaintext data.json because the
+ *  running Obsidian has no SecretStorage (before 1.11.4). data.json sits inside
+ *  the vault folder, so vault backups, git and file-sync tools copy it. */
+export function credentialsInPlaintext(
+	settings: EngramSyncSettings,
+	store: SecretStore | null,
+): boolean {
+	if (store) return false;
+	const stash: Slot = settings.inactiveBackend ?? {};
+	return SECRET_FIELDS.some((f) => !!settings[f] || !!stash[f]);
+}

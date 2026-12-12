@@ -1,5 +1,6 @@
 import { type App, Modal, Notice, requestUrl } from "obsidian";
 import { EngramApi, withTimeout } from "./api";
+import { browserSafeUrl } from "./auth-state";
 import { devLog } from "./dev-log";
 import { waitForDeviceAuthorization } from "./device-flow-socket";
 import { suggestDeviceName } from "./device-name";
@@ -27,15 +28,17 @@ export interface DeviceFlowResult {
 // plugin — which holds both halves — is where they get joined.
 // Safe to put in the URL: authorizing still requires a signed-in user to pick
 // a vault and click Sync, and the page scrubs the param out of history on
-// arrival. Falls back to the bare URL if the backend ever sends a non-URL.
-export function verificationUrlWithCode(verificationUrl: string, userCode: string): string {
-	try {
-		const url = new URL(verificationUrl);
-		url.searchParams.set("code", userCode);
-		return url.toString();
-	} catch {
-		return verificationUrl;
-	}
+// arrival. Null when the URL is not one the browser may open (browserSafeUrl):
+// it comes from the server and goes straight to the OS opener.
+export function verificationUrlWithCode(
+	verificationUrl: string,
+	userCode: string,
+	serverUrl?: string,
+): string | null {
+	if (!browserSafeUrl(verificationUrl, serverUrl)) return null;
+	const url = new URL(verificationUrl);
+	url.searchParams.set("code", userCode);
+	return url.toString();
 }
 
 export class DeviceFlowModal extends Modal {
@@ -220,7 +223,21 @@ export class DeviceFlowModal extends Modal {
 	 *  topic is joined — and Phoenix does not replay a broadcast to a late
 	 *  subscriber, so that push is simply gone. Joining first closes the gap. */
 	private openVerificationPage(resp: { user_code: string; verification_url: string }): void {
-		window.open(verificationUrlWithCode(resp.verification_url, resp.user_code));
+		const url = verificationUrlWithCode(
+			resp.verification_url,
+			resp.user_code,
+			this.plugin.settings.apiUrl,
+		);
+		if (!url) {
+			devLog().log("device-flow", "refused to open an unsafe verification URL");
+			new Notice(
+				t(
+					"Engram: the server sent a sign-in link that is not https, so it was not opened.",
+				),
+			);
+			return;
+		}
+		window.open(url);
 	}
 
 	/** Say which path we are actually on. Without this, "the socket isn't

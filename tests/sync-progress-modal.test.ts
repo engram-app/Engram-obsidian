@@ -12,6 +12,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	type CompletionSummary,
+	describeChecked,
 	describeCompletion,
 	describePlannedWork,
 	plannedPhases,
@@ -362,5 +363,17 @@ describe("settingsBarCounts — the settings-pane bar matches the plan-aware mod
 			total: 50,
 			pct: 20,
 		});
+	});
+});
+
+describe("describeChecked", () => {
+	test("is empty when nothing was only checked", () => {
+		expect(describeChecked(undefined)).toBe("");
+		expect(describeChecked(0)).toBe("");
+	});
+
+	test("counts files found already current, singular-aware", () => {
+		expect(describeChecked(1)).toBe("1 file already up to date");
+		expect(describeChecked(1234)).toBe("1,234 files already up to date");
 	});
 });

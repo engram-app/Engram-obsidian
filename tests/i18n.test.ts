@@ -1,6 +1,8 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { currentLocale, t, tInto } from "../src/i18n";
+import enPlurals from "../src/i18n/locale/en-plurals";
 import ja from "../src/i18n/locale/ja";
+import ru from "../src/i18n/locale/ru";
 import { profile } from "../src/i18n/translate-profile";
 import { __setLanguage } from "./__mocks__/obsidian";
 
@@ -50,6 +52,15 @@ describe("t() fallback chain", () => {
 		expect(t("A string no locale will ever contain")).toBe(
 			"A string no locale will ever contain",
 		);
+	});
+
+	// ru picks "one" for 21: an English fallback must use English plural rules,
+	// or a Russian user reads "found 21 file that was".
+	test("an untranslated plural falls back with English plural rules", () => {
+		__setLanguage("ru");
+		const key = Object.keys(enPlurals).find((k) => !(k in ru));
+		if (!key) return; // every plural translated: nothing falls back
+		expect(t(key, { count: 21 })).toBe(key.replaceAll("{count}", "21"));
 	});
 
 	test("zh-TW uses the Traditional dictionary, not the Simplified one", () => {

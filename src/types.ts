@@ -92,6 +92,9 @@ export interface EngramSyncSettings {
 	/** `document@version` keys of notice-only legal changes already shown
 	 *  (legal-notices.ts), so each appears once. */
 	seenLegalNotices?: string[];
+	/** Per vault (clientId): how many outside-vault imports the notice last
+	 *  counted (outside-vault-imports.ts), so it fires once per new batch. */
+	outsideImportsShown?: Record<string, number>;
 	/** Which backend is active. Optional so `migrateBackendMode` can detect a
 	 *  pre-migration install. Deliberately absent from DEFAULT_SETTINGS for that
 	 *  reason; always present after first load. */
@@ -598,6 +601,10 @@ export interface SyncProgress {
 	 *  three-way ✓ synced · ⤳ skipped (plan) · ✕ failed tally. Optional —
 	 *  non-complete phases and older callers omit it (treated as 0). */
 	skipped?: number;
+	/** "pulling" only: live files found already current on this device, so
+	 *  nothing was downloaded for them. Never part of `current`, which counts
+	 *  downloads (the plan's unit, the recap's number). Absent when 0. */
+	checked?: number;
 	/** Current file being processed (optional, for display). */
 	currentPath?: string;
 }

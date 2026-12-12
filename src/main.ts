@@ -50,6 +50,7 @@ import type { FolderIndexSnapshot, FolderOp } from "./folder-ops";
 import { setLogSink } from "./has-logging";
 import { noteRef } from "./note-ref";
 import {
+	credentialsInPlaintext,
 	loadSecrets,
 	type SecretStore,
 	secretStoreOf,
@@ -70,6 +71,7 @@ import { type LegalNotice, noticeKey, noticesToShow, noticeText } from "./legal-
 import { isPlanJoinReason } from "./limit-copy";
 import { LimitExceededError } from "./limit-error";
 import { notifyLimitExceeded } from "./limit-toast";
+import { announceOutsideVaultImports, outsideImportsNoticeFragment } from "./outside-vault-imports";
 import { parsePlanState } from "./plan-state";
 import { atomicWriteJson, resilientReadJson } from "./plugin-data-io";
 import { setPluginVersion } from "./plugin-version";
@@ -626,6 +628,28 @@ export default class EngramSyncPlugin extends Plugin {
 		// savePluginData, not saveSettings: the latter rebuilds the channel.
 		this.settings.seenLegalNotices = [...new Set([...seen, ...show.map(noticeKey)])];
 		await this.savePluginData(this.syncEngine.getLastSync());
+	}
+
+	/** One sticky notice per vault when a past sync bug imported files from
+	 *  outside the vault into `file/...` (outside-vault-imports.ts). Reads the
+	 *  vault tree only; never moves, deletes or uploads anything. */
+	private async announceOutsideVaultImports(): Promise<void> {
+		if (this.unloaded) return;
+		const key = this.settings.clientId;
+		await announceOutsideVaultImports({
+			root: this.app.vault.getRoot(),
+			shownCount: this.settings.outsideImportsShown?.[key],
+			// 0 = stays until clicked: the user has to act on it.
+			show: (found) => new Notice(outsideImportsNoticeFragment(found), 0),
+			save: async (count) => {
+				this.settings.outsideImportsShown = {
+					...this.settings.outsideImportsShown,
+					[key]: count,
+				};
+				// savePluginData, not saveSettings: the latter rebuilds the channel.
+				await this.savePluginData(this.syncEngine.getLastSync());
+			},
+		});
 	}
 
 	private dismissLegalNotices(): void {
@@ -1341,6 +1365,9 @@ export default class EngramSyncPlugin extends Plugin {
 		// Registered here, after `api` and `syncEngine` exist: onLayoutReady runs
 		// the callback at once when the plugin is enabled mid-session.
 		this.app.workspace.onLayoutReady(() => void this.showLegalNotices());
+		// After loadPluginData dropped the poisoned sync-state keys: tell the
+		// user where a past bug put files from outside the vault.
+		this.app.workspace.onLayoutReady(() => void this.announceOutsideVaultImports());
 		this.registerInterval(
 			window.setInterval(() => void this.showLegalNotices(), 24 * 60 * 60 * 1000),
 		);
@@ -1820,6 +1847,22 @@ export default class EngramSyncPlugin extends Plugin {
 			new Notice(
 				t(
 					"Engram: sign in again on this device. Engram now keeps your login in this device's secure storage instead of the synced plugin settings.",
+				),
+				0,
+			);
+		}
+		// Obsidian before 1.11.4 has no SecretStorage, so the login stays in
+		// data.json inside the vault folder. Keep it working (minAppVersion is
+		// 1.8.7), but say so once per device.
+		const PLAINTEXT_LOGIN_SEEN = "engram-plaintext-login-notice";
+		if (
+			credentialsInPlaintext(this.settings, this.secretStore) &&
+			!this.app.loadLocalStorage(PLAINTEXT_LOGIN_SEEN)
+		) {
+			this.app.saveLocalStorage(PLAINTEXT_LOGIN_SEEN, "1");
+			new Notice(
+				t(
+					"Engram: this version of Obsidian cannot store your sign-in securely, so it is saved in the vault's plugin settings. Update Obsidian to keep it out of the vault folder.",
 				),
 				0,
 			);
@@ -3016,6 +3059,7 @@ export default class EngramSyncPlugin extends Plugin {
 					this.api.setRawAttachmentUpload(f.rawAttachmentUpload);
 					this.api.setRawAttachmentDownload(f.rawAttachmentDownload);
 					this.api.setAttachmentBatchDelete(f.attachmentBatchDeleteOrigin);
+					this.api.setAttachmentHashMatch(f.attachmentHashMatch);
 					void this.syncEngine.setFolderOpsEnabled(f.folderOps);
 					// Once per join, not per push: gates room-free diffs.
 					void this.api.learnServerVersion();
