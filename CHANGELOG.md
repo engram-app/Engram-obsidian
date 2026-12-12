@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.43.0](https://github.com/engram-app/Engram-obsidian/compare/1.42.0...1.43.0) (2026-12-12)
+
+
+### Features
+
+* CRDT lineage generation and recovery ([#770](https://github.com/engram-app/Engram-obsidian/issues/770)) ([df4ce83](https://github.com/engram-app/Engram-obsidian/commit/df4ce83327c9a8b80fc21114930282cdbba9a270))
+* **i18n:** translate new plugin strings ([#774](https://github.com/engram-app/Engram-obsidian/issues/774)) ([5782b51](https://github.com/engram-app/Engram-obsidian/commit/5782b5127d6f3f4a7952b66c5e4f960b96880d68))
+
+
+### Bug Fixes
+
+* skip downloading identical attachments ([#772](https://github.com/engram-app/Engram-obsidian/issues/772)) ([65bb3fb](https://github.com/engram-app/Engram-obsidian/commit/65bb3fbdc52db55235e017d82c54e73cc8b24fd4))
+
 ## [1.42.0](https://github.com/engram-app/Engram-obsidian/compare/1.41.4...1.42.0) (2026-12-11)
 
 
