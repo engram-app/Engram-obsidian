@@ -16,15 +16,21 @@
  * downloads exactly as before. Checked files tick progress separately from
  * downloads, so the recap still counts only real downloads.
  */
-import { describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import "fake-indexeddb/auto";
 import { TFile } from "obsidian";
 import type { EngramApi } from "../src/api";
-import { fnv1aBase64, plaintextDigestHex } from "../src/content-hash";
+import { plaintextDigestHex } from "../src/attachment-segments";
+import { fnv1aBase64 } from "../src/content-hash";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import type { ProviderRegistry as CrdtManager } from "../src/crdt/provider-registry";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS, type SyncChange, type SyncProgress } from "../src/types";
+import { loadWasmCore, resetWasmCore } from "../src/wasm-core";
+
+// The digest is engram_core's (wasm): load it as the plugin does at start.
+beforeAll(() => loadWasmCore());
+afterAll(() => resetWasmCore());
 
 const LOCAL = new Uint8Array([1, 2, 3]).buffer;
 const OTHER = new Uint8Array([9, 9]).buffer;

@@ -2,9 +2,13 @@
 //!
 //! Plain functions over slices, no I/O, no allocation, no wasm types; the
 //! wasm32 ABI lives in `wasm_abi.rs`, so the same code can back a rustler NIF
-//! (backend) or a different wasm host (web app) unchanged. `no_std` on wasm32
-//! only, to keep the module ~1 KB.
-#![cfg_attr(target_arch = "wasm32", no_std)]
+//! (backend) or a different wasm host (web app) unchanged.
+//!
+//! Attachment format v2 is not defined here: `segment` re-exports the
+//! backend's `engram_core::segment` (a pinned git dependency), and this crate
+//! only adapts it to numbers JS can pass (`f64` sizes, see `size_in`).
+
+pub mod segment;
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const PAD: u8 = b'=';

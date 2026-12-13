@@ -16,7 +16,8 @@ import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi, MAX_BATCH_FOL
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
-import { fnv1a, fnv1aBase64, plaintextDigestHex, sha256Hex } from "./content-hash";
+import { plaintextDigestHex } from "./attachment-segments";
+import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import { flushTarget, sameNoteMeaning, splitFrontmatter } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
