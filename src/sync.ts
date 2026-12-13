@@ -8251,7 +8251,7 @@ export class SyncEngine {
 					if (!switched()) this.learnFolderChain(resp?.folders);
 				}
 				if (switched()) {
-					for (const w of writes) this.endFolderWrite(w, false);
+					this.endFolderWrites(writes, () => false);
 					return { landed };
 				}
 				const stored = new Set(ok);
@@ -8260,9 +8260,9 @@ export class SyncEngine {
 				if (batched) await explicit.addAll(ok);
 				else await explicit.add(head);
 				landed.push(...ok);
-				for (const w of writes) this.endFolderWrite(w, stored.has(w.path));
+				this.endFolderWrites(writes, (w) => stored.has(w.path));
 			} catch (e) {
-				for (const w of writes) this.endFolderWrite(w, false);
+				this.endFolderWrites(writes, () => false);
 				devLog().log(
 					"push",
 					`createFolder("${head}" x${chunk.length}) failed: ${errMsg(e)}`,
@@ -15624,13 +15624,26 @@ export class SyncEngine {
 	/** The write answered: landed (polls numbered up to now may predate it)
 	 *  or not (forgotten). A newer write to the same path replaces it. */
 	private endFolderWrite(write: FolderWrite, landed: boolean): void {
-		if (this.ownFolderWrites.get(write.path) !== write) return;
-		if (!landed) {
-			this.ownFolderWrites.delete(write.path);
-			return;
+		this.endFolderWrites([write], () => landed);
+	}
+
+	/** `endFolderWrite` for a batch: one prune for all of them, not one walk
+	 *  of the map per write (500 x 500 steps on a 500-folder batch). */
+	private endFolderWrites(
+		writes: readonly FolderWrite[],
+		landed: (w: FolderWrite) => boolean,
+	): void {
+		let pruneNeeded = false;
+		for (const write of writes) {
+			if (this.ownFolderWrites.get(write.path) !== write) continue;
+			if (!landed(write)) {
+				this.ownFolderWrites.delete(write.path);
+				continue;
+			}
+			write.landedAt = this.folderPolls;
+			pruneNeeded = true;
 		}
-		write.landedAt = this.folderPolls;
-		this.pruneFolderWrites();
+		if (pruneNeeded) this.pruneFolderWrites();
 	}
 
 	/** Forget landed writes that no running poll can predate: every later

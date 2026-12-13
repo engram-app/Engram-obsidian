@@ -1348,6 +1348,23 @@ describe("bulk empty-folder seeding", () => {
 		expect(explicit.all()).toHaveLength(N);
 	});
 
+	test("a landed batch prunes the in-flight write map once, not once per folder", async () => {
+		const { engine } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk());
+		const eng = engine as any;
+		const prune = eng.pruneFolderWrites.bind(eng);
+		let prunes = 0;
+		eng.pruneFolderWrites = () => {
+			prunes++;
+			prune();
+		};
+
+		await engine.seedEmptyFolders();
+
+		// Per folder it walks the whole map: 500 x 500 = 250k steps a batch.
+		expect(prunes).toBe(2);
+	});
+
 	test("one empty folder still uses the single create (its reply carries the folder chain)", async () => {
 		const { engine, explicit } = await createEngine();
 		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue([new TFolder("Solo", [])]);
