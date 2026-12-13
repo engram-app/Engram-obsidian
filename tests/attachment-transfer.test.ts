@@ -408,6 +408,93 @@ describe("direct upload", () => {
 		expect(fake.objects.get("big.mov")!.plain).toEqual(new Uint8Array(data));
 	});
 
+	test("a PUT dropped in transport re-signs that part and retries it, not the file", async () => {
+		const { fake } = setup(9 * MiB);
+		let dropped = 0;
+		const storage: StorageFetch = async (req) => {
+			if (req.method === "PUT" && req.url.includes("partNumber=2") && dropped === 0) {
+				dropped++;
+				throw new Error("net::ERR_CONNECTION_RESET");
+			}
+			return fake.storage(req);
+		};
+		const t = new AttachmentTransfer(fake.send, storage, 9 * MiB);
+		const data = bytesOf(20 * MiB + 3);
+		await t.upload("big.mov", data, "video/quicktime", 1);
+		expect(fake.objects.get("big.mov")!.plain).toEqual(new Uint8Array(data));
+		expect(fake.aborted).toEqual([]);
+		// Part 1 once; part 2 re-signed and PUT again; part 3 once.
+		expect(fake.storageLog.map((r) => new URL(r.url).searchParams.get("partNumber"))).toEqual([
+			"1",
+			"2",
+			"3",
+		]);
+		expect(fake.calls.filter((c) => c.endsWith("/part-urls"))).toHaveLength(3);
+	});
+
+	test("a 404 after a missing-parts retry is a dropped session: abort, fall back", async () => {
+		const { fake, transfer } = setup();
+		fake.hook["POST /attachment-uploads/complete"] = (_b, attempt) =>
+			attempt === 1
+				? { uploads: [{ status: 409, error: "missing_parts", missing: [1] }] }
+				: { uploads: [{ status: 404, error: "not_found" }] };
+		const e = await transfer.upload("a.png", bytesOf(10), "image/png", 1).catch((x) => x);
+		expect(e).toBeInstanceOf(DirectFallback);
+		expect(fake.aborted).toHaveLength(1);
+	});
+
+	test("a 404 after a complete answer lost in transport is done", async () => {
+		const { fake } = setup();
+		const real = fake.send;
+		let lost = false;
+		fake.send = async (m, p, b) => {
+			if (p === "/attachment-uploads/complete") {
+				if (!lost) {
+					lost = true;
+					await real(m, p, b);
+					throw new Error("net::ERR_CONNECTION_RESET");
+				}
+				return ok({ uploads: [{ status: 404, error: "not_found" }] });
+			}
+			return real(m, p, b);
+		};
+		const t = new AttachmentTransfer(fake.send, fake.storage);
+		expect(await t.upload("a.png", bytesOf(5), "image/png", 1)).toBeNull();
+		expect(fake.objects.has("a.png")).toBe(true);
+	});
+
+	for (const [name, fail] of [
+		["lost in transport", () => new Error("net::ERR_CONNECTION_RESET")],
+		["answered 502", () => httpError(502, { error: "bad_gateway" })],
+	] as const) {
+		test(`a start ${name} aborts the session it may have opened, then falls back`, async () => {
+			const { fake } = setup();
+			const real = fake.send;
+			fake.send = async (m, p, b) => {
+				if (p === "/attachment-uploads/direct") {
+					await real(m, p, b);
+					throw fail();
+				}
+				return real(m, p, b);
+			};
+			const t = new AttachmentTransfer(fake.send, fake.storage);
+			const e = await t.upload("a.png", bytesOf(10), "image/png", 1).catch((x) => x);
+			expect(e).toBeInstanceOf(DirectFallback);
+			expect(fake.aborted).toHaveLength(1);
+			expect(fake.sessions.size).toBe(0);
+		});
+	}
+
+	test("a start refused with 403 opened nothing: no abort", async () => {
+		const { fake, transfer } = setup();
+		fake.hook["POST /attachment-uploads/direct"] = () => {
+			throw httpError(403, { error: "forbidden" });
+		};
+		const e = await transfer.upload("a.png", bytesOf(10), "image/png", 1).catch((x) => x);
+		expect(e).toBeInstanceOf(DirectFallback);
+		expect(fake.aborted).toEqual([]);
+	});
+
 	test("a transport error at complete retries the complete, not the upload", async () => {
 		const { fake } = setup();
 		const real = fake.send;

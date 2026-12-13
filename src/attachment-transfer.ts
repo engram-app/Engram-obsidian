@@ -221,19 +221,26 @@ export class AttachmentTransfer {
 		const digest = b64(await plaintextDigest(core, bytes));
 		let first = await sealer.batch(1);
 
-		const start = await this.directCall("/attachment-uploads/direct", {
-			uploads: [
-				{
-					client_upload_id: uploadId,
-					path,
-					size_bytes: bytes.byteLength,
-					mime_type: mimeType,
-					mtime,
-					file_key: b64(raw),
-					part_sha256: first.map((p) => p.sha256),
-				},
-			],
-		});
+		// A start lost in transport or failed with a 5xx may have opened the
+		// session (its id is ours, so it can be named): abort it before the
+		// fallback, or its declared bytes count against the quota twice.
+		const start = await this.directCall(
+			"/attachment-uploads/direct",
+			{
+				uploads: [
+					{
+						client_upload_id: uploadId,
+						path,
+						size_bytes: bytes.byteLength,
+						mime_type: mimeType,
+						mtime,
+						file_key: b64(raw),
+						part_sha256: first.map((p) => p.sha256),
+					},
+				],
+			},
+			uploadId,
+		);
 		const item = (start.json as { uploads?: Item[] }).uploads?.[0] ?? {};
 		const via = itemFallback(item);
 		if (via) throw new DirectFallback(via);
@@ -273,13 +280,21 @@ export class AttachmentTransfer {
 	}
 
 	/** A direct route call; a fallback-worthy failure becomes DirectFallback
-	 *  (the caller aborts any session it holds). */
-	private async directCall(route: string, body: unknown): Promise<RequestUrlResponse> {
+	 *  (the caller aborts any session it holds). `opening` names the session
+	 *  a start may have opened before failing in transport or with a 5xx: it
+	 *  is aborted here, since the caller never learned it exists. */
+	private async directCall(
+		route: string,
+		body: unknown,
+		opening?: string,
+	): Promise<RequestUrlResponse> {
 		try {
 			return await this.send("POST", route, body);
 		} catch (e) {
 			if (!fallbackWorthy(e)) throw e;
-			throw new DirectFallback(`status=${statusOf(e) ?? "none"}`);
+			const status = statusOf(e);
+			if (opening && (status === undefined || status >= 500)) await this.abort(opening);
+			throw new DirectFallback(`status=${status ?? "none"}`);
 		}
 	}
 
@@ -290,8 +305,9 @@ export class AttachmentTransfer {
 		return (resp.json as { urls?: unknown }).urls;
 	}
 
-	/** PUTs each part to its URL. A refused PUT (an expired or rotated URL)
-	 *  re-asks part-urls for that part once; a second refusal gives up. */
+	/** PUTs each part to its URL. A refused or dropped PUT (an expired or
+	 *  rotated URL, a lost connection) re-asks part-urls for that part once;
+	 *  a second failure gives up. */
 	private async putParts(uploadId: string, parts: SealedPart[], urls: unknown): Promise<void> {
 		const byN = new Map<number, string>();
 		for (const u of Array.isArray(urls) ? (urls as Item[]) : []) {
@@ -320,16 +336,24 @@ export class AttachmentTransfer {
 	private async putPart(url: string, part: SealedPart): Promise<number> {
 		// The URL signs this exact length and checksum: requestUrl sends the
 		// body's own Content-Length, and S3 refuses any other size or digest.
-		const resp = await this.storage({
-			method: "PUT",
-			url,
-			headers: { "x-amz-checksum-sha256": part.sha256 },
-			body: part.sealed.buffer.slice(
-				part.sealed.byteOffset,
-				part.sealed.byteOffset + part.sealed.byteLength,
-			),
-		});
-		return resp.status;
+		try {
+			const resp = await this.storage({
+				method: "PUT",
+				url,
+				headers: { "x-amz-checksum-sha256": part.sha256 },
+				body: part.sealed.buffer.slice(
+					part.sealed.byteOffset,
+					part.sealed.byteOffset + part.sealed.byteLength,
+				),
+			});
+			return resp.status;
+		} catch {
+			// Storage rejects only on transport. Retried like a refusal: the
+			// part is the same bytes under the same checksum, and giving up
+			// here would send the whole file through the server route.
+			rlog().warn("api", `Direct part PUT lost in transport | part=${part.n}`);
+			return 0;
+		}
 	}
 
 	private async complete(
@@ -338,6 +362,9 @@ export class AttachmentTransfer {
 		sealer: Sealer,
 	): Promise<AttachmentResponse | null> {
 		let resealed = false;
+		// An earlier attempt's answer was lost in transport, so that attempt
+		// may have committed.
+		let lost = false;
 		for (let attempt = 1; ; attempt++) {
 			let resp: RequestUrlResponse;
 			try {
@@ -348,6 +375,7 @@ export class AttachmentTransfer {
 				// Transport: the complete may have committed, so retry it (it is
 				// idempotent) before giving the file to the server route.
 				if (statusOf(e) === undefined && attempt < COMPLETE_ATTEMPTS) {
+					lost = true;
 					await sleep(1000 * attempt);
 					continue;
 				}
@@ -358,7 +386,11 @@ export class AttachmentTransfer {
 			if (item.status === 200) return { attachment: item.attachment } as AttachmentResponse;
 			// A retry after a lost answer: the session completed and its row was
 			// replaced since. Done; never write the file over that newer write.
-			if (item.status === 404 && attempt > 1 && item.error !== "upload_gone") return null;
+			if (item.status === 404 && lost && item.error !== "upload_gone") return null;
+			// Without a lost answer (a missing-parts or rotation retry) nothing
+			// committed: the session was dropped and the file still needs a
+			// home, so it takes the server route.
+			if (item.status === 404) throw new DirectFallback(str(item.error, "upload_gone"));
 			const via = itemFallback(item);
 			if (via) throw new DirectFallback(via);
 			// Storage already assembled it while a key rotation runs: never fall
