@@ -12496,6 +12496,24 @@ export class SyncEngine {
 			if (switched()) return;
 		}
 
+		// A direct write that failed the server's read-back, announced with
+		// the hash it claimed. Checked FIRST: the uploader is the one device
+		// that can heal it, and every skip below (pushing, recently pushed, and
+		// the hash skip, since its serverHash IS that hash) would drop it there.
+		// Same entry point as a 410 on download, with no doomed download.
+		if (event.event_type === "upsert" && event.kind === "attachment" && event.blob_missing) {
+			const normalized = normalizePath(event.path);
+			await this.handleBlobMissing(
+				normalized,
+				event.content_hash,
+				Object.assign(new Error("Request failed, status 410"), {
+					status: 410,
+					text: JSON.stringify({ code: "blob_missing", reason: "unverified" }),
+				}),
+			);
+			return;
+		}
+
 		// Echo suppression — skip UPSERT events for notes we're currently pushing
 		// or have recently finished pushing (the server broadcasts our own push
 		// back to us). DELETE is exempt: a delete is never an echo of a content

@@ -304,6 +304,10 @@ export interface NoteStreamEvent {
 	 *  (Engram#2233). Absent from older servers. Same meaning as a replay row's
 	 *  seq: it lets a delete fence its tombstone and a restore pass the fence. */
 	seq?: number;
+	/** An attachment upsert announcing that the row's bytes failed the
+	 *  server's read-back (a direct-to-storage write, Engram#2896): the row
+	 *  keeps `content_hash` but serves nothing (410 blob_missing). */
+	blob_missing?: boolean;
 }
 
 /** A queued change waiting to be pushed when connectivity returns. */

@@ -218,6 +218,7 @@ function toStreamEvent(
 		updated_at: p.updated_at as string | undefined,
 		version: p.version as number | undefined,
 		seq: p.seq as number | undefined,
+		...(p.blob_missing === true ? { blob_missing: true } : {}),
 		...overrides,
 	};
 }
