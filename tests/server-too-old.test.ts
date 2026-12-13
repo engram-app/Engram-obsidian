@@ -122,6 +122,13 @@ describe("checkServerTooOldForSocket", () => {
 		expect(msg).toContain(MIN_SERVER_VERSION);
 	});
 
+	test("0.113.1 is too old: the header path was dead until Engram#2967", async () => {
+		const api = new EngramApi("http://localhost:8000", "key");
+		healthReply("0.113.1");
+		await checkServerTooOldForSocket(api);
+		expect(__noticeCapture.notices).toHaveLength(1);
+	});
+
 	test("stays quiet for a current or unknown server", async () => {
 		const api = new EngramApi("http://localhost:8000", "key");
 		healthReply(MIN_SERVER_VERSION);

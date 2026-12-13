@@ -3,10 +3,12 @@ import type { EngramApi } from "./api";
 import { t } from "./i18n";
 import { rlog } from "./remote-log";
 
-/** First backend release that reads the socket credential from the
- *  `sec-websocket-protocol` header (engram-app/Engram#2915). An older one
- *  refuses every handshake from this plugin while REST keeps working. */
-export const MIN_SERVER_VERSION = "0.112.0";
+/** First backend release whose `/socket` reads the credential from the
+ *  `sec-websocket-protocol` header: the one that ships engram-app/Engram#2967.
+ *  0.112.0 through 0.113.1 set `auth_token` where Phoenix ignores it (#2915),
+ *  so they refuse every handshake from this plugin while REST keeps working.
+ *  Must equal the release that carries #2967; check before merging. */
+export const MIN_SERVER_VERSION = "0.113.2";
 
 let notified = false;
 
