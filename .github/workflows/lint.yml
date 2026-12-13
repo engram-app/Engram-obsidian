@@ -156,8 +156,8 @@ jobs:
       - name: segment_v2.json matches the pinned engram_core
         run: |
           set -euo pipefail
-          rev=$(sed -n 's/^engram_core = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' wasm/Cargo.toml)
-          [ -n "$rev" ] || { echo "::error::no 40-hex engram_core rev in wasm/Cargo.toml"; exit 1; }
+          rev=$(sed -n 's/^backend_core = .*package = "engram_core".*rev = "\([0-9a-f]\{40\}\)".*/\1/p' wasm/Cargo.toml)
+          [ -n "$rev" ] || { echo "::error::no 40-hex backend_core (engram_core) rev in wasm/Cargo.toml"; exit 1; }
           fetch() {
             code=$(curl -sS --retry 3 --retry-all-errors --max-time 20 -o "$2" -w '%{http_code}' \
               "https://raw.githubusercontent.com/engram-app/Engram/$1/native/engram_core/fixtures/segment_v2.json")
