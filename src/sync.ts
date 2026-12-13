@@ -8262,7 +8262,8 @@ export class SyncEngine {
 				const stored = new Set(ok);
 				for (const p of chunk.slice(0, chunk.length - unsent))
 					this.failedFolderCreates.delete(p);
-				await explicit.addAll(ok);
+				if (batched) await explicit.addAll(ok);
+				else await explicit.add(head);
 				landed.push(...ok);
 				for (const w of writes) this.endFolderWrite(w, stored.has(w.path));
 			} catch (e) {
