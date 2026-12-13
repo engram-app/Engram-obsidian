@@ -53,3 +53,55 @@ for (const mb of [1, 10]) {
 		);
 	}
 }
+
+// Attachment format v2 (engram_core via wasm): the plaintext digest's framing
+// moved from TS onto the core, and direct uploads seal per 8 MiB segment with
+// WebCrypto AES-GCM. Before = the old TS framing (removed from content-hash.ts),
+// after = WebCrypto chunk hashes + engram_core's `of_chunk_hashes`.
+const { plaintextDigest, sealSegment } = await import("../src/attachment-segments");
+async function digestTsBefore(buffer: ArrayBuffer): Promise<Uint8Array> {
+	const chunk = 8 * 1024 * 1024;
+	const count = Math.ceil(buffer.byteLength / chunk);
+	const framed = new Uint8Array(4 + 32 * count);
+	new DataView(framed.buffer).setUint32(0, count, false);
+	for (let i = 0; i < count; i++) {
+		const start = i * chunk;
+		const end = Math.min(start + chunk, buffer.byteLength);
+		framed.set(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(buffer, start, end - start))), 4 + 32 * i);
+	}
+	return new Uint8Array(await crypto.subtle.digest("SHA-256", framed));
+}
+const seg = core.segment;
+const key = await crypto.subtle.importKey("raw", new Uint8Array(32), "AES-GCM", false, ["encrypt"]);
+for (const mb of [10, 50]) {
+	const data = new Uint8Array(mb * 1024 * 1024);
+	for (let i = 0; i < data.length; i++) data[i] = (i * 2654435761) >>> 24;
+	const before = await digestTsBefore(data.buffer);
+	const after = await plaintextDigest(seg, data.buffer);
+	if (before.join() !== after.join()) throw new Error("digest parity");
+	const layout = seg.layout(data.length, seg.partSizeFor(data.length))!;
+	const up = new Uint8Array(16);
+	const cases: [string, () => Promise<unknown>][] = [
+		["ts digest framing (before)", () => digestTsBefore(data.buffer)],
+		["wasm digest framing (after)", () => plaintextDigest(seg, data.buffer)],
+		[
+			"seal all segments (webcrypto)",
+			async () => {
+				for (let i = 0; i < layout.count; i++) {
+					const at = i * layout.partSize;
+					await sealSegment(seg, key, up, i, layout.count, data.subarray(at, at + layout.plainLen(i)));
+				}
+			},
+		],
+	];
+	for (const [name, fn] of cases) {
+		await fn();
+		let wall = Infinity;
+		for (let r = 0; r < 5; r++) {
+			const t0 = performance.now();
+			await fn();
+			wall = Math.min(wall, performance.now() - t0);
+		}
+		console.log(`${mb} MB  ${name.padEnd(30)} wall ${wall.toFixed(2)} ms`);
+	}
+}
