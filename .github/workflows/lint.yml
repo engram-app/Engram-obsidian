@@ -16,7 +16,9 @@ concurrency:
 jobs:
   todo-drift:
     name: TODO drift
-    runs-on: [self-hosted, linux, x64, isolated]
+    # Fork PRs -> GitHub-hosted, everything else -> the self-hosted pool.
+    # One definition (&runner), reused by every job below.
+    runs-on: &runner ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","isolated"]') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -74,7 +76,7 @@ jobs:
 
   lockfile-registry:
     name: lockfile registry
-    runs-on: [self-hosted, linux, x64, isolated]
+    runs-on: *runner
     steps:
       - uses: actions/checkout@v7
 
@@ -88,7 +90,7 @@ jobs:
 
   frontmatter-fence-table:
     name: frontmatter fence table
-    runs-on: [self-hosted, linux, x64, isolated]
+    runs-on: *runner
     steps:
       - uses: actions/checkout@v7
 
@@ -110,7 +112,7 @@ jobs:
 
   wasm-core:
     name: wasm core
-    runs-on: [self-hosted, linux, x64, isolated]
+    runs-on: *runner
     steps:
       - uses: actions/checkout@v7
 
@@ -142,7 +144,7 @@ jobs:
 
   claude-md-staleness:
     name: CLAUDE.md staleness
-    runs-on: [self-hosted, linux, x64, isolated]
+    runs-on: *runner
     steps:
       - uses: actions/checkout@v7
 
