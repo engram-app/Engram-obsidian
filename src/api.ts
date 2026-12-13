@@ -6,19 +6,22 @@
 
 import { type RequestUrlResponse, requestUrl } from "obsidian";
 import { AttachmentDeleteBatcher } from "./attachment-delete-batcher";
+import { AttachmentTransfer, DirectFallback, type StorageFetch } from "./attachment-transfer";
 import type { AuthProvider } from "./auth";
-import { browserSafeUrl, interpretHealthProbe, type PreflightResult } from "./auth-state";
+import { interpretHealthProbe, type PreflightResult } from "./auth-state";
 import {
 	errorBody,
 	headerLookup,
 	isHttpStatus,
 	NotAuthenticatedError,
 	rateLimitOf,
+	rawMessage,
+	redactSecrets,
 	statusOf,
 } from "./error-util";
 import { t } from "./i18n";
 import type { LegalNotice } from "./legal-notices";
-import { LimitExceededError } from "./limit-error";
+import { parseLimitExceededError } from "./limit-error";
 import { BeaconBuffer } from "./observability/beacon";
 import { newTraceContext } from "./observability/traceGen";
 import type { BillingUsage } from "./plan-usage";
@@ -44,6 +47,10 @@ import {
 	upgradeRequiredError,
 } from "./upgrade-required";
 import { wasmCore } from "./wasm-core";
+
+// Moved to base64.ts (the transfer code needs them without this module);
+// re-exported so existing importers are unaffected.
+export { arrayBufferToBase64, arrayBufferToBase64Js, base64ToArrayBuffer } from "./base64";
 
 /** Slugs must match the backend's Engram.Feedback; it 422s anything else. */
 export type FeedbackCategory = "bug" | "idea" | "confusing" | "love";
@@ -198,6 +205,54 @@ export class EngramApi {
 		this.rawAttachmentDownload = enabled;
 	}
 
+	/** The server advertised `features.direct_attachments` for this
+	 *  connection's credential: attachments go straight to storage, sealed
+	 *  here (attachment-transfer.ts). Off until it says so, and every direct
+	 *  failure the spec lists falls back to the server route per file. */
+	private directAttachments = false;
+	/** `features.chunked_attachment_upload`: the server's parts route, for a
+	 *  file over the single-request ceiling when direct is off or refused. */
+	private chunkedAttachmentUpload = false;
+
+	setDirectAttachments(enabled: boolean): void {
+		this.directAttachments = enabled;
+	}
+
+	setChunkedAttachmentUpload(enabled: boolean): void {
+		this.chunkedAttachmentUpload = enabled;
+	}
+
+	/** Direct and chunked transfer over this client's auth and timeouts. */
+	readonly transfer = new AttachmentTransfer(
+		(method, path, body) => this.request(method, path, body),
+		(req) => this.storageFetch(req),
+	);
+
+	/** One request to a presigned storage URL: no Engram auth header, any
+	 *  status resolved, and a transport error rethrown with the URL's secrets
+	 *  redacted (requestUrl puts the URL in some of its messages). */
+	private readonly storageFetch: StorageFetch = async (req) => {
+		try {
+			const resp = await withTimeout(
+				requestUrl({
+					url: req.url,
+					method: req.method,
+					headers: req.headers,
+					body: req.body,
+					throw: false,
+				}),
+				this.attachmentTimeoutMs,
+			);
+			return {
+				status: resp.status,
+				arrayBuffer: resp.status < 300 ? resp.arrayBuffer : new ArrayBuffer(0),
+				text: "",
+			};
+		} catch (e) {
+			throw new Error(`Storage ${req.method} failed: ${redactSecrets(rawMessage(e))}`);
+		}
+	};
+
 	/** The one place the active vault changes. The auth provider holds its own
 	 *  copy (it is built with the vault), so a switch moves it too: otherwise
 	 *  REST keeps the old vault while the socket joins the new one. Clearing
@@ -293,6 +348,8 @@ export class EngramApi {
 			this.rawAttachmentUploadKnown = false;
 			this.rawAttachmentDownload = false;
 			this.attachmentBatchDelete = false;
+			this.directAttachments = false;
+			this.chunkedAttachmentUpload = false;
 			this.serverVersion = null;
 		}
 		this.baseUrl = normalized;
@@ -506,10 +563,13 @@ export class EngramApi {
 		// the REST bulk-page class (batch push, change feeds) died with the
 		// socket-only migration (#304).
 		const attachmentTransfer =
-			path.startsWith("/attachments") &&
-			path !== "/attachments/batch-delete" &&
-			path !== "/attachments/rename" &&
-			(method === "POST" || method === "GET");
+			(path.startsWith("/attachments") &&
+				path !== "/attachments/batch-delete" &&
+				path !== "/attachments/rename" &&
+				(method === "POST" || method === "GET")) ||
+			// Parts and the direct batch calls: an 8 MiB part, or a complete
+			// that has storage assemble up to 50 files.
+			path.startsWith("/attachment-uploads");
 		const timeoutMs = attachmentTransfer ? this.attachmentTimeoutMs : this.requestTimeoutMs;
 		const pending = requestUrl({
 			url: `${this.baseUrl}${path}`,
@@ -833,10 +893,33 @@ export class EngramApi {
 		mimeType: string,
 		mtime: number,
 		bytes?: ArrayBuffer,
-	): Promise<AttachmentResponse> {
+		/** `server`: never direct. A heal of a blob that failed its read-back
+		 *  re-uploads through the server route (server-sealed, verified at
+		 *  once), or the same client-side sealing bug would loop. */
+		route: "any" | "server" = "any",
+	): Promise<AttachmentResponse | null> {
 		// A delete of this path still pending or in flight must land first, or
 		// the server could apply it after this upload and delete the new file.
 		await this.attachmentDeletes.settled(path);
+		if (bytes && this.directAttachments && route === "any") {
+			try {
+				return await this.transfer.upload(path, bytes, mimeType, mtime);
+			} catch (e) {
+				if (!(e instanceof DirectFallback)) throw e;
+				rlog().info("api", `Direct upload using the server route | reason=${e.reason}`);
+			}
+		}
+		// Past what one request can carry: the parts route, so no file size is
+		// left without a working route.
+		if (
+			bytes &&
+			this.chunkedAttachmentUpload &&
+			!(this.rawAttachmentUpload
+				? bytes.byteLength <= BODY_MAX_BYTES
+				: fitsJsonBody(bytes.byteLength))
+		) {
+			return this.transfer.chunkedUpload(path, bytes, mimeType, mtime);
+		}
 		if (this.rawAttachmentUpload && bytes) {
 			const qs = new URLSearchParams({ path, mime_type: mimeType, mtime: String(mtime) });
 			try {
@@ -882,6 +965,18 @@ export class EngramApi {
 	/** Get an attachment. Downloads the raw bytes when the server offers them
 	 *  (no base64 envelope to parse and decode); otherwise base64 JSON. */
 	async getAttachment(path: string): Promise<AttachmentDetail> {
+		if (this.directAttachments) {
+			try {
+				return await this.transfer.download(path);
+			} catch (e) {
+				if (!(e instanceof DirectFallback)) throw e;
+				if (e.reason !== "via_server")
+					rlog().info(
+						"api",
+						`Direct download using the server route | reason=${e.reason}`,
+					);
+			}
+		}
 		const encoded = encodePath(path);
 		if (this.rawAttachmentDownload) {
 			const resp = await this.request("GET", `/attachments/${encoded}?raw=1`);
@@ -954,7 +1049,8 @@ export class EngramApi {
 	/** Whether `matchAttachmentDigests` would ask the server anything, so a
 	 *  caller can skip computing digests for a backend that cannot compare. */
 	canMatchAttachmentDigests(): boolean {
-		return this.attachmentHashMatch;
+		// The digest is engram_core's (wasm): without the core, nothing to ask.
+		return this.attachmentHashMatch && wasmCore() !== undefined;
 	}
 
 	/** Which local attachments the server holds byte-identical: `path ->
@@ -1118,10 +1214,6 @@ export class EngramApi {
 	}
 }
 
-/** Build a LimitExceededError from an Obsidian requestUrl rejection at status
- *  402. The body may arrive as `.json` (parsed) or `.text` (raw) depending on
- *  platform; we try both, defaulting safe values when either is missing so the
- *  caller always gets a typed error rather than a confusing decode crash. */
 const UUID_SEGMENT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 /** First UUID in a request path — the note/attachment the call is about, or
@@ -1208,16 +1300,16 @@ function throwIfHttpError(resp: RequestUrlResponse): RequestUrlResponse {
 	});
 }
 
-/** Backend `EngramWeb.Endpoint.max_body_bytes`: Plug.Parsers' cap on a JSON
- *  body. Not advertised to clients, so mirrored here. */
-const JSON_BODY_MAX_BYTES = 11_000_000;
+/** Backend `EngramWeb.Endpoint.max_body_bytes`: the cap on one request body,
+ *  raw or JSON. Not advertised to clients, so mirrored here. */
+const BODY_MAX_BYTES = 11_000_000;
 /** Room for the rest of the JSON envelope (path, mime_type, mtime). */
 const JSON_ENVELOPE_SLACK = 8_192;
 
 /** Whether `n` bytes, base64-encoded in the JSON upload body, fit the server's
  *  body cap. Past ~8.2 MB they don't, and a JSON retry is a certain 413. */
 function fitsJsonBody(n: number): boolean {
-	return Math.ceil(n / 3) * 4 + JSON_ENVELOPE_SLACK <= JSON_BODY_MAX_BYTES;
+	return Math.ceil(n / 3) * 4 + JSON_ENVELOPE_SLACK <= BODY_MAX_BYTES;
 }
 
 /** Why a raw (octet-stream) attachment upload was refused for its encoding
@@ -1244,63 +1336,10 @@ function refusalCause(e: unknown): string {
 	return `status=${statusOf(e) ?? "none"} error=${shown}`;
 }
 
-function parseLimitExceededError(e: unknown): LimitExceededError {
-	const body = errorBody(e);
-	const pick = <T>(key: string): T | null => (body[key] !== undefined ? (body[key] as T) : null);
-	// Fall back to `error` when `reason` is absent. Not every 402 uses the
-	// LimitResponse shape: RequireApiWriteEnabled and EnforcePatCreation emit
-	// {"error": "..."} with no reason, so keying on `reason` alone sent both to
-	// the generic "Limit reached" toast and made their copy unreachable.
-	return new LimitExceededError(
-		typeof body.reason === "string"
-			? body.reason
-			: typeof body.error === "string" && body.error !== "limit_exceeded"
-				? body.error
-				: "unknown",
-		// Handed to window.open, so only a browser-safe link survives.
-		browserSafeUrl(body.upgrade_url),
-		pick<string>("limit_key"),
-		pick<number | boolean>("limit"),
-		pick<number>("current"),
-	);
-}
-
 /** Encode a vault path for use in a URL path segment list. Encodes each
  *  segment but preserves the "/" separators — Phoenix's Plug.Static rejects
  *  %2F-encoded slashes with a 400 (InvalidPathError) before routing/auth, so
  *  encodeURIComponent over the whole path breaks any file in a subfolder. */
 function encodePath(path: string): string {
 	return path.split("/").map(encodeURIComponent).join("/");
-}
-
-/** Convert an ArrayBuffer to a base64 string: the engine's native encoder
- *  where it exists (Chromium 140+/Electron 38+, Safari 18.2+), else the Rust
- *  core, else JS. Measured per MB: native ~0.3-0.7 ms, wasm ~3-10 ms, JS
- *  ~50-140 ms. */
-export function arrayBufferToBase64(buffer: ArrayBuffer): string {
-	const bytes = new Uint8Array(buffer) as Uint8Array & { toBase64?: () => string };
-	return bytes.toBase64?.() ?? wasmCore()?.base64(buffer) ?? arrayBufferToBase64Js(buffer);
-}
-
-/** JS fallback for `arrayBufferToBase64`. Chunked fromCharCode instead of
- *  per-byte string concatenation: attachments run to multi-MB on the main
- *  thread (mobile included), where the O(n) rope-churn loop was measurable.
- *  32k chunks stay safely under engine argument-count limits. */
-export function arrayBufferToBase64Js(buffer: ArrayBuffer): string {
-	const bytes = new Uint8Array(buffer);
-	const parts: string[] = [];
-	for (let i = 0; i < bytes.length; i += 0x8000) {
-		parts.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
-	}
-	return btoa(parts.join(""));
-}
-
-/** Convert a base64 string to an ArrayBuffer. */
-export function base64ToArrayBuffer(base64: string): ArrayBuffer {
-	const binary = atob(base64);
-	const bytes = new Uint8Array(binary.length);
-	for (let i = 0; i < binary.length; i++) {
-		bytes[i] = binary.charCodeAt(i);
-	}
-	return bytes.buffer;
 }

@@ -13,10 +13,10 @@ import {
 	type WorkspaceLeaf,
 } from "obsidian";
 import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi, MAX_BATCH_FOLDERS } from "./api";
+import { plaintextDigestHex } from "./attachment-segments";
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
-import { plaintextDigestHex } from "./attachment-segments";
 import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import { flushTarget, sameNoteMeaning, splitFrontmatter } from "./crdt/frontmatter-codec";
@@ -8568,6 +8568,10 @@ export class SyncEngine {
 		 *  the plan or a standing park forbids it. A false return with no report
 		 *  means it was not sent but would be later (in flight, deferred, echo). */
 		report?: (r: PushReport) => void,
+		/** `server`: an attachment upload never goes direct to storage. A heal
+		 *  (`healMissingBlob`) uses it, so a client-side sealing bug cannot
+		 *  loop through direct uploads that fail their read-back. */
+		route: "any" | "server" = "any",
 	): Promise<boolean> {
 		if (this.pushing.has(file.path)) return false;
 		// Every id, row and file decision below is the active vault's. A switch
@@ -8782,6 +8786,7 @@ export class SyncEngine {
 					mimeType,
 					mtime,
 					buffer,
+					route,
 				);
 				// MERGE: a bare `set` here dropped the serverHash this path needs
 				// on the NEXT forced push, which is what kept force permanently
@@ -14855,11 +14860,22 @@ export class SyncEngine {
 	 *  404, 409, 413, 415, 422 ...) is definitive. `refused` (never sent: plan
 	 *  skip, plan pre-gate, standing park) is definitive too. `not_sent` is only
 	 *  a push that did not run now but would later (in flight, deferred). */
-	private async pushOutcome(file: TFile, force: boolean): Promise<PushOutcome> {
+	private async pushOutcome(
+		file: TFile,
+		force: boolean,
+		route: "any" | "server",
+	): Promise<PushOutcome> {
 		let report: PushReport | undefined;
-		const ok = await this.pushFile(file, force, false, undefined, (r) => {
-			report = r;
-		});
+		const ok = await this.pushFile(
+			file,
+			force,
+			false,
+			undefined,
+			(r) => {
+				report = r;
+			},
+			route,
+		);
 		if (ok) return { kind: "sent_ok" };
 		if (!report) return { kind: "not_sent" };
 		if (report.kind === "refused") return { kind: "refused" };
@@ -15009,7 +15025,10 @@ export class SyncEngine {
 		// exactly the ones the server needs back. A 200 alone proves nothing (a
 		// backend without the heal answers 200 and keeps no bytes), so only a
 		// follow-up GET that serves the blob counts.
-		const pushed = await this.pushOutcome(file, true);
+		// The server route, never direct: the device holding the bytes is
+		// usually the uploader, on the same build, so a direct retry of a write
+		// that failed its read-back would loop (spec 2026-12-09 section 4).
+		const pushed = await this.pushOutcome(file, true, "server");
 		if (pushed.kind === "not_sent") {
 			// Nothing went out (a user edit's push holds the path, say): refund the
 			// attempt and the budget slot, and leave the row eligible.

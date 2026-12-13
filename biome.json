@@ -32,7 +32,8 @@
 			"!**/main.js",
 			"!**/esbuild.config.mjs",
 			"!**/version-bump.mjs",
-			"!**/tests/fixtures/frontmatter_fence.json"
+			"!**/tests/fixtures/frontmatter_fence.json",
+			"!**/tests/fixtures/segment_v2.json"
 		]
 	},
 	"overrides": [

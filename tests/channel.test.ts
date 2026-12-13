@@ -239,6 +239,8 @@ describe("NoteChannel user topic + plan state", () => {
 						raw_attachment_download: true,
 						attachment_batch_delete_origin: true,
 						attachment_hash_match: true,
+						direct_attachments: true,
+						chunked_attachment_upload: true,
 					},
 				},
 			},
@@ -251,6 +253,8 @@ describe("NoteChannel user topic + plan state", () => {
 				attachmentBatchDeleteOrigin: true,
 				attachmentHashMatch: true,
 				folderOps: false,
+				directAttachments: true,
+				chunkedAttachmentUpload: true,
 			},
 		]);
 		channel.disconnect();
@@ -280,6 +284,8 @@ describe("NoteChannel user topic + plan state", () => {
 				attachmentBatchDeleteOrigin: false,
 				attachmentHashMatch: false,
 				folderOps: false,
+				directAttachments: false,
+				chunkedAttachmentUpload: false,
 			},
 		]);
 		channel.disconnect();

@@ -207,6 +207,10 @@ describe("applyAttachmentChange on 410 blob_missing", () => {
 		await expect(e.applyAttachmentChange(change(ROW_HASH))).resolves.toBe(false);
 
 		expect(server.pushAttachment).toHaveBeenCalledTimes(1);
+		// Through the server route, never direct to storage: a direct write
+		// that failed its read-back must not be retried the same way (spec
+		// 2026-12-09 section 4, "That re-upload goes through the server route").
+		expect((server.pushAttachment.mock.calls[0] as unknown[])[5]).toBe("server");
 		expect(server.blobPresent.get(PATH)).toBe(true);
 		// The original GET, then the confirming one.
 		expect(server.getAttachment).toHaveBeenCalledTimes(2);

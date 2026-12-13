@@ -90,7 +90,7 @@ function pathOf(value: PathLike): string {
 	return typeof value === "string" ? value : (value.path ?? "");
 }
 
-function rawMessage(e: unknown): string {
+export function rawMessage(e: unknown): string {
 	if (e instanceof Error) return e.message;
 	if (typeof e === "string") return e;
 
@@ -258,8 +258,22 @@ function redactSpacedPaths(line: string): string {
  * (`Divorce settlement draft.md`) leaks all but its last word — there is no
  * folder token to anchor the span on. `knownPath` at the call site is the fix.
  */
+/** Presigned storage URLs are bearer credentials (direct-to-storage
+ *  attachments): the signature, credential and session token go. */
+const PRESIGNED_SECRET = /(X-Amz-(?:Signature|Credential|Security-Token)=)[^&\s"'<>]+/gi;
+/** A file key or plaintext digest as a JSON field (a request or reply body
+ *  quoted into an error): the value goes. */
+const SECRET_FIELD = /("(?:file_key|plaintext_digest)"\s*:\s*")[^"]*"/g;
+
+/** Strip presigned-URL secrets and attachment key material from text bound
+ *  for a log line. Applied at the remote logger's egress (`scrubLogText`) and
+ *  to every storage transport error before it leaves the transfer code. */
+export function redactSecrets(text: string): string {
+	return text.replace(PRESIGNED_SECRET, "$1<redacted>").replace(SECRET_FIELD, '$1<redacted>"');
+}
+
 export function scrubLogText(text: string): string {
-	return text
+	return redactSecrets(text)
 		.replace(EGRESS_QUOTED, redactQuoted)
 		.replace(HOME_OR_DRIVE_PATH, (m) => (m.endsWith(" ") ? "<path> " : "<path>"))
 		.split("\n")

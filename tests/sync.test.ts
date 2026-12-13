@@ -2099,6 +2099,8 @@ describe("SyncEngine binary push", () => {
 			"image/png",
 			expect.any(Number),
 			mockBuffer,
+			// Any route: a plain push may go direct to storage.
+			"any",
 		);
 		expect((mockApi.pushAttachment as jest.Mock).mock.calls[0][1]()).toBe("AQID");
 		// Should NOT call pushNote for binary
