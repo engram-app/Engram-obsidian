@@ -7,6 +7,9 @@ import { connectRetryDelayMs, makeCrdtCatchupSender, NoteChannel } from "../src/
 
 // Capture WebSocket constructor calls
 let lastWsUrl: string | null = null;
+// The token the socket authenticated with, decoded from the
+// `base64url.bearer.phx.` subprotocol (it is no longer in the URL).
+let lastWsToken: string | null = null;
 let lastWsInstance: any = null;
 
 type CloseEventLike = { code: number; reason: string; wasClean: boolean };
@@ -20,8 +23,10 @@ class MockWebSocket {
 	onerror: ((e: any) => void) | null = null;
 	sent: string[] = [];
 
-	constructor(url: string) {
+	constructor(url: string, protocols?: string[]) {
 		lastWsUrl = url;
+		const auth = protocols?.find((p) => p.startsWith("base64url.bearer.phx."));
+		lastWsToken = auth ? atob(auth.slice("base64url.bearer.phx.".length)) : null;
 		lastWsInstance = this;
 	}
 
@@ -66,6 +71,7 @@ function simulateMessage(ws: any, msg: unknown[]): void {
 
 beforeEach(() => {
 	lastWsUrl = null;
+	lastWsToken = null;
 	lastWsInstance = null;
 });
 
@@ -482,7 +488,7 @@ describe("NoteChannel.isConnected", () => {
 });
 
 describe("NoteChannel.setAuthProvider", () => {
-	test("stores the provider and uses its token for WebSocket URL", async () => {
+	test("stores the provider and uses its token for the WebSocket", async () => {
 		const provider: AuthProvider = {
 			getToken: mock(() => Promise.resolve("oauth-ws-token-abc")),
 			getVaultId: mock(() => "99"),
@@ -493,9 +499,8 @@ describe("NoteChannel.setAuthProvider", () => {
 		channel.setAuthProvider(provider);
 		await channel.connect();
 
-		// The WebSocket URL should contain the oauth token, not the fallback key
-		expect(lastWsUrl).toContain("oauth-ws-token-abc");
-		expect(lastWsUrl).not.toContain("fallback-key");
+		// The socket authenticates with the oauth token, not the fallback key
+		expect(lastWsToken).toBe("oauth-ws-token-abc");
 
 		channel.disconnect();
 	});
@@ -504,7 +509,7 @@ describe("NoteChannel.setAuthProvider", () => {
 		const channel = new NoteChannel("http://localhost:4000", "my-api-key", "42", "7");
 		await channel.connect();
 
-		expect(lastWsUrl).toContain("my-api-key");
+		expect(lastWsToken).toBe("my-api-key");
 
 		channel.disconnect();
 	});
@@ -958,7 +963,7 @@ describe("disconnect during in-flight open", () => {
 		release("late-token");
 		await opening;
 		await channel.connect(); // a fresh, wanted connect must not be blocked
-		expect(lastWsUrl).toContain("fresh-token");
+		expect(lastWsToken).toBe("fresh-token");
 		channel.disconnect();
 	});
 });

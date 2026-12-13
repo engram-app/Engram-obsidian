@@ -159,6 +159,19 @@ export function topicUserIdIsStale(
  *  plenty of runway to catch a growing note/attachment before it gets close. */
 const LARGE_FRAME_WARN_BYTES = 1_000_000;
 
+/** Phoenix's `authToken` subprotocol prefix (server: `auth_token: true`). */
+const AUTH_TOKEN_PROTOCOL_PREFIX = "base64url.bearer.phx.";
+
+/**
+ * Subprotocols that carry the socket credential in the
+ * `sec-websocket-protocol` header, the same encoding phoenix.js uses for
+ * `authToken`, so the token never appears in the socket URL. `phoenix` is the
+ * subprotocol the server echoes back to complete the handshake.
+ */
+export function socketAuthProtocols(token: string): string[] {
+	return ["phoenix", `${AUTH_TOKEN_PROTOCOL_PREFIX}${btoa(token).replace(/=/g, "")}`];
+}
+
 /**
  * Phoenix Channel client for Engram real-time sync.
  *
@@ -1204,7 +1217,6 @@ export class NoteChannel {
 
 		const wsBase = this.baseUrl.replace(/^http/, "ws").replace(/^https/, "wss");
 		const params = new URLSearchParams({
-			token,
 			vsn: "2.0.0",
 			conn_id: this.connId,
 		});
@@ -1234,7 +1246,7 @@ export class NoteChannel {
 		let opened = false;
 
 		try {
-			this.ws = new WebSocket(url);
+			this.ws = new WebSocket(url, socketAuthProtocols(token));
 		} catch (e) {
 			rlog().error("channel", `WebSocket open error: ${errMsg(e)}`);
 			this.scheduleReconnect();
