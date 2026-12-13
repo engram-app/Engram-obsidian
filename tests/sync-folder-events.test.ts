@@ -383,16 +383,17 @@ describe("SyncEngine.seedEmptyFolders", () => {
 		expect(mockApi.createFolder).not.toHaveBeenCalled();
 	});
 
-	test("non-fatal on server error — keeps going, not recorded", async () => {
+	test("non-fatal on server error: not recorded, sent again next pass", async () => {
 		const { engine, explicit } = await createEngine();
-		(mockApi.createFolder as jest.Mock).mockRejectedValueOnce({ status: 500 });
+		// Two folders go out as one batch, so they fail together.
+		(mockApi.createFolders as jest.Mock).mockRejectedValueOnce({ status: 500 });
 		setVaultFolders([new TFolder("Brittle", []), new TFolder("Fine", [])]);
 
 		await expect(engine.seedEmptyFolders()).resolves.toBeUndefined();
 		expect(explicit.has("Brittle")).toBe(false);
-		// The error on "Brittle" must not abort seeding of "Fine".
-		expect(mockApi.createFolder).toHaveBeenCalledWith("Fine");
-		expect(explicit.has("Fine")).toBe(true);
+		expect(explicit.has("Fine")).toBe(false);
+		await engine.seedEmptyFolders();
+		expect(explicit.all().sort()).toEqual(["Brittle", "Fine"]);
 	});
 
 	test("seeds a folder whose only note is ignored", async () => {
@@ -432,12 +433,13 @@ describe("seedEmptyFolders rate limiting", () => {
 			new TFolder("B", []),
 			new TFolder("C", []),
 		]);
-		(mockApi.createFolder as jest.Mock).mockReset().mockRejectedValue(rateLimited());
+		(mockApi.createFolders as jest.Mock).mockReset().mockRejectedValue(rateLimited());
 
 		await engine.seedEmptyFolders();
-		expect(mockApi.createFolder).toHaveBeenCalledTimes(1); // not 3
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(1); // one batch for all 3
 		await engine.seedEmptyFolders(); // next catch-up pass, immediately
-		expect(mockApi.createFolder).toHaveBeenCalledTimes(1); // still cooling down
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(1); // still cooling down
+		expect(mockApi.createFolder).not.toHaveBeenCalled();
 	});
 });
 
@@ -1313,5 +1315,304 @@ describe("explicit-list poll older than this device's own folder write", () => {
 
 		expect(disk.has("CTL/H")).toBe(true);
 		expect(explicit.all().sort()).toEqual(["CTL/H", "CTL/H2"]);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Prod 2026-12-13: a desktop with ~640 empty folders seeded them with one
+// POST /folders each, hit the 429 limit and repeated on every catch-up; each
+// create's folders.batch broadcast made every device re-read the explicit
+// list. Seeding goes through POST /folders/batch, and broadcast re-reads are
+// coalesced.
+// ---------------------------------------------------------------------------
+
+describe("bulk empty-folder seeding", () => {
+	const N = 640;
+	const bulk = (n = N) => Array.from({ length: n }, (_, i) => new TFolder(`Bulk/d${i}`, []));
+	const sent = () =>
+		(mockApi.createFolders as jest.Mock).mock.calls.flatMap((c: any[]) => c[0] as string[]);
+	const status = (s: number, headers?: Record<string, string>) =>
+		Object.assign(new Error(`Request failed, status ${s}`), { status: s, headers });
+
+	test("640 empty folders go out as two batch requests, not 640 single POSTs", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk());
+
+		await engine.seedEmptyFolders();
+
+		expect(mockApi.createFolder).not.toHaveBeenCalled();
+		const sizes = (mockApi.createFolders as jest.Mock).mock.calls.map(
+			(c: any[]) => c[0].length,
+		);
+		expect(sizes).toEqual([500, 140]);
+		expect(explicit.all()).toHaveLength(N);
+	});
+
+	test("one empty folder still uses the single create (its reply carries the folder chain)", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue([new TFolder("Solo", [])]);
+
+		await engine.seedEmptyFolders();
+
+		expect(mockApi.createFolder).toHaveBeenCalledWith("Solo");
+		expect(mockApi.createFolders).not.toHaveBeenCalled();
+		expect(explicit.has("Solo")).toBe(true);
+	});
+
+	test("skip rules still apply to the batch", async () => {
+		const { engine, explicit } = await createEngine();
+		await explicit.add("Known");
+		(engine as any).droppedExplicitFolders.add("Dropped");
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue([
+			new TFolder("Known", []),
+			new TFolder("Dropped", []),
+			new TFolder(".obsidian/plugins/x", []),
+			new TFolder("WithNote", [new TFile("WithNote/n.md")]),
+			new TFolder("E1", []),
+			new TFolder("E2", []),
+		]);
+
+		await engine.seedEmptyFolders();
+
+		expect(sent().sort()).toEqual(["E1", "E2"]);
+	});
+
+	test("folders the server rejects are not recorded; the rest are", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue([
+			new TFolder("A", []),
+			new TFolder("B", []),
+			new TFolder("C", []),
+		]);
+		(mockApi.createFolders as jest.Mock).mockReset().mockResolvedValue({
+			folders: [],
+			rejected: ["B"],
+		});
+
+		await engine.seedEmptyFolders();
+
+		expect(explicit.all().sort()).toEqual(["A", "C"]);
+	});
+
+	test("a 429 on the first batch stops the pass and the cooldown holds the next one", async () => {
+		const { engine, explicit } = await createEngine();
+		const clock = { now: 1_000_000 };
+		(engine as any).time = { ...(engine as any).time, now: () => clock.now };
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk());
+		(mockApi.createFolders as jest.Mock)
+			.mockReset()
+			.mockRejectedValueOnce(status(429, { "Retry-After": "30" }))
+			.mockResolvedValue({ folders: [], rejected: [] });
+
+		await engine.seedEmptyFolders();
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(1); // the 140 wait too
+		expect(explicit.all()).toHaveLength(0);
+		// A rate-limited seed is retried by the seed cooldown, not by every poll.
+		expect((engine as any).failedFolderCreates.size).toBe(0);
+
+		await engine.seedEmptyFolders(); // next catch-up, immediately
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(1);
+
+		clock.now += 60_000;
+		await engine.seedEmptyFolders();
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(3);
+		expect(explicit.all()).toHaveLength(N);
+		expect(mockApi.createFolder).not.toHaveBeenCalled();
+	});
+
+	test("a 429 on the second batch keeps the first batch's folders", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk());
+		(mockApi.createFolders as jest.Mock)
+			.mockReset()
+			.mockResolvedValueOnce({ folders: [], rejected: [] })
+			.mockRejectedValueOnce(status(429, { "Retry-After": "30" }));
+
+		await engine.seedEmptyFolders();
+
+		expect(explicit.all()).toHaveLength(500);
+		expect((engine as any).folderSeedNotBefore).toBeGreaterThan(0);
+	});
+
+	test("a server error on one batch is not fatal: the next batch still goes", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk());
+		(mockApi.createFolders as jest.Mock)
+			.mockReset()
+			.mockRejectedValueOnce(status(500))
+			.mockResolvedValue({ folders: [], rejected: [] });
+
+		await engine.seedEmptyFolders();
+
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(2);
+		expect(explicit.all()).toHaveLength(140);
+	});
+
+	test("an older server without the batch route: one probe, then single creates for the session", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk(5));
+		(mockApi.createFolders as jest.Mock).mockReset().mockRejectedValue(status(404));
+
+		await engine.seedEmptyFolders();
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(1);
+		expect(mockApi.createFolder).toHaveBeenCalledTimes(5);
+		expect(explicit.all()).toHaveLength(5);
+
+		// Later passes do not retry the missing route.
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue([
+			new TFolder("More1", []),
+			new TFolder("More2", []),
+		]);
+		await engine.seedEmptyFolders();
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(1);
+		expect(mockApi.createFolder).toHaveBeenCalledTimes(7);
+	});
+
+	test("an older server that rate limits the single creates still stops at the first 429", async () => {
+		const { engine } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk(5));
+		(mockApi.createFolders as jest.Mock).mockReset().mockRejectedValue(status(404));
+		(mockApi.createFolder as jest.Mock)
+			.mockReset()
+			.mockResolvedValueOnce({})
+			.mockRejectedValue(status(429, { "Retry-After": "30" }));
+
+		await engine.seedEmptyFolders();
+		await engine.seedEmptyFolders();
+
+		expect(mockApi.createFolder).toHaveBeenCalledTimes(2); // probe + one 429
+	});
+
+	test("a 404 from a vault the server no longer has is not read as an old server", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk());
+		(mockApi.createFolders as jest.Mock).mockReset().mockRejectedValue(status(404));
+		(mockApi.createFolder as jest.Mock).mockReset().mockRejectedValue(status(404));
+
+		await engine.seedEmptyFolders();
+
+		// One batch and one probe per batch, never one POST per folder.
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(2);
+		expect(mockApi.createFolder).toHaveBeenCalledTimes(2);
+		expect(explicit.all()).toHaveLength(0);
+		await engine.seedEmptyFolders();
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(4); // still batching
+	});
+
+	test("a batch that lands after a vault switch is not recorded into the new vault", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk(3));
+		let land!: () => void;
+		(mockApi.createFolders as jest.Mock).mockReset().mockImplementation(
+			() =>
+				new Promise((r) => {
+					land = () => r({ folders: [], rejected: [] });
+				}),
+		);
+
+		const seeding = engine.seedEmptyFolders();
+		await new Promise((r) => setTimeout(r, 0));
+		await engine.resetForVaultChange();
+		land();
+		await seeding;
+
+		expect(explicit.all()).toHaveLength(0);
+	});
+
+	test("a poll read before the batch landed does not drop the seeded folders", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk(3));
+		let answer!: (names: string[]) => void;
+		(mockApi.listExplicitFolders as jest.Mock).mockReset().mockImplementationOnce(
+			() =>
+				new Promise((r) => {
+					answer = r;
+				}),
+		);
+		mockApp.vault.getAbstractFileByPath.mockImplementation((p: string) =>
+			p.startsWith("Bulk/") ? new TFolder(p, []) : null,
+		);
+
+		const poll = engine.resyncFolders();
+		await engine.seedEmptyFolders();
+		answer([]); // read before the batch landed
+		await poll;
+
+		expect(explicit.all()).toHaveLength(3);
+		expect(mockApp.fileManager.trashFile).not.toHaveBeenCalled();
+	});
+});
+
+describe("folders.batch broadcast re-reads are coalesced", () => {
+	test("a burst of broadcasts reads the explicit list twice, and the last read wins", async () => {
+		const { engine, explicit } = await createEngine();
+		let answerFirst!: (names: string[]) => void;
+		(mockApi.listExplicitFolders as jest.Mock)
+			.mockReset()
+			.mockImplementationOnce(
+				() =>
+					new Promise((r) => {
+						answerFirst = r;
+					}),
+			)
+			.mockResolvedValue(["Final"]);
+
+		const burst = Array.from({ length: 100 }, () =>
+			engine.resyncFolders({ op: "create", folder: "x" }),
+		);
+		answerFirst([]);
+		await Promise.all(burst);
+
+		expect(mockApi.listExplicitFolders).toHaveBeenCalledTimes(2);
+		expect(explicit.all()).toEqual(["Final"]);
+	});
+
+	test("a broadcast after the burst settled reads again", async () => {
+		const { engine } = await createEngine();
+		await engine.resyncFolders();
+		await engine.resyncFolders();
+		expect(mockApi.listExplicitFolders).toHaveBeenCalledTimes(2);
+	});
+
+	test("every coalesced rename still leaves its old folder", async () => {
+		const { engine } = await createEngine();
+		let answerFirst!: (names: string[]) => void;
+		(mockApi.listExplicitFolders as jest.Mock)
+			.mockReset()
+			.mockImplementationOnce(
+				() =>
+					new Promise((r) => {
+						answerFirst = r;
+					}),
+			)
+			.mockResolvedValue(["R1b", "R2b"]);
+
+		const a = engine.resyncFolders({ op: "rename", from: "R1", folder: "R1b" });
+		const b = engine.resyncFolders({ op: "rename", from: "R2", folder: "R2b" });
+		expect([...(engine as any).pendingFolderLeaves].sort()).toEqual(["R1", "R2"]);
+		answerFirst([]);
+		await Promise.all([a, b]);
+		expect(mockApi.listExplicitFolders).toHaveBeenCalledTimes(2);
+	});
+
+	test("a trailing read does not run while sync is blocked", async () => {
+		const { engine } = await createEngine();
+		let answerFirst!: (names: string[]) => void;
+		(mockApi.listExplicitFolders as jest.Mock)
+			.mockReset()
+			.mockImplementationOnce(
+				() =>
+					new Promise((r) => {
+						answerFirst = r;
+					}),
+			)
+			.mockResolvedValue([]);
+
+		const a = engine.resyncFolders();
+		const b = engine.resyncFolders();
+		engine.setSyncBlocked(true, "vault_switch");
+		answerFirst([]);
+		await Promise.all([a, b]);
+		expect(mockApi.listExplicitFolders).toHaveBeenCalledTimes(1);
 	});
 });
