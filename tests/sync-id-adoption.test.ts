@@ -294,4 +294,28 @@ describe("ensureNoteIdMapped — live reconcile on an unmappable announce id", (
 		expect(map.pathForId("id-2")).toBe("b.md");
 		expect(map.pathForId("id-3")).toBe("c.md");
 	});
+
+	test("an id announced while a reconcile fails still gets its own rerun", async () => {
+		const engine = createEngine();
+		engine.setNoteIdMap(new NoteIdMap());
+		const eng = engine as any;
+		let fail!: () => void;
+		let runs = 0;
+		eng.reconcileNoteIdMapFromManifest = mock(() => {
+			runs++;
+			if (runs === 1)
+				return new Promise<void>((_, rej) => {
+					fail = () => rej(new Error("manifest 503"));
+				});
+			return Promise.resolve();
+		});
+
+		engine.ensureNoteIdMapped("id-1");
+		engine.ensureNoteIdMapped("id-2"); // arrives during the failing run
+		fail();
+		await new Promise((r) => setTimeout(r, 0));
+
+		// The rerun queued for id-2 must not die with id-1's failed fetch.
+		expect(runs).toBe(2);
+	});
 });
