@@ -105,6 +105,7 @@ import { formatBytes } from "./plan-usage";
 import { PreviewUnavailableError } from "./preview-error";
 import { rlog } from "./remote-log";
 import { Semaphore } from "./semaphore";
+import { createCoalescedRunner } from "./single-flight";
 import {
 	createFolderRenameReporter,
 	joinReporter,
@@ -4637,6 +4638,7 @@ export class SyncEngine {
 		this.crdtJoinRejected = null;
 		this.folderSeedNotBefore = 0;
 		this.folderSeedStreak = 0;
+		this.folderBatchMissing = false;
 		// The note-id map is per-vault identity state but is NOT a tracked
 		// collection: the instance is shared with main.ts + live views, so it is
 		// cleared in place rather than swept. Carrying it across vaults keys CRDT
@@ -8215,62 +8217,108 @@ export class SyncEngine {
 	}
 
 	/** Create explicit markers on the server and track the ones that landed
-	 *  (returned). One path goes through `POST /folders` (its reply carries the
+	 *  (`landed`). One path goes through `POST /folders` (its reply carries the
 	 *  folder-op chain); more go through `POST /folders/batch`, one request and
 	 *  one unit of the 120-a-minute create budget per 500, so a big renamed
-	 *  subtree is not rate limited part way through. */
-	private async createFoldersNow(rawPaths: readonly string[]): Promise<string[]> {
+	 *  subtree or a first-sync seed is not rate limited part way through.
+	 *  A 429 ends the call (`limited`): the rest would hit the same limiter.
+	 *  `retryOnPoll` (default) queues failed creates for the next explicit-list
+	 *  poll (`failedFolderCreates`); the seed passes false, it has its own
+	 *  cooldown. Nothing is recorded once the vault switched mid-request. */
+	private async createFoldersNow(
+		rawPaths: readonly string[],
+		{ retryOnPoll = true }: { retryOnPoll?: boolean } = {},
+	): Promise<{ landed: string[]; limited?: { retryAfterMs?: number } }> {
 		const explicit = this.explicitFolders;
-		if (!explicit) return [];
+		if (!explicit) return { landed: [] };
 		const paths = [...new Set(rawPaths.map(cleanFolderPath))].filter(
 			(p) => p && !this.shouldIgnore(p) && !explicit.has(p),
 		);
+		const switched = this.vaultFence();
 		const landed: string[] = [];
-		for (let i = 0; i < paths.length; i += MAX_BATCH_FOLDERS) {
-			const chunk = paths.slice(i, i + MAX_BATCH_FOLDERS);
-			const one = chunk.length === 1 ? chunk[0] : undefined;
+		let i = 0;
+		while (i < paths.length) {
+			const batched = !this.folderBatchMissing && paths.length - i > 1;
+			const chunk = paths.slice(i, i + (batched ? MAX_BATCH_FOLDERS : 1));
+			const head = chunk[0];
+			if (head === undefined) break; // never: i < paths.length
+			i += chunk.length;
 			const writes = chunk.map((p) => this.beginFolderWrite(p, true));
 			try {
 				let ok = chunk;
-				if (one !== undefined) {
-					const resp = await this.api.createFolder(one);
-					this.learnFolderChain(resp?.folders);
+				let unsent = 0;
+				if (batched) {
+					({ ok, unsent } = await this.postFolderBatch(chunk));
+					// Old backend: what the probe did not cover goes one by one.
+					i -= unsent;
 				} else {
-					// `rejected`: inputs the server stored nothing for (they
-					// sanitize to the root), terminal like a single create's 422.
-					const resp = await this.api.createFolders(chunk);
-					const rejected = new Set(resp?.rejected ?? []);
-					if (rejected.size > 0) ok = chunk.filter((p) => !rejected.has(p));
+					const resp = await this.api.createFolder(head);
+					if (!switched()) this.learnFolderChain(resp?.folders);
 				}
-				for (const p of chunk) this.failedFolderCreates.delete(p);
-				if (one !== undefined) await explicit.add(one);
-				else await explicit.addAll(ok);
-				landed.push(...ok);
+				if (switched()) {
+					for (const w of writes) this.endFolderWrite(w, false);
+					return { landed };
+				}
 				const stored = new Set(ok);
+				for (const p of chunk.slice(0, chunk.length - unsent))
+					this.failedFolderCreates.delete(p);
+				await explicit.addAll(ok);
+				landed.push(...ok);
 				for (const w of writes) this.endFolderWrite(w, stored.has(w.path));
 			} catch (e) {
 				for (const w of writes) this.endFolderWrite(w, false);
+				devLog().log(
+					"push",
+					`createFolder("${head}" x${chunk.length}) failed: ${errMsg(e)}`,
+				);
+				rlog().warn(
+					"push",
+					`createFolder("${noteRef(head)}" x${chunk.length}) failed: ${errMsg(e, head)}`,
+				);
+				if (switched()) return { landed };
+				const limited = rateLimitOf(e, this.time.now());
 				// Offline or a server hiccup: retry on the next good explicit-list
 				// poll (`syncExplicitFolders`), the twin of `failedFolderDeletes`.
 				// A 422 is the server refusing the name for good: never retried.
 				const c = categorizeError(e);
 				const terminal = c.terminal || c.status === 422;
-				for (const p of chunk) {
+				const failed = limited ? [...chunk, ...paths.slice(i)] : chunk;
+				for (const p of failed) {
 					if (terminal) this.failedFolderCreates.delete(p);
-					else this.failedFolderCreates.add(p);
+					else if (retryOnPoll) this.failedFolderCreates.add(p);
 				}
-				const first = chunk[0] ?? "";
-				devLog().log(
-					"push",
-					`createFolder("${first}" x${chunk.length}) failed: ${errMsg(e)}`,
-				);
-				rlog().warn(
-					"push",
-					`createFolder("${noteRef(first)}" x${chunk.length}) failed: ${errMsg(e, first)}`,
-				);
+				if (limited) return { landed, limited };
 			}
 		}
-		return landed;
+		return { landed };
+	}
+
+	/** `POST /folders/batch` answered 404 while `POST /folders` worked: a
+	 *  backend from before the batch route (self-host older than 0.54.0), so
+	 *  creates go one by one. Server-scoped: cleared on vault switch. */
+	private folderBatchMissing = false;
+
+	/** One `POST /folders/batch`. `ok`: the inputs the server stored. A 404 is
+	 *  either a backend without the route or a vault the server no longer has;
+	 *  one single create of the first folder tells them apart (it 404s too for
+	 *  a gone vault, and throws). For an old backend `ok` is that folder and
+	 *  `unsent` counts the rest of the chunk, for the caller to send singly. */
+	private async postFolderBatch(chunk: string[]): Promise<{ ok: string[]; unsent: number }> {
+		try {
+			// `rejected`: inputs the server stored nothing for (they sanitize to
+			// the root), terminal like a single create's 422.
+			const resp = await this.api.createFolders(chunk);
+			const rejected = new Set(resp?.rejected ?? []);
+			return { ok: chunk.filter((p) => !rejected.has(p)), unsent: 0 };
+		} catch (e) {
+			const first = chunk[0];
+			if (first === undefined || !isHttpStatus(e, 404)) throw e;
+			const resp = await this.api.createFolder(first);
+			this.folderBatchMissing = true;
+			this.learnFolderChain(resp?.folders);
+			rlog().info("push", "POST /folders/batch missing (older backend): creating singly");
+			return { ok: [first], unsent: chunk.length - 1 };
+		}
 	}
 
 	/** Old explicit paths a local rename moved (old -> new), held until the
@@ -8411,14 +8459,17 @@ export class SyncEngine {
 	 *  only non-syncable types (.txt, .excalidraw, …) — would otherwise never
 	 *  appear in the web UI after a first sync. Folders with a syncable note
 	 *  anywhere beneath them are skipped: they surface via that note, and the
-	 *  web app synthesizes their ancestors. Best-effort — a per-folder server
-	 *  error is warn-logged and seeding continues (matches handleFolderCreate). */
+	 *  web app synthesizes their ancestors. Sent in batches (`createFoldersNow`):
+	 *  one POST per 500 folders, not one per folder, which on a 640-folder vault
+	 *  hit the rate limit and every device re-read the list per create. Best-
+	 *  effort: a failed batch is warn-logged and the next batch still goes. */
 	async seedEmptyFolders(): Promise<void> {
 		if (!this.explicitFolders) return;
 		// Rate-limited last pass: every catch-up calls this, so without a
 		// cooldown each pass re-POSTs every untracked folder into the limiter.
 		if (this.time.now() < this.folderSeedNotBefore) return;
 
+		const paths: string[] = [];
 		const loaded = this.app.vault.getAllLoadedFiles?.() ?? [];
 		for (const f of loaded) {
 			if (!(f instanceof TFolder)) continue;
@@ -8428,36 +8479,24 @@ export class SyncEngine {
 			if (this.explicitFolders.has(path)) continue; // already tracked
 			if (this.droppedExplicitFolders.has(path)) continue; // the server just dropped it
 			if (this.subtreeHasSyncableFile(f)) continue; // appears via its notes
+			paths.push(path);
+		}
+		if (paths.length === 0) return;
 
-			const write = this.beginFolderWrite(cleanFolderPath(path), true);
-			try {
-				const resp = await this.api.createFolder(path);
-				this.learnFolderChain(resp?.folders);
-				await this.explicitFolders.add(path);
-				this.endFolderWrite(write, true);
-				reportRateLimitCleared("folder_seed", this.folderSeedStreak);
-				this.folderSeedStreak = 0;
-			} catch (e) {
-				this.endFolderWrite(write, false);
-				devLog().log("push", `seedEmptyFolders("${path}") failed: ${errMsg(e)}`);
-				rlog().warn(
-					"push",
-					`seedEmptyFolders("${noteRef(path)}") failed: ${errMsg(e, path)}`,
-				);
-				// Rate limited: the rest of the pass would only hit the same limiter.
-				// Stop and wait what the server asked (floored, as deferRateLimited).
-				const limited = rateLimitOf(e, this.time.now());
-				if (limited) {
-					this.folderSeedStreak += 1;
-					const asked = limited.retryAfterMs;
-					const wait = rateLimitWaitMs(asked, this.folderSeedStreak);
-					this.folderSeedNotBefore = this.time.now() + wait;
-					// Streak start only; the clear line closes it.
-					if (this.folderSeedStreak === 1) {
-						reportRateLimited("folder_seed", this.folderSeedStreak, wait, asked);
-					}
-					return;
-				}
+		const { landed, limited } = await this.createFoldersNow(paths, { retryOnPoll: false });
+		if (landed.length > 0) {
+			reportRateLimitCleared("folder_seed", this.folderSeedStreak);
+			this.folderSeedStreak = 0;
+		}
+		// Rate limited: wait what the server asked (floored, as deferRateLimited).
+		if (limited) {
+			this.folderSeedStreak += 1;
+			const asked = limited.retryAfterMs;
+			const wait = rateLimitWaitMs(asked, this.folderSeedStreak);
+			this.folderSeedNotBefore = this.time.now() + wait;
+			// Streak start only; the clear line closes it.
+			if (this.folderSeedStreak === 1) {
+				reportRateLimited("folder_seed", this.folderSeedStreak, wait, asked);
 			}
 		}
 	}
@@ -15372,7 +15411,9 @@ export class SyncEngine {
 	 *  else an explicit folder under it pins the emptied old path. After a
 	 *  GOOD re-poll (this one or the next, `leaveRenamedFolders`), whose fresh
 	 *  list is the authority: a batch has no seq and no serial lane, so a late
-	 *  one (renamed and back) must not leave a folder the server lists again. */
+	 *  one (renamed and back) must not leave a folder the server lists again.
+	 *  Re-reads are coalesced (`folderResync`): every device gets one
+	 *  broadcast per create batch, so a burst of N costs two reads, not N. */
 	async resyncFolders(batch: FoldersBatch = {}): Promise<void> {
 		if (this.syncBlocked) return;
 		const from =
@@ -15387,8 +15428,17 @@ export class SyncEngine {
 			// or a later one: a failed re-poll must not lose it.
 			this.pendingFolderLeaves.add(from);
 		}
-		await this.syncExplicitFolders();
+		await this.folderResync();
 	}
+
+	/** One explicit-list read at a time plus one trailing read for every
+	 *  broadcast that arrived during it. The trailing read starts after the
+	 *  last broadcast, so the final server state is always read; each read is
+	 *  still its own numbered poll (`fenceOwnFolderWrites`). */
+	private folderResync = createCoalescedRunner(async () => {
+		if (this.syncBlocked) return;
+		await this.syncExplicitFolders();
+	});
 
 	/** Pull the server's explicit empty-folder markers, persist them, and
 	 *  materialize each on disk. Skips ignored paths (so we never recreate
@@ -15436,7 +15486,7 @@ export class SyncEngine {
 			return keep;
 		});
 		if (owed.length > 0) {
-			names.push(...(await this.createFoldersNow(owed)));
+			names.push(...(await this.createFoldersNow(owed)).landed);
 			if (switched()) return;
 			// A create of this device's that landed during that await is in the
 			// local set but not in this list: fence again, or the trash pass
