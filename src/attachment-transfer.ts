@@ -67,6 +67,9 @@ const COMPLETE_RETRY_MAX_MS = 30_000;
 
 type Item = Record<string, unknown>;
 
+/** A reply field that should be text, or `fallback`. */
+const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+
 /** A per-file refusal inside a batch reply, as the error the same refusal
  *  of a single-file call throws (status, body, retry-after). */
 export function itemError(item: Item): Error {
@@ -99,11 +102,11 @@ function fallbackWorthy(e: unknown): boolean {
 
 /** A per-file direct answer that sends this file through the server route. */
 function itemFallback(item: Item): string | null {
-	if (item.via === "server") return String(item.error ?? "via_server");
+	if (item.via === "server") return str(item.error, "via_server");
 	const status = item.status;
 	if (status === 403 && item.error !== "read_only_vault" && item.error !== "read_only_grant")
 		return "forbidden";
-	if (status === 503 && item.assembled !== true) return String(item.reason ?? "unavailable");
+	if (status === 503 && item.assembled !== true) return str(item.reason, "unavailable");
 	return null;
 }
 
@@ -207,7 +210,7 @@ export class AttachmentTransfer {
 		const digest = b64(await plaintextDigest(core, bytes));
 		let first = await sealer.batch(1);
 
-		const start = await this.directCall(null, "/attachment-uploads/direct", {
+		const start = await this.directCall("/attachment-uploads/direct", {
 			uploads: [
 				{
 					client_upload_id: uploadId,
@@ -248,24 +251,19 @@ export class AttachmentTransfer {
 		return this.complete(uploadId, digest, sealer);
 	}
 
-	/** A direct route call; a fallback-worthy failure aborts `uploadId` (when
-	 *  a session exists) and becomes DirectFallback. */
-	private async directCall(
-		uploadId: string | null,
-		route: string,
-		body: unknown,
-	): Promise<RequestUrlResponse> {
+	/** A direct route call; a fallback-worthy failure becomes DirectFallback
+	 *  (the caller aborts any session it holds). */
+	private async directCall(route: string, body: unknown): Promise<RequestUrlResponse> {
 		try {
 			return await this.send("POST", route, body);
 		} catch (e) {
 			if (!fallbackWorthy(e)) throw e;
-			if (uploadId) await this.abort(uploadId);
 			throw new DirectFallback(`status=${statusOf(e) ?? "none"}`);
 		}
 	}
 
 	private async partUrls(uploadId: string, parts: SealedPart[]): Promise<unknown> {
-		const resp = await this.directCall(uploadId, `/attachment-uploads/${uploadId}/part-urls`, {
+		const resp = await this.directCall(`/attachment-uploads/${uploadId}/part-urls`, {
 			parts: parts.map((p) => ({ n: p.n, sha256: p.sha256 })),
 		});
 		return (resp.json as { urls?: unknown }).urls;
@@ -506,10 +504,10 @@ export class AttachmentTransfer {
 					path,
 					bytes: bytes.buffer,
 					content_hash: target.content_hash as string | undefined,
-					mime_type: String(target.mime_type ?? ""),
+					mime_type: str(target.mime_type),
 					size_bytes: bytes.byteLength,
 					mtime: Number(target.mtime ?? 0),
-					updated_at: String(target.updated_at ?? ""),
+					updated_at: str(target.updated_at),
 				};
 			} catch (e) {
 				if (changed && restart === 0) continue;

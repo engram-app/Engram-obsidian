@@ -232,6 +232,9 @@ export class EngramApi {
 	 *  status resolved, and a transport error rethrown with the URL's secrets
 	 *  redacted (requestUrl puts the URL in some of its messages). */
 	private readonly storageFetch: StorageFetch = async (req) => {
+		// The transport error is not kept as a `cause`: its message can hold the
+		// presigned URL, and a cause would carry it to every log that walks it.
+		let failure: string;
 		try {
 			const resp = await withTimeout(
 				requestUrl({
@@ -249,8 +252,9 @@ export class EngramApi {
 				text: "",
 			};
 		} catch (e) {
-			throw new Error(`Storage ${req.method} failed: ${redactSecrets(rawMessage(e))}`);
+			failure = redactSecrets(rawMessage(e));
 		}
+		throw new Error(`Storage ${req.method} failed: ${failure}`);
 	};
 
 	/** The one place the active vault changes. The auth provider holds its own
