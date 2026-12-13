@@ -4,7 +4,7 @@
 //! between `u64` and the `f64` JS numbers hold, and refuses anything a JS
 //! number cannot represent exactly.
 
-pub use engram_core::segment::{
+pub use backend_core::segment::{
     AAD_LEN, HASH_CHUNK, Layout, MAX_PARTS, OVERHEAD, UPLOAD_ID, aad, of_chunk_hashes,
     part_size_for,
 };

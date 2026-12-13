@@ -16,7 +16,9 @@ crate-type = ["cdylib", "rlib"]
 # tests/fixtures/segment_v2.json from the same rev (lint.yml checks both).
 # ring and zstd compile C, so a wasm32 build needs the pinned wasi-sdk clang
 # (scripts/build-wasm.sh).
-engram_core = { git = "https://github.com/engram-app/Engram", rev = "6d4589ed9c224b96ceda57c83365c1990aa858de" }
+# Renamed to `backend_core` here: this crate's own lib is also `engram_core`,
+# and rustdoc refuses two externs of that name (E0464).
+backend_core = { package = "engram_core", git = "https://github.com/engram-app/Engram", rev = "6d4589ed9c224b96ceda57c83365c1990aa858de" }
 
 [profile.release]
 opt-level = "s"
