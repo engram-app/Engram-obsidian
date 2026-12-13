@@ -1654,22 +1654,7 @@ export class SyncEngine {
 		if (this.isLocallyDeleted(noteId)) return;
 
 		if (this.noteIdMap.pathForId(noteId) !== null) return; // already mapped
-		if (this.idMapReconcileInflight) {
-			this.idMapReconcileQueued = true;
-			return;
-		}
-		this.idMapReconcileInflight = (async () => {
-			try {
-				do {
-					this.idMapReconcileQueued = false;
-					await this.reconcileNoteIdMapFromManifest();
-				} while (this.idMapReconcileQueued);
-			} catch (e) {
-				rlog().warn("sync", `live id-map reconcile failed: ${errMsg(e)}`);
-			} finally {
-				this.idMapReconcileInflight = null;
-			}
-		})();
+		this.idMapReconcileInflight = this.idMapReconcile();
 	}
 
 	/** Re-drive the create for a note whose index claim the server cannot honour
@@ -1780,8 +1765,18 @@ export class SyncEngine {
 	 *  fresh question. */
 	private repairedClaims = this.track(["vault", "destroy"], new Set<string>());
 
+	/** One manifest reconcile at a time; a burst of unmapped ids during one
+	 *  shares one trailing run (`createCoalescedRunner`). Never rejects. */
+	private idMapReconcile = createCoalescedRunner(async () => {
+		try {
+			await this.reconcileNoteIdMapFromManifest();
+		} catch (e) {
+			rlog().warn("sync", `live id-map reconcile failed: ${errMsg(e)}`);
+		}
+	});
+	/** The run covering the latest `ensureNoteIdMapped` call: a fan-out
+	 *  waiting on its heal awaits it. */
 	private idMapReconcileInflight: Promise<void> | null = null;
-	private idMapReconcileQueued = false;
 
 	/** note_ids the SERVER is known to already have a note row for — learned
 	 *  either from a seq-replay catch-up (`applySyncChange`) or confirmed by a

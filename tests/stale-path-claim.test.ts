@@ -402,9 +402,11 @@ describe("fence review follow-ups", () => {
 			return "applied";
 		});
 		let release!: () => void;
-		eng.idMapReconcileInflight = new Promise<void>((r) => {
-			release = r;
-		});
+		// A slow manifest heal: the reconcile the fan-out waits on.
+		eng.reconcileNoteIdMapFromManifest = () =>
+			new Promise<void>((r) => {
+				release = r;
+			});
 		void h.engine.applyPushedNoteUpdate(ID2, new Uint8Array([1]), "h"); // unmapped: waits
 		h.map.set("B.md", ID2); // healed in the meantime, then a second update arrives
 		void h.engine.applyPushedNoteUpdate(ID2, new Uint8Array([2]), "h");
@@ -427,9 +429,11 @@ describe("fence review follow-ups", () => {
 		const h = await plainEngine({ "A.md": ID }, 1);
 		const eng = h.engine as any;
 		let release!: () => void;
-		eng.idMapReconcileInflight = new Promise<void>((r) => {
-			release = r;
-		});
+		// A slow manifest heal: the reconcile the fan-out waits on.
+		eng.reconcileNoteIdMapFromManifest = () =>
+			new Promise<void>((r) => {
+				release = r;
+			});
 		void h.engine.applyPushedNoteUpdate(ID2, new Uint8Array(), "h"); // unmapped id
 		let ran = false;
 		const probe = eng.serial.run(ID2, async () => {
