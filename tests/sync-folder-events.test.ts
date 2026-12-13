@@ -1499,6 +1499,48 @@ describe("bulk empty-folder seeding", () => {
 		expect(mockApi.createFolders).toHaveBeenCalledTimes(4); // still batching
 	});
 
+	test("a batch 404 that lands after a vault switch sends no probe create into the new vault", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk(3));
+		let fail!: () => void;
+		(mockApi.createFolders as jest.Mock).mockReset().mockImplementation(
+			() =>
+				new Promise((_, reject) => {
+					fail = () => reject(status(404));
+				}),
+		);
+
+		const seeding = engine.seedEmptyFolders();
+		await new Promise((r) => setTimeout(r, 0));
+		await engine.resetForVaultChange();
+		fail();
+		await seeding;
+
+		// The api is vault-scoped by its CURRENT vault: a probe now would
+		// create the old vault's folder in the new one.
+		expect(mockApi.createFolder).not.toHaveBeenCalled();
+		expect(explicit.all()).toHaveLength(0);
+	});
+
+	test("an older server that refuses the probe's folder (422) still creates the rest singly", async () => {
+		const { engine, explicit } = await createEngine();
+		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk(4));
+		(mockApi.createFolders as jest.Mock).mockReset().mockRejectedValue(status(404));
+		(mockApi.createFolder as jest.Mock)
+			.mockReset()
+			.mockRejectedValueOnce(status(422))
+			.mockResolvedValue({});
+
+		await engine.seedEmptyFolders();
+
+		// The 422 proves the vault exists, so the batch route is missing: the
+		// other three must not be dropped with the refused one, nor re-probed
+		// with it on every pass.
+		expect(mockApi.createFolders).toHaveBeenCalledTimes(1);
+		expect(mockApi.createFolder).toHaveBeenCalledTimes(4);
+		expect(explicit.all().sort()).toEqual(["Bulk/d1", "Bulk/d2", "Bulk/d3"]);
+	});
+
 	test("a batch that lands after a vault switch is not recorded into the new vault", async () => {
 		const { engine, explicit } = await createEngine();
 		mockApp.vault.getAllLoadedFiles = mock().mockReturnValue(bulk(3));
