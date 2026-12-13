@@ -466,7 +466,9 @@ describe("direct upload", () => {
 		expect(fake.aborted).toHaveLength(1);
 	});
 
-	test("a 404 after a complete answer lost in transport is done", async () => {
+	test("a complete answer lost, then 404 upload_superseded: done", async () => {
+		// The lost attempt committed and a later write replaced its row: the
+		// server says so, and the file is never written over that newer write.
 		const { fake } = setup();
 		const real = fake.send;
 		let lost = false;
@@ -477,13 +479,45 @@ describe("direct upload", () => {
 					await real(m, p, b);
 					throw new Error("net::ERR_CONNECTION_RESET");
 				}
-				return ok({ uploads: [{ status: 404, error: "not_found" }] });
+				return ok({ uploads: [{ status: 404, error: "upload_superseded" }] });
 			}
 			return real(m, p, b);
 		};
 		const t = new AttachmentTransfer(fake.send, fake.storage);
 		expect(await t.upload("a.png", bytesOf(5), "image/png", 1)).toBeNull();
 		expect(fake.objects.has("a.png")).toBe(true);
+	});
+
+	test("404 upload_superseded is done: no fallback, no throw", async () => {
+		const { fake, transfer } = setup();
+		fake.hook["POST /attachment-uploads/complete"] = () => ({
+			uploads: [{ status: 404, error: "upload_superseded" }],
+		});
+		expect(await transfer.upload("a.png", bytesOf(5), "image/png", 1)).toBeNull();
+	});
+
+	test("a terminal refusal answer lost, then 404 not_found: falls back, not done", async () => {
+		// The lost answer was a refusal (quota, unverified) that dropped the
+		// session: nothing was stored, so the file still needs a home.
+		// Counting it done would mark the file synced with no blob anywhere.
+		const { fake } = setup();
+		const real = fake.send;
+		let lost = false;
+		fake.send = async (m, p, b) => {
+			if (p === "/attachment-uploads/complete") {
+				if (!lost) {
+					lost = true;
+					throw new Error("net::ERR_CONNECTION_RESET");
+				}
+				return ok({ uploads: [{ status: 404, error: "not_found" }] });
+			}
+			return real(m, p, b);
+		};
+		const t = new AttachmentTransfer(fake.send, fake.storage);
+		const e = await t.upload("a.png", bytesOf(5), "image/png", 1).catch((x) => x);
+		expect(e).toBeInstanceOf(DirectFallback);
+		expect(fake.aborted).toHaveLength(1);
+		expect(fake.objects.has("a.png")).toBe(false);
 	});
 
 	for (const [name, fail] of [

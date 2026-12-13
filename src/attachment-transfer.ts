@@ -362,9 +362,6 @@ export class AttachmentTransfer {
 		sealer: Sealer,
 	): Promise<AttachmentResponse | null> {
 		let resealed = false;
-		// An earlier attempt's answer was lost in transport, so that attempt
-		// may have committed.
-		let lost = false;
 		for (let attempt = 1; ; attempt++) {
 			let resp: RequestUrlResponse;
 			try {
@@ -375,7 +372,6 @@ export class AttachmentTransfer {
 				// Transport: the complete may have committed, so retry it (it is
 				// idempotent) before giving the file to the server route.
 				if (statusOf(e) === undefined && attempt < COMPLETE_ATTEMPTS) {
-					lost = true;
 					await sleep(1000 * attempt);
 					continue;
 				}
@@ -384,15 +380,13 @@ export class AttachmentTransfer {
 			}
 			const item = (resp.json as { uploads?: Item[] }).uploads?.[0] ?? {};
 			if (item.status === 200) return { attachment: item.attachment } as AttachmentResponse;
-			// Any answer but a 404 shows the session still open, so the lost
-			// attempt did not commit: a later 404 is a dropped session.
-			if (item.status !== 404) lost = false;
-			// A retry after a lost answer: the session completed and its row was
-			// replaced since. Done; never write the file over that newer write.
-			if (item.status === 404 && lost && item.error !== "upload_gone") return null;
-			// Without a lost answer (a missing-parts or rotation retry) nothing
-			// committed: the session was dropped and the file still needs a
-			// home, so it takes the server route.
+			// The server's proof a lost attempt committed and a later write has
+			// replaced its row since: done, never write the file over it. Any
+			// other 404 stored nothing (`not_found`: no session, e.g. one a
+			// terminal refusal dropped while its answer was lost; `upload_gone`),
+			// so the file still needs a home: the server route (the caller
+			// aborts the session first).
+			if (item.status === 404 && item.error === "upload_superseded") return null;
 			if (item.status === 404) throw new DirectFallback(str(item.error, "upload_gone"));
 			const via = itemFallback(item);
 			if (via) throw new DirectFallback(via);
