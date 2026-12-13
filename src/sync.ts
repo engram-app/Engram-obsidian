@@ -8248,7 +8248,7 @@ export class SyncEngine {
 				let ok = chunk;
 				let unsent = 0;
 				if (batched) {
-					({ ok, unsent } = await this.postFolderBatch(chunk));
+					({ ok, unsent } = await this.postFolderBatch(chunk, switched));
 					// Old backend: what the probe did not cover goes one by one.
 					i -= unsent;
 				} else {
@@ -8303,8 +8303,15 @@ export class SyncEngine {
 	 *  either a backend without the route or a vault the server no longer has;
 	 *  one single create of the first folder tells them apart (it 404s too for
 	 *  a gone vault, and throws). For an old backend `ok` is that folder and
-	 *  `unsent` counts the rest of the chunk, for the caller to send singly. */
-	private async postFolderBatch(chunk: string[]): Promise<{ ok: string[]; unsent: number }> {
+	 *  `unsent` counts the rest of the chunk, for the caller to send singly.
+	 *  A 422 on the probe also proves the vault exists: that one folder is
+	 *  refused for good, the rest still go singly. No probe once the vault
+	 *  switched: the api targets the CURRENT vault, so it would create the
+	 *  old vault's folder in the new one. */
+	private async postFolderBatch(
+		chunk: string[],
+		switched: () => boolean,
+	): Promise<{ ok: string[]; unsent: number }> {
 		try {
 			// `rejected`: inputs the server stored nothing for (they sanitize to
 			// the root), terminal like a single create's 422.
@@ -8313,12 +8320,23 @@ export class SyncEngine {
 			return { ok: chunk.filter((p) => !rejected.has(p)), unsent: 0 };
 		} catch (e) {
 			const first = chunk[0];
-			if (first === undefined || !isHttpStatus(e, 404)) throw e;
-			const resp = await this.api.createFolder(first);
+			if (first === undefined || !isHttpStatus(e, 404) || switched()) throw e;
+			let ok = [first];
+			try {
+				const resp = await this.api.createFolder(first);
+				if (!switched()) this.learnFolderChain(resp?.folders);
+			} catch (probe) {
+				if (!isHttpStatus(probe, 422)) throw probe;
+				ok = [];
+				rlog().warn(
+					"push",
+					`createFolder("${noteRef(first)}") refused: ${errMsg(probe, first)}`,
+				);
+			}
+			if (switched()) return { ok, unsent: chunk.length - 1 };
 			this.folderBatchMissing = true;
-			this.learnFolderChain(resp?.folders);
 			rlog().info("push", "POST /folders/batch missing (older backend): creating singly");
-			return { ok: [first], unsent: chunk.length - 1 };
+			return { ok, unsent: chunk.length - 1 };
 		}
 	}
 
