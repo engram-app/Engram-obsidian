@@ -18,6 +18,7 @@ import {
 } from "../src/attachment-segments";
 import {
 	AttachmentTransfer,
+	DIRECT_BATCH_BYTES,
 	DirectFallback,
 	type Send,
 	type StorageFetch,
@@ -101,6 +102,9 @@ class Fake {
 	hook: Partial<Record<string, (body: Item, attempt: number) => unknown>> = {};
 	attempts = new Map<string, number>();
 	putStatus: ((n: number, attempt: number) => number | undefined) | undefined;
+	/** Sealed bytes one start or part-urls call may presign: the server
+	 *  refuses more with 413 batch_too_large (Direct.sealed_bound). */
+	bound = DIRECT_BATCH_BYTES;
 
 	send: Send = async (method, path, body) => {
 		const route = `${method} ${path.replace(/[0-9a-f-]{36}/, ":id")}`;
@@ -115,8 +119,14 @@ class Fake {
 				return ok({
 					uploads: [await this.start((body as { uploads: Item[] }).uploads[0]!)],
 				});
-			case "POST /attachment-uploads/:id/part-urls":
-				return ok({ urls: this.presign(id, (body as { parts: Item[] }).parts) });
+			case "POST /attachment-uploads/:id/part-urls": {
+				const parts = (body as { parts: Item[] }).parts;
+				const s = this.sessions.get(id)!;
+				const layout = core.layout(s.size, core.partSizeFor(s.size))!;
+				const sealed = parts.reduce((a, p) => a + layout.sealedLen(Number(p.n) - 1), 0);
+				if (sealed > this.bound) throw httpError(413, { error: "batch_too_large" });
+				return ok({ urls: this.presign(id, parts) });
+			}
 			case "POST /attachment-uploads/complete":
 				return ok({
 					uploads: [await this.complete((body as { uploads: Item[] }).uploads[0]!)],
@@ -307,6 +317,7 @@ class Fake {
 
 function setup(batchBytes?: number) {
 	const fake = new Fake();
+	if (batchBytes !== undefined) fake.bound = batchBytes;
 	return { fake, transfer: new AttachmentTransfer(fake.send, fake.storage, batchBytes) };
 }
 
@@ -378,6 +389,23 @@ describe("direct upload", () => {
 		};
 		await transfer.upload("a.png", bytesOf(100), "image/png", 1);
 		expect(fake.objects.get("a.png")!.plain).toEqual(new Uint8Array(bytesOf(100)));
+	});
+
+	test("missing parts past one batch are re-presigned within the batch bound", async () => {
+		// 3 parts, one per batch: storage lost all of them, so a single
+		// part-urls call for every missing part would pass the server's bound
+		// (413) and send the whole file through the server route again.
+		const { fake, transfer } = setup(9 * MiB);
+		const data = bytesOf(20 * MiB + 3);
+		fake.hook["POST /attachment-uploads/complete"] = (_b, attempt) => {
+			if (attempt > 1) return undefined;
+			const s = [...fake.sessions.values()][0]!;
+			s.parts.clear();
+			return { uploads: [{ status: 409, error: "missing_parts", missing: [1, 2, 3] }] };
+		};
+		await transfer.upload("big.mov", data, "video/quicktime", 1);
+		expect(fake.aborted).toEqual([]);
+		expect(fake.objects.get("big.mov")!.plain).toEqual(new Uint8Array(data));
 	});
 
 	test("a transport error at complete retries the complete, not the upload", async () => {

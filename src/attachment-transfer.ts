@@ -158,10 +158,21 @@ class Sealer {
 
 	/** Seals parts `from..` until the next would pass the batch bound (always
 	 *  at least one). */
-	async batch(from: number): Promise<SealedPart[]> {
+	batch(from: number): Promise<SealedPart[]> {
+		return this.sealWhile((k) => (from + k <= this.layout.count ? from + k : undefined));
+	}
+
+	/** `batch` over a list of part numbers, from `ns[at]`. */
+	batchOf(ns: readonly number[], at: number): Promise<SealedPart[]> {
+		return this.sealWhile((k) => ns[at + k]);
+	}
+
+	/** Seals part `next(0)`, `next(1)`, .. until none is left or the next
+	 *  would pass the batch bound: what one part-urls call may presign. */
+	private async sealWhile(next: (k: number) => number | undefined): Promise<SealedPart[]> {
 		const out: SealedPart[] = [];
 		let bytes = 0;
-		for (let n = from; n <= this.layout.count; n++) {
+		for (let n = next(0); n !== undefined; n = next(out.length)) {
 			const len = this.layout.sealedLen(n - 1);
 			if (out.length > 0 && bytes + len > this.batchBytes) break;
 			out.push(await this.seal(n));
@@ -357,8 +368,15 @@ export class AttachmentTransfer {
 				resealed = true;
 				const missing = Array.isArray(item.missing) ? (item.missing as number[]) : [];
 				try {
-					const parts = await Promise.all(missing.map((n) => sealer.seal(n)));
-					await this.putParts(uploadId, parts, await this.partUrls(uploadId, parts));
+					// Batch by batch, as the first pass: one part-urls call for
+					// every missing part passes the server's sealed bound (413)
+					// past 64 MiB, and sealing them all at once holds the whole
+					// file sealed beside its plaintext.
+					for (let at = 0; at < missing.length; ) {
+						const parts = await sealer.batchOf(missing, at);
+						await this.putParts(uploadId, parts, await this.partUrls(uploadId, parts));
+						at += parts.length;
+					}
 				} catch (e) {
 					await this.abort(uploadId);
 					throw e instanceof DirectFallback ? e : new DirectFallback("missing_parts");
