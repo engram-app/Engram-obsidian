@@ -78,6 +78,7 @@ import { setPluginVersion } from "./plugin-version";
 import { destroyRemoteLog, initRemoteLog, LOG_LIMIT_STORE_KEY, rlog } from "./remote-log";
 import { SearchModal } from "./search-modal";
 import { SEARCH_VIEW_TYPE, SearchView } from "./search-view";
+import { checkServerTooOldForSocket } from "./server-too-old";
 import { EngramSyncSettingTab } from "./settings";
 import {
 	migrateDiagnosticsEnabled,
@@ -2924,6 +2925,7 @@ export default class EngramSyncPlugin extends Plugin {
 					this.deviceId,
 				);
 				channel.setAuthProbe(() => this.api.getMe());
+				channel.onHandshakeRefused = () => void checkServerTooOldForSocket(this.api);
 				channel.currentVaultId = () => this.settings.vaultId ?? null;
 
 				channel.onEvent = (event) => {

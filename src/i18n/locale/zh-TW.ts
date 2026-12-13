@@ -230,6 +230,8 @@ const zhTW: Dict = {
 	"Engram: update required": "Engram: 需要更新",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram：您的登入已過期 — 請在 Engram 設定中重新連接。",
+	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
+		"Engram: 您的伺服器運行版本 {version}，該版本過於舊，此插件無法連接。請將伺服器更新至 {min} 或更新版本。",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
 		"Engram: 由於 {count}，已略過這些附件。請查看同步中心了解原因。",
 	"Engram: {count} files failed to sync{detail} — open Sync Center":

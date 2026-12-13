@@ -250,6 +250,8 @@ const ja: Dict = {
 	"Engram: update required": "Engram: 更新が必要です",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: ログインが期限切れです。Engram の設定を開いて再接続してください。",
+	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
+		"Engram: サーバーのバージョンが{version}であり、これはこのプラグインに対して古すぎます。そのため、同期できません。サーバーを{min}以降にアップデートしてください。",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
 		"Engram: {count}個の添付ファイルをスキップしました。理由は同期センターでご確認ください。",
 	"Engram: {count} files failed to sync{detail} — open Sync Center":

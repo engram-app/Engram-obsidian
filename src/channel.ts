@@ -404,6 +404,14 @@ export class NoteChannel {
 	/** Authenticated probe injected via `setAuthProbe` (e.g. GET /me). Fired on
 	 *  a fast pre-open close instead of guessing the token is stale. */
 	private authProbe: (() => Promise<unknown>) | null = null;
+	/** Set once `onHandshakeRefused` fired; cleared when a socket opens, so a
+	 *  long run of refused handshakes reports once, not once per retry. */
+	private handshakeRefusedReported = false;
+
+	/** A fast pre-open close while online: the server refused the upgrade (or
+	 *  the network dropped it). Fired once per run of failures. The owner uses
+	 *  it to spot a backend too old to read the header credential. */
+	onHandshakeRefused: (() => void) | null = null;
 
 	onEvent: ((event: NoteStreamEvent) => void) | null = null;
 	onStatusChange: ((connected: boolean) => void) | null = null;
@@ -1256,6 +1264,7 @@ export class NoteChannel {
 		this.ws.onopen = () => {
 			opened = true;
 			this.hasOpened = true;
+			this.handshakeRefusedReported = false;
 			// Identity verified for this socket (fresh build carried the correct id;
 			// a swapped reconnect just re-derived it above). Clear so a later network
 			// blip doesn't pay for a needless getMe.
@@ -1317,6 +1326,16 @@ export class NoteChannel {
 			// token, back off. If online, ask the server via an authenticated probe
 			// and let api.ts decide (its real-401 handler invalidates and refreshes;
 			// a 2xx proves the token is fine).
+			if (
+				!opened &&
+				sinceOpen < AUTH_FAIL_WINDOW_MS &&
+				online &&
+				!this.handshakeRefusedReported &&
+				this.onHandshakeRefused
+			) {
+				this.handshakeRefusedReported = true;
+				this.onHandshakeRefused();
+			}
 			if (!opened && sinceOpen < AUTH_FAIL_WINDOW_MS && online && this.authProbe) {
 				// Fire-and-forget: we want only the probe's side effect (a real 401 is
 				// handled by the api client's invalidation path). Do NOT await: awaiting

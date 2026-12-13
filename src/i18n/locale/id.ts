@@ -255,6 +255,8 @@ const id: Dict = {
 		"Engram: sesi login Anda telah berakhir — buka pengaturan Engram untuk menghubungkan kembali.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: alamat server Anda menggunakan http://, sehingga token login Anda dikirimkan tanpa enkripsi melalui internet. Ubah menjadi https:// di pengaturan Engram.",
+	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
+		"Engram: server Anda menggunakan versi {version}, yang terlalu lama untuk plugin ini, sehingga sinkronisasi tidak dapat terhubung. Perbarui server ke {min} atau yang lebih baru.",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
 		"Engram: {count} lampiran dilewati. Lihat Pusat Sinkronisasi untuk alasannya.",
 	"Engram: {count} files failed to sync{detail} — open Sync Center":

@@ -501,6 +501,7 @@ describe("NoteChannel.setAuthProvider", () => {
 
 		// The socket authenticates with the oauth token, not the fallback key
 		expect(lastWsToken).toBe("oauth-ws-token-abc");
+		expect(lastWsUrl).not.toContain("oauth-ws-token-abc");
 
 		channel.disconnect();
 	});
