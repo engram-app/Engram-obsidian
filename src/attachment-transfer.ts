@@ -259,7 +259,17 @@ export class AttachmentTransfer {
 					: new DirectFallback("transfer");
 			}
 		}
-		return this.complete(uploadId, digest, sealer);
+		try {
+			return await this.complete(uploadId, digest, sealer);
+		} catch (e) {
+			// Every answer that ends this upload aborts its session: the client
+			// never resumes one (the next sync starts anew), and an open
+			// session's declared bytes count against the quota for 24 h, so a
+			// retry of the same file would see them twice. A no-op on a session
+			// that did complete.
+			await this.abort(uploadId);
+			throw e;
+		}
 	}
 
 	/** A direct route call; a fallback-worthy failure becomes DirectFallback
@@ -342,7 +352,6 @@ export class AttachmentTransfer {
 					continue;
 				}
 				if (!fallbackWorthy(e)) throw e;
-				await this.abort(uploadId);
 				throw new DirectFallback(`complete status=${statusOf(e) ?? "none"}`);
 			}
 			const item = (resp.json as { uploads?: Item[] }).uploads?.[0] ?? {};
@@ -351,10 +360,7 @@ export class AttachmentTransfer {
 			// replaced since. Done; never write the file over that newer write.
 			if (item.status === 404 && attempt > 1 && item.error !== "upload_gone") return null;
 			const via = itemFallback(item);
-			if (via) {
-				await this.abort(uploadId);
-				throw new DirectFallback(via);
-			}
+			if (via) throw new DirectFallback(via);
 			// Storage already assembled it while a key rotation runs: never fall
 			// back (its bytes are in storage), retry the commit.
 			if (item.status === 503 && item.assembled === true && attempt < COMPLETE_ATTEMPTS) {
@@ -378,7 +384,6 @@ export class AttachmentTransfer {
 						at += parts.length;
 					}
 				} catch (e) {
-					await this.abort(uploadId);
 					throw e instanceof DirectFallback ? e : new DirectFallback("missing_parts");
 				}
 				continue;

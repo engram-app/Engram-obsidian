@@ -480,6 +480,37 @@ describe("direct upload falls back to the server route", () => {
 		expect(fake.aborted).toHaveLength(1);
 	});
 
+	// A session the client gives up on is never resumed (the next sync starts
+	// a new one), so it is aborted on every terminal answer, not only before
+	// a fallback: its declared bytes count against the quota for 24 h, and a
+	// retry of the same file would see them twice (a 402 upgrade card).
+	const terminal: Array<[string, () => unknown]> = [
+		[
+			"a 429 at complete",
+			() => {
+				throw httpError(429, { error: "rate_limited" });
+			},
+		],
+		[
+			"a per-file 409 upload_not_open",
+			() => ({ uploads: [{ status: 409, error: "upload_not_open" }] }),
+		],
+		[
+			"missing parts again after the one re-seal",
+			() => ({ uploads: [{ status: 409, error: "missing_parts", missing: [1] }] }),
+		],
+	];
+	for (const [name, reply] of terminal) {
+		test(`${name} is thrown and aborts the session`, async () => {
+			const { fake, transfer } = setup();
+			fake.hook["POST /attachment-uploads/complete"] = () => reply();
+			const e = await transfer.upload("a.png", bytesOf(10), "image/png", 1).catch((x) => x);
+			expect(e).toBeInstanceOf(Error);
+			expect(e).not.toBeInstanceOf(DirectFallback);
+			expect(fake.aborted).toHaveLength(1);
+		});
+	}
+
 	test("403 read_only_vault is the server route's answer too: thrown, no fallback", async () => {
 		const { fake, transfer } = setup();
 		fake.hook["POST /attachment-uploads/direct"] = () => {
