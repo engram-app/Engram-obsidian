@@ -384,6 +384,9 @@ export class AttachmentTransfer {
 			}
 			const item = (resp.json as { uploads?: Item[] }).uploads?.[0] ?? {};
 			if (item.status === 200) return { attachment: item.attachment } as AttachmentResponse;
+			// Any answer but a 404 shows the session still open, so the lost
+			// attempt did not commit: a later 404 is a dropped session.
+			if (item.status !== 404) lost = false;
 			// A retry after a lost answer: the session completed and its row was
 			// replaced since. Done; never write the file over that newer write.
 			if (item.status === 404 && lost && item.error !== "upload_gone") return null;

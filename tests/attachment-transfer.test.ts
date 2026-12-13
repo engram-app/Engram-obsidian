@@ -443,6 +443,29 @@ describe("direct upload", () => {
 		expect(fake.aborted).toHaveLength(1);
 	});
 
+	test("a lost answer then missing parts proves nothing committed: a later 404 falls back", async () => {
+		// The 409 shows the session still open after the lost attempt, so a
+		// 404 after the re-seal is a dropped session, not a committed one:
+		// returning null would mark the file synced with no blob on the server.
+		const { fake } = setup();
+		const real = fake.send;
+		let calls = 0;
+		fake.send = async (m, p, b) => {
+			if (p === "/attachment-uploads/complete") {
+				calls++;
+				if (calls === 1) throw new Error("net::ERR_CONNECTION_RESET");
+				if (calls === 2)
+					return ok({ uploads: [{ status: 409, error: "missing_parts", missing: [1] }] });
+				return ok({ uploads: [{ status: 404, error: "not_found" }] });
+			}
+			return real(m, p, b);
+		};
+		const t = new AttachmentTransfer(fake.send, fake.storage);
+		const e = await t.upload("a.png", bytesOf(10), "image/png", 1).catch((x) => x);
+		expect(e).toBeInstanceOf(DirectFallback);
+		expect(fake.aborted).toHaveLength(1);
+	});
+
 	test("a 404 after a complete answer lost in transport is done", async () => {
 		const { fake } = setup();
 		const real = fake.send;
