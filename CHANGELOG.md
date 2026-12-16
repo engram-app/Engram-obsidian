@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.45.0](https://github.com/engram-app/Engram-obsidian/compare/1.44.2...1.45.0) (2026-12-16)
+
+
+### Features
+
+* attachment format v3 compression ([#791](https://github.com/engram-app/Engram-obsidian/issues/791)) ([cd268d7](https://github.com/engram-app/Engram-obsidian/commit/cd268d7637c3eecef578b8a3271700da7da0c100))
+
 ## [1.44.2](https://github.com/engram-app/Engram-obsidian/compare/1.44.1...1.44.2) (2026-12-16)
 
 
