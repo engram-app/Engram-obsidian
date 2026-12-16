@@ -46,6 +46,7 @@ import {
 } from "./direct-transfer-core/core";
 import {
 	type Bytes,
+	digestV3,
 	importFileKey,
 	newFileKey,
 	openStored,
@@ -276,13 +277,10 @@ class V3Sealer extends Sealer {
 		return partOf(n, sealed);
 	}
 
-	/** The plaintext digest, once every part was sealed. A v3 segment is one
-	 *  digest chunk, except that a 0-byte file has one (empty) segment and no
-	 *  chunk (engram_core `Digest`), so only `ceil(size / hashChunk)` of the
-	 *  segment hashes count, as `plaintextDigest` counts them. */
+	/** The plaintext digest, once every part was sealed (the shared v3
+	 *  digest rule: a 0-byte file counts no chunk). */
 	digest(): string {
-		const chunks = Math.ceil(this.layout.size / this.core.hashChunk);
-		return b64(this.core.digest(this.hashes.subarray(0, 32 * chunks)));
+		return b64(digestV3(this.core, this.layout.size, this.hashes));
 	}
 }
 
