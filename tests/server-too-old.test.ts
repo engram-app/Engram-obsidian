@@ -129,6 +129,13 @@ describe("checkServerTooOldForSocket", () => {
 		expect(__noticeCapture.notices).toHaveLength(1);
 	});
 
+	test("0.114.0 is too old: the header fix finished in 0.114.1", async () => {
+		const api = new EngramApi("http://localhost:8000", "key");
+		healthReply("0.114.0");
+		await checkServerTooOldForSocket(api);
+		expect(__noticeCapture.notices).toHaveLength(1);
+	});
+
 	test("stays quiet for a current or unknown server", async () => {
 		const api = new EngramApi("http://localhost:8000", "key");
 		healthReply(MIN_SERVER_VERSION);

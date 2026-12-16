@@ -7,8 +7,9 @@ import { rlog } from "./remote-log";
  *  `sec-websocket-protocol` header: the one that ships engram-app/Engram#2967.
  *  0.112.0 through 0.113.1 set `auth_token` where Phoenix ignores it (#2915),
  *  so they refuse every handshake from this plugin while REST keeps working.
- *  Must equal the release that carries #2967; check before merging. */
-export const MIN_SERVER_VERSION = "0.113.2";
+ *  0.114.0 shipped #2967 but answered a malformed header with a 500; 0.114.1
+ *  (#2969) is the first prod release with the header path finished. */
+export const MIN_SERVER_VERSION = "0.114.1";
 
 let notified = false;
 
