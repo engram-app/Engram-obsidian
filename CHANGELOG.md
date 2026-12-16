@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.44.0](https://github.com/engram-app/Engram-obsidian/compare/1.43.1...1.44.0) (2026-12-16)
+
+
+### Features
+
+* direct-to-S3 attachments; &gt;11 MB files sync ([#778](https://github.com/engram-app/Engram-obsidian/issues/778)) ([fe1ab71](https://github.com/engram-app/Engram-obsidian/commit/fe1ab71c120e0a9d4980f959ce2e83f615d5b17d))
+* vendor the shared direct-transfer core ([#783](https://github.com/engram-app/Engram-obsidian/issues/783)) ([fd0aa94](https://github.com/engram-app/Engram-obsidian/commit/fd0aa949058644f5a260e927de1f45da8e409235))
+
+
+### Bug Fixes
+
+* pin semver past ReDoS advisory ([#781](https://github.com/engram-app/Engram-obsidian/issues/781)) ([a17a667](https://github.com/engram-app/Engram-obsidian/commit/a17a667db2cfe2ca0281f9d3aa5b1324eef1575d))
+* socket auth in header, needs server 0.113.2+ ([#779](https://github.com/engram-app/Engram-obsidian/issues/779)) ([d61a08c](https://github.com/engram-app/Engram-obsidian/commit/d61a08c21d54271f7d3007b243a00ae6dc9e0736))
+* sync vendored i18n core ([#784](https://github.com/engram-app/Engram-obsidian/issues/784)) ([7ede80a](https://github.com/engram-app/Engram-obsidian/commit/7ede80a1a5388069dc4738076c9d9b9af55e4c1a))
+
 ## [1.43.1](https://github.com/engram-app/Engram-obsidian/compare/1.43.0...1.43.1) (2026-12-15)
 
 
