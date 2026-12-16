@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.43.1](https://github.com/engram-app/Engram-obsidian/compare/1.43.0...1.43.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* run fork PR jobs on GitHub-hosted runners ([#759](https://github.com/engram-app/Engram-obsidian/issues/759)) ([6a4eef5](https://github.com/engram-app/Engram-obsidian/commit/6a4eef59685642cd24e89cbb488052487f6979af))
+* seed empty folders in batches ([#777](https://github.com/engram-app/Engram-obsidian/issues/777)) ([1e5098c](https://github.com/engram-app/Engram-obsidian/commit/1e5098c1186f59dafc8854d25266cd4e20941616))
+
 ## [1.43.0](https://github.com/engram-app/Engram-obsidian/compare/1.42.0...1.43.0) (2026-12-12)
 
 
