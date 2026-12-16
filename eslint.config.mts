@@ -88,4 +88,17 @@ export default tseslint.config(
 			],
 		},
 	},
+	{
+		// Vendored byte for byte from engram-app/Engram (make
+		// direct-transfer-core-sync); an edit here fails its header test. Its
+		// `yieldToUi` falls back to a bare setTimeout only where MessageChannel
+		// is missing, which no Obsidian runtime is, and the core must not touch
+		// `window` (it is shared with the web app, DOM-free). The fix belongs
+		// in the canonical copy; until it lands, this one rule is off for the
+		// vendored directory only.
+		files: ["src/direct-transfer-core/**/*.ts"],
+		rules: {
+			"obsidianmd/prefer-window-timers": "off",
+		},
+	},
 );
