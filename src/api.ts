@@ -219,6 +219,12 @@ export class EngramApi {
 		this.directAttachments = enabled;
 	}
 
+	/** The socket's `attachment_formats` ([2] or [2, 3]): a direct upload
+	 *  seals v3 only when the server lists it (undefined: v2). */
+	setAttachmentFormats(formats: unknown): void {
+		this.transfer.setAttachmentFormats(formats);
+	}
+
 	setChunkedAttachmentUpload(enabled: boolean): void {
 		this.chunkedAttachmentUpload = enabled;
 	}
@@ -354,6 +360,7 @@ export class EngramApi {
 			this.rawAttachmentDownload = false;
 			this.attachmentBatchDelete = false;
 			this.directAttachments = false;
+			this.setAttachmentFormats(undefined);
 			this.chunkedAttachmentUpload = false;
 			this.serverVersion = null;
 		}

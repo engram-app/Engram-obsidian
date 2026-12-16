@@ -13,7 +13,7 @@ import {
 	type WorkspaceLeaf,
 } from "obsidian";
 import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi, MAX_BATCH_FOLDERS } from "./api";
-import { plaintextDigestHex } from "./attachment-segments";
+import { plaintextDigestHex } from "./attachment-transfer";
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";

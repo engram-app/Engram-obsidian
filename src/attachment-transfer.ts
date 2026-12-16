@@ -1,25 +1,20 @@
 // Attachment byte transfer beyond the single-request routes:
 //  - direct to storage (Engram spec 2026-12-09, sections 5 and 6): the plugin
-//    seals content format v2 itself, PUTs the parts to presigned UploadPart
-//    URLs and downloads through version-pinned presigned GETs, so attachment
-//    bytes stop passing through Phoenix;
+//    seals content format v2, or v3 (compressed per segment, Engram spec
+//    2026-12-16-attachments-v3-compression.md) when the socket lists it in
+//    `attachment_formats`, itself, PUTs the parts to presigned UploadPart URLs
+//    and downloads through version-pinned presigned GETs, so attachment bytes
+//    stop passing through Phoenix;
 //  - the server-sealed chunked parts route (`/api/attachment-uploads`), the
 //    fallback for a file over the single-request ceiling. Without it a file
 //    over 11 MB never synced from Obsidian.
+// Every format rule is the vendored direct-transfer core's (core.ts for the
+// protocol, segments.ts for sealing and opening over the wasm core).
 // Presigned URLs, file keys and plaintext digests are bearer secrets: nothing
 // here logs them, and storage errors leave through `redactSecrets`.
 import type { RequestUrlResponse } from "obsidian";
-import {
-	type Bytes,
-	importFileKey,
-	newFileKey,
-	openSegments,
-	plaintextDigest,
-	sealSegment,
-	segmentCore,
-	uuidBytes,
-} from "./attachment-segments";
 import { arrayBufferToBase64, base64ToArrayBuffer } from "./base64";
+import { bytesToHex } from "./content-hash";
 import {
 	CODES,
 	completeTransportRetryMs,
@@ -31,23 +26,44 @@ import {
 	type Item,
 	itemRefusal,
 	nextBatch,
+	type PlannedPart,
 	partPutOk,
 	partsFrom,
+	planOf,
+	READ_FORMATS,
 	segmentGetOk,
 	startMayHaveOpened,
 	startVerdict,
 	str,
 	superseded,
+	TARGET_ATTEMPTS,
+	TARGET_RETRY_MS,
 	targetChanged,
+	targetFormat,
 	targetVerdict,
 	urlsByPart,
+	writeFormat,
 } from "./direct-transfer-core/core";
+import {
+	type Bytes,
+	importFileKey,
+	newFileKey,
+	openStored,
+	plaintextDigest,
+	readSegments,
+	SealedLengthChanged,
+	type StoredFile,
+	sealedLensV3,
+	sealPartV3,
+	sealSegment,
+	uuidBytes,
+} from "./direct-transfer-core/segments";
 import { errorBody, statusOf } from "./error-util";
 import { LimitExceededError, parseLimitExceededError } from "./limit-error";
 import { noteRef } from "./note-ref";
 import { rlog } from "./remote-log";
 import type { AttachmentDetail, AttachmentResponse } from "./types";
-import type { SegmentCore, SegmentLayout } from "./wasm-core";
+import { type SegmentCore, type SegmentLayout, segmentCore } from "./wasm-core";
 
 /** An authenticated Engram API call (EngramApi.request): resolves on 2xx,
  *  rejects with `status`/`text` on an HTTP error, without one on transport. */
@@ -117,44 +133,83 @@ async function sha256b64(bytes: Bytes): Promise<string> {
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
+/** The file as the Blob the shared core's digest reads a slice at a time,
+ *  without copying the whole file into a Blob first (`new Blob([bytes])`
+ *  would hold a second copy of a file that may be hundreds of MB, on mobile
+ *  too). Only `size` and `slice(..).arrayBuffer()` are read
+ *  (segments.ts `plaintextDigest`); each slice copies one chunk. */
+function blobOf(bytes: ArrayBuffer): Blob {
+	const view = {
+		size: bytes.byteLength,
+		slice: (start: number, end: number) => ({
+			arrayBuffer: () => Promise.resolve(bytes.slice(start, end)),
+		}),
+	};
+	return view as unknown as Blob;
+}
+
+/** The v2 plaintext digest as lowercase hex (`POST /attachments/hash-match`);
+ *  rejects with SegmentCoreUnavailable without the wasm core. */
+export async function plaintextDigestHex(bytes: ArrayBuffer): Promise<string> {
+	return bytesToHex(await plaintextDigest(await segmentCore(), blobOf(bytes)));
+}
+
 interface SealedPart {
 	n: number;
 	sealed: Bytes;
 	sha256: string;
 }
 
+/** Segment `i`'s plaintext, a view of the file at the layout's stride (v2's
+ *  part size; v3's 8 MiB segments). */
+const plainReader =
+	(bytes: ArrayBuffer, layout: SegmentLayout) =>
+	(i: number): Promise<Bytes> =>
+		Promise.resolve(new Uint8Array(bytes, i * layout.partSize, layout.plainLen(i)));
+
+const partOf = async (n: number, sealed: Bytes): Promise<SealedPart> => ({
+	n,
+	sealed,
+	sha256: await sha256b64(sealed),
+});
+
 /** The file's parts sealed on demand under one key and upload id. A part is
  *  sealed once and kept only until its PUT lands (a re-seal draws a new nonce,
- *  so it would not match the checksum already signed into its URL). */
+ *  so it would not match the checksum already signed into its URL). Format
+ *  v2: part n is segment n - 1. Format v3: the plan's parts (`V3Sealer`). */
 class Sealer {
 	constructor(
-		private readonly core: SegmentCore,
-		private readonly key: CryptoKey,
-		private readonly uploadId: Bytes,
+		protected readonly core: SegmentCore,
+		protected readonly key: CryptoKey,
+		protected readonly uploadId: Bytes,
 		readonly layout: SegmentLayout,
-		private readonly bytes: ArrayBuffer,
+		protected readonly bytes: ArrayBuffer,
 		private readonly batchBytes: number,
 	) {}
 
+	/** Parts in the upload. */
+	get parts(): number {
+		return this.layout.count;
+	}
+
+	/** Part n's sealed length. */
+	sealedLen(n: number): number {
+		return this.layout.sealedLen(n - 1);
+	}
+
 	async seal(n: number): Promise<SealedPart> {
 		const i = n - 1;
-		const at = i * this.layout.partSize;
-		const plain = new Uint8Array(this.bytes, at, this.layout.plainLen(i));
-		const sealed = await sealSegment(
-			this.core,
-			this.key,
-			this.uploadId,
-			i,
-			this.layout.count,
-			plain,
+		const plain = await plainReader(this.bytes, this.layout)(i);
+		return partOf(
+			n,
+			await sealSegment(this.core, this.key, this.uploadId, i, this.layout.count, plain),
 		);
-		return { n, sealed, sha256: await sha256b64(sealed) };
 	}
 
 	/** Seals parts `from..` until the next would pass the batch bound (always
 	 *  at least one). */
 	batch(from: number): Promise<SealedPart[]> {
-		return this.sealWhile(partsFrom(from, this.layout.count));
+		return this.sealWhile(partsFrom(from, this.parts));
 	}
 
 	/** `batch` over a list of part numbers, from `ns[at]`. */
@@ -166,13 +221,93 @@ class Sealer {
 	 *  one part at a time. */
 	private async sealWhile(next: (k: number) => number | undefined): Promise<SealedPart[]> {
 		const out: SealedPart[] = [];
-		for (const n of nextBatch(next, (m) => this.layout.sealedLen(m - 1), this.batchBytes))
+		for (const n of nextBatch(next, (m) => this.sealedLen(m), this.batchBytes))
 			out.push(await this.seal(n));
 		return out;
 	}
 }
 
+/** Format v3's pass 2, part by part as the server planned them. Each segment
+ *  must seal to pass 1's length (SealedLengthChanged otherwise), and each
+ *  segment's plaintext SHA-256 is kept for the digest, so the digest is over
+ *  exactly the bytes sealed. */
+class V3Sealer extends Sealer {
+	private readonly hashes: Bytes;
+
+	constructor(
+		core: SegmentCore,
+		key: CryptoKey,
+		uploadId: Bytes,
+		layout: SegmentLayout,
+		bytes: ArrayBuffer,
+		batchBytes: number,
+		private readonly plan: readonly PlannedPart[],
+		private readonly sealedLens: readonly number[],
+	) {
+		super(core, key, uploadId, layout, bytes, batchBytes);
+		this.hashes = new Uint8Array(32 * layout.count);
+	}
+
+	override get parts(): number {
+		return this.plan.length;
+	}
+
+	private part(n: number): PlannedPart {
+		const p = this.plan[n - 1];
+		if (!p) throw new DirectFallback("bad_plan");
+		return p;
+	}
+
+	override sealedLen(n: number): number {
+		return this.part(n).len;
+	}
+
+	override async seal(n: number): Promise<SealedPart> {
+		const sealed = await sealPartV3(
+			this.core,
+			this.key,
+			this.uploadId,
+			this.layout.count,
+			this.part(n),
+			this.sealedLens,
+			plainReader(this.bytes, this.layout),
+			this.hashes,
+		);
+		return partOf(n, sealed);
+	}
+
+	/** The plaintext digest, once every part was sealed. A v3 segment is one
+	 *  digest chunk, except that a 0-byte file has one (empty) segment and no
+	 *  chunk (engram_core `Digest`), so only `ceil(size / hashChunk)` of the
+	 *  segment hashes count, as `plaintextDigest` counts them. */
+	digest(): string {
+		const chunks = Math.ceil(this.layout.size / this.core.hashChunk);
+		return b64(this.core.digest(this.hashes.subarray(0, 32 * chunks)));
+	}
+}
+
+/** Times a v3 file restarts as a new session after pass 2 sealed a segment to
+ *  another length than pass 1 (the file changed under us, or the core did
+ *  across a plugin update); then it falls back to the server route. */
+const V3_SEAL_ATTEMPTS = 2;
+
+/** `uploadV3`'s answer when the file goes v2 instead (`format_unsupported`,
+ *  or a core whose digest chunk is not its segment size). */
+const SEAL_V2 = Symbol("seal_v2");
+
+/** The file changed while it downloaded: restart from this target. */
+class TargetChanged extends Error {
+	constructor(readonly target: Item) {
+		super("attachment changed during download");
+		this.name = "TargetChanged";
+	}
+}
+
 export class AttachmentTransfer {
+	/** The socket's `attachment_formats` as sent (the core's `writeFormat`
+	 *  reads it): [2] or nothing until the server lists 3. */
+	private formats: unknown;
+
 	constructor(
 		private readonly send: Send,
 		private readonly storage: StorageFetch,
@@ -181,13 +316,21 @@ export class AttachmentTransfer {
 		private readonly batchBytes = DIRECT_BATCH_BYTES,
 	) {}
 
+	/** The formats the server lets this connection seal (`attachment_formats`
+	 *  on the user channel's join reply); undefined forgets them (v2). */
+	setAttachmentFormats(formats: unknown): void {
+		this.formats = formats;
+	}
+
 	// ── Direct upload ────────────────────────────────────────────────────
 
-	/** Seal, PUT and complete one file straight to storage. Resolves with the
-	 *  committed attachment (null when a retried complete found the session
-	 *  completed and its row since replaced: done, the next pass compares the
-	 *  path). Throws DirectFallback for the spec's fallback triggers, after
-	 *  aborting any session it opened; any other error is the upload's own. */
+	/** Seal, PUT and complete one file straight to storage: format v3 when
+	 *  the server lists it, else (or when the server refuses v3 for this
+	 *  file) v2. Resolves with the committed attachment (null when a retried
+	 *  complete found the session completed and its row since replaced: done,
+	 *  the next pass compares the path). Throws DirectFallback for the spec's
+	 *  fallback triggers, after aborting any session it opened; any other
+	 *  error is the upload's own. */
 	async upload(
 		path: string,
 		bytes: ArrayBuffer,
@@ -200,6 +343,21 @@ export class AttachmentTransfer {
 		} catch {
 			throw new DirectFallback("no_wasm_core");
 		}
+		const file = { path, bytes, mimeType, mtime };
+		if (writeFormat(this.formats) === 3) {
+			const v3 = await this.uploadV3(core, file);
+			if (v3 !== SEAL_V2) return v3;
+			rlog().info("api", "Direct upload sealed as v2 | reason=format_unsupported");
+		}
+		return this.uploadV2(core, file);
+	}
+
+	/** Format v2: the first batch's checksums ride on start, which presigns it. */
+	private async uploadV2(
+		core: SegmentCore,
+		file: UploadFile,
+	): Promise<AttachmentResponse | null> {
+		const { bytes } = file;
 		const layout = core.layout(bytes.byteLength, core.partSizeFor(bytes.byteLength));
 		// Past the format's ceiling: the server route gives the plan refusal.
 		if (!layout) throw new DirectFallback("too_large");
@@ -207,64 +365,143 @@ export class AttachmentTransfer {
 		const { raw, key } = await newFileKey();
 		const sealer = new Sealer(core, key, uuidBytes(uploadId), layout, bytes, this.batchBytes);
 		// The digest needs every chunk, so it is computed up front: one SHA-256
-		// pass, no plaintext copy.
-		const digest = b64(await plaintextDigest(core, bytes));
-		let first = await sealer.batch(1);
-
-		// A start lost in transport or failed with a 5xx may have opened the
-		// session (its id is ours, so it can be named): abort it before the
-		// fallback, or its declared bytes count against the quota twice.
-		const start = await this.directCall(
-			"/attachment-uploads/direct",
-			{
-				uploads: [
-					{
-						client_upload_id: uploadId,
-						path,
-						size_bytes: bytes.byteLength,
-						mime_type: mimeType,
-						mtime,
-						file_key: b64(raw),
-						part_sha256: first.map((p) => p.sha256),
-					},
-				],
-			},
-			uploadId,
-		);
-		const item = firstItem(start.json, "uploads");
+		// pass, a chunk copy at a time.
+		const digest = b64(await plaintextDigest(core, blobOf(bytes)));
+		const first = await sealer.batch(1);
+		const item = await this.startSession(uploadId, {
+			...startFields(file, uploadId, raw),
+			part_sha256: first.map((p) => p.sha256),
+		});
 		const verdict = startVerdict(item);
 		if (verdict.kind === "fallback") throw new DirectFallback(verdict.reason);
 		if (verdict.kind === "completed")
 			return { attachment: item.attachment } as AttachmentResponse;
-		if (verdict.kind === "refused") throw itemError(item);
-		if (verdict.kind === "put") {
+		if (verdict.kind === "put")
+			return this.transfer(uploadId, sealer, { parts: first, urls: item.urls }, () => digest);
+		if (verdict.kind === "assembled")
+			return this.transfer(uploadId, sealer, "assembled", () => digest);
+		throw itemError(item);
+	}
+
+	/** Format v3 with its restarts, or SEAL_V2 (`format_unsupported`, or a
+	 *  core whose digest chunk is not its segment size). */
+	private async uploadV3(
+		core: SegmentCore,
+		file: UploadFile,
+	): Promise<AttachmentResponse | null | typeof SEAL_V2> {
+		const size = file.bytes.byteLength;
+		const layout = core.layout(size, core.partSizeFor(size));
+		if (!layout) throw new DirectFallback("too_large");
+		if (layout.partSize !== core.hashChunk) return SEAL_V2;
+		for (let attempt = 1; ; attempt++) {
 			try {
-				// Start presigned the first batch; part-urls presigns the rest,
-				// one batch at a time, so at most one batch is held sealed.
-				let next = first.length + 1;
-				await this.putParts(uploadId, first, item.urls);
-				first = [];
-				while (next <= layout.count) {
-					const batch = await sealer.batch(next);
-					const urls = await this.partUrls(uploadId, batch);
-					await this.putParts(uploadId, batch, urls);
-					next += batch.length;
-				}
+				return await this.uploadV3Once(core, layout, file);
 			} catch (e) {
-				await this.abort(uploadId);
-				throw e instanceof DirectFallback || !fallbackWorthy(e)
-					? e
-					: new DirectFallback("transfer");
+				if (!(e instanceof SealedLengthChanged)) throw e;
+				rlog().info("api", `Direct v3 upload restarts | attempt=${attempt}`);
+				if (attempt >= V3_SEAL_ATTEMPTS) throw new DirectFallback("sealed_length_changed");
 			}
 		}
+	}
+
+	/** Format v3, one session: pass 1 measures every segment's sealed length,
+	 *  start sends them and answers the server's part plan, pass 2 seals part
+	 *  by part as planned. SEAL_V2 when the server answers
+	 *  `format_unsupported` (no session opened). A segment sealing to another
+	 *  length than pass 1 throws SealedLengthChanged after the session is
+	 *  aborted. */
+	private async uploadV3Once(
+		core: SegmentCore,
+		layout: SegmentLayout,
+		file: UploadFile,
+	): Promise<AttachmentResponse | null | typeof SEAL_V2> {
+		const sealedLens = await sealedLensV3(core, layout.count, plainReader(file.bytes, layout));
+		const uploadId = crypto.randomUUID();
+		const { raw, key } = await newFileKey();
+		const item = await this.startSession(uploadId, {
+			...startFields(file, uploadId, raw),
+			format: 3,
+			sealed_lens: sealedLens,
+		});
+		const verdict = startVerdict(item);
+		if (verdict.kind === "fallback") throw new DirectFallback(verdict.reason);
+		if (verdict.kind === "completed")
+			return { attachment: item.attachment } as AttachmentResponse;
+		if (verdict.kind === "v2") return SEAL_V2;
+		if (verdict.kind !== "put" && verdict.kind !== "assembled") throw itemError(item);
+		const plan = planOf(item, layout.count);
+		if (verdict.kind === "put" && !plan) {
+			await this.abort(uploadId);
+			throw new DirectFallback("bad_plan");
+		}
+		const sealer = new V3Sealer(
+			core,
+			key,
+			uuidBytes(uploadId),
+			layout,
+			file.bytes,
+			this.batchBytes,
+			plan ?? [],
+			sealedLens,
+		);
+		if (verdict.kind === "assembled") {
+			// Storage holds every part already: only the digest is missing.
+			const digest = b64(await plaintextDigest(core, blobOf(file.bytes)));
+			return this.transfer(uploadId, sealer, "assembled", () => digest);
+		}
+		return this.transfer(uploadId, sealer, null, () => sealer.digest());
+	}
+
+	/** A start answer's item, or the error that ends the file. A start lost
+	 *  in transport or failed with a 5xx may have opened the session (its id
+	 *  is ours, so it can be named): `directCall` aborts it before the
+	 *  fallback, or its declared bytes would count against the quota twice. */
+	private async startSession(uploadId: string, body: Item): Promise<Item> {
+		const start = await this.directCall(
+			"/attachment-uploads/direct",
+			{ uploads: [body] },
+			uploadId,
+		);
+		return firstItem(start.json, "uploads");
+	}
+
+	/** PUTs every part of an opened session (`first`, already presigned by
+	 *  start, when given; none when storage already `assembled` it), then
+	 *  completes it. Every answer that ends this upload aborts its session:
+	 *  the client never resumes one (the next sync starts anew), and an open
+	 *  session's declared bytes count against the quota for 24 h, so a retry
+	 *  of the same file would see them twice. A no-op on a session that did
+	 *  complete. */
+	private async transfer(
+		uploadId: string,
+		sealer: Sealer,
+		first: { parts: SealedPart[]; urls: unknown } | null | "assembled",
+		digest: () => string,
+	): Promise<AttachmentResponse | null> {
 		try {
-			return await this.complete(uploadId, digest, sealer);
+			// part-urls presigns one batch at a time, so at most one batch is
+			// held sealed.
+			let next = first === "assembled" ? sealer.parts + 1 : 1;
+			if (first && first !== "assembled") {
+				await this.putParts(uploadId, first.parts, first.urls);
+				next += first.parts.length;
+			}
+			while (next <= sealer.parts) {
+				const batch = await sealer.batch(next);
+				await this.putParts(uploadId, batch, await this.partUrls(uploadId, batch));
+				next += batch.length;
+			}
 		} catch (e) {
-			// Every answer that ends this upload aborts its session: the client
-			// never resumes one (the next sync starts anew), and an open
-			// session's declared bytes count against the quota for 24 h, so a
-			// retry of the same file would see them twice. A no-op on a session
-			// that did complete.
+			await this.abort(uploadId);
+			throw e instanceof DirectFallback ||
+				e instanceof SealedLengthChanged ||
+				!fallbackWorthy(e)
+				? e
+				: new DirectFallback("transfer");
+		}
+		try {
+			return await this.complete(uploadId, digest(), sealer);
+		} catch (e) {
 			await this.abort(uploadId);
 			throw e;
 		}
@@ -485,12 +722,13 @@ export class AttachmentTransfer {
 
 	// ── Direct download ──────────────────────────────────────────────────
 
-	/** Download one attachment straight from storage and open it locally.
-	 *  Throws DirectFallback when the server route should serve it (a v1 row,
-	 *  the flag off, a direct failure); a 410 blob_missing, 503 verify_pending
-	 *  or 404 is thrown as the same error `GET ?raw=1` gives. The bytes are
-	 *  only returned once every segment opened: nothing reaches the vault
-	 *  from a partial or broken download. */
+	/** Download one attachment straight from storage and open it locally,
+	 *  format v2 or v3. Throws DirectFallback when the server route should
+	 *  serve it (a v1 row, the flag off, a direct failure); a 410
+	 *  blob_missing, 503 verify_pending (also `reason: read_busy`) or 404 is
+	 *  thrown as the same error `GET ?raw=1` gives. The bytes are only
+	 *  returned once every segment opened: nothing reaches the vault from a
+	 *  partial or broken download (a failed decrypt or inflate included). */
 	async download(path: string): Promise<AttachmentDetail> {
 		let core: SegmentCore;
 		try {
@@ -498,86 +736,139 @@ export class AttachmentTransfer {
 		} catch {
 			throw new DirectFallback("no_wasm_core");
 		}
-		let target = await this.target(path);
-		for (let restart = 0; ; restart++) {
-			const layout = core.layout(Number(target.size_bytes), Number(target.segment_size));
-			if (!layout || layout.count !== target.segment_count)
-				throw new DirectFallback("bad_layout");
-			const key = await importFileKey(
-				new Uint8Array(base64ToArrayBuffer(String(target.file_key))),
-			);
-			const pinned = target;
-			let url = String(pinned.url);
-			let changed = false;
+		const first = await this.target(path);
+		try {
 			try {
-				const bytes = await openSegments(
-					core,
-					key,
-					uuidBytes(String(pinned.upload_id)),
-					layout,
-					async (i) => {
-						const at = layout.sealedOffset(i);
-						const range = `bytes=${at}-${at + layout.sealedLen(i) - 1}`;
-						let resp = await this.storage({
-							method: "GET",
-							url,
-							headers: { Range: range },
-						});
-						if (resp.status === 403) {
-							// Expired or refused link: ask again. The same version
-							// continues; a changed file restarts from segment 0.
-							const fresh = await this.target(path);
-							if (targetChanged(pinned, fresh)) {
-								target = fresh;
-								changed = true;
-								throw new DirectFallback("changed");
-							}
-							url = String(fresh.url);
-							resp = await this.storage({
-								method: "GET",
-								url,
-								headers: { Range: range },
-							});
-						}
-						if (!segmentGetOk(resp.status)) {
-							throw new DirectFallback(`storage GET status=${resp.status}`);
-						}
-						return new Uint8Array(resp.arrayBuffer);
-					},
-				);
-				return {
-					path,
-					bytes: bytes.buffer,
-					content_hash: target.content_hash as string | undefined,
-					mime_type: str(target.mime_type),
-					size_bytes: bytes.byteLength,
-					mtime: Number(target.mtime ?? 0),
-					updated_at: str(target.updated_at),
-				};
+				return await this.downloadPinned(core, path, first);
 			} catch (e) {
-				if (changed && restart === 0) continue;
-				if (e instanceof DirectFallback) throw e;
-				rlog().warn("pull", `Direct download failed, using the server: ${noteRef(path)}`);
-				throw new DirectFallback("open_failed");
+				// A changed file restarts from segment 0, once, rather than
+				// splicing segments of two versions.
+				if (e instanceof TargetChanged)
+					return await this.downloadPinned(core, path, e.target);
+				throw e;
 			}
+		} catch (e) {
+			if (e instanceof DirectFallback) throw e;
+			rlog().warn("pull", `Direct download failed, using the server: ${noteRef(path)}`);
+			throw new DirectFallback("open_failed");
 		}
 	}
 
-	/** download-targets for one path: the servable target, or the per-item
-	 *  refusal thrown as the error `?raw=1` would give. */
-	private async target(path: string): Promise<Item> {
-		let resp: RequestUrlResponse;
+	/** The pinned target's stored file, opened for reading (v3: its sealed
+	 *  segment index checked and decrypted), or a fallback. */
+	private async storedOf(core: SegmentCore, pinned: Item): Promise<StoredFile> {
+		const format = targetFormat(pinned);
+		const key = await importFileKey(new Uint8Array(base64ToArrayBuffer(str(pinned.file_key))));
+		let stored: StoredFile;
 		try {
-			resp = await this.send("POST", "/attachments/download-targets", { paths: [path] });
-		} catch (e) {
-			if (fallbackWorthy(e))
-				throw new DirectFallback(`targets status=${statusOf(e) ?? "none"}`);
-			throw e;
+			stored = await openStored(
+				core,
+				key,
+				uuidBytes(str(pinned.upload_id)),
+				Number(pinned.size_bytes),
+				Number(pinned.segment_size),
+				format === 3
+					? new Uint8Array(base64ToArrayBuffer(str(pinned.segment_index)))
+					: undefined,
+			);
+		} catch {
+			throw new DirectFallback(format === 3 ? "bad_index" : "bad_layout");
 		}
-		const item = firstItem(resp.json, "targets");
-		const verdict = targetVerdict(item);
-		if (verdict.kind === "fallback") throw new DirectFallback(verdict.reason);
-		if (verdict.kind === "refused") throw itemError(item);
-		return item;
+		if (stored.reader.count !== pinned.segment_count) {
+			stored.reader.free();
+			throw new DirectFallback("bad_layout");
+		}
+		return stored;
+	}
+
+	/** One pass over a pinned target: ranged GETs of whole sealed segments
+	 *  (v3: runs of adjacent segments), each opened through engram_core's
+	 *  reader as it lands, into one buffer of the plaintext size. An expired
+	 *  or refused link (403) is re-asked: the same version continues, a
+	 *  changed one throws TargetChanged. */
+	private async downloadPinned(
+		core: SegmentCore,
+		path: string,
+		pinned: Item,
+	): Promise<AttachmentDetail> {
+		const stored = await this.storedOf(core, pinned);
+		try {
+			let url = str(pinned.url);
+			const get = async (start: number, end: number): Promise<Bytes> => {
+				const headers = { Range: `bytes=${start}-${end - 1}` };
+				let resp = await this.storage({ method: "GET", url, headers });
+				if (resp.status === 403) {
+					const fresh = await this.target(path);
+					if (targetChanged(pinned, fresh)) throw new TargetChanged(fresh);
+					url = str(fresh.url);
+					resp = await this.storage({ method: "GET", url, headers });
+				}
+				if (!segmentGetOk(resp.status))
+					throw new DirectFallback(`storage GET status=${resp.status}`);
+				return new Uint8Array(resp.arrayBuffer);
+			};
+			const out = new Uint8Array(Number(pinned.size_bytes));
+			let at = 0;
+			await readSegments(core, stored, get, (plain) => {
+				out.set(plain, at);
+				at += plain.length;
+			});
+			return {
+				path,
+				bytes: out.buffer,
+				content_hash: pinned.content_hash as string | undefined,
+				mime_type: str(pinned.mime_type),
+				size_bytes: out.byteLength,
+				mtime: Number(pinned.mtime ?? 0),
+				updated_at: str(pinned.updated_at),
+			};
+		} finally {
+			stored.reader.free();
+		}
+	}
+
+	/** download-targets for one path, listing the formats this client reads:
+	 *  the servable target, or the per-item refusal thrown as the error
+	 *  `?raw=1` would give. An item past the response's segment index cap is
+	 *  asked for again, a few times. */
+	private async target(path: string): Promise<Item> {
+		for (let attempt = 1; ; attempt++) {
+			let resp: RequestUrlResponse;
+			try {
+				resp = await this.send("POST", "/attachments/download-targets", {
+					paths: [path],
+					formats: READ_FORMATS,
+				});
+			} catch (e) {
+				if (fallbackWorthy(e))
+					throw new DirectFallback(`targets status=${statusOf(e) ?? "none"}`);
+				throw e;
+			}
+			const item = firstItem(resp.json, "targets");
+			const verdict = targetVerdict(item);
+			if (verdict.kind === "fallback") throw new DirectFallback(verdict.reason);
+			if (verdict.kind === "refused") throw itemError(item);
+			if (verdict.kind === "ok") return item;
+			if (attempt >= TARGET_ATTEMPTS) throw new DirectFallback("targets_retry");
+			await sleep(TARGET_RETRY_MS);
+		}
 	}
 }
+
+/** One file to upload, as the caller hands it over. */
+interface UploadFile {
+	path: string;
+	bytes: ArrayBuffer;
+	mimeType: string;
+	mtime: number;
+}
+
+/** The start fields every format sends. */
+const startFields = (file: UploadFile, uploadId: string, raw: Bytes): Item => ({
+	client_upload_id: uploadId,
+	path: file.path,
+	size_bytes: file.bytes.byteLength,
+	mime_type: file.mimeType,
+	mtime: file.mtime,
+	file_key: b64(raw),
+});

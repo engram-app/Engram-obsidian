@@ -3062,6 +3062,7 @@ export default class EngramSyncPlugin extends Plugin {
 					this.api.setAttachmentBatchDelete(f.attachmentBatchDeleteOrigin);
 					this.api.setAttachmentHashMatch(f.attachmentHashMatch);
 					this.api.setDirectAttachments(f.directAttachments);
+					this.api.setAttachmentFormats(f.attachmentFormats);
 					this.api.setChunkedAttachmentUpload(f.chunkedAttachmentUpload);
 					void this.syncEngine.setFolderOpsEnabled(f.folderOps);
 					// Once per join, not per push: gates room-free diffs.

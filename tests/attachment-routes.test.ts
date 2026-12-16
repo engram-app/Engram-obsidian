@@ -9,7 +9,7 @@
  *  - a heal push (`route: "server"`) never goes direct;
  *  - downloads use download-targets, falling back to `GET ?raw=1`.
  */
-import { beforeEach, describe, expect, type Mock, mock, test } from "bun:test";
+import { beforeEach, describe, expect, type Mock, mock, spyOn, test } from "bun:test";
 import { requestUrl } from "obsidian";
 import { EngramApi } from "../src/api";
 import { DirectFallback } from "../src/attachment-transfer";
@@ -48,6 +48,19 @@ const posts = () =>
 	mockRequestUrl.mock.calls.map(
 		(c) => `${c[0].method} ${String(c[0].url).replace(/^.*\/api/, "")}`,
 	);
+
+describe("attachment formats (Engram#3001)", () => {
+	test("the socket's attachment_formats reach the transfer; a backend switch forgets them", () => {
+		const set = spyOn(api.transfer, "setAttachmentFormats");
+		api.setAttachmentFormats([2, 3]);
+		expect(set).toHaveBeenLastCalledWith([2, 3]);
+		// Same backend (a settings save): kept, no join reply would restore them.
+		api.updateConfig("http://localhost:8000", "engram_testkey");
+		expect(set).toHaveBeenCalledTimes(1);
+		api.updateConfig("http://other:8000", "engram_testkey");
+		expect(set).toHaveBeenLastCalledWith(undefined);
+	});
+});
 
 describe("upload routing", () => {
 	test("direct advertised: the file goes straight to storage", async () => {

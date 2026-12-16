@@ -5,13 +5,14 @@
 // 'wasm-unsafe-eval', a corrupt build), every caller stays on its JS path, and
 // the callers that have no JS path (attachment formats v2 and v3: direct-to-
 // storage transfer, the hash-match digest) use the server route instead.
+
+import bundledWasm from "../wasm/engram_core.wasm";
 import type {
 	Bytes,
 	SegmentCore,
 	SegmentLayout,
 	SegmentReader,
 } from "./direct-transfer-core/segments";
-import bundledWasm from "../wasm/engram_core.wasm";
 
 export type { SegmentCore, SegmentLayout, SegmentReader };
 

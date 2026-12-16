@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import "fake-indexeddb/auto";
 import { TFile } from "obsidian";
 import type { EngramApi } from "../src/api";
-import { plaintextDigestHex } from "../src/attachment-segments";
+import { plaintextDigestHex } from "../src/attachment-transfer";
 import { fnv1aBase64 } from "../src/content-hash";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import type { ProviderRegistry as CrdtManager } from "../src/crdt/provider-registry";

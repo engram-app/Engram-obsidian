@@ -726,6 +726,33 @@ describe("applyAttachmentChange on 503 verify_pending", () => {
 		expectLocalUntouched(app);
 	});
 
+	// Engram#3001: a server read of a v3 file refuses with the same code when
+	// its inflate gate is busy (`reason: read_busy`), before any header. No
+	// new retry code: the pull rewinds and the next replay lands the file.
+	test("503 verify_pending reason read_busy rewinds, then the replay lands the file", async () => {
+		const busy = Object.assign(
+			httpError(503, JSON.stringify({ code: "verify_pending", reason: "read_busy" })),
+			{ headers: { "retry-after": "1" } },
+		);
+		let calls = 0;
+		const getAttachment = mock(async (path: string) => {
+			if (++calls === 1) throw busy;
+			return { path, content_base64: B64, content_hash: ROW_HASH, updated_at: "x" };
+		});
+		const { e, app } = makeEngine({ getAttachment, pushAttachment: mock() }, []);
+		(e as any).seqRewindFloor = null;
+		await expect(
+			e.applyAttachmentChange(change(ROW_HASH), undefined, undefined, 42),
+		).resolves.toBe(false);
+		expect(e.issues.get(PATH)).toBeUndefined();
+		expect((e as any).seqRewindFloor).toBe(41);
+		expectLocalUntouched(app);
+		// The replay from the rewound cursor.
+		await e.applyAttachmentChange(change(ROW_HASH), undefined, undefined, 42);
+		expect(app.vault.createBinary).toHaveBeenCalledTimes(1);
+		expect(e.issues.get(PATH)).toBeUndefined();
+	});
+
 	test("503 verify_pending without Retry-After is still pending (code decides)", async () => {
 		const { e } = engineFailingWith(pending({}));
 		await expect(e.applyAttachmentChange(change(ROW_HASH))).resolves.toBe(false);
