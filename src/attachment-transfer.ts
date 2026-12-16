@@ -60,8 +60,9 @@ export class DirectFallback extends Error {
 /** Sealed part bytes one start or part-urls call may presign (the server's
  *  bound, spec section 5): also the most sealed bytes held at once. */
 export const DIRECT_BATCH_BYTES = 64 * 1024 * 1024;
-/** Retries of a direct complete that failed in transport, or whose session
- *  storage already assembled while a key rotation runs. */
+/** Attempts of a complete (either route) that failed in transport, or of a
+ *  direct one whose session storage already assembled while a key rotation
+ *  runs. */
 const COMPLETE_ATTEMPTS = 3;
 const COMPLETE_RETRY_MAX_MS = 30_000;
 
@@ -365,16 +366,10 @@ export class AttachmentTransfer {
 		for (let attempt = 1; ; attempt++) {
 			let resp: RequestUrlResponse;
 			try {
-				resp = await this.send("POST", "/attachment-uploads/complete", {
+				resp = await this.sendComplete("/attachment-uploads/complete", {
 					uploads: [{ upload_id: uploadId, plaintext_digest: digest }],
 				});
 			} catch (e) {
-				// Transport: the complete may have committed, so retry it (it is
-				// idempotent) before giving the file to the server route.
-				if (statusOf(e) === undefined && attempt < COMPLETE_ATTEMPTS) {
-					await sleep(1000 * attempt);
-					continue;
-				}
 				if (!fallbackWorthy(e)) throw e;
 				throw new DirectFallback(`complete status=${statusOf(e) ?? "none"}`);
 			}
@@ -418,6 +413,22 @@ export class AttachmentTransfer {
 				continue;
 			}
 			throw itemError(item);
+		}
+	}
+
+	/** A complete call, retried when it fails in transport: the complete may
+	 *  have committed or still be running, and both routes' completes are
+	 *  idempotent (a replay answers with the committed row), so a retry costs
+	 *  one request where an abort would roll a running commit back and send
+	 *  the whole file again. Any HTTP answer is the caller's. */
+	private async sendComplete(path: string, body?: unknown): Promise<RequestUrlResponse> {
+		for (let attempt = 1; ; attempt++) {
+			try {
+				return await this.send("POST", path, body);
+			} catch (e) {
+				if (statusOf(e) !== undefined || attempt >= COMPLETE_ATTEMPTS) throw e;
+				await sleep(1000 * attempt);
+			}
 		}
 	}
 
@@ -471,14 +482,14 @@ export class AttachmentTransfer {
 		try {
 			for (let n = 1; n <= count; n++) await put(n);
 			try {
-				return (await this.send("POST", `/attachment-uploads/${id}/complete`))
+				return (await this.sendComplete(`/attachment-uploads/${id}/complete`))
 					.json as AttachmentResponse;
 			} catch (e) {
 				const body = errorBody(e);
 				if (statusOf(e) !== 409 || body.error !== "missing_parts") throw e;
 				for (const n of Array.isArray(body.missing) ? (body.missing as number[]) : [])
 					await put(n);
-				return (await this.send("POST", `/attachment-uploads/${id}/complete`))
+				return (await this.sendComplete(`/attachment-uploads/${id}/complete`))
 					.json as AttachmentResponse;
 			}
 		} catch (e) {

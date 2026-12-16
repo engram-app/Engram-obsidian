@@ -731,6 +731,32 @@ describe("chunked parts route (server-sealed)", () => {
 		expect((e as { status: number }).status).toBe(502);
 		expect(fake.calls.at(-1)).toBe("DELETE /attachment-uploads/:id");
 	});
+
+	// The server's complete is idempotent so a timed-out one can be retried
+	// (Uploads.complete/4). Aborting instead drops the session, rolls back a
+	// complete still running on the server, and re-sends the whole file.
+	test("a complete lost in transport retries the complete: no abort, no re-PUT", async () => {
+		const { fake } = setup();
+		const real = fake.send;
+		let failed = false;
+		fake.send = async (m, p, b) => {
+			if (/^\/attachment-uploads\/[0-9a-f-]{36}\/complete$/.test(p) && !failed) {
+				failed = true;
+				throw new Error("net::ERR_CONNECTION_RESET");
+			}
+			return real(m, p, b);
+		};
+		const t = new AttachmentTransfer(fake.send, fake.storage);
+		const resp = await t.chunkedUpload("big.pdf", bytesOf(9 * MiB), "application/pdf", 1);
+		expect(resp.attachment.content_hash).toBe("server-chunked");
+		expect(fake.calls).toEqual([
+			"POST /attachment-uploads",
+			"PUT /attachment-uploads/:id/parts/1",
+			"PUT /attachment-uploads/:id/parts/2",
+			"POST /attachment-uploads/:id/complete",
+		]);
+		expect(fake.calls).not.toContain("DELETE /attachment-uploads/:id");
+	});
 });
 
 describe("direct download", () => {
