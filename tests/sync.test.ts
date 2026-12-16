@@ -3815,19 +3815,6 @@ describe("SyncEngine sync state management", () => {
 		});
 	});
 
-	test("exportHashes returns hash-only projection", () => {
-		const engine = createEngine();
-		engine.importSyncState({
-			"Notes/A.md": { hash: 111, version: 3 } as any,
-			"Notes/B.md": { hash: 222 },
-		});
-		const hashes = engine.exportHashes();
-		expect(hashes).toEqual({
-			"Notes/A.md": 111,
-			"Notes/B.md": 222,
-		});
-	});
-
 	test("importHashes creates entries with hash property only", () => {
 		const engine = createEngine();
 		engine.importHashes({ "Notes/A.md": 111, "Notes/B.md": 222 });
@@ -3846,11 +3833,14 @@ describe("SyncEngine sync state management", () => {
 		expect(engine.exportSyncState()).toEqual(original);
 	});
 
-	test("importHashes + exportHashes round-trips correctly", () => {
+	test("legacy importHashes data is exported as syncState only", () => {
 		const engine = createEngine();
-		const original = { "Notes/A.md": 111, "Notes/B.md": 222 };
-		engine.importHashes(original);
-		expect(engine.exportHashes()).toEqual(original);
+		engine.importHashes({ "Notes/A.md": 111, "Notes/B.md": 222 });
+		expect(engine.exportSyncState()).toEqual({
+			"Notes/A.md": { hash: 111 },
+			"Notes/B.md": { hash: 222 },
+		});
+		expect((engine as any).exportHashes).toBeUndefined();
 	});
 });
 

@@ -4716,15 +4716,6 @@ export class SyncEngine {
 		return Object.fromEntries(this.syncState);
 	}
 
-	/** Export hash-only projection for backwards-compatible dual-write. */
-	exportHashes(): Record<string, number> {
-		const result: Record<string, number> = {};
-		for (const [path, state] of this.syncState) {
-			result[path] = state.hash;
-		}
-		return result;
-	}
-
 	/** Import sync state from persisted data. */
 	importSyncState(data: Record<string, FileSyncState>): void {
 		const { kept, dropped } = withoutNonVaultKeys(data);

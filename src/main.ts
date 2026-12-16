@@ -164,7 +164,8 @@ interface PluginData {
 	/** The server vaultId that `syncState` was recorded under. Used to
 	 *  auto-invalidate stale state when the active vault changes. */
 	syncStateVaultId?: string | null;
-	/** Legacy hash-only format. Kept for rollback safety (dual-write). */
+	/** Legacy hash-only format. Read-only: no longer written (the wholesale
+	 *  save drops it); still imported on load when `syncState` is absent. */
 	syncedHashes?: Record<string, number>;
 	/** Persistent failures surfaced in the Sync Center "Issues" panel. */
 	syncIssues?: SyncIssue[];
@@ -2234,8 +2235,6 @@ export default class EngramSyncPlugin extends Plugin {
 			folderIndex: this.syncEngine.exportFolderIndex(),
 			syncState: this.syncEngine.exportSyncState(),
 			syncStateVaultId: this.syncEngine.getSyncStateVaultId(),
-			// Dual-write legacy format for rollback safety (remove after one release cycle)
-			syncedHashes: this.syncEngine.exportHashes(),
 			syncIssues: this.syncEngine.issues.serialize(),
 			ignoredFiles: this.syncEngine.ignoredFiles.serialize(),
 			syncGateAcceptedFor: this.syncGateAcceptedFor,
