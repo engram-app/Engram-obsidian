@@ -207,6 +207,10 @@ describe("applyAttachmentChange on 410 blob_missing", () => {
 		await expect(e.applyAttachmentChange(change(ROW_HASH))).resolves.toBe(false);
 
 		expect(server.pushAttachment).toHaveBeenCalledTimes(1);
+		// Through the server route, never direct to storage: a direct write
+		// that failed its read-back must not be retried the same way (spec
+		// 2026-12-09 section 4, "That re-upload goes through the server route").
+		expect((server.pushAttachment.mock.calls[0] as unknown[])[5]).toBe("server");
 		expect(server.blobPresent.get(PATH)).toBe(true);
 		// The original GET, then the confirming one.
 		expect(server.getAttachment).toHaveBeenCalledTimes(2);
@@ -636,5 +640,65 @@ describe("applyAttachmentChange on 410 blob_missing", () => {
 			status: 410,
 		});
 		expect(server.pushAttachment).not.toHaveBeenCalled();
+	});
+});
+
+// A direct-to-storage write whose read-back failed is announced as an
+// attachment upsert carrying the claimed hash and `blob_missing: true`
+// (Engram spec 2026-12-09 section 4). On the uploader its serverHash already
+// equals that hash, so the hash skip (and the recently-pushed echo skip)
+// would drop it, and the one device that can heal never would.
+describe("live blob_missing announce", () => {
+	const announce = {
+		event_type: "upsert",
+		kind: "attachment",
+		path: PATH,
+		timestamp: 1,
+	} as const;
+
+	test("the uploader heals through the server route, past the echo and hash skips", async () => {
+		const server = fakeServer([PATH], { heals: true });
+		const { e, app } = makeEngine(server, [new TFile(PATH, 1, 3)]);
+		synced(e, PATH);
+		(e as any).files.mark(PATH, "pushed", 5_000);
+
+		await (e as any).applyStreamEvent({
+			...announce,
+			content_hash: ROW_HASH,
+			blob_missing: true,
+		});
+
+		expect(server.pushAttachment).toHaveBeenCalledTimes(1);
+		expect((server.pushAttachment.mock.calls[0] as unknown[])[5]).toBe("server");
+		// No doomed download first: only the GET that proves the heal.
+		expect(server.getAttachment).toHaveBeenCalledTimes(1);
+		expectLocalUntouched(app);
+	});
+
+	test("a device holding other bytes parks an issue and pushes nothing", async () => {
+		const server = fakeServer([PATH]);
+		const { e, app } = makeEngine(server, [new TFile(PATH, 1, 3)]);
+		synced(e, PATH, fnv1a(B64), "older-hash");
+
+		await (e as any).applyStreamEvent({
+			...announce,
+			content_hash: ROW_HASH,
+			blob_missing: true,
+		});
+
+		expect(server.pushAttachment).not.toHaveBeenCalled();
+		expect(e.issues.get(PATH)?.category).toBe("blob_missing");
+		expectLocalUntouched(app);
+	});
+
+	test("without the flag, the same upsert is still a hash skip", async () => {
+		const server = fakeServer([PATH]);
+		const { e } = makeEngine(server, [new TFile(PATH, 1, 3)]);
+		synced(e, PATH);
+
+		await (e as any).applyStreamEvent({ ...announce, content_hash: ROW_HASH });
+
+		expect(server.pushAttachment).not.toHaveBeenCalled();
+		expect(server.getAttachment).not.toHaveBeenCalled();
 	});
 });

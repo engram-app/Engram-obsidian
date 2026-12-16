@@ -218,6 +218,7 @@ function toStreamEvent(
 		updated_at: p.updated_at as string | undefined,
 		version: p.version as number | undefined,
 		seq: p.seq as number | undefined,
+		...(p.blob_missing === true ? { blob_missing: true } : {}),
 		...overrides,
 	};
 }
@@ -420,6 +421,10 @@ export class NoteChannel {
 				attachmentHashMatch: boolean;
 				/** Engram#2523 S4: the server takes `folder_op`. */
 				folderOps: boolean;
+				/** Engram#2896: attachments go straight to storage, client-sealed. */
+				directAttachments: boolean;
+				/** The server's parts route for files over one request's cap. */
+				chunkedAttachmentUpload: boolean;
 		  }) => void)
 		| null = null;
 	/** Engram#2523 S4: a folder row changed on the server (`folder_changed`). */
@@ -1582,6 +1587,8 @@ export class NoteChannel {
 									attachment_batch_delete_origin?: unknown;
 									attachment_hash_match?: unknown;
 									folder_ops?: unknown;
+									direct_attachments?: unknown;
+									chunked_attachment_upload?: unknown;
 								};
 							};
 						}
@@ -1593,6 +1600,9 @@ export class NoteChannel {
 							response?.features?.attachment_batch_delete_origin === true,
 						attachmentHashMatch: response?.features?.attachment_hash_match === true,
 						folderOps: response?.features?.folder_ops === true,
+						directAttachments: response?.features?.direct_attachments === true,
+						chunkedAttachmentUpload:
+							response?.features?.chunked_attachment_upload === true,
 					});
 					const plan = response?.plan;
 					if (plan !== undefined && plan !== null) {

@@ -437,12 +437,16 @@ describe("connectChannel server-features wiring", () => {
 		const setRawDown = mock((_on: boolean) => {});
 		const setBatch = mock((_on: boolean) => {});
 		const setHashMatch = mock((_on: boolean) => {});
+		const setDirect = mock((_on: boolean) => {});
+		const setChunked = mock((_on: boolean) => {});
 		const learnVersion = mock(async () => {});
 		Object.assign(fakeThis.api as object, {
 			setRawAttachmentUpload: setRaw,
 			setRawAttachmentDownload: setRawDown,
 			setAttachmentBatchDelete: setBatch,
 			setAttachmentHashMatch: setHashMatch,
+			setDirectAttachments: setDirect,
+			setChunkedAttachmentUpload: setChunked,
 			learnServerVersion: learnVersion,
 		});
 
@@ -454,6 +458,8 @@ describe("connectChannel server-features wiring", () => {
 				rawAttachmentUpload: boolean;
 				rawAttachmentDownload: boolean;
 				attachmentHashMatch?: boolean;
+				directAttachments?: boolean;
+				chunkedAttachmentUpload?: boolean;
 			}) => void;
 		};
 
@@ -461,8 +467,12 @@ describe("connectChannel server-features wiring", () => {
 			rawAttachmentUpload: true,
 			rawAttachmentDownload: false,
 			attachmentHashMatch: true,
+			directAttachments: true,
+			chunkedAttachmentUpload: true,
 		});
 		expect(setRaw).toHaveBeenCalledWith(true);
+		expect(setDirect).toHaveBeenCalledWith(true);
+		expect(setChunked).toHaveBeenCalledWith(true);
 		expect(setHashMatch).toHaveBeenCalledWith(true);
 		expect(setRawDown).toHaveBeenCalledWith(false);
 		// The backend release (gates room-free diffs) is learned once per join.
@@ -475,13 +485,16 @@ describe("connectChannel server-features wiring", () => {
 		fakeThis.channelEpoch++;
 		setBatch.mockClear();
 		setHashMatch.mockClear();
+		setDirect.mockClear();
 		stale.onServerFeatures({
 			rawAttachmentUpload: true,
 			rawAttachmentDownload: true,
 			attachmentBatchDeleteOrigin: true,
 			attachmentHashMatch: true,
+			directAttachments: true,
 		});
 		expect(setRaw).not.toHaveBeenCalled();
+		expect(setDirect).not.toHaveBeenCalled();
 		expect(setBatch).not.toHaveBeenCalled();
 		expect(setHashMatch).not.toHaveBeenCalled();
 		expect(setRawDown).not.toHaveBeenCalled();
