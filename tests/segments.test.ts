@@ -16,6 +16,7 @@ import { bytesToHex } from "../src/content-hash";
 import type { PlannedPart } from "../src/direct-transfer-core/core";
 import {
 	type Bytes,
+	digestV3,
 	importFileKey,
 	openObject,
 	openStored,
@@ -303,7 +304,7 @@ async function sealV3(plain: Bytes) {
 	const sealedIndex = new Uint8Array(12 + ct.length);
 	sealedIndex.set(nonce);
 	sealedIndex.set(ct, 12);
-	return { key, up, lens, object, sealedIndex, digest: core.digest(hashes) };
+	return { key, up, lens, object, sealedIndex, digest: digestV3(core, plain.length, hashes) };
 }
 
 async function openV3(
@@ -327,6 +328,16 @@ async function openV3(
 }
 
 describe("v3 seal then open through the plugin's wasm", () => {
+	// The v3 digest of a file is its plaintext digest, the same golden value
+	// v2 pins (engram_core's): a 0-byte file's one empty segment counts no
+	// chunk, so its digest is df3f..1119, not the hash of one empty chunk.
+	for (const d of v2.digests.filter((x) => [0, 1, 8388609].includes(x.size))) {
+		test(`the digest of ${d.size} bytes is engram_core's golden`, async () => {
+			const sealed = await sealV3(pattern(d.size));
+			expect(bytesToHex(sealed.digest)).toBe(d.digest);
+		}, 60_000);
+	}
+
 	test("a mixed-codec file: text and random bytes across segments", async () => {
 		const plain = new Uint8Array(2 * 8 * MiB + 5000);
 		plain.set(text(8 * MiB), 0);

@@ -87,6 +87,22 @@ describe("lazy load", () => {
 		}
 	});
 
+	test("concurrent first callers share one load", async () => {
+		resetWasmCore();
+		const spy = spyOn(WebAssembly, "instantiate");
+		try {
+			const sync = wasmCore();
+			const [a, b, c] = await Promise.all([whenWasmCore(), segmentCore(), whenWasmCore()]);
+			expect(sync).toBeUndefined();
+			expect(a).toBeDefined();
+			expect(c).toBe(a);
+			expect(b).toBe(a!.segment);
+			expect(spy).toHaveBeenCalledTimes(1);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
 	test("a sync caller starts the load and stays on JS until it lands", async () => {
 		resetWasmCore();
 		expect(wasmCore()).toBeUndefined();
