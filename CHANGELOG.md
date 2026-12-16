@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.44.2](https://github.com/engram-app/Engram-obsidian/compare/1.44.1...1.44.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* stop writing legacy syncedHashes ([#789](https://github.com/engram-app/Engram-obsidian/issues/789)) ([12cc860](https://github.com/engram-app/Engram-obsidian/commit/12cc860d1d7066476de85100cb068e70d615d7f8))
+
 ## [1.44.1](https://github.com/engram-app/Engram-obsidian/compare/1.44.0...1.44.1) (2026-12-16)
 
 
