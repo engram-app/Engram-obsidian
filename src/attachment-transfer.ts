@@ -21,6 +21,7 @@ import {
 } from "./attachment-segments";
 import { arrayBufferToBase64, base64ToArrayBuffer } from "./base64";
 import {
+	CODES,
 	completeTransportRetryMs,
 	completeVerdict,
 	DIRECT_BATCH_BYTES,
@@ -471,7 +472,7 @@ export class AttachmentTransfer {
 				return await complete();
 			} catch (e) {
 				const body = errorBody(e);
-				if (statusOf(e) !== 409 || body.error !== "missing_parts") throw e;
+				if (statusOf(e) !== 409 || body.error !== CODES.missingParts) throw e;
 				for (const n of Array.isArray(body.missing) ? (body.missing as number[]) : [])
 					await put(n);
 				return await complete();
