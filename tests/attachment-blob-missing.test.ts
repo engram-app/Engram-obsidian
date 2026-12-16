@@ -726,10 +726,20 @@ describe("applyAttachmentChange on 503 verify_pending", () => {
 		expectLocalUntouched(app);
 	});
 
-	test("503 carrying only Retry-After (any body) is pending too", async () => {
-		const err = Object.assign(httpError(503, "busy"), { headers: { "Retry-After": "3" } });
-		const { e: e2 } = engineFailingWith(err);
-		await expect(e2.applyAttachmentChange(change(ROW_HASH))).resolves.toBe(false);
+	test("503 verify_pending without Retry-After is still pending (code decides)", async () => {
+		const { e } = engineFailingWith(pending({}));
+		await expect(e.applyAttachmentChange(change(ROW_HASH))).resolves.toBe(false);
+	});
+
+	// A 503 + Retry-After with another code (dek_unavailable, rotation_in_progress,
+	// folder_unavailable, an edge during a deploy) is load shedding, not a verify:
+	// it must keep failing as before, not be logged as "verify pending".
+	test("503 with Retry-After but another code still throws", async () => {
+		for (const body of [JSON.stringify({ code: "dek_unavailable" }), "busy"]) {
+			const err = Object.assign(httpError(503, body), { headers: { "Retry-After": "3" } });
+			const { e } = engineFailingWith(err);
+			await expect(e.applyAttachmentChange(change(ROW_HASH))).rejects.toThrow();
+		}
 	});
 
 	test("bare 503 (no Retry-After, other code) still throws", async () => {

@@ -1,6 +1,6 @@
 import { VaultSwitchedError } from "./attachment-delete-batcher";
 import { expBackoff } from "./backoff";
-import { errorBody, rateLimitOf, retryAfterMs, statusOf } from "./error-util";
+import { errorBody, rateLimitOf, statusOf } from "./error-util";
 import { t } from "./i18n";
 import { userErrorMessage } from "./i18n/user-error";
 import { LimitExceededError } from "./limit-error";
@@ -245,15 +245,13 @@ export function isBlobMissing(err: unknown): boolean {
 }
 
 /** A 503 on an attachment GET while the server's verify job is still reading
- *  the fresh upload back: `{code: "verify_pending"}` and/or a Retry-After.
- *  Transient by construction (the bytes land in seconds), so a pull treats it
- *  as "not yet", never as a failure. A bare 503 proves nothing and stays an
- *  error. */
+ *  the fresh upload back: `{code: "verify_pending"}` (both the server route
+ *  and download-targets send it). Transient by construction, so a pull treats
+ *  it as "not yet", never as a failure. Keyed on the code, not Retry-After: a
+ *  503 + Retry-After with another code (dek_unavailable, rotation, a deploy
+ *  edge) is load shedding (`rateLimitOf`) and stays an error. */
 export function isVerifyPending(err: unknown): boolean {
-	return (
-		statusOf(err) === 503 &&
-		(errorBody(err).code === "verify_pending" || retryAfterMs(err, Date.now()) !== undefined)
-	);
+	return statusOf(err) === 503 && errorBody(err).code === "verify_pending";
 }
 
 /** Whether a push/pull failure means the backend is genuinely unreachable
