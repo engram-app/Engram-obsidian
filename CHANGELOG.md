@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.44.1](https://github.com/engram-app/Engram-obsidian/compare/1.44.0...1.44.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* treat attachment 503 as pending ([#786](https://github.com/engram-app/Engram-obsidian/issues/786)) ([62d1744](https://github.com/engram-app/Engram-obsidian/commit/62d174433450a4c02a03c3367717675361b4d1b2))
+
 ## [1.44.0](https://github.com/engram-app/Engram-obsidian/compare/1.43.1...1.44.0) (2026-12-16)
 
 
