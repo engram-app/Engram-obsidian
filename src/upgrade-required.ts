@@ -68,7 +68,7 @@ import { pluginVersion } from "./plugin-version";
 import { rlog } from "./remote-log";
 import { SUPPORT_EMAIL } from "./tabs/urls";
 import type { TimeProvider } from "./time-provider";
-import { isNewerVersion } from "./update-check";
+import { isNewerVersion } from "./version-compare";
 
 const NOTICE_MS = 15_000;
 

@@ -303,6 +303,8 @@ const pt: Dict = {
 		"Engram: a sua sessão expirou — abra as definições de Engram para reconectar.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: o endereço do seu servidor usa http://, pelo que o seu token de início de sessão viaja sem encriptação pela internet. Altere para https:// nas definições de Engram.",
+	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
+		"Engram: o seu servidor utiliza a versão {version}, que é demasiado antiga para este plugin, pelo que a sincronização não consegue conectar. Atualize o servidor para a versão {min} ou superior.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
 		one: "Engram: {count} anexo ignorado. Consulte o Centro de sincronização para saber o motivo.",
 		many: "Engram: {count} anexos ignorados. Consulte o Centro de sincronização para saber o motivo.",

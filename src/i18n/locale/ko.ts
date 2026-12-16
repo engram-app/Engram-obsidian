@@ -246,6 +246,8 @@ const ko: Dict = {
 	"Engram: update required": "Engram: 업데이트 필요",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: 로그인 만료되었습니다. 다시 연결하려면 Engram 설정으로 이동하세요.",
+	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
+		"Engram: 서버가 버전 {version}을 실행 중인데, 이 플러그인은 이보다 최신 버전이 필요합니다. 서버를 {min} 이상으로 업데이트하세요.",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
 		"Engram: {count}개의 첨부 파일이 건너뜬. 이유는 동기화 센터에서 확인하세요.",
 	"Engram: {count} files failed to sync{detail} — open Sync Center":

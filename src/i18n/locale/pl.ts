@@ -316,6 +316,8 @@ const pl: Dict = {
 		"Engram: Twoje logowanie wygasło — otwórz ustawienia Engram, aby ponownie się połączyć.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: adres Twojego serwera używa http://, więc Twój token logowania jest przesyłany bez szyfrowania przez internet. Zmień to na https:// w ustawieniach Engram.",
+	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
+		"Engram: Twój serwer działa w wersji {version}, która jest zbyt stara dla tego wtyczki, więc synchronizacja nie może się połączyć. Zaktualizuj serwer do wersji {min} lub nowszej.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
 		one: "Engram: Pominięto {count} załącznik. Sprawdź Centrum synchronizacji, aby zobaczyć powód.",
 		few: "Engram: Pominięto {count} załączniki. Sprawdź Centrum synchronizacji, aby dowiedzieć się dlaczego.",

@@ -249,6 +249,8 @@ const vi: Dict = {
 		"Engram: phiên đăng nhập của bạn đã hết hạn — mở cài đặt Engram để kết nối lại.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: địa chỉ máy chủ của bạn sử dụng http://, vì vậy mã đăng nhập của bạn được truyền qua internet mà không được mã hóa. Hãy thay đổi thành https:// trong cài đặt của Engram.",
+	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
+		"Engram: máy chủ của bạn đang chạy phiên bản {version}, phiên bản này quá cũ cho plugin này, vì vậy không thể kết nối. Hãy cập nhật máy chủ lên phiên bản {min} hoặc mới hơn.",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
 		"Engram: {count} tệp đính kèm bị bỏ qua. Xem Trung tâm đồng bộ hóa để biết lý do.",
 	"Engram: {count} files failed to sync{detail} — open Sync Center":

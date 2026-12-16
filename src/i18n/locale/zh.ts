@@ -229,6 +229,8 @@ const zh: Dict = {
 	"Engram: update required": "Engram: 需要更新",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram：您的登录已过期，请在 Engram 设置中重新连接。",
+	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
+		"Engram: 您的服务器运行版本 {version}，该版本过旧，此插件无法连接。请将服务器更新到 {min} 或更高版本。",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
 		"Engram: 跳过 {count} 个 {count}。原因请查看同步中心。",
 	"Engram: {count} files failed to sync{detail} — open Sync Center":

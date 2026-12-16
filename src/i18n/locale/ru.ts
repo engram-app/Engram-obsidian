@@ -316,6 +316,8 @@ const ru: Dict = {
 		"Engram: ваш сеанс завершен — откройте настройки Engram, чтобы подключиться заново.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: адрес вашего сервера использует http://, поэтому ваш токен для входа передаётся по сети без шифрования. Измените его на https:// в настройках Engram.",
+	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
+		"Engram: ваш сервер работает в версии {version}, что слишком старая версия для этого плагина, поэтому синхронизация не может быть установлена. Обновите сервер до версии {min} или новее.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
 		one: "Engram: Пропущено {count} вложение. Подробности в Центре синхронизации.",
 		few: "Engram: Пропущено {count} вложения. Подробности в Центре синхронизации.",

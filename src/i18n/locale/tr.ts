@@ -279,6 +279,8 @@ const tr: Dict = {
 	"Engram: update required": "Engram: güncelleme gerekiyor",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: oturum açma süreniz doldu — yeniden bağlanmak için Engram ayarlarını açın.",
+	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
+		"Engram: sunucunuz {version} sürümünü çalıştırıyor, bu sürüm bu eklenti için çok eski, bu yüzden senkronizasyon bağlantısı kurulamıyor. Sunucuyu {min} veya daha yeni bir sürüme güncelleyin.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
 		one: "Engram: {count} ek atlandı. Nedenini görmek için Senkronizasyon Merkezi'ne bakın.",
 		other: "Engram: {count} ek atlandı. Nedenini görmek için Senkronizasyon Merkezi'ni açın.",

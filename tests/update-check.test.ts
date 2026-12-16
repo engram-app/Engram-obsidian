@@ -1,7 +1,8 @@
 import type { Mock } from "bun:test";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { requestUrl } from "obsidian";
-import { checkForPluginUpdate, isNewerVersion, MANIFEST_URL } from "../src/update-check";
+import { checkForPluginUpdate, MANIFEST_URL } from "../src/update-check";
+import { isNewerVersion } from "../src/version-compare";
 
 const mockRequestUrl = requestUrl as unknown as Mock<() => Promise<any>>;
 

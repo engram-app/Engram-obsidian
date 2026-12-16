@@ -46,6 +46,7 @@ import {
 	type RefusalProbe,
 	upgradeRequiredError,
 } from "./upgrade-required";
+import { isNewerVersion } from "./version-compare";
 import { wasmCore } from "./wasm-core";
 
 // Moved to base64.ts (the transfer code needs them without this module);
@@ -713,8 +714,22 @@ export class EngramApi {
 	 *  park it as pending structs, so the edit is silently lost: they must keep
 	 *  getting the full state. Unknown, unparseable or pre-release = false. */
 	refusesUnappliableDocUpdate(): boolean {
-		const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(this.serverVersion ?? "");
-		return m !== null && (Number(m[1]) > 0 || Number(m[2]) >= 59);
+		const v = this.knownServerVersion();
+		return v !== null && !isNewerVersion("0.59.0", v);
+	}
+
+	/** True only when the backend's release is known and below `min`. Unknown,
+	 *  unparseable or pre-release = false: never claim a server is too old on a
+	 *  guess. */
+	serverOlderThan(min: string): boolean {
+		const v = this.knownServerVersion();
+		return v !== null && isNewerVersion(min, v);
+	}
+
+	/** The learned release when it is a clean `x.y.z`, else null. */
+	knownServerVersion(): string | null {
+		const v = this.serverVersion;
+		return v !== null && /^\d+\.\d+\.\d+$/.test(v) ? v : null;
 	}
 
 	/** Get the current authenticated user (id + email). Used to determine channel topic. */
