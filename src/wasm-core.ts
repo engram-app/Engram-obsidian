@@ -1,7 +1,10 @@
-// Rust core (wasm/), compiled to wasm32 and inlined into main.js by esbuild's
-// binary loader: Obsidian installs only main.js/manifest.json/styles.css, so a
-// sidecar .wasm file would never reach users. Optional by design: until
-// loadWasmCore() resolves, or if it rejects (no WebAssembly, a CSP without
+// Rust core (wasm/), compiled to wasm32 and inlined into main.js gzip-
+// compressed (wasm/inline-wasm.mjs): Obsidian installs only
+// main.js/manifest.json/styles.css, so a sidecar .wasm file would never reach
+// users. Loaded lazily, on the first attachment work that asks for it (not at
+// plugin load): the built-in DecompressionStream unpacks it, then it compiles.
+// Optional by design: until the load resolves, or if it fails (no
+// WebAssembly, no DecompressionStream, as on iOS before 16.4, a CSP without
 // 'wasm-unsafe-eval', a corrupt build), every caller stays on its JS path, and
 // the callers that have no JS path (attachment formats v2 and v3: direct-to-
 // storage transfer, the hash-match digest) use the server route instead.
@@ -13,6 +16,8 @@ import type {
 	SegmentLayout,
 	SegmentReader,
 } from "./direct-transfer-core/segments";
+import { errMsg } from "./error-util";
+import { rlog } from "./remote-log";
 
 export type { SegmentCore, SegmentLayout, SegmentReader };
 
@@ -78,20 +83,34 @@ const UPLOAD_ID = 16;
 let core: WasmCore | undefined;
 let loading: Promise<unknown> | undefined;
 
+/** The core if it has loaded. The first call starts the lazy load and
+ *  answers undefined, so a sync caller (the attachment hash, base64) stays on
+ *  JS until the core lands. */
 export function wasmCore(): WasmCore | undefined {
+	if (!core) void startWasmCore();
 	return core;
+}
+
+/** The lazy load, started once; a failure is logged once and leaves every
+ *  caller on its JS path or the server route. */
+function startWasmCore(): Promise<unknown> {
+	loading ??= loadWasmCore().catch((e: unknown) => {
+		rlog().warn("lifecycle", `wasm core unavailable, using JS: ${errMsg(e)}`);
+		throw e;
+	});
+	return loading;
 }
 
 /** The core once a load that is under way settles (undefined if it fails or
  *  none was started). For callers with no JS path, so the first sync after
  *  plugin load does not route around a core that is a few ms from ready. */
 export async function whenWasmCore(): Promise<WasmCore | undefined> {
-	if (core || !loading) return core;
-	await loading.catch(() => undefined);
+	if (core) return core;
+	await startWasmCore().catch(() => undefined);
 	return core;
 }
 
-/** Test seam: back to the JS paths. */
+/** Test seam: forget the core; the next caller loads it again. */
 export function resetWasmCore(): void {
 	core = undefined;
 	loading = undefined;
@@ -114,20 +133,34 @@ export async function segmentCore(): Promise<SegmentCore> {
 	return loaded.segment;
 }
 
-/** Instantiate the core and return the time it took (ms). Async on purpose:
- *  Chromium refuses synchronous compiles of modules over 4 KB on the main
- *  thread, and this keeps that limit irrelevant as the core grows. Rejects
- *  (leaving the JS paths in charge) if the module fails to compile or fails
- *  its known-answer self-check. */
+/** Unpack, instantiate and self-check the core; resolves with the time it
+ *  took (ms). Callers use `whenWasmCore`/`segmentCore`, which start it
+ *  lazily; this is the test seam (bytes may be gzip or a raw module). Async
+ *  on purpose: Chromium refuses synchronous compiles of modules over 4 KB on
+ *  the main thread. Rejects (leaving the JS paths in charge) if the bytes do
+ *  not unpack, the module fails to compile, or it fails its known-answer
+ *  self-check. */
 export function loadWasmCore(bytes: Uint8Array = bundledWasm): Promise<number> {
 	const p = instantiate(bytes);
 	loading = p;
 	return p;
 }
 
+/** The module's bytes: gzip (the bundle's form) unpacked by the built-in
+ *  DecompressionStream, or a raw module as is. */
+async function moduleBytes(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+	if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new Uint8Array(bytes);
+	if (typeof DecompressionStream !== "function")
+		throw new Error("no DecompressionStream to unpack the wasm core");
+	const stream = new Blob([new Uint8Array(bytes)])
+		.stream()
+		.pipeThrough(new DecompressionStream("gzip"));
+	return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 async function instantiate(bytes: Uint8Array): Promise<number> {
 	const t0 = performance.now();
-	const { instance } = await WebAssembly.instantiate(bytes);
+	const { instance } = await WebAssembly.instantiate(await moduleBytes(bytes));
 	const ex = instance.exports as unknown as Exports;
 	// Format v3's exports allocate (a segment's plaintext and its zstd frame,
 	// up to 8 MiB each), so any call may grow memory, which detaches the old

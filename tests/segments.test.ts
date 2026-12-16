@@ -414,7 +414,9 @@ describe("v3 seal then open through the plugin's wasm", () => {
 
 describe("without the wasm core", () => {
 	test("the client formats refuse to run rather than guess", async () => {
+		// A core that failed to load (reset alone would load it lazily again).
 		resetWasmCore();
+		await loadWasmCore(new Uint8Array([0, 97, 115, 109])).catch(() => undefined);
 		try {
 			await expect(segmentCore()).rejects.toBeInstanceOf(SegmentCoreUnavailable);
 			await expect(plaintextDigestHex(new ArrayBuffer(1))).rejects.toBeInstanceOf(

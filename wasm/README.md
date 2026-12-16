@@ -61,10 +61,14 @@ pinning to stay reproducible.
 
 ## Runtime
 
-`src/wasm-core.ts` instantiates asynchronously at plugin load (Chromium refuses
-sync compiles over 4 KB on the main thread), runs a known-answer self-check,
-and only then switches callers over. If WebAssembly is missing, a CSP blocks
-it, or the self-check fails, it logs once and every caller stays on JS; the
+main.js carries the module gzip-compressed (`wasm/inline-wasm.mjs`, shared by
+esbuild, bun's tests and plain Node). `src/wasm-core.ts` loads it lazily, on
+the first attachment work that asks for it rather than at plugin load: the
+built-in DecompressionStream unpacks it, it instantiates asynchronously
+(Chromium refuses sync compiles over 4 KB on the main thread), runs a
+known-answer self-check, and only then switches callers over. If WebAssembly
+or DecompressionStream is missing (iOS before 16.4), a CSP blocks it, or the
+self-check fails, it logs once and every caller stays on JS; the
 attachment format callers have no JS copy by design, so they take the server
 routes (upload, `?raw=1` download) and the hash-match check is skipped.
 

@@ -14685,7 +14685,8 @@ export class SyncEngine {
 		const switched = this.vaultFence();
 		const ask: Array<{ path: string; plaintext_digest: string }> = [];
 		const local = new Map<string, { landing: string; hash: number }>();
-		const askServer = this.api.canMatchAttachmentDigests();
+		// Only once there are attachment rows to check: this loads the wasm core.
+		const askServer = await this.api.canMatchAttachmentDigests();
 		for (const [path, rowHash] of lastHash) {
 			if (ruledOut.has(path) || this.shouldIgnore(path) || this.refusesInboundFile(path))
 				continue;

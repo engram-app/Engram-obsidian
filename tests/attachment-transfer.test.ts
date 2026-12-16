@@ -787,7 +787,9 @@ describe("direct upload falls back to the server route", () => {
 
 	test("without the wasm core, nothing is sealed: fallback", async () => {
 		const { fake, transfer } = setup();
+		// A core that failed to load (reset alone would load it lazily again).
 		resetWasmCore();
+		await loadWasmCore(new Uint8Array([0, 97, 115, 109])).catch(() => undefined);
 		try {
 			const e = await transfer.upload("a.png", bytesOf(10), "image/png", 1).catch((x) => x);
 			expect(e).toBeInstanceOf(DirectFallback);

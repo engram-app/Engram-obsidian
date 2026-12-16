@@ -1,8 +1,9 @@
 // `node --import ./wasm/node-hooks.mjs wasm/bench.ts`: lets plain Node run the
 // plugin's real src/ modules for the V8 numbers. Mirrors what esbuild does:
-// extensionless relative imports resolve to .ts, and a .wasm import is bytes.
-import { readFileSync } from "node:fs";
+// extensionless relative imports resolve to .ts, and a .wasm import is the
+// module's gzip-compressed bytes (inline-wasm.mjs).
 import { register } from "node:module";
+import { inlineWasm } from "./inline-wasm.mjs";
 
 register(import.meta.url);
 
@@ -15,7 +16,7 @@ export async function resolve(specifier, context, next) {
 
 export async function load(url, context, next) {
 	if (!url.endsWith(".wasm")) return next(url, context);
-	const b64 = readFileSync(new URL(url)).toString("base64");
+	const b64 = Buffer.from(inlineWasm(new URL(url))).toString("base64");
 	return {
 		format: "module",
 		shortCircuit: true,
