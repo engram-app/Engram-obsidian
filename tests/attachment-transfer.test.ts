@@ -757,6 +757,46 @@ describe("chunked parts route (server-sealed)", () => {
 		]);
 		expect(fake.calls).not.toContain("DELETE /attachment-uploads/:id");
 	});
+
+	// The first complete committed, its answer was lost, and another device
+	// overwrote the file before the retry: the server proves it with 404
+	// upload_superseded, the direct route's rule. Done, not a failure (it was
+	// one extra sync attempt and an error). Engram#2977.
+	test("a complete lost in transport, then 404 upload_superseded: done, no abort", async () => {
+		const { fake } = setup();
+		const real = fake.send;
+		let completes = 0;
+		fake.send = async (m, p, b) => {
+			if (/^\/attachment-uploads\/[0-9a-f-]{36}\/complete$/.test(p)) {
+				completes += 1;
+				if (completes === 1) throw new Error("net::ERR_CONNECTION_RESET");
+				throw httpError(404, { error: "upload_superseded" });
+			}
+			return real(m, p, b);
+		};
+		const t = new AttachmentTransfer(fake.send, fake.storage);
+		const resp = await t.chunkedUpload("big.pdf", bytesOf(9 * MiB), "application/pdf", 1);
+		expect(resp).toBeNull();
+		expect(completes).toBe(2);
+		expect(fake.calls).not.toContain("DELETE /attachment-uploads/:id");
+	});
+
+	test("a complete answered 404 not_found is still a failure: abort, rethrow", async () => {
+		const { fake } = setup();
+		const real = fake.send;
+		fake.send = async (m, p, b) => {
+			if (/^\/attachment-uploads\/[0-9a-f-]{36}\/complete$/.test(p)) {
+				throw httpError(404, { error: "not_found" });
+			}
+			return real(m, p, b);
+		};
+		const t = new AttachmentTransfer(fake.send, fake.storage);
+		const e = await t
+			.chunkedUpload("big.pdf", bytesOf(9 * MiB), "application/pdf", 1)
+			.catch((x) => x);
+		expect((e as { status: number }).status).toBe(404);
+		expect(fake.calls.at(-1)).toBe("DELETE /attachment-uploads/:id");
+	});
 });
 
 describe("direct download", () => {

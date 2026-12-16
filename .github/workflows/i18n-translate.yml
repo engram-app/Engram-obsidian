@@ -167,17 +167,4 @@ jobs:
       - name: i18n core matches engram-app/Engram main
         if: always()
         run: |
-          set -euo pipefail
-          for f in core.ts run.ts; do
-            code=$(curl -sS --max-time 20 -o "$RUNNER_TEMP/$f" -w '%{http_code}' \
-              "https://raw.githubusercontent.com/engram-app/Engram/main/frontend/src/i18n/core/$f")
-            if [ "$code" = "404" ]; then
-              echo "::warning::$f is not on engram-app/Engram main yet; skipping the drift check."
-              continue
-            fi
-            [ "$code" = "200" ] || { echo "::error::fetching upstream $f returned HTTP $code"; exit 1; }
-            if ! cmp -s "$RUNNER_TEMP/$f" "src/i18n/core/$f"; then
-              echo "::error::src/i18n/core/$f differs from engram-app/Engram main. Run 'make i18n-core-sync' from the workspace and commit."
-              exit 1
-            fi
-          done
+          scripts/check-vendored-core.sh frontend/src/i18n/core src/i18n/core i18n-core-sync core.ts run.ts

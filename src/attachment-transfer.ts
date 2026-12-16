@@ -20,6 +20,28 @@ import {
 	uuidBytes,
 } from "./attachment-segments";
 import { arrayBufferToBase64, base64ToArrayBuffer } from "./base64";
+import {
+	CODES,
+	completeTransportRetryMs,
+	completeVerdict,
+	DIRECT_BATCH_BYTES,
+	type Failure,
+	fallbackWorthy as fallbackWorthyFailure,
+	firstItem,
+	type Item,
+	itemRefusal,
+	nextBatch,
+	partPutOk,
+	partsFrom,
+	segmentGetOk,
+	startMayHaveOpened,
+	startVerdict,
+	str,
+	superseded,
+	targetChanged,
+	targetVerdict,
+	urlsByPart,
+} from "./direct-transfer-core/core";
 import { errorBody, statusOf } from "./error-util";
 import { LimitExceededError, parseLimitExceededError } from "./limit-error";
 import { noteRef } from "./note-ref";
@@ -57,58 +79,30 @@ export class DirectFallback extends Error {
 	}
 }
 
-/** Sealed part bytes one start or part-urls call may presign (the server's
- *  bound, spec section 5): also the most sealed bytes held at once. */
-export const DIRECT_BATCH_BYTES = 64 * 1024 * 1024;
-/** Attempts of a complete (either route) that failed in transport, or of a
- *  direct one whose session storage already assembled while a key rotation
- *  runs. */
-const COMPLETE_ATTEMPTS = 3;
-const COMPLETE_RETRY_MAX_MS = 30_000;
-
-type Item = Record<string, unknown>;
-
-/** A reply field that should be text, or `fallback`. */
-const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+export { DIRECT_BATCH_BYTES };
 
 /** A per-file refusal inside a batch reply, as the error the same refusal
  *  of a single-file call throws (status, body, retry-after). */
 export function itemError(item: Item): Error {
-	const status = typeof item.status === "number" ? item.status : 500;
-	if (status === 402) return parseLimitExceededError({ json: item });
+	const r = itemRefusal(item);
+	if (r.limit) return parseLimitExceededError({ json: r.limit });
 	const headers: Record<string, string> =
-		typeof item.retry_after === "number" ? { "retry-after": String(item.retry_after) } : {};
-	return Object.assign(new Error(`Request failed, status ${status}`), {
-		status,
+		r.retryAfterS !== undefined ? { "retry-after": String(r.retryAfterS) } : {};
+	return Object.assign(new Error(`Request failed, status ${r.status}`), {
+		status: r.status,
 		headers,
 		text: JSON.stringify(item),
 	});
 }
 
-/** A direct route's whole-response failure that the server route can still
- *  serve: transport, a 403 other than a read-only refusal (a credential the
- *  direct routes do not take), the rotation drain's 503, any other 5xx, or a
- *  backend without the route. Plan, quota, 409, 422 and 429 answers are the
- *  server route's answers too, so they are thrown as they are. */
+/** A requestUrl rejection as the core's rules see it. */
+const failureOf = (e: unknown): Failure => ({ status: statusOf(e), error: errorBody(e).error });
+
+/** The core's whole-response rule (`fallbackWorthy`). A plan refusal and a
+ *  fallback already decided are never fallback-worthy. */
 function fallbackWorthy(e: unknown): boolean {
 	if (e instanceof LimitExceededError || e instanceof DirectFallback) return false;
-	const status = statusOf(e);
-	if (status === undefined) return true;
-	if (status === 403) {
-		const error = errorBody(e).error;
-		return error !== "read_only_vault" && error !== "read_only_grant";
-	}
-	return status === 404 || status === 405 || status >= 500;
-}
-
-/** A per-file direct answer that sends this file through the server route. */
-function itemFallback(item: Item): string | null {
-	if (item.via === "server") return str(item.error, "via_server");
-	const status = item.status;
-	if (status === 403 && item.error !== "read_only_vault" && item.error !== "read_only_grant")
-		return "forbidden";
-	if (status === 503 && item.assembled !== true) return str(item.reason, "unavailable");
-	return null;
+	return fallbackWorthyFailure(failureOf(e));
 }
 
 function b64(bytes: Bytes): string {
@@ -160,7 +154,7 @@ class Sealer {
 	/** Seals parts `from..` until the next would pass the batch bound (always
 	 *  at least one). */
 	batch(from: number): Promise<SealedPart[]> {
-		return this.sealWhile((k) => (from + k <= this.layout.count ? from + k : undefined));
+		return this.sealWhile(partsFrom(from, this.layout.count));
 	}
 
 	/** `batch` over a list of part numbers, from `ns[at]`. */
@@ -168,17 +162,12 @@ class Sealer {
 		return this.sealWhile((k) => ns[at + k]);
 	}
 
-	/** Seals part `next(0)`, `next(1)`, .. until none is left or the next
-	 *  would pass the batch bound: what one part-urls call may presign. */
+	/** What one part-urls call may presign (the core's `nextBatch`), sealed
+	 *  one part at a time. */
 	private async sealWhile(next: (k: number) => number | undefined): Promise<SealedPart[]> {
 		const out: SealedPart[] = [];
-		let bytes = 0;
-		for (let n = next(0); n !== undefined; n = next(out.length)) {
-			const len = this.layout.sealedLen(n - 1);
-			if (out.length > 0 && bytes + len > this.batchBytes) break;
+		for (const n of nextBatch(next, (m) => this.layout.sealedLen(m - 1), this.batchBytes))
 			out.push(await this.seal(n));
-			bytes += len;
-		}
 		return out;
 	}
 }
@@ -242,12 +231,13 @@ export class AttachmentTransfer {
 			},
 			uploadId,
 		);
-		const item = (start.json as { uploads?: Item[] }).uploads?.[0] ?? {};
-		const via = itemFallback(item);
-		if (via) throw new DirectFallback(via);
-		if (item.completed === true) return { attachment: item.attachment } as AttachmentResponse;
-		if (item.assembled !== true) {
-			if (item.status !== 201) throw itemError(item);
+		const item = firstItem(start.json, "uploads");
+		const verdict = startVerdict(item);
+		if (verdict.kind === "fallback") throw new DirectFallback(verdict.reason);
+		if (verdict.kind === "completed")
+			return { attachment: item.attachment } as AttachmentResponse;
+		if (verdict.kind === "refused") throw itemError(item);
+		if (verdict.kind === "put") {
 			try {
 				// Start presigned the first batch; part-urls presigns the rest,
 				// one batch at a time, so at most one batch is held sealed.
@@ -293,9 +283,8 @@ export class AttachmentTransfer {
 			return await this.send("POST", route, body);
 		} catch (e) {
 			if (!fallbackWorthy(e)) throw e;
-			const status = statusOf(e);
-			if (opening && (status === undefined || status >= 500)) await this.abort(opening);
-			throw new DirectFallback(`status=${status ?? "none"}`);
+			if (opening && startMayHaveOpened(failureOf(e))) await this.abort(opening);
+			throw new DirectFallback(`status=${statusOf(e) ?? "none"}`);
 		}
 	}
 
@@ -310,22 +299,16 @@ export class AttachmentTransfer {
 	 *  rotated URL, a lost connection) re-asks part-urls for that part once;
 	 *  a second failure gives up. */
 	private async putParts(uploadId: string, parts: SealedPart[], urls: unknown): Promise<void> {
-		const byN = new Map<number, string>();
-		for (const u of Array.isArray(urls) ? (urls as Item[]) : []) {
-			if (typeof u.n === "number" && typeof u.url === "string") byN.set(u.n, u.url);
-		}
+		const byN = urlsByPart(urls);
 		for (const part of parts) {
 			let url = byN.get(part.n);
 			if (!url) throw new DirectFallback("missing_part_url");
 			let status = await this.putPart(url, part);
-			if (status !== 200) {
-				const fresh = await this.partUrls(uploadId, [part]);
-				url = Array.isArray(fresh)
-					? ((fresh[0] as Item | undefined)?.url as string)
-					: undefined;
+			if (!partPutOk(status)) {
+				url = urlsByPart(await this.partUrls(uploadId, [part])).get(part.n);
 				status = url ? await this.putPart(url, part) : 0;
 			}
-			if (status !== 200) {
+			if (!partPutOk(status)) {
 				rlog().warn("api", `Direct part PUT refused | status=${status} part=${part.n}`);
 				throw new DirectFallback("part_put");
 			}
@@ -373,30 +356,21 @@ export class AttachmentTransfer {
 				if (!fallbackWorthy(e)) throw e;
 				throw new DirectFallback(`complete status=${statusOf(e) ?? "none"}`);
 			}
-			const item = (resp.json as { uploads?: Item[] }).uploads?.[0] ?? {};
-			if (item.status === 200) return { attachment: item.attachment } as AttachmentResponse;
-			// The server's proof a lost attempt committed and a later write has
-			// replaced its row since: done, never write the file over it. Any
-			// other 404 stored nothing (`not_found`: no session, e.g. one a
-			// terminal refusal dropped while its answer was lost; `upload_gone`),
-			// so the file still needs a home: the server route (the caller
-			// aborts the session first).
-			if (item.status === 404 && item.error === "upload_superseded") return null;
-			if (item.status === 404) throw new DirectFallback(str(item.error, "upload_gone"));
-			const via = itemFallback(item);
-			if (via) throw new DirectFallback(via);
-			// Storage already assembled it while a key rotation runs: never fall
-			// back (its bytes are in storage), retry the commit.
-			if (item.status === 503 && item.assembled === true && attempt < COMPLETE_ATTEMPTS) {
-				const wait = typeof item.retry_after === "number" ? item.retry_after * 1000 : 5_000;
-				await sleep(Math.min(wait, COMPLETE_RETRY_MAX_MS));
+			const item = firstItem(resp.json, "uploads");
+			// The core's complete rules: only 404 upload_superseded is done
+			// without a row (the caller aborts the session before any fallback).
+			const verdict = completeVerdict(item, attempt, resealed);
+			if (verdict.kind === "done")
+				return { attachment: item.attachment } as AttachmentResponse;
+			if (verdict.kind === "superseded") return null;
+			if (verdict.kind === "fallback") throw new DirectFallback(verdict.reason);
+			if (verdict.kind === "retry") {
+				await sleep(verdict.waitMs);
 				continue;
 			}
-			// Parts storage does not hold: re-seal them (new nonces, so new
-			// checksums), presign, PUT, complete again. Once.
-			if (item.status === 409 && item.error === "missing_parts" && !resealed) {
+			if (verdict.kind === "reseal") {
 				resealed = true;
-				const missing = Array.isArray(item.missing) ? (item.missing as number[]) : [];
+				const { missing } = verdict;
 				try {
 					// Batch by batch, as the first pass: one part-urls call for
 					// every missing part passes the server's sealed bound (413)
@@ -426,8 +400,9 @@ export class AttachmentTransfer {
 			try {
 				return await this.send("POST", path, body);
 			} catch (e) {
-				if (statusOf(e) !== undefined || attempt >= COMPLETE_ATTEMPTS) throw e;
-				await sleep(1000 * attempt);
+				const wait = statusOf(e) === undefined ? completeTransportRetryMs(attempt) : null;
+				if (wait === null) throw e;
+				await sleep(wait);
 			}
 		}
 	}
@@ -451,13 +426,15 @@ export class AttachmentTransfer {
 	/** Upload through the server's parts route: one session, every part PUT
 	 *  through Phoenix in order (at most one part's copy held at a time),
 	 *  complete. The route for a file over the single-request ceiling when
-	 *  direct transfer is off or refused. */
+	 *  direct transfer is off or refused. Null, as from `upload`, when a
+	 *  complete whose answer was lost committed and a later write replaced
+	 *  the file since (404 upload_superseded): done, the newer write stands. */
 	async chunkedUpload(
 		path: string,
 		bytes: ArrayBuffer,
 		mimeType: string,
 		mtime: number,
-	): Promise<AttachmentResponse> {
+	): Promise<AttachmentResponse | null> {
 		const startResp = await this.send("POST", "/attachment-uploads", {
 			path,
 			size_bytes: bytes.byteLength,
@@ -479,18 +456,26 @@ export class AttachmentTransfer {
 				`/attachment-uploads/${id}/parts/${n}`,
 				bytes.slice((n - 1) * partSize, Math.min(n * partSize, bytes.byteLength)),
 			);
-		try {
-			for (let n = 1; n <= count; n++) await put(n);
+		// The core's superseded rule, shared with the direct route.
+		const complete = async (): Promise<AttachmentResponse | null> => {
 			try {
 				return (await this.sendComplete(`/attachment-uploads/${id}/complete`))
 					.json as AttachmentResponse;
 			} catch (e) {
+				if (superseded(failureOf(e))) return null;
+				throw e;
+			}
+		};
+		try {
+			for (let n = 1; n <= count; n++) await put(n);
+			try {
+				return await complete();
+			} catch (e) {
 				const body = errorBody(e);
-				if (statusOf(e) !== 409 || body.error !== "missing_parts") throw e;
+				if (statusOf(e) !== 409 || body.error !== CODES.missingParts) throw e;
 				for (const n of Array.isArray(body.missing) ? (body.missing as number[]) : [])
 					await put(n);
-				return (await this.sendComplete(`/attachment-uploads/${id}/complete`))
-					.json as AttachmentResponse;
+				return await complete();
 			}
 		} catch (e) {
 			await this.abort(id);
@@ -542,10 +527,7 @@ export class AttachmentTransfer {
 							// Expired or refused link: ask again. The same version
 							// continues; a changed file restarts from segment 0.
 							const fresh = await this.target(path);
-							if (
-								fresh.storage_version_id !== pinned.storage_version_id ||
-								fresh.upload_id !== pinned.upload_id
-							) {
+							if (targetChanged(pinned, fresh)) {
 								target = fresh;
 								changed = true;
 								throw new DirectFallback("changed");
@@ -557,7 +539,7 @@ export class AttachmentTransfer {
 								headers: { Range: range },
 							});
 						}
-						if (resp.status !== 206 && resp.status !== 200) {
+						if (!segmentGetOk(resp.status)) {
 							throw new DirectFallback(`storage GET status=${resp.status}`);
 						}
 						return new Uint8Array(resp.arrayBuffer);
@@ -592,17 +574,10 @@ export class AttachmentTransfer {
 				throw new DirectFallback(`targets status=${statusOf(e) ?? "none"}`);
 			throw e;
 		}
-		const item = (resp.json as { targets?: Item[] }).targets?.[0] ?? {};
-		if (item.via === "server") throw new DirectFallback("via_server");
-		if (item.status !== 200) {
-			// 502 (storage) is the server route's to retry; the rest are its
-			// own contract (410 blob_missing, 503 verify_pending, 404).
-			if (item.status === 502) throw new DirectFallback("targets_storage");
-			throw itemError(item);
-		}
-		if (typeof item.url !== "string" || typeof item.file_key !== "string") {
-			throw new DirectFallback("bad_target");
-		}
+		const item = firstItem(resp.json, "targets");
+		const verdict = targetVerdict(item);
+		if (verdict.kind === "fallback") throw new DirectFallback(verdict.reason);
+		if (verdict.kind === "refused") throw itemError(item);
 		return item;
 	}
 }
