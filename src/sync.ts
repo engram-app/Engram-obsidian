@@ -83,6 +83,7 @@ import {
 	IssueStore,
 	isBlobMissing,
 	issueDisposition,
+	isVerifyPending,
 	parseStatusToIssue,
 	recordDeleteRetrying,
 	shouldGoOffline,
@@ -14799,6 +14800,22 @@ export class SyncEngine {
 				fetched = await this.api.getAttachment(change.path);
 			} catch (e) {
 				if (switched()) return false;
+				if (isVerifyPending(e)) {
+					// Not a failure: the server is still verifying a fresh upload. The
+					// cursor has moved past this row (or will), so rewind it to just
+					// before so the next replay re-serves it. Without a seq (socket
+					// event) the next pull or reconcile re-delivers it.
+					if (seq !== undefined)
+						this.seqRewindFloor = Math.min(
+							this.seqRewindFloor ?? seq - 1,
+							Math.max(0, seq - 1),
+						);
+					rlog().info(
+						"pull",
+						`Attachment verify pending, will retry: ${noteRef(change.path)}`,
+					);
+					return false;
+				}
 				if (!isBlobMissing(e)) throw e;
 				await this.handleBlobMissing(normalized, change.content_hash, e);
 				return false;

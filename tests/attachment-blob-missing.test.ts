@@ -702,3 +702,49 @@ describe("live blob_missing announce", () => {
 		expect(server.getAttachment).not.toHaveBeenCalled();
 	});
 });
+
+describe("applyAttachmentChange on 503 verify_pending", () => {
+	const pending = (headers: Record<string, string> = { "retry-after": "2" }) =>
+		Object.assign(httpError(503, JSON.stringify({ code: "verify_pending" })), { headers });
+	const engineFailingWith = (err: unknown) => {
+		const getAttachment = mock(async () => {
+			throw err;
+		});
+		return makeEngine({ getAttachment, pushAttachment: mock() }, []);
+	};
+
+	test("503 verify_pending with Retry-After: false, no throw, no issue, cursor rewound", async () => {
+		const { e, app } = engineFailingWith(pending());
+		(e as any).seqRewindFloor = null;
+
+		await expect(
+			e.applyAttachmentChange(change(ROW_HASH), undefined, undefined, 42),
+		).resolves.toBe(false);
+
+		expect(e.issues.get(PATH)).toBeUndefined();
+		expect((e as any).seqRewindFloor).toBe(41);
+		expectLocalUntouched(app);
+	});
+
+	test("503 carrying only Retry-After (any body) is pending too", async () => {
+		const err = Object.assign(httpError(503, "busy"), { headers: { "Retry-After": "3" } });
+		const { e: e2 } = engineFailingWith(err);
+		await expect(e2.applyAttachmentChange(change(ROW_HASH))).resolves.toBe(false);
+	});
+
+	test("bare 503 (no Retry-After, other code) still throws", async () => {
+		const { e } = engineFailingWith(httpError(503, "{}"));
+		await expect(e.applyAttachmentChange(change(ROW_HASH))).rejects.toThrow();
+	});
+
+	test("500 with verify_pending-less body still throws", async () => {
+		const { e } = engineFailingWith(httpError(500, "{}"));
+		await expect(e.applyAttachmentChange(change(ROW_HASH))).rejects.toThrow();
+	});
+
+	test("410 blob_missing is unchanged", async () => {
+		const { e } = engineFailingWith(gone());
+		await expect(e.applyAttachmentChange(change(ROW_HASH))).resolves.toBe(false);
+		expect(e.issues.get(PATH)?.category).toBe("blob_missing");
+	});
+});
