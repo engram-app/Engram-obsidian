@@ -244,6 +244,16 @@ export function isBlobMissing(err: unknown): boolean {
 	return statusOf(err) === 410 && errorBody(err).code === "blob_missing";
 }
 
+/** A 503 on an attachment GET while the server's verify job is still reading
+ *  the fresh upload back: `{code: "verify_pending"}` (both the server route
+ *  and download-targets send it). Transient by construction, so a pull treats
+ *  it as "not yet", never as a failure. Keyed on the code, not Retry-After: a
+ *  503 + Retry-After with another code (dek_unavailable, rotation, a deploy
+ *  edge) is load shedding (`rateLimitOf`) and stays an error. */
+export function isVerifyPending(err: unknown): boolean {
+	return statusOf(err) === 503 && errorBody(err).code === "verify_pending";
+}
+
 /** Whether a push/pull failure means the backend is genuinely unreachable
  *  (true connection loss) — the ONLY thing that should flip the whole plugin
  *  offline. A per-file HTTP status error (incl. 5xx like a storage 502) is that

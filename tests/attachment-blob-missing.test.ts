@@ -702,3 +702,59 @@ describe("live blob_missing announce", () => {
 		expect(server.getAttachment).not.toHaveBeenCalled();
 	});
 });
+
+describe("applyAttachmentChange on 503 verify_pending", () => {
+	const pending = (headers: Record<string, string> = { "retry-after": "2" }) =>
+		Object.assign(httpError(503, JSON.stringify({ code: "verify_pending" })), { headers });
+	const engineFailingWith = (err: unknown) => {
+		const getAttachment = mock(async () => {
+			throw err;
+		});
+		return makeEngine({ getAttachment, pushAttachment: mock() }, []);
+	};
+
+	test("503 verify_pending with Retry-After: false, no throw, no issue, cursor rewound", async () => {
+		const { e, app } = engineFailingWith(pending());
+		(e as any).seqRewindFloor = null;
+
+		await expect(
+			e.applyAttachmentChange(change(ROW_HASH), undefined, undefined, 42),
+		).resolves.toBe(false);
+
+		expect(e.issues.get(PATH)).toBeUndefined();
+		expect((e as any).seqRewindFloor).toBe(41);
+		expectLocalUntouched(app);
+	});
+
+	test("503 verify_pending without Retry-After is still pending (code decides)", async () => {
+		const { e } = engineFailingWith(pending({}));
+		await expect(e.applyAttachmentChange(change(ROW_HASH))).resolves.toBe(false);
+	});
+
+	// A 503 + Retry-After with another code (dek_unavailable, rotation_in_progress,
+	// folder_unavailable, an edge during a deploy) is load shedding, not a verify:
+	// it must keep failing as before, not be logged as "verify pending".
+	test("503 with Retry-After but another code still throws", async () => {
+		for (const body of [JSON.stringify({ code: "dek_unavailable" }), "busy"]) {
+			const err = Object.assign(httpError(503, body), { headers: { "Retry-After": "3" } });
+			const { e } = engineFailingWith(err);
+			await expect(e.applyAttachmentChange(change(ROW_HASH))).rejects.toThrow();
+		}
+	});
+
+	test("bare 503 (no Retry-After, other code) still throws", async () => {
+		const { e } = engineFailingWith(httpError(503, "{}"));
+		await expect(e.applyAttachmentChange(change(ROW_HASH))).rejects.toThrow();
+	});
+
+	test("500 with verify_pending-less body still throws", async () => {
+		const { e } = engineFailingWith(httpError(500, "{}"));
+		await expect(e.applyAttachmentChange(change(ROW_HASH))).rejects.toThrow();
+	});
+
+	test("410 blob_missing is unchanged", async () => {
+		const { e } = engineFailingWith(gone());
+		await expect(e.applyAttachmentChange(change(ROW_HASH))).resolves.toBe(false);
+		expect(e.issues.get(PATH)?.category).toBe("blob_missing");
+	});
+});
