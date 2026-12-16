@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { arrayBufferToBase64, arrayBufferToBase64Js } from "../src/api";
 import { fnv1a, fnv1aBase64, fnv1aBase64Js } from "../src/content-hash";
 import { loadWasmCore, resetWasmCore, wasmCore } from "../src/wasm-core";
+import bundledWasm from "../wasm/engram_core.wasm";
 
 // Every implementation of the attachment hash and of base64 encode must agree
 // byte for byte with an independent oracle (node's Buffer): a hash that drifts
@@ -35,6 +36,42 @@ afterAll(() => resetWasmCore());
 describe("wasm core loads", () => {
 	test("instantiates from the bundled bytes", () => {
 		expect(wasmCore()).toBeDefined();
+	});
+});
+
+describe("module shape", () => {
+	const mod = new WebAssembly.Module(bundledWasm);
+
+	test("imports nothing from its host (zstd and ring linked in)", () => {
+		expect(WebAssembly.Module.imports(mod)).toEqual([]);
+	});
+
+	test("exports engram_wasm's segment ABI for formats v2 and v3", () => {
+		const names = new Set(WebAssembly.Module.exports(mod).map((e) => e.name));
+		for (const n of [
+			"in_ptr",
+			"out_ptr",
+			"hashes_ptr",
+			"data_ptr",
+			"body_ptr",
+			"seg_aad",
+			"seg_digest",
+			"v3_sealed_len",
+			"v3_frame",
+			"v3_aad",
+			"v3_index_aad",
+			"v3_index_sealed_len",
+			"rd_open2",
+			"rd_open3",
+			"rd_body",
+			"rd_finish",
+			"rd_free",
+			"buf_ptr",
+			"b64_out_ptr",
+			"fnv1a_b64",
+			"b64_encode",
+		])
+			expect(names.has(n)).toBe(true);
 	});
 });
 
