@@ -5,7 +5,7 @@ name: Direct-transfer core drift
 # both clients share. The core-header test catches a copy edited here; this
 # nightly catches a canonical copy that moved on without a sync, so a server
 # contract change is not left in one client only (make direct-transfer-core-sync).
-# Same check as the i18n core's step in i18n-translate.yml.
+# Same script as the i18n core's step in i18n-translate.yml.
 on:
   schedule:
     - cron: "41 9 * * *"
@@ -25,17 +25,4 @@ jobs:
 
       - name: direct-transfer core matches engram-app/Engram main
         run: |
-          set -euo pipefail
-          for f in core.ts README.md; do
-            code=$(curl -sS --max-time 20 -o "$RUNNER_TEMP/$f" -w '%{http_code}' \
-              "https://raw.githubusercontent.com/engram-app/Engram/main/frontend/src/api/direct-transfer-core/$f")
-            if [ "$code" = "404" ]; then
-              echo "::warning::$f is not on engram-app/Engram main yet; skipping the drift check."
-              continue
-            fi
-            [ "$code" = "200" ] || { echo "::error::fetching upstream $f returned HTTP $code"; exit 1; }
-            if ! cmp -s "$RUNNER_TEMP/$f" "src/direct-transfer-core/$f"; then
-              echo "::error::src/direct-transfer-core/$f differs from engram-app/Engram main. Run 'make direct-transfer-core-sync' from the workspace and commit."
-              exit 1
-            fi
-          done
+          scripts/check-vendored-core.sh frontend/src/api/direct-transfer-core src/direct-transfer-core direct-transfer-core-sync core.ts README.md
