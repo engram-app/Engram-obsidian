@@ -527,7 +527,6 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 				queue: { persistable: () => [] },
 				exportSyncState: () => ({}),
 				getSyncStateVaultId: () => "v1",
-				exportHashes: () => ({}),
 				issues: { serialize: () => [] },
 				ignoredFiles: { serialize: () => [] },
 				exportGateJournal: () => journal,
@@ -543,6 +542,36 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 
 		expect(written.gateJournal).toEqual(journal);
 		expect(written.gateJournalVaultId).toBe("v1");
+	});
+
+	test("savePluginData no longer writes the legacy syncedHashes format", async () => {
+		let written: Record<string, unknown> = {};
+		const fake = Object.assign(Object.create(EngramSyncPlugin.prototype), {
+			settings: { vaultId: "v1" },
+			noteIdMap: { toJSON: () => ({}) },
+			crdtOpQueue: { all: () => [] },
+			syncEngine: {
+				getCatchupSeq: () => 0,
+				getCatchupId: () => null,
+				getManifestSeq: () => 0,
+				getCtimeSweepVaultId: () => "",
+				queue: { persistable: () => [] },
+				exportSyncState: () => ({ "a.md": { hash: 1 } }),
+				exportHashes: () => ({ "a.md": 1 }),
+				getSyncStateVaultId: () => "v1",
+				issues: { serialize: () => [] },
+				ignoredFiles: { serialize: () => [] },
+				exportGateJournal: () => [],
+				exportFolderOps: () => [],
+				exportFolderIndex: () => ({ vaultId: null, rows: [] }),
+			},
+			async writePluginData(d: Record<string, unknown>) {
+				written = d;
+			},
+		});
+		await fake.savePluginData("");
+		expect(written).not.toHaveProperty("syncedHashes");
+		expect(written.syncState).toEqual({ "a.md": { hash: 1 } });
 	});
 
 	test("a persisted gate journal is restored only into the vault it was recorded for", () => {

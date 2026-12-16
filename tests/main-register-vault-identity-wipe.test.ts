@@ -206,7 +206,6 @@ describe("noteIdsVaultId records provenance, not the active vault", () => {
 			syncGateAcceptedFor: null,
 			syncEngine: {
 				exportSyncState: () => ({}),
-				exportHashes: () => ({}),
 				exportGateJournal: () => [],
 				exportFolderOps: () => [],
 				exportFolderIndex: () => ({ vaultId: null, rows: [] }),
