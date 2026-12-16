@@ -11,12 +11,14 @@ import { join } from "node:path";
 import { hash } from "../src/i18n/core/core";
 
 describe("direct-transfer core header", () => {
-	test("core.ts matches its content", () => {
-		const text = readFileSync(
-			join(import.meta.dir, "..", "src", "direct-transfer-core", "core.ts"),
-			"utf8",
-		);
-		const nl = text.indexOf("\n");
-		expect(text.slice(0, nl)).toBe(`// direct-transfer-core ${hash(text.slice(nl + 1))}`);
-	});
+	for (const name of ["core.ts", "segments.ts"]) {
+		test(`${name} matches its content`, () => {
+			const text = readFileSync(
+				join(import.meta.dir, "..", "src", "direct-transfer-core", name),
+				"utf8",
+			);
+			const nl = text.indexOf("\n");
+			expect(text.slice(0, nl)).toBe(`// direct-transfer-core ${hash(text.slice(nl + 1))}`);
+		});
+	}
 });

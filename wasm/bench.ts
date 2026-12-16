@@ -1,6 +1,8 @@
 // Before/after bench for the attachment hash and base64 encode, min of 5 runs:
 //   bun --preload ./wasm/bun-plugin.ts wasm/bench.ts
-//   node --import ./wasm/node-hooks.mjs wasm/bench.ts   (Node 22.18+, V8)
+//   node --experimental-transform-types --import ./wasm/node-hooks.mjs wasm/bench.ts
+//   (Node 22.18+, V8; the vendored segments.ts uses parameter properties,
+//   which strip-only mode refuses)
 import { fnv1aBase64Js } from "../src/content-hash";
 import { loadWasmCore, wasmCore } from "../src/wasm-core";
 
@@ -54,11 +56,14 @@ for (const mb of [1, 10]) {
 	}
 }
 
-// Attachment format v2 (engram_core via wasm): the plaintext digest's framing
-// moved from TS onto the core, and direct uploads seal per 8 MiB segment with
-// WebCrypto AES-GCM. Before = the old TS framing (removed from content-hash.ts),
-// after = WebCrypto chunk hashes + engram_core's `of_chunk_hashes`.
-const { plaintextDigest, sealSegment } = await import("../src/attachment-segments");
+// Attachment formats v2 and v3 (engram_core via wasm): the plaintext digest's
+// framing moved from TS onto the core, and direct uploads seal per 8 MiB
+// segment with WebCrypto AES-GCM (v3: framed and zstd-compressed by the core
+// first). Before = the old TS framing (removed from content-hash.ts), after =
+// WebCrypto chunk hashes + engram_core's `of_chunk_hashes`.
+const { plaintextDigest, sealSegment, sealSegmentV3 } = await import(
+	"../src/direct-transfer-core/segments"
+);
 async function digestTsBefore(buffer: ArrayBuffer): Promise<Uint8Array> {
 	const chunk = 8 * 1024 * 1024;
 	const count = Math.ceil(buffer.byteLength / chunk);
@@ -77,19 +82,31 @@ for (const mb of [10, 50]) {
 	const data = new Uint8Array(mb * 1024 * 1024);
 	for (let i = 0; i < data.length; i++) data[i] = (i * 2654435761) >>> 24;
 	const before = await digestTsBefore(data.buffer);
-	const after = await plaintextDigest(seg, data.buffer);
+	// Built once, outside the timing: the plugin hands the core a view of the
+	// file it already holds (attachment-transfer.ts `blobOf`), not a copy.
+	const blob = new Blob([data]);
+	const after = await plaintextDigest(seg, blob);
 	if (before.join() !== after.join()) throw new Error("digest parity");
 	const layout = seg.layout(data.length, seg.partSizeFor(data.length))!;
 	const up = new Uint8Array(16);
 	const cases: [string, () => Promise<unknown>][] = [
 		["ts digest framing (before)", () => digestTsBefore(data.buffer)],
-		["wasm digest framing (after)", () => plaintextDigest(seg, data.buffer)],
+		["wasm digest framing (after)", () => plaintextDigest(seg, blob)],
 		[
 			"seal all segments (webcrypto)",
 			async () => {
 				for (let i = 0; i < layout.count; i++) {
 					const at = i * layout.partSize;
 					await sealSegment(seg, key, up, i, layout.count, data.subarray(at, at + layout.plainLen(i)));
+				}
+			},
+		],
+		[
+			"seal all segments v3 (zstd + webcrypto)",
+			async () => {
+				for (let i = 0; i < layout.count; i++) {
+					const at = i * layout.partSize;
+					await sealSegmentV3(seg, key, up, i, layout.count, data.subarray(at, at + layout.plainLen(i)));
 				}
 			},
 		],

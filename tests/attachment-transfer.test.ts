@@ -6,16 +6,10 @@
  * fake server opens every completed object with the file key the client sent
  * and recomputes the plaintext digest, so a pass proves the client's seal
  * and digest, not a self-consistent mock. Fallback triggers per Engram spec
- * 2026-12-09 section 8 step 4.
+ * 2026-12-09 section 8 step 4; format v3 (plan, two passes, index reads) per
+ * Engram spec 2026-12-16-attachments-v3-compression.md sections 4, 5 and 8.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import {
-	importFileKey,
-	openObject,
-	plaintextDigest,
-	segmentCore,
-	uuidBytes,
-} from "../src/attachment-segments";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
 	AttachmentTransfer,
 	DIRECT_BATCH_BYTES,
@@ -25,10 +19,18 @@ import {
 	type StorageRequest,
 } from "../src/attachment-transfer";
 import { arrayBufferToBase64, base64ToArrayBuffer } from "../src/base64";
+import {
+	type Bytes,
+	importFileKey,
+	openObject,
+	openStored,
+	plaintextDigest,
+	uuidBytes,
+} from "../src/direct-transfer-core/segments";
 import { redactSecrets, scrubLogText } from "../src/error-util";
-import { isBlobMissing } from "../src/issue-store";
+import { isBlobMissing, isVerifyPending } from "../src/issue-store";
 import { LimitExceededError } from "../src/limit-error";
-import { loadWasmCore, resetWasmCore, type SegmentCore } from "../src/wasm-core";
+import { loadWasmCore, resetWasmCore, type SegmentCore, segmentCore } from "../src/wasm-core";
 
 let core: SegmentCore;
 beforeAll(async () => {
@@ -70,12 +72,69 @@ const ok = (json: unknown) =>
 		arrayBuffer: new ArrayBuffer(0),
 	}) as never;
 
+interface PlanPart {
+	n: number;
+	first_seg: number;
+	last_seg: number;
+	len: number;
+}
+
 interface Session {
 	path: string;
 	size: number;
 	key: Uint8Array;
 	signed: Map<number, string>;
 	parts: Map<number, ArrayBuffer>;
+	/** Format 3: the plan over pass 1's lengths. */
+	v3?: { plan: PlanPart[]; lens: number[] };
+}
+
+/** The server's segment index for a v3 session (`count:u32 || len_i:u32 ..`,
+ *  sealed under the file key), built as engram_core's Index does. */
+async function sealIndex(key: Uint8Array, uploadId: string, lens: number[]): Promise<Bytes> {
+	const plain = new DataView(new ArrayBuffer(4 + 4 * lens.length));
+	plain.setUint32(0, lens.length);
+	for (const [i, l] of lens.entries()) plain.setUint32(4 + 4 * i, l);
+	const nonce = crypto.getRandomValues(new Uint8Array(12));
+	const ct = new Uint8Array(
+		await crypto.subtle.encrypt(
+			{
+				name: "AES-GCM",
+				iv: nonce,
+				additionalData: core.v3IndexAad(uuidBytes(uploadId), lens.length),
+			},
+			await importFileKey(key.slice()),
+			new Uint8Array(plain.buffer),
+		),
+	);
+	const out = new Uint8Array(12 + ct.length);
+	out.set(nonce);
+	out.set(ct, 12);
+	return out;
+}
+
+/** What VerifyAttachment does: open every segment of the stored object under
+ *  the key the client sent, either format. */
+async function openStoredObject(
+	key: Uint8Array,
+	uploadId: string,
+	size: number,
+	sealed: Uint8Array,
+	index?: Bytes,
+): Promise<Uint8Array> {
+	const file = await openStored(
+		core,
+		await importFileKey(key.slice()),
+		uuidBytes(uploadId),
+		size,
+		core.partSizeFor(size),
+		index,
+	);
+	try {
+		return await openObject(core, file, sealed.slice());
+	} finally {
+		file.reader.free();
+	}
 }
 
 /** Engram's direct routes, the chunked route and S3, in memory. */
@@ -91,6 +150,8 @@ class Fake {
 			key: Uint8Array;
 			uploadId: string;
 			version: string;
+			/** Format 3's sealed segment index. */
+			index?: Bytes;
 		}
 	>();
 	chunked = new Map<
@@ -105,6 +166,11 @@ class Fake {
 	/** Sealed bytes one start or part-urls call may presign: the server
 	 *  refuses more with 413 batch_too_large (Direct.sealed_bound). */
 	bound = DIRECT_BATCH_BYTES;
+	/** Segments per planned v3 part (the server's packer, simplified). */
+	segmentsPerPart = 1;
+	/** Every start item and download-targets body, as sent. */
+	starts: Item[] = [];
+	targetBodies: Item[] = [];
 
 	send: Send = async (method, path, body) => {
 		const route = `${method} ${path.replace(/[0-9a-f-]{36}/, ":id")}`;
@@ -122,8 +188,7 @@ class Fake {
 			case "POST /attachment-uploads/:id/part-urls": {
 				const parts = (body as { parts: Item[] }).parts;
 				const s = this.sessions.get(id)!;
-				const layout = core.layout(s.size, core.partSizeFor(s.size))!;
-				const sealed = parts.reduce((a, p) => a + layout.sealedLen(Number(p.n) - 1), 0);
+				const sealed = parts.reduce((a, p) => a + this.signedLen(s, Number(p.n)), 0);
 				if (sealed > this.bound) throw httpError(413, { error: "batch_too_large" });
 				return ok({ urls: this.presign(id, parts) });
 			}
@@ -136,6 +201,7 @@ class Fake {
 				this.sessions.delete(id);
 				return ok({});
 			case "POST /attachments/download-targets":
+				this.targetBodies.push(body as Item);
 				return ok({ targets: [this.target((body as { paths: string[] }).paths[0]!)] });
 			case "POST /attachment-uploads": {
 				const b = body as { size_bytes: number };
@@ -172,13 +238,39 @@ class Fake {
 		throw new Error(`fake has no route ${route}`);
 	};
 
+	/** The length part n's URL is signed for: v2's layout, v3's plan. */
+	signedLen(s: Session, n: number): number {
+		if (s.v3) return s.v3.plan[n - 1]!.len;
+		return core.layout(s.size, core.partSizeFor(s.size))!.sealedLen(n - 1);
+	}
+
 	private async start(item: Item): Promise<Item> {
+		this.starts.push(item);
 		const id = String(item.client_upload_id);
 		if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4/.test(id))
 			return { status: 422, error: "invalid_request" };
 		const key = new Uint8Array(base64ToArrayBuffer(String(item.file_key)));
 		if (key.length !== 32) return { status: 422, error: "invalid_request" };
 		const size = Number(item.size_bytes);
+		if (item.format === 3) {
+			// A v3 start: the plan over `sealed_lens`, no URLs.
+			const lens = item.sealed_lens as number[];
+			const plan: PlanPart[] = [];
+			for (let first = 0; first < lens.length; first += this.segmentsPerPart) {
+				const last = Math.min(lens.length, first + this.segmentsPerPart) - 1;
+				const len = lens.slice(first, last + 1).reduce((a, b) => a + b, 0);
+				plan.push({ n: plan.length + 1, first_seg: first, last_seg: last, len });
+			}
+			this.sessions.set(id, {
+				path: String(item.path),
+				size,
+				key,
+				signed: new Map(),
+				parts: new Map(),
+				v3: { plan, lens },
+			});
+			return { status: 201, upload_id: id, format: 3, part_count: plan.length, parts: plan };
+		}
 		this.sessions.set(id, {
 			path: String(item.path),
 			size,
@@ -215,27 +307,36 @@ class Fake {
 		const id = String(item.upload_id);
 		const s = this.sessions.get(id);
 		if (!s) return { status: 404, error: "upload_gone" };
-		const layout = core.layout(s.size, core.partSizeFor(s.size))!;
+		const count = s.v3
+			? s.v3.plan.length
+			: core.layout(s.size, core.partSizeFor(s.size))!.count;
 		const missing: number[] = [];
-		for (let n = 1; n <= layout.count; n++) if (!s.parts.has(n)) missing.push(n);
+		for (let n = 1; n <= count; n++) if (!s.parts.has(n)) missing.push(n);
 		if (missing.length > 0) return { status: 409, error: "missing_parts", missing };
-		const sealed = new Uint8Array(layout.sealedSize);
-		for (let n = 1; n <= layout.count; n++) {
-			sealed.set(new Uint8Array(s.parts.get(n)!), layout.sealedOffset(n - 1));
+		// The parts in order are the object (v2: one segment each; v3: the
+		// plan's runs of segments).
+		const total = [...s.parts.values()].reduce((a, p) => a + p.byteLength, 0);
+		const sealed = new Uint8Array(total);
+		let at = 0;
+		for (let n = 1; n <= count; n++) {
+			sealed.set(new Uint8Array(s.parts.get(n)!), at);
+			at += s.parts.get(n)!.byteLength;
 		}
+		const index = s.v3 ? await sealIndex(s.key, id, s.v3.lens) : undefined;
 		// What VerifyAttachment does: open every segment under the key and
 		// recompute the digest the client claimed.
-		const plain = await openObject(
-			core,
-			await importFileKey(s.key.slice()),
-			uuidBytes(id),
-			layout,
-			sealed,
-		);
-		const digest = b64(await plaintextDigest(core, plain.buffer));
+		const plain = await openStoredObject(s.key, id, s.size, sealed, index);
+		const digest = b64(await plaintextDigest(core, new Blob([plain])));
 		if (digest !== item.plaintext_digest)
 			return { status: 500, error: "digest mismatch in test" };
-		this.objects.set(s.path, { plain, sealed, key: s.key, uploadId: id, version: "v1" });
+		this.objects.set(s.path, {
+			plain,
+			sealed,
+			key: s.key,
+			uploadId: id,
+			version: "v1",
+			index,
+		});
 		this.sessions.delete(id);
 		return {
 			status: 200,
@@ -257,6 +358,7 @@ class Fake {
 			segment_count: core.layout(o.plain.length, core.partSizeFor(o.plain.length))!.count,
 			size_bytes: o.plain.length,
 			storage_version_id: o.version,
+			...(o.index ? { format: 3, segment_index: b64(o.index) } : {}),
 			content_hash: "h-server",
 			mime_type: "application/pdf",
 			mtime: 5,
@@ -283,10 +385,9 @@ class Fake {
 			const forced = this.putStatus?.(n, (this.attempts.get(`put${n}`) ?? 0) + 1);
 			this.attempts.set(`put${n}`, (this.attempts.get(`put${n}`) ?? 0) + 1);
 			if (forced) return { status: forced, arrayBuffer: new ArrayBuffer(0), text: "" };
-			const layout = core.layout(s.size, core.partSizeFor(s.size))!;
 			const body = req.body!;
-			// The signed content-length.
-			if (body.byteLength !== layout.sealedLen(n - 1))
+			// The signed content-length (v3: the planned part's).
+			if (body.byteLength !== this.signedLen(s, n))
 				return {
 					status: 403,
 					arrayBuffer: new ArrayBuffer(0),
@@ -315,10 +416,12 @@ class Fake {
 	};
 }
 
-function setup(batchBytes?: number) {
+function setup(batchBytes?: number, formats?: unknown) {
 	const fake = new Fake();
 	if (batchBytes !== undefined) fake.bound = batchBytes;
-	return { fake, transfer: new AttachmentTransfer(fake.send, fake.storage, batchBytes) };
+	const transfer = new AttachmentTransfer(fake.send, fake.storage, batchBytes);
+	transfer.setAttachmentFormats(formats);
+	return { fake, transfer };
 }
 
 describe("direct upload", () => {
@@ -684,13 +787,17 @@ describe("direct upload falls back to the server route", () => {
 
 	test("without the wasm core, nothing is sealed: fallback", async () => {
 		const { fake, transfer } = setup();
+		// A core that failed to load (reset alone would load it lazily again).
 		resetWasmCore();
+		await loadWasmCore(new Uint8Array([0, 97, 115, 109])).catch(() => undefined);
 		try {
 			const e = await transfer.upload("a.png", bytesOf(10), "image/png", 1).catch((x) => x);
 			expect(e).toBeInstanceOf(DirectFallback);
 			expect(fake.calls).toEqual([]);
 		} finally {
 			await loadWasmCore();
+			// A fresh instance: later tests (and their spies) use this one.
+			core = await segmentCore();
 		}
 	});
 });
@@ -875,6 +982,291 @@ describe("direct download", () => {
 		fake.hook["POST /attachments/download-targets"] = () => ({ targets: [{ via: "server" }] });
 		const e = await transfer.download("doc.pdf").catch((x) => x);
 		expect(e).toBeInstanceOf(DirectFallback);
+	});
+});
+
+// ── Format v3 (Engram attachments v3 spec, sections 4, 5 and 8) ─────
+
+/** Prose-like text (compresses a few times, under the 32x cap), then random
+ *  bytes (raw-sealed): a mixed-codec file. */
+function mixedFile(textBytes: number, noiseBytes: number): ArrayBuffer {
+	const bytes = new Uint8Array(textBytes + noiseBytes);
+	let seed = 7;
+	const enc = new TextEncoder();
+	for (let at = 0; at < textBytes; ) {
+		seed = (seed * 48_271) % 2_147_483_647;
+		const w = enc.encode(`w${(seed % 700).toString(36)} `);
+		bytes.set(w.subarray(0, Math.min(w.length, textBytes - at)), at);
+		at += w.length;
+	}
+	for (let at = textBytes; at < bytes.length; at += 65_536)
+		crypto.getRandomValues(bytes.subarray(at, Math.min(bytes.length, at + 65_536)));
+	return bytes.buffer;
+}
+
+/** Byte equality without a deep diff (a failing diff of megabytes runs the
+ *  test worker out of memory). */
+const same = (a: ArrayBuffer | Uint8Array, b: ArrayBuffer | Uint8Array) => {
+	const [x, y] = [new Uint8Array(a), new Uint8Array(b)];
+	return x.length === y.length && Buffer.compare(x, y) === 0;
+};
+
+const v3Setup = () => setup(undefined, [2, 3]);
+
+describe("format v3 upload", () => {
+	test("two passes, the server's plan, ranged reads by the index: a round trip", async () => {
+		const { fake, transfer } = v3Setup();
+		const data = mixedFile(8 * MiB, 1000);
+		const resp = await transfer.upload("m.bin", data, "application/octet-stream", 1);
+		expect(resp?.attachment.content_hash).toStartWith("h-");
+		const start = fake.starts[0]!;
+		expect(start.format).toBe(3);
+		expect(start).not.toHaveProperty("part_sha256");
+		const lens = start.sealed_lens as number[];
+		expect(lens).toHaveLength(2);
+		// The text segment compressed; the random tail is raw (1000 + 29).
+		expect(lens[0]!).toBeLessThan(8 * MiB);
+		expect(lens[1]).toBe(1029);
+		// Parts follow the plan: presigned by part-urls, signed for its length.
+		expect(fake.calls.filter((c) => c.endsWith("part-urls"))).toHaveLength(1);
+		expect(same(fake.objects.get("m.bin")!.plain, data)).toBe(true);
+		fake.storageLog = [];
+		const got = await transfer.download("m.bin");
+		expect(same(got.bytes!, data)).toBe(true);
+		expect(fake.targetBodies.at(-1)).toMatchObject({ formats: [2, 3] });
+		// Both segments together stay under 8 MiB sealed: one ranged GET.
+		expect(fake.storageLog.filter((r) => r.method === "GET")).toHaveLength(1);
+	}, 60_000);
+
+	test("parts span the segments the plan names", async () => {
+		const { fake, transfer } = v3Setup();
+		fake.segmentsPerPart = 2;
+		const data = mixedFile(8 * MiB + 10, 0);
+		await transfer.upload("m.bin", data, "application/octet-stream", 1);
+		const put = fake.storageLog.filter((r) => r.method === "PUT");
+		const lens = fake.starts[0]!.sealed_lens as number[];
+		expect(put.map((r) => r.body!.byteLength)).toEqual([lens[0]! + lens[1]!]);
+		expect(same((await transfer.download("m.bin")).bytes!, data)).toBe(true);
+	}, 60_000);
+
+	for (const [name, size] of [
+		["0 B", 0],
+		["exactly 8 MiB of random bytes", 8 * MiB],
+		["8 MiB + 1", 8 * MiB + 1],
+	] as const) {
+		test(`${name} round-trips`, async () => {
+			const { fake, transfer } = v3Setup();
+			const data = mixedFile(0, size);
+			await transfer.upload("e.bin", data, "application/octet-stream", 1);
+			expect(fake.starts[0]!.sealed_lens).toHaveLength(
+				Math.max(1, Math.ceil(size / (8 * MiB))),
+			);
+			expect(same((await transfer.download("e.bin")).bytes!, data)).toBe(true);
+		}, 60_000);
+	}
+
+	test("the digest is the plaintext digest of the bytes sealed (v2 and v3 agree)", async () => {
+		const data = mixedFile(3000, 3000);
+		const digests: unknown[] = [];
+		for (const formats of [[2, 3], [2]]) {
+			const { fake, transfer } = setup(undefined, formats);
+			fake.hook["POST /attachment-uploads/complete"] = (body) => {
+				digests.push((body as { uploads: Item[] }).uploads[0]!.plaintext_digest);
+				return undefined;
+			};
+			await transfer.upload("m.bin", data, "application/octet-stream", 1);
+		}
+		expect(digests).toHaveLength(2);
+		expect(digests[0]).toBe(digests[1]);
+	});
+
+	test("format_unsupported: the file is sealed again as v2, no session to abort", async () => {
+		const { fake, transfer } = v3Setup();
+		fake.hook["POST /attachment-uploads/direct"] = (body) => {
+			const u = (body as { uploads: Item[] }).uploads[0]!;
+			if (u.format !== 3) return undefined;
+			fake.starts.push(u);
+			return { uploads: [{ status: 409, error: "format_unsupported", formats: [2] }] };
+		};
+		const data = mixedFile(1000, 0);
+		const resp = await transfer.upload("m.bin", data, "application/octet-stream", 1);
+		expect(resp?.attachment.content_hash).toStartWith("h-");
+		expect(fake.aborted).toEqual([]);
+		expect(fake.starts.map((u) => u.format)).toEqual([3, undefined]);
+		expect(fake.starts[1]!.part_sha256).toHaveLength(1);
+		expect(same((await transfer.download("m.bin")).bytes!, data)).toBe(true);
+	});
+
+	test("resume after a lost part re-seals and re-PUTs only that part", async () => {
+		const { fake, transfer } = v3Setup();
+		let dropped = false;
+		fake.hook["POST /attachment-uploads/complete"] = (body) => {
+			if (dropped) return undefined;
+			dropped = true;
+			const id = String((body as { uploads: Item[] }).uploads[0]!.upload_id);
+			fake.sessions.get(id)!.parts.delete(2);
+			return { uploads: [{ status: 409, error: "missing_parts", missing: [2] }] };
+		};
+		const data = mixedFile(8 * MiB + 500, 0);
+		await transfer.upload("m.bin", data, "application/octet-stream", 1);
+		const puts = fake.storageLog
+			.filter((r) => r.method === "PUT")
+			.map((r) => Number(new URL(r.url).searchParams.get("partNumber")));
+		expect(puts).toEqual([1, 2, 2]);
+		expect(same((await transfer.download("m.bin")).bytes!, data)).toBe(true);
+	}, 60_000);
+
+	test("a pass-2 length that differs from pass 1 (a plugin update between passes) aborts and restarts the file", async () => {
+		const { fake, transfer } = v3Setup();
+		const real = core.v3SealedLen;
+		let calls = 0;
+		const spy = spyOn(core, "v3SealedLen").mockImplementation((p) => {
+			calls++;
+			// The first pass 1 measures a length pass 2 will not reproduce.
+			return calls === 1 ? real(p) + 1 : real(p);
+		});
+		try {
+			const data = mixedFile(2000, 0);
+			const resp = await transfer.upload("m.bin", data, "application/octet-stream", 1);
+			expect(resp?.attachment.content_hash).toStartWith("h-");
+			const ids = fake.starts.map((u) => String(u.client_upload_id));
+			expect(ids).toHaveLength(2);
+			expect(fake.aborted).toContain(ids[0]!);
+			expect(same(fake.objects.get("m.bin")!.plain, data)).toBe(true);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	test("a length that never reproduces falls back to the server route", async () => {
+		const { fake, transfer } = v3Setup();
+		const real = core.v3SealedLen;
+		const spy = spyOn(core, "v3SealedLen").mockImplementation((p) => real(p) + 1);
+		try {
+			const e = await transfer
+				.upload("m.bin", mixedFile(2000, 0), "application/octet-stream", 1)
+				.catch((x) => x);
+			expect(e).toBeInstanceOf(DirectFallback);
+			expect((e as DirectFallback).reason).toBe("sealed_length_changed");
+			expect(fake.aborted).toHaveLength(2);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	test("a plan that does not cover the file aborts and falls back", async () => {
+		const { fake, transfer } = v3Setup();
+		fake.hook["POST /attachment-uploads/direct"] = (body) => {
+			const u = (body as { uploads: Item[] }).uploads[0]!;
+			return {
+				uploads: [
+					{
+						status: 201,
+						upload_id: u.client_upload_id,
+						format: 3,
+						parts: [{ n: 1, first_seg: 0, last_seg: 0, len: 10 }],
+					},
+				],
+			};
+		};
+		const e = await transfer
+			.upload("m.bin", mixedFile(8 * MiB + 10, 0), "application/octet-stream", 1)
+			.catch((x) => x);
+		expect((e as DirectFallback).reason).toBe("bad_plan");
+		expect(fake.aborted).toHaveLength(1);
+	}, 60_000);
+
+	test("the server lists only [2]: start, parts and reads are v2's, unchanged", async () => {
+		const { fake, transfer } = setup(undefined, [2]);
+		const data = bytesOf(17 * MiB);
+		await transfer.upload("big.bin", data, "application/octet-stream", 1);
+		expect(Object.keys(fake.starts[0]!).sort()).toEqual(
+			[
+				"client_upload_id",
+				"file_key",
+				"mime_type",
+				"mtime",
+				"part_sha256",
+				"path",
+				"size_bytes",
+			].sort(),
+		);
+		expect(
+			fake.storageLog.filter((r) => r.method === "PUT").map((r) => r.body!.byteLength),
+		).toEqual([8 * MiB + 28, 8 * MiB + 28, 1 * MiB + 28]);
+	});
+
+	test("no advert at all (an older server) is v2 too", async () => {
+		const { fake, transfer } = setup();
+		await transfer.upload("a.bin", bytesOf(10), "application/octet-stream", 1);
+		expect(fake.starts[0]).not.toHaveProperty("format");
+		expect(fake.starts[0]).toHaveProperty("part_sha256");
+	});
+});
+
+describe("format v3 download", () => {
+	async function uploadedV3(data: ArrayBuffer) {
+		const s = v3Setup();
+		await s.transfer.upload("m.bin", data, "application/octet-stream", 1);
+		expect(s.fake.objects.get("m.bin")!.index).toBeDefined();
+		s.fake.storageLog = [];
+		return s;
+	}
+
+	test("a v3 target whose index has the wrong length is read by the server", async () => {
+		const { fake, transfer } = await uploadedV3(mixedFile(1000, 0));
+		const o = fake.objects.get("m.bin")!;
+		o.index = o.index!.slice(0, -1);
+		const e = await transfer.download("m.bin").catch((x) => x);
+		expect((e as DirectFallback).reason).toBe("bad_index");
+		expect(fake.storageLog).toHaveLength(0);
+	});
+
+	test("a segment that decrypts but fails to inflate places nothing and falls back", async () => {
+		const { fake, transfer } = await uploadedV3(mixedFile(4000, 0));
+		const o = fake.objects.get("m.bin")!;
+		// A hand-built segment under the right key and AAD, codec 1 with a
+		// broken zstd frame of the same sealed length: only the inflate fails.
+		const body = new Uint8Array(o.sealed.length - 28);
+		body[0] = 1;
+		body.fill(0xab, 1);
+		const ct = new Uint8Array(
+			await crypto.subtle.encrypt(
+				{
+					name: "AES-GCM",
+					iv: new Uint8Array(12),
+					additionalData: core.v3Aad(uuidBytes(o.uploadId), 0, 1, 4000),
+				},
+				await importFileKey(o.key.slice()),
+				body,
+			),
+		);
+		const sealed = new Uint8Array(12 + ct.length);
+		sealed.set(ct, 12);
+		o.sealed = sealed;
+		const e = await transfer.download("m.bin").catch((x) => x);
+		expect(e).toBeInstanceOf(DirectFallback);
+		expect((e as DirectFallback).reason).toBe("open_failed");
+		expect(fake.storageLog.filter((r) => r.method === "GET")).toHaveLength(1);
+	});
+
+	test("an item past the index cap is asked for again", async () => {
+		const { fake, transfer } = await uploadedV3(mixedFile(1000, 0));
+		let n = 0;
+		fake.hook["POST /attachments/download-targets"] = () =>
+			++n === 1 ? { targets: [{ retry: true }] } : undefined;
+		expect((await transfer.download("m.bin")).size_bytes).toBe(1000);
+		expect(n).toBe(2);
+	});
+
+	test("503 verify_pending with reason read_busy comes back as the retryable 503", async () => {
+		const { fake, transfer } = await uploadedV3(mixedFile(1000, 0));
+		fake.hook["POST /attachments/download-targets"] = () => ({
+			targets: [{ status: 503, code: "verify_pending", reason: "read_busy", retry_after: 5 }],
+		});
+		const e = await transfer.download("m.bin").catch((x) => x);
+		expect(e).not.toBeInstanceOf(DirectFallback);
+		expect(isVerifyPending(e)).toBe(true);
 	});
 });
 

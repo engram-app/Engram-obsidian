@@ -439,6 +439,7 @@ describe("connectChannel server-features wiring", () => {
 		const setHashMatch = mock((_on: boolean) => {});
 		const setDirect = mock((_on: boolean) => {});
 		const setChunked = mock((_on: boolean) => {});
+		const setFormats = mock((_f: unknown) => {});
 		const learnVersion = mock(async () => {});
 		Object.assign(fakeThis.api as object, {
 			setRawAttachmentUpload: setRaw,
@@ -447,6 +448,7 @@ describe("connectChannel server-features wiring", () => {
 			setAttachmentHashMatch: setHashMatch,
 			setDirectAttachments: setDirect,
 			setChunkedAttachmentUpload: setChunked,
+			setAttachmentFormats: setFormats,
 			learnServerVersion: learnVersion,
 		});
 
@@ -459,6 +461,7 @@ describe("connectChannel server-features wiring", () => {
 				rawAttachmentDownload: boolean;
 				attachmentHashMatch?: boolean;
 				directAttachments?: boolean;
+				attachmentFormats?: unknown;
 				chunkedAttachmentUpload?: boolean;
 			}) => void;
 		};
@@ -468,9 +471,11 @@ describe("connectChannel server-features wiring", () => {
 			rawAttachmentDownload: false,
 			attachmentHashMatch: true,
 			directAttachments: true,
+			attachmentFormats: [2, 3],
 			chunkedAttachmentUpload: true,
 		});
 		expect(setRaw).toHaveBeenCalledWith(true);
+		expect(setFormats).toHaveBeenCalledWith([2, 3]);
 		expect(setDirect).toHaveBeenCalledWith(true);
 		expect(setChunked).toHaveBeenCalledWith(true);
 		expect(setHashMatch).toHaveBeenCalledWith(true);
@@ -486,6 +491,7 @@ describe("connectChannel server-features wiring", () => {
 		setBatch.mockClear();
 		setHashMatch.mockClear();
 		setDirect.mockClear();
+		setFormats.mockClear();
 		stale.onServerFeatures({
 			rawAttachmentUpload: true,
 			rawAttachmentDownload: true,
@@ -495,6 +501,7 @@ describe("connectChannel server-features wiring", () => {
 		});
 		expect(setRaw).not.toHaveBeenCalled();
 		expect(setDirect).not.toHaveBeenCalled();
+		expect(setFormats).not.toHaveBeenCalled();
 		expect(setBatch).not.toHaveBeenCalled();
 		expect(setHashMatch).not.toHaveBeenCalled();
 		expect(setRawDown).not.toHaveBeenCalled();

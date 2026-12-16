@@ -146,31 +146,34 @@ jobs:
         # paths remapped by scripts/build-wasm.sh).
         run: ./scripts/build-wasm.sh && git diff --exit-code -- wasm/engram_core.wasm
 
-      # tests/fixtures/segment_v2.json is engram_core's golden set for
-      # attachment format v2, copied from the SAME Engram commit the wasm
-      # crate pins (wasm/Cargo.toml `rev`), so the TS tests run the vectors
-      # that pinned code was tested against. Unlike the fence table this does
-      # not follow main: the code is pinned, so the vectors are too. A newer
-      # format on main is only a warning, so a backend change cannot turn
-      # every plugin PR red; bump the rev to take it.
-      - name: segment_v2.json matches the pinned engram_core
+      # tests/fixtures/segment_v2.json and segment_v3.json are engram_core's
+      # golden sets for attachment formats v2 and v3, copied from the SAME
+      # Engram commit the wasm crate pins (wasm/Cargo.toml `engram_wasm` rev),
+      # so the TS tests run the vectors that pinned code was tested against.
+      # Unlike the fence table these do not follow main: the code is pinned,
+      # so the vectors are too. A newer format on main is only a warning, so
+      # a backend change cannot turn every plugin PR red; bump the rev to
+      # take it.
+      - name: segment fixtures match the pinned engram_core
         run: |
           set -euo pipefail
-          rev=$(sed -n 's/^backend_core = .*package = "engram_core".*rev = "\([0-9a-f]\{40\}\)".*/\1/p' wasm/Cargo.toml)
-          [ -n "$rev" ] || { echo "::error::no 40-hex backend_core (engram_core) rev in wasm/Cargo.toml"; exit 1; }
+          rev=$(sed -n 's/^engram_wasm = .*git = "https:\/\/github.com\/engram-app\/Engram".*rev = "\([0-9a-f]\{40\}\)".*/\1/p' wasm/Cargo.toml)
+          [ -n "$rev" ] || { echo "::error::no 40-hex engram_wasm rev in wasm/Cargo.toml"; exit 1; }
           fetch() {
-            code=$(curl -sS --retry 3 --retry-all-errors --max-time 20 -o "$2" -w '%{http_code}' \
-              "https://raw.githubusercontent.com/engram-app/Engram/$1/native/engram_core/fixtures/segment_v2.json")
-            [ "$code" = "200" ] || { echo "::error::fetching segment_v2.json at $1 returned HTTP $code"; exit 1; }
+            code=$(curl -sS --retry 3 --retry-all-errors --max-time 20 -o "$3" -w '%{http_code}' \
+              "https://raw.githubusercontent.com/engram-app/Engram/$1/native/engram_core/fixtures/$2")
+            [ "$code" = "200" ] || { echo "::error::fetching $2 at $1 returned HTTP $code"; exit 1; }
           }
-          fetch "$rev" "$RUNNER_TEMP/pinned.json"
-          if ! cmp -s "$RUNNER_TEMP/pinned.json" tests/fixtures/segment_v2.json; then
-            echo "::error::tests/fixtures/segment_v2.json differs from engram-app/Engram@$rev. Re-copy it from that rev."
-            exit 1
-          fi
-          fetch main "$RUNNER_TEMP/main.json"
-          cmp -s "$RUNNER_TEMP/main.json" "$RUNNER_TEMP/pinned.json" ||
-            echo "::warning::segment_v2.json on engram-app/Engram main differs from the pinned rev $rev: bump wasm/Cargo.toml, rebuild the wasm and re-copy the fixture."
+          for f in segment_v2.json segment_v3.json; do
+            fetch "$rev" "$f" "$RUNNER_TEMP/pinned-$f"
+            if ! cmp -s "$RUNNER_TEMP/pinned-$f" "tests/fixtures/$f"; then
+              echo "::error::tests/fixtures/$f differs from engram-app/Engram@$rev. Re-copy it from that rev."
+              exit 1
+            fi
+            fetch main "$f" "$RUNNER_TEMP/main-$f"
+            cmp -s "$RUNNER_TEMP/main-$f" "$RUNNER_TEMP/pinned-$f" ||
+              echo "::warning::$f on engram-app/Engram main differs from the pinned rev $rev: bump wasm/Cargo.toml, rebuild the wasm and re-copy the fixtures."
+          done
 
   claude-md-staleness:
     name: CLAUDE.md staleness

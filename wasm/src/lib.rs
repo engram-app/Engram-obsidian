@@ -4,11 +4,14 @@
 //! wasm32 ABI lives in `wasm_abi.rs`, so the same code can back a rustler NIF
 //! (backend) or a different wasm host (web app) unchanged.
 //!
-//! Attachment format v2 is not defined here: `segment` re-exports the
-//! backend's `engram_core::segment` (a pinned git dependency), and this crate
-//! only adapts it to numbers JS can pass (`f64` sizes, see `size_in`).
+//! Attachment formats v2 and v3 are not defined here: the backend's
+//! `engram_wasm` (a pinned git dependency over its `engram_core`) is linked
+//! in whole and exports their segment ABI (`seg_*`, `v3_*`, `rd_*`), the same
+//! one the web app's module exports.
 
-pub mod segment;
+// Linked for its `#[no_mangle]` exports only: an extern crate nothing names
+// would otherwise not be linked at all.
+extern crate engram_wasm;
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const PAD: u8 = b'=';

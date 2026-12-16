@@ -1,19 +1,38 @@
-// Rust core (wasm/), compiled to wasm32 and inlined into main.js by esbuild's
-// binary loader: Obsidian installs only main.js/manifest.json/styles.css, so a
-// sidecar .wasm file would never reach users. Optional by design: until
-// loadWasmCore() resolves, or if it rejects (no WebAssembly, a CSP without
+// Rust core (wasm/), compiled to wasm32 and inlined into main.js gzip-
+// compressed (wasm/inline-wasm.mjs): Obsidian installs only
+// main.js/manifest.json/styles.css, so a sidecar .wasm file would never reach
+// users. Loaded lazily, on the first attachment work that asks for it (not at
+// plugin load): the built-in DecompressionStream unpacks it, then it compiles.
+// Optional by design: until the load resolves, or if it fails (no
+// WebAssembly, no DecompressionStream, as on iOS before 16.4, a CSP without
 // 'wasm-unsafe-eval', a corrupt build), every caller stays on its JS path, and
-// the callers that have no JS path (attachment format v2: direct-to-storage
-// transfer, the hash-match digest) use the server route instead.
+// the callers that have no JS path (attachment formats v2 and v3: direct-to-
+// storage transfer, the hash-match digest) use the server route instead.
+
 import bundledWasm from "../wasm/engram_core.wasm";
+import type {
+	Bytes,
+	SegmentCore,
+	SegmentLayout,
+	SegmentReader,
+} from "./direct-transfer-core/segments";
+import { errMsg } from "./error-util";
+import { rlog } from "./remote-log";
+
+export type { SegmentCore, SegmentLayout, SegmentReader };
 
 interface Exports {
 	memory: WebAssembly.Memory;
+	// This crate's own (wasm/src/wasm_abi.rs).
 	buf_ptr(): number;
-	out_ptr(): number;
-	hashes_ptr(): number;
+	b64_out_ptr(): number;
 	fnv1a_b64(h: number, len: number): number;
 	b64_encode(len: number): number;
+	// engram_wasm's segment ABI, formats v2 and v3 (the web app's module
+	// exports the same; Engram native/engram_wasm/src/abi.rs).
+	in_ptr(): number;
+	out_ptr(): number;
+	hashes_ptr(): number;
 	seg_overhead(): number;
 	seg_hash_chunk(): number;
 	seg_max_parts(): number;
@@ -25,40 +44,24 @@ interface Exports {
 	seg_sealed_offset(size: number, partSize: number, index: number): number;
 	seg_aad(index: number, count: number): number;
 	seg_digest(n: number): number;
-}
-
-/** Where each segment of a stored or new attachment lies, plain and sealed
- *  (engram_core `segment::Layout`). */
-export interface SegmentLayout {
-	readonly size: number;
-	readonly partSize: number;
-	readonly count: number;
-	readonly sealedSize: number;
-	plainLen(index: number): number;
-	sealedLen(index: number): number;
-	sealedOffset(index: number): number;
-}
-
-/** Attachment content format v2, from engram_core (`wasm/src/segment.rs`).
- *  The plugin holds no copy of these rules: AES-GCM runs in WebCrypto, and
- *  only the bytes it needs (AAD, offsets, the digest framing) come from here. */
-export interface SegmentCore {
-	/** Bytes a sealed segment adds: nonce(12) + tag(16). */
-	readonly overhead: number;
-	/** Plaintext chunk of the v2 digest; fixed, unrelated to the part size. */
-	readonly hashChunk: number;
-	/** Most segments one file may have (S3's part ceiling). */
-	readonly maxParts: number;
-	/** The part size a new upload of `size` bytes uses. */
-	partSizeFor(size: number): number;
-	/** `null` when the format refuses it (over `maxParts` segments, a zero
-	 *  part size, or a number that is not a whole byte count). */
-	layout(size: number, partSize: number): SegmentLayout | null;
-	/** Segment `index` of `count`'s AAD for a 16-byte upload id; throws on an
-	 *  index past the count. */
-	aad(uploadId: Uint8Array, index: number, count: number): Uint8Array<ArrayBuffer>;
-	/** The v2 plaintext digest from concatenated 32-byte chunk SHA-256s. */
-	digest(chunkHashes: Uint8Array): Uint8Array<ArrayBuffer>;
+	data_ptr(len: number): number;
+	body_ptr(): number;
+	v3_overhead(): number;
+	v3_sealed_len(len: number): number;
+	v3_frame(len: number): number;
+	v3_aad(index: number, count: number, plainLen: number): number;
+	v3_index_aad(count: number): number;
+	v3_index_sealed_len(size: number): number;
+	rd_open2(size: number, partSize: number): number;
+	rd_open3(size: number, len: number): number;
+	rd_count(h: number): number;
+	rd_offset(h: number, i: number): number;
+	rd_sealed_len(h: number, i: number): number;
+	rd_plain_len(h: number, i: number): number;
+	rd_admit(h: number, i: number, sealedLen: number): number;
+	rd_body(h: number, i: number, len: number): number;
+	rd_finish(h: number): number;
+	rd_free(h: number): void;
 }
 
 export interface WasmCore {
@@ -66,6 +69,8 @@ export interface WasmCore {
 	fnv1aBase64(buffer: ArrayBuffer): number;
 	/** Same string as arrayBufferToBase64Js. */
 	base64(buffer: ArrayBuffer): string;
+	/** Attachment content formats v2 and v3 (engram_core), behind the shared
+	 *  direct-transfer core's interface. */
 	segment: SegmentCore;
 }
 
@@ -73,55 +78,108 @@ export interface WasmCore {
 // the encoding resume across windows with no inner padding.
 const WIN = 3 * 16 * 1024;
 const HASH_LEN = 32;
+const UPLOAD_ID = 16;
 
 let core: WasmCore | undefined;
 let loading: Promise<unknown> | undefined;
 
+/** The core if it has loaded. The first call starts the lazy load and
+ *  answers undefined, so a sync caller (the attachment hash, base64) stays on
+ *  JS until the core lands. */
 export function wasmCore(): WasmCore | undefined {
+	if (!core) void startWasmCore();
 	return core;
+}
+
+/** The lazy load, started once; a failure is logged once and leaves every
+ *  caller on its JS path or the server route. */
+function startWasmCore(): Promise<unknown> {
+	loading ??= loadWasmCore().catch((e: unknown) => {
+		rlog().warn("lifecycle", `wasm core unavailable, using JS: ${errMsg(e)}`);
+		throw e;
+	});
+	return loading;
 }
 
 /** The core once a load that is under way settles (undefined if it fails or
  *  none was started). For callers with no JS path, so the first sync after
  *  plugin load does not route around a core that is a few ms from ready. */
 export async function whenWasmCore(): Promise<WasmCore | undefined> {
-	if (core || !loading) return core;
-	await loading.catch(() => undefined);
+	if (core) return core;
+	await startWasmCore().catch(() => undefined);
 	return core;
 }
 
-/** Test seam: back to the JS paths. */
+/** Test seam: forget the core; the next caller loads it again. */
 export function resetWasmCore(): void {
 	core = undefined;
 	loading = undefined;
 }
 
-/** Instantiate the core and return the time it took (ms). Async on purpose:
- *  Chromium refuses synchronous compiles of modules over 4 KB on the main
- *  thread, and this keeps that limit irrelevant as the core grows. Rejects
- *  (leaving the JS paths in charge) if the module fails to compile or fails
- *  its known-answer self-check. */
+/** The wasm core is missing (no WebAssembly, a CSP, a failed self-check):
+ *  no client-sealed format can run, so the caller takes the server route. */
+export class SegmentCoreUnavailable extends Error {
+	constructor() {
+		super("attachment format core unavailable");
+		this.name = "SegmentCoreUnavailable";
+	}
+}
+
+/** The attachment format core once loaded; rejects with
+ *  SegmentCoreUnavailable when it cannot load. */
+export async function segmentCore(): Promise<SegmentCore> {
+	const loaded = await whenWasmCore();
+	if (!loaded) throw new SegmentCoreUnavailable();
+	return loaded.segment;
+}
+
+/** Unpack, instantiate and self-check the core; resolves with the time it
+ *  took (ms). Callers use `whenWasmCore`/`segmentCore`, which start it
+ *  lazily; this is the test seam (bytes may be gzip or a raw module). Async
+ *  on purpose: Chromium refuses synchronous compiles of modules over 4 KB on
+ *  the main thread. Rejects (leaving the JS paths in charge) if the bytes do
+ *  not unpack, the module fails to compile, or it fails its known-answer
+ *  self-check. */
 export function loadWasmCore(bytes: Uint8Array = bundledWasm): Promise<number> {
 	const p = instantiate(bytes);
 	loading = p;
 	return p;
 }
 
+/** The module's bytes: gzip (the bundle's form) unpacked by the built-in
+ *  DecompressionStream, or a raw module as is. */
+async function moduleBytes(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+	if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new Uint8Array(bytes);
+	if (typeof DecompressionStream !== "function")
+		throw new Error("no DecompressionStream to unpack the wasm core");
+	const stream = new Blob([new Uint8Array(bytes)])
+		.stream()
+		.pipeThrough(new DecompressionStream("gzip"));
+	return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 async function instantiate(bytes: Uint8Array): Promise<number> {
 	const t0 = performance.now();
-	const { instance } = await WebAssembly.instantiate(bytes);
+	const { instance } = await WebAssembly.instantiate(await moduleBytes(bytes));
 	const ex = instance.exports as unknown as Exports;
-	// The core allocates on none of these paths, so memory should never grow;
-	// if it ever did, the old views would detach, so they are rebuilt then.
+	// Format v3's exports allocate (a segment's plaintext and its zstd frame,
+	// up to 8 MiB each), so any call may grow memory, which detaches the old
+	// buffer: the fixed windows are rebuilt whenever the buffer changed, and
+	// the DATA and BODY views are made fresh right after the call that placed
+	// them.
 	let buffer: ArrayBuffer | undefined;
 	let input!: Uint8Array<ArrayBuffer>;
+	let b64Out!: Uint8Array<ArrayBuffer>;
+	let idIn!: Uint8Array<ArrayBuffer>;
 	let output!: Uint8Array<ArrayBuffer>;
 	let hashes!: Uint8Array<ArrayBuffer>;
 	const views = () => {
 		if (buffer !== ex.memory.buffer) {
 			buffer = ex.memory.buffer;
 			input = new Uint8Array(buffer, ex.buf_ptr(), WIN);
-			output = new Uint8Array(buffer, ex.out_ptr(), (WIN / 3) * 4);
+			b64Out = new Uint8Array(buffer, ex.b64_out_ptr(), (WIN / 3) * 4);
+			idIn = new Uint8Array(buffer, ex.in_ptr(), UPLOAD_ID);
+			output = new Uint8Array(buffer, ex.out_ptr(), 64);
 			hashes = new Uint8Array(buffer, ex.hashes_ptr(), HASH_LEN * ex.seg_max_parts());
 		}
 	};
@@ -133,6 +191,43 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 	const size = (n: number, what: string): number => {
 		if (n < 0) throw new RangeError(`attachment format refuses ${what}`);
 		return n;
+	};
+	const setUploadId = (uploadId: Uint8Array) => {
+		if (uploadId.length !== UPLOAD_ID) throw new RangeError("upload id must be 16 bytes");
+		views();
+		idIn.set(uploadId);
+	};
+	/** `len` bytes of OUT after a call that wrote them. */
+	const out = (len: number): Bytes => {
+		views();
+		return output.slice(0, len);
+	};
+	/** Copies `chunk` into DATA (refused past 8 MiB + 1); returns its length. */
+	const data = (chunk: Uint8Array): number => {
+		const ptr = ex.data_ptr(chunk.length);
+		if (ptr === 0) throw new RangeError("attachment format refuses this segment size");
+		new Uint8Array(ex.memory.buffer, ptr, chunk.length).set(chunk);
+		return chunk.length;
+	};
+	/** A copy of BODY's first `len` bytes after `v3_frame` or `rd_body`. */
+	const body = (len: number): Bytes =>
+		new Uint8Array(ex.memory.buffer, ex.body_ptr(), len).slice();
+	const reader = (h: number): SegmentReader | null => {
+		if (h < 0) return null;
+		const count = size(ex.rd_count(h), "this reader");
+		return {
+			count,
+			offset: (i) => size(ex.rd_offset(h, i), `segment ${i}`),
+			sealedLen: (i) => size(ex.rd_sealed_len(h, i), `segment ${i}`),
+			plainLen: (i) => size(ex.rd_plain_len(h, i), `segment ${i}`),
+			admit: (i, sealedLen) => ex.rd_admit(h, i, sealedLen) === 0,
+			body(i, decrypted) {
+				const n = ex.rd_body(h, i, data(decrypted));
+				return n < 0 ? null : body(n);
+			},
+			finish: () => ex.rd_finish(h) === 0,
+			free: () => ex.rd_free(h),
+		};
 	};
 
 	const segment: SegmentCore = {
@@ -154,29 +249,40 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 			};
 		},
 		aad(uploadId, index, count) {
-			if (uploadId.length !== 16) throw new RangeError("upload id must be 16 bytes");
-			views();
-			input.set(uploadId);
-			const len = size(ex.seg_aad(index >>> 0, count >>> 0), `segment ${index} of ${count}`);
-			return output.slice(0, len);
+			setUploadId(uploadId);
+			return out(size(ex.seg_aad(index >>> 0, count >>> 0), `segment ${index} of ${count}`));
 		},
 		digest(chunkHashes) {
 			if (chunkHashes.length % HASH_LEN !== 0) throw new RangeError("not whole hashes");
 			views();
 			if (chunkHashes.length > hashes.length) throw new RangeError("file too large");
 			hashes.set(chunkHashes);
-			const len = size(ex.seg_digest(chunkHashes.length / HASH_LEN), "these hashes");
-			return output.slice(0, len);
+			return out(size(ex.seg_digest(chunkHashes.length / HASH_LEN), "these hashes"));
 		},
+		v3SealedLen: (plain) => size(ex.v3_sealed_len(data(plain)), "this segment"),
+		v3Frame: (plain) => body(size(ex.v3_frame(data(plain)), "this segment")),
+		v3Aad(uploadId, index, count, plainLen) {
+			setUploadId(uploadId);
+			return out(
+				size(ex.v3_aad(index >>> 0, count >>> 0, plainLen), `segment ${index} of ${count}`),
+			);
+		},
+		v3IndexAad(uploadId, count) {
+			setUploadId(uploadId);
+			return out(size(ex.v3_index_aad(count >>> 0), "this index"));
+		},
+		v3IndexSealedLen: (n) => size(ex.v3_index_sealed_len(n), "this size"),
+		reader2: (n, partSize) => reader(ex.rd_open2(n, partSize)),
+		reader3: (n, indexPlain) => reader(ex.rd_open3(n, data(indexPlain))),
 	};
 
 	const candidate: WasmCore = {
 		fnv1aBase64(buf) {
 			const b = new Uint8Array(buf);
-			views();
 			let h = 0x811c9dc5;
 			for (let i = 0; i < b.length; i += WIN) {
 				const chunk = b.subarray(i, i + WIN);
+				views();
 				input.set(chunk);
 				h = ex.fnv1a_b64(h, chunk.length);
 			}
@@ -184,31 +290,38 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 		},
 		base64(buf) {
 			const b = new Uint8Array(buf);
-			views();
 			const parts: string[] = [];
 			for (let i = 0; i < b.length; i += WIN) {
 				const chunk = b.subarray(i, i + WIN);
+				views();
 				input.set(chunk);
-				parts.push(ascii.decode(output.subarray(0, ex.b64_encode(chunk.length))));
+				const len = ex.b64_encode(chunk.length);
+				parts.push(ascii.decode(b64Out.subarray(0, len)));
 			}
 			return parts.join("");
 		},
 		segment,
 	};
 	// Known answers: "hello" -> "aGVsbG8=", and fnv1a("aGVsbG8="); an empty
-	// file's v2 digest (SHA-256 of a zero u32) and a one-segment AAD's tail.
+	// file's v2 digest (SHA-256 of a zero u32), a one-segment AAD's final flag
+	// in each format, and v3's overhead (a module without the v3 exports
+	// fails here instead of mid-upload).
 	const hello = new TextEncoder().encode("hello").buffer;
 	if (candidate.base64(hello) !== "aGVsbG8=" || candidate.fnv1aBase64(hello) !== 0x9c39cc4e) {
 		throw new Error("wasm core failed its self-check");
 	}
 	const empty = segment.digest(new Uint8Array(0));
-	const aad = segment.aad(new Uint8Array(16), 0, 1);
+	const aad = segment.aad(new Uint8Array(UPLOAD_ID), 0, 1);
+	const aad3 = segment.v3Aad(new Uint8Array(UPLOAD_ID), 0, 1, 0);
 	if (
 		empty[0] !== 0xdf ||
 		empty[31] !== 0x19 ||
 		aad.length !== 45 ||
 		aad[44] !== 1 ||
-		segment.overhead !== 28
+		segment.overhead !== 28 ||
+		aad3.length !== 52 ||
+		aad3[47] !== 1 ||
+		ex.v3_overhead() !== 29
 	) {
 		throw new Error("wasm core failed its segment self-check");
 	}

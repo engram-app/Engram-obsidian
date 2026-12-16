@@ -47,7 +47,7 @@ import {
 	upgradeRequiredError,
 } from "./upgrade-required";
 import { isNewerVersion } from "./version-compare";
-import { wasmCore } from "./wasm-core";
+import { whenWasmCore } from "./wasm-core";
 
 // Moved to base64.ts (the transfer code needs them without this module);
 // re-exported so existing importers are unaffected.
@@ -219,6 +219,12 @@ export class EngramApi {
 		this.directAttachments = enabled;
 	}
 
+	/** The socket's `attachment_formats` ([2] or [2, 3]): a direct upload
+	 *  seals v3 only when the server lists it (undefined: v2). */
+	setAttachmentFormats(formats: unknown): void {
+		this.transfer.setAttachmentFormats(formats);
+	}
+
 	setChunkedAttachmentUpload(enabled: boolean): void {
 		this.chunkedAttachmentUpload = enabled;
 	}
@@ -354,6 +360,7 @@ export class EngramApi {
 			this.rawAttachmentDownload = false;
 			this.attachmentBatchDelete = false;
 			this.directAttachments = false;
+			this.setAttachmentFormats(undefined);
 			this.chunkedAttachmentUpload = false;
 			this.serverVersion = null;
 		}
@@ -1066,10 +1073,11 @@ export class EngramApi {
 	}
 
 	/** Whether `matchAttachmentDigests` would ask the server anything, so a
-	 *  caller can skip computing digests for a backend that cannot compare. */
-	canMatchAttachmentDigests(): boolean {
-		// The digest is engram_core's (wasm): without the core, nothing to ask.
-		return this.attachmentHashMatch && wasmCore() !== undefined;
+	 *  caller can skip computing digests for a backend that cannot compare.
+	 *  The digest is engram_core's (wasm): this loads the core on first use,
+	 *  and without one there is nothing to ask. */
+	async canMatchAttachmentDigests(): Promise<boolean> {
+		return this.attachmentHashMatch && (await whenWasmCore()) !== undefined;
 	}
 
 	/** Which local attachments the server holds byte-identical: `path ->

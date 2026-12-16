@@ -33,7 +33,8 @@
 			"!**/esbuild.config.mjs",
 			"!**/version-bump.mjs",
 			"!**/tests/fixtures/frontmatter_fence.json",
-			"!**/tests/fixtures/segment_v2.json"
+			"!**/tests/fixtures/segment_v2.json",
+			"!**/tests/fixtures/segment_v3.json"
 		]
 	},
 	"overrides": [
@@ -54,7 +55,7 @@
 			}
 		},
 		{
-			"includes": ["src/i18n/core/**"],
+			"includes": ["src/i18n/core/**", "src/direct-transfer-core/**"],
 			"formatter": { "indentWidth": 2 }
 		}
 	]

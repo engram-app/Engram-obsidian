@@ -444,6 +444,9 @@ export class NoteChannel {
 				folderOps: boolean;
 				/** Engram#2896: attachments go straight to storage, client-sealed. */
 				directAttachments: boolean;
+				/** Engram#3001: the formats a direct upload may seal
+				 *  (`attachment_formats`, [2] or [2, 3]), as sent. */
+				attachmentFormats: unknown;
 				/** The server's parts route for files over one request's cap. */
 				chunkedAttachmentUpload: boolean;
 		  }) => void)
@@ -1619,6 +1622,7 @@ export class NoteChannel {
 									attachment_hash_match?: unknown;
 									folder_ops?: unknown;
 									direct_attachments?: unknown;
+									attachment_formats?: unknown;
 									chunked_attachment_upload?: unknown;
 								};
 							};
@@ -1632,6 +1636,7 @@ export class NoteChannel {
 						attachmentHashMatch: response?.features?.attachment_hash_match === true,
 						folderOps: response?.features?.folder_ops === true,
 						directAttachments: response?.features?.direct_attachments === true,
+						attachmentFormats: response?.features?.attachment_formats,
 						chunkedAttachmentUpload:
 							response?.features?.chunked_attachment_upload === true,
 					});

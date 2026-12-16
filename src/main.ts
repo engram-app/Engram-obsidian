@@ -126,7 +126,6 @@ import {
 	upgradeRequiredMinVersion,
 } from "./upgrade-required";
 import { isVaultPath, logDroppedNonVault } from "./vault-path";
-import { loadWasmCore } from "./wasm-core";
 
 /** Generate a stable client ID for vault registration.
  *  Uses SHA-256 of the vault's absolute path (desktop) or name (mobile fallback). */
@@ -781,12 +780,8 @@ export default class EngramSyncPlugin extends Plugin {
 			"lifecycle",
 			`Plugin loading | v${this.manifest.version} | ${Platform.isMobile ? "mobile" : "desktop"}`,
 		);
-		// Not awaited: hashing/encoding use JS until the core is ready. Started
-		// after the remote logger exists so a failure (no WebAssembly, CSP) is
-		// not logged into the no-op logger and lost.
-		loadWasmCore().catch((e: unknown) =>
-			rlog().warn("lifecycle", `wasm core unavailable, using JS: ${errMsg(e)}`),
-		);
+		// The wasm core is not loaded here: the first attachment work loads it
+		// (src/wasm-core.ts), so plugin load never pays for unpacking it.
 
 		this.syncEngine = new SyncEngine(this.app, this.api, this.settings, async (data) => {
 			// Merge whichever of {lastSync, catchupSeq, manifestSeq} the engine handed us into
@@ -3062,6 +3057,7 @@ export default class EngramSyncPlugin extends Plugin {
 					this.api.setAttachmentBatchDelete(f.attachmentBatchDeleteOrigin);
 					this.api.setAttachmentHashMatch(f.attachmentHashMatch);
 					this.api.setDirectAttachments(f.directAttachments);
+					this.api.setAttachmentFormats(f.attachmentFormats);
 					this.api.setChunkedAttachmentUpload(f.chunkedAttachmentUpload);
 					void this.syncEngine.setFolderOpsEnabled(f.folderOps);
 					// Once per join, not per push: gates room-free diffs.
