@@ -54,7 +54,7 @@
 			}
 		},
 		{
-			"includes": ["src/i18n/core/**"],
+			"includes": ["src/i18n/core/**", "src/direct-transfer-core/**"],
 			"formatter": { "indentWidth": 2 }
 		}
 	]

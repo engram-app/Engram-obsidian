@@ -25,4 +25,4 @@ jobs:
 
       - name: direct-transfer core matches engram-app/Engram main
         run: |
-          scripts/check-vendored-core.sh frontend/src/api/direct-transfer-core src/direct-transfer-core direct-transfer-core-sync core.ts README.md
+          scripts/check-vendored-core.sh frontend/src/api/direct-transfer-core src/direct-transfer-core direct-transfer-core-sync core.ts segments.ts README.md
