@@ -18,6 +18,7 @@ import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
 import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
+import { sameCanvas } from "./crdt/canvas-codec";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import { flushTarget, sameNoteMeaning, splitFrontmatter } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
@@ -44,6 +45,7 @@ import {
 	BINARY_EXTENSIONS,
 	isCanvasPath as canvasPath,
 	isCrdtEligiblePath as crdtEligiblePath,
+	isNotePath,
 	TEXT_EXTENSIONS,
 } from "./file-kind";
 import { fileTimes, msToSeconds } from "./file-times";
@@ -64,6 +66,7 @@ import {
 import { cleanFolderPath } from "./folder-path";
 import {
 	ignoredPathProblem,
+	inboundAttachmentProblem,
 	inboundFileProblem,
 	inboundPathProblem,
 	UnsafeInboundPathError,
@@ -1364,7 +1367,7 @@ export class SyncEngine {
 			// this fallback is the ONLY thing standing between a remote rename and
 			// a recreate -- narrowing it too far silently reinstates the bug. A
 			// stranger's never-synced file has neither.
-			if (!this.syncState.has(at) && !this.baseStore?.get(at)) continue;
+			if (!this.isTracked(at) && !this.baseStore?.get(at)) continue;
 			if (this.app.vault.getFileByPath?.(at)) return at;
 		}
 		return undefined;
@@ -2154,7 +2157,7 @@ export class SyncEngine {
 	 *  A blocked untracked file stays untracked, so a sweep re-pushes it once
 	 *  the gate reopens. */
 	capBlocksCreate(path: string): boolean {
-		return !!this.notesCapGate?.isClosed() && !this.syncState.has(path);
+		return !!this.notesCapGate?.isClosed() && !this.isTracked(path);
 	}
 
 	/** A queued `crdt_create` for `path` waits while this device's own folder
@@ -2182,7 +2185,7 @@ export class SyncEngine {
 	 *  backoff's probe (its ack reopens bulk resends), and holding it let one
 	 *  bad note in the vault delay every new note for up to 10 min. */
 	private capHoldsNote(path: string): boolean {
-		return !!this.notesCapGate?.isCapClosed() && !this.syncState.has(path);
+		return !!this.notesCapGate?.isCapClosed() && !this.isTracked(path);
 	}
 
 	/** Whether a BULK push (sweep, startup push) must hold `f`: the gate is
@@ -2192,7 +2195,7 @@ export class SyncEngine {
 	private bulkCreateHeld(f: TFile): boolean {
 		const held =
 			!!this.notesCapGate?.isClosed() &&
-			!this.syncState.has(f.path) &&
+			!this.isTracked(f.path) &&
 			this.isCrdtEligible(f) &&
 			f.stat.size <= MAX_CRDT_NOTE_BYTES;
 		if (held) this.sweepWhenNamedHoldEnds(this.notesCapGate?.namedWaitMs());
@@ -2883,6 +2886,7 @@ export class SyncEngine {
 		if (!this.isCrdtEligiblePath(normalized)) return false;
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return false;
 		if (!this.needsColdReconcile(normalized, disk)) return false;
+		if (this.awaitsUpload(normalized)) return true; // the server never had this text
 		if (!noteId || typeof this.crdt?.hasUndeliveredOps !== "function") return true;
 		if (!this.crdt.hasUndeliveredOps(noteId)) return false;
 		// Project FIRST: it awaits hydration (and the persisted ack load). An
@@ -3379,7 +3383,9 @@ export class SyncEngine {
 	clearPushedBaselineForId(docId: string): void {
 		const path = this.noteIdMap?.pathForId(docId);
 		if (!path) return;
-		this.patchSyncedRow(normalizePath(path), { hash: 0, unbanked: true });
+		const np = normalizePath(path);
+		const unbanked = this.awaitsUpload(np) ? "never_sent" : true;
+		this.patchSyncedRow(np, { hash: 0, unbanked });
 	}
 
 	/** `ProviderRegistry.awaitsServerState` for a path. */
@@ -3553,6 +3559,8 @@ export class SyncEngine {
 			return server; // unreadable: nothing to protect that we can see
 		}
 		if (disk === server || !this.needsColdReconcile(normalized, disk)) return server;
+		// The codec re-formats a canvas: the same one is not a conflict.
+		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return server;
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return server;
 		const base = this.provableBase(normalized, server);
 		this.forgetDiscoveryBase(normalized); // read once: the doc has history now
@@ -4420,6 +4428,8 @@ export class SyncEngine {
 	 *  short-circuits the manifest fetch + the manifest-driven catch-up steps.
 	 *  Persisted under `manifestSeq`; wiped with the per-vault state. */
 	private manifestSeq = 0;
+	/** This session already read a full manifest to prove old rows (`catchUp`). */
+	private proofChecked = false;
 
 	/** Cursor value of the last validator rewind — bounds the validator to ONE
 	 *  re-serve per distinct discrepancy per session (see validateFromManifest).
@@ -4733,6 +4743,81 @@ export class SyncEngine {
 		}
 	}
 
+	/** Positive proof that the server held the file at `path` as a NOTE: a field
+	 *  only a server ack, the server's note feed or its manifest writes. The
+	 *  manifest delete pass may trash a note only on this. Neither a hash (an
+	 *  attachment row has one, see `inboundAttachmentProblem`) nor a note id (an
+	 *  unacked mint is saved, and looks acked after a restart) proves it. */
+	private hasServerNoteProof(path: string): boolean {
+		const row = this.syncState.get(path);
+		return (
+			row?.crdtHead != null ||
+			row?.seq != null ||
+			row?.version != null ||
+			row?.serverNote === true
+		);
+	}
+
+	/** A note with a sync row that proves nothing (`hasServerNoteProof`). */
+	private isUnprovenNote(path: string): boolean {
+		return isNotePath(path) && this.syncState.has(path) && !this.hasServerNoteProof(path);
+	}
+
+	/** A kept note `resendUnprovenNotes` queued for upload. Its row records only
+	 *  that the server never had the text, so a different server note landing
+	 *  here first reads as a conflict and ours is copied. It is not sync
+	 *  evidence: ask `isTracked`, not `syncState.has`, for that. */
+	awaitsUpload(path: string): boolean {
+		return this.syncState.get(path)?.unbanked === "never_sent" && this.isUnprovenNote(path);
+	}
+
+	/** This device has synced `path`: a row that is not just `awaitsUpload`. */
+	private isTracked(path: string): boolean {
+		return this.syncState.has(path) && !this.awaitsUpload(path);
+	}
+
+	/** Give a note the manifest lists at `path` its missing proof. Only when the
+	 *  row records the text disk holds: an attachment's row never does (it hashes
+	 *  base64), so a local note the server never had is not vouched for by
+	 *  another device's note at the same path. */
+	private async proveFromManifest(file: TFile, path: string, listedId?: string): Promise<void> {
+		if (!listedId || !this.isUnprovenNote(path)) return;
+		if (this.noteIdMap?.get(path) !== listedId) return;
+		const hash = fnv1a(await this.app.vault.cachedRead(file));
+		if (this.syncState.get(path)?.hash === hash)
+			this.patchSyncedRow(path, { serverNote: true });
+	}
+
+	/** Upload the notes the delete pass kept for want of proof, once the replay
+	 *  has had its say on renames and deletes (`liveIds`: the notes it saw).
+	 *  A "not synced" row (`awaitsUpload`) makes a note a push candidate for the
+	 *  next sweep and still protects its text until then. A pending mint, or one
+	 *  whose create is still queued, keeps its id. Any other id may be one the
+	 *  server has tombstoned, and a create under that is refused as
+	 *  `recently_deleted` or revives the old lineage, so the note gets a fresh
+	 *  one. Not while it is open: re-attaching an editor to a new doc can drop
+	 *  typing that is not saved yet. Returns how many wait for that. */
+	private resendUnprovenNotes(paths: string[], liveIds: ReadonlySet<string>): number {
+		let waiting = 0;
+		for (const path of paths) {
+			if (!this.app.vault.getFileByPath(path) || !this.isUnprovenNote(path)) continue;
+			if (this.awaitsUpload(path)) continue; // queued by an earlier pass
+			const id = this.noteIdMap?.get(path);
+			if (id && liveIds.has(id)) continue;
+			if (id && !this.isUnackedMint(id) && !this.crdtHasPendingOp?.(id)) {
+				if (this.isLiveBound(path) || this.isViewed(path)) {
+					waiting++;
+					continue;
+				}
+				this.noteIdMap?.mint(path);
+			}
+			this.dropPath(path); // the merge base too
+			this.stampSyncedRow(path, { hash: 0, unbanked: "never_sent" });
+			rlog().warn("pull", `Re-uploading a note with no server proof: ${noteRef(path)}`);
+		}
+		return waiting;
+	}
+
 	private getCrdtHead(path: string): string | undefined {
 		return this.syncState.get(normalizePath(path))?.crdtHead;
 	}
@@ -4917,8 +5002,8 @@ export class SyncEngine {
 	/** True when server data for `path` must not be written as a file here:
 	 *  a built-in ignore, or a file type the plugin does not sync. Logged, as
 	 *  the server should never send one. */
-	private refusesInboundFile(path: string): boolean {
-		const problem = inboundFileProblem(path, this.app.vault.configDir);
+	private refusesInboundFile(path: string, problemOf = inboundFileProblem): boolean {
+		const problem = problemOf(path, this.app.vault.configDir);
 		if (!problem) return false;
 		rlog().warn("pull", `Skipped an inbound file (${problem}): ${noteRef(path)}`);
 		return true;
@@ -6723,7 +6808,7 @@ export class SyncEngine {
 		// and a stale base is the same hazard with a copy of the content
 		// attached. A recreate at this path has no common ancestor to merge
 		// against anyway.
-		const hadSyncEvidence = this.syncState.has(normalizePath(path));
+		const hadSyncEvidence = this.isTracked(normalizePath(path));
 		this.dropPath(normalizePath(path));
 
 		// This trash APPLIED a remote change (trashRemotelyDeleted marked it):
@@ -9407,6 +9492,12 @@ export class SyncEngine {
 					return false;
 				}
 				const serverPath = resp.note.path;
+				// The version is the row's proof of this ack (`hasServerNoteProof`).
+				const acked: FileSyncState = {
+					hash,
+					version: resp.note.version,
+					serverHash: resp.note.content_hash,
+				};
 				if (file.path !== pushedPath) {
 					// Renamed locally while in flight; handleRename owns the new path.
 					devLog().log(
@@ -9437,7 +9528,7 @@ export class SyncEngine {
 					// just "already handled" rather than "deliberately skipped".
 					this.baseStore?.rename(normalizePath(pushedPath), normalizePath(serverPath));
 					this.dropPath(normalizePath(pushedPath), { dropBase: false });
-					this.stampSyncedRow(normalizePath(serverPath), { hash });
+					this.stampSyncedRow(normalizePath(serverPath), acked);
 					// The server MOVED the note (path sanitization), so the old path's
 					// claim is genuinely dead and must be released, not just
 					// forgotten: a forget hides the old key from `pathForId`, which
@@ -9447,7 +9538,7 @@ export class SyncEngine {
 					this.noteIdMap?.release(normalizePath(pushedPath));
 					this.noteIdMap?.set(normalizePath(serverPath), resp.note.id);
 				} else {
-					this.stampSyncedRow(normalizePath(file.path), { hash });
+					this.stampSyncedRow(normalizePath(file.path), acked);
 					this.noteIdMap?.set(normalizePath(file.path), resp.note.id);
 				}
 				if (file.path === pushedPath) {
@@ -10844,9 +10935,15 @@ export class SyncEngine {
 			// A switch while the manifest is in flight makes it the old vault's:
 			// its folders, deletes and change_seq must not land in the new one.
 			const switched = this.vaultFence();
+			// Rows with no proof (older plugins) get it from a full manifest, so
+			// ask for one once per session while any is left.
+			const proofDue =
+				!this.proofChecked &&
+				[...this.syncState.keys()].some((p) => this.isUnprovenNote(p));
 			const manifest = await this.api.getManifest(
-				this.manifestSeq > 0 ? this.manifestSeq : undefined,
+				this.manifestSeq > 0 && !proofDue ? this.manifestSeq : undefined,
 			);
+			if (manifest) this.proofChecked = true;
 			if (switched()) {
 				rlog().warn("pull", "catch-up dropped: the vault changed mid-fetch");
 				return { files: 0, failed: 0, deletes: 0 };
@@ -10878,12 +10975,23 @@ export class SyncEngine {
 				rlog().warn("pull", "catch-up dropped: the vault changed mid-pass");
 				return { files: 0, failed: 0, deletes: 0 };
 			}
-			await this.reconcileFromManifest(manifest, authGenAtFetch, rowSeqAtFetch);
+			const unproven: string[] = [];
+			await this.reconcileFromManifest(manifest, authGenAtFetch, rowSeqAtFetch, unproven);
 			const behind = this.validateFromManifest(manifest);
-			const { files, failed, deletes } = await this.catchupViaSeqReplay({
+			const replay = await this.catchupViaSeqReplay({
 				onFileApplied,
 				awaitCoalesced: opts.reportProgress,
 			});
+			const { files, failed, deletes } = replay;
+			const replayed =
+				replay.ran &&
+				replay.complete &&
+				failed === 0 &&
+				this.authGeneration === authGenAtFetch;
+			const waiting =
+				replayed && !switched()
+					? this.resendUnprovenNotes(unproven, replay.serverIds)
+					: unproven.length;
 			const poked = await this.healDivergedLiveBoundNotes(manifest);
 			try {
 				await this.syncExplicitFolders();
@@ -10903,6 +11011,7 @@ export class SyncEngine {
 				typeof manifest?.change_seq === "number" &&
 				behind === 0 &&
 				poked === 0 &&
+				waiting === 0 &&
 				!switched()
 			) {
 				this.setManifestSeq(manifest.change_seq);
@@ -11696,6 +11805,8 @@ export class SyncEngine {
 	 *  commit, or when the stage expires, whichever is first; both re-arm the
 	 *  push (`rearmHeldPush`). */
 	private holdForConvergence(path: string): boolean {
+		// A canvas merges by element, so its edits never wait for the server.
+		if (this.isCanvasPath(path)) return false;
 		const id = this.noteIdMap?.get(path);
 		const staged = id ? this.pendingConvergence.get(id) : undefined;
 		if (!id || staged === undefined) return false;
@@ -11817,6 +11928,12 @@ export class SyncEngine {
 			return;
 		}
 		try {
+			if (this.isCanvasPath(path) && !(await this.canvasLanded(path, noteId))) {
+				// Recording would mark an update applied that this device lacks.
+				rlog().warn("crdt", `canvas not on disk, nothing recorded: ${noteRef(path)}`);
+				this.releaseAfterHandshake(noteId, path);
+				return;
+			}
 			const boundFile = this.app.vault.getFileByPath(path);
 			const stored = this.syncState.get(path);
 			const localHash =
@@ -11834,7 +11951,14 @@ export class SyncEngine {
 			//
 			// Via markServerKnown so the placeholder can only fill a hole, never
 			// overwrite an authoritative head this note already has.
-			if (staged.content) this.markServerKnown(path);
+			//
+			// A canvas stages no text, so its doc answers. Unmarked, its first
+			// save went out as a create, was taken for the body that create sent
+			// (`ownBaseBody`), and the server's canvas was written over it.
+			const delivered = this.isCanvasPath(path)
+				? await this.crdt?.hasHistory(noteId)
+				: staged.content;
+			if (delivered) this.markServerKnown(path);
 			rlog().info(
 				"crdt",
 				`socket converge: STEP2 committed ${noteRef(path)} note_id=${noteId}`,
@@ -11846,6 +11970,15 @@ export class SyncEngine {
 			);
 		}
 		this.releaseAfterHandshake(noteId, path);
+	}
+
+	/** Whether disk holds the canvas its doc converged to. */
+	private async canvasLanded(path: string, noteId: string): Promise<boolean> {
+		await this.crdt?.flushSettled?.(noteId);
+		const file = this.app.vault.getFileByPath(path);
+		if (!file || !this.crdt || this.noteIdMap?.pathForId(noteId) !== path) return false;
+		const disk = await this.app.vault.cachedRead(file);
+		return sameCanvas(disk, await this.crdt.projectedText(noteId));
 	}
 
 	/** Drop a note's hold timer without re-running the push. True if one was set. */
@@ -12381,6 +12514,9 @@ export class SyncEngine {
 		);
 
 		const isAttachment = event.kind === "attachment";
+		// Before the blob_missing and delete branches: an attachment delete carries
+		// no id, so below it would resolve to the note at that path and trash it.
+		if (isAttachment && this.refusesInboundFile(event.path, inboundAttachmentProblem)) return;
 
 		// Never trust inline-EMPTY content when a content_hash is present (e2e
 		// test_34 "received=yes materialized=no"): the folder-rename cascade
@@ -13640,6 +13776,8 @@ export class SyncEngine {
 		manifest?: ManifestResponse | null,
 		authGenAtFetch?: number,
 		rowSeqAtFetch?: number,
+		/** Filled with the notes kept for want of proof (`resendUnprovenNotes`). */
+		unproven: string[] = [],
 	): Promise<void> {
 		// #283: capture the identity-swap counter BEFORE the manifest is read so a
 		// swap racing the fetch is detectable. When catchUp supplies a pre-fetched
@@ -13666,11 +13804,17 @@ export class SyncEngine {
 				...m.attachments.map((a) => normalizePath(a.path)),
 			]);
 
+			const listed = new Map(m.notes.map((n) => [normalizePath(n.path), n.id]));
+			const listedIds = new Set(listed.values());
+
 			// §F structural pass over local syncable files.
 			for (const file of this.app.vault.getFiles()) {
 				if (!this.isSyncable(file) || this.shouldIgnore(file.path)) continue;
 				const np = normalizePath(file.path);
-				if (serverPaths.has(np)) continue; // in manifest → content handled by catch-up
+				if (serverPaths.has(np)) {
+					await this.proveFromManifest(file, np, listed.get(np));
+					continue; // in manifest → content handled by catch-up
+				}
 				if (!this.syncState.has(np)) continue; // never synced → pushModifiedFiles handles it
 				// Synced AFTER the manifest fetch began (an upload acked while it was
 				// in flight): absent because it is newer than the snapshot, not
@@ -13682,6 +13826,17 @@ export class SyncEngine {
 				// confirmed: absent because the server still has it at the old
 				// path, not because anyone deleted it.
 				if (this.isPendingLocalMoveTarget(np)) continue;
+				// Listed at another path: renamed elsewhere, not deleted. The replay
+				// moves the file; trashing it here would leave the note to a second
+				// download, and a canvas whose doc is already whole gets none.
+				const id = this.noteIdMap?.get(np);
+				if (id && isNotePath(np) && listedIds.has(id)) continue;
+				// Nothing says the server ever had this note, so its absence is not
+				// a delete, and this may be the only copy: keep it.
+				if (this.isUnprovenNote(np)) {
+					unproven.push(np);
+					continue;
+				}
 
 				// In baseline but gone from the server → server-deleted while away.
 				try {
@@ -13822,7 +13977,16 @@ export class SyncEngine {
 					// uncomputable client-side), so this stage cannot be
 					// content-verified; commitCrdtConvergence keeps the pre-wave-5
 					// best-effort behavior for it (commit on the next non-empty frame).
-					this.stageAndConverge(noteId, path, entry.content_hash, null);
+					// The entry's own seq: committing without one erased the row's
+					// (`hasServerNoteProof`).
+					this.stageAndConverge(
+						noteId,
+						path,
+						entry.content_hash,
+						null,
+						undefined,
+						entry.seq,
+					);
 				} else {
 					// No hash to stage: still fire the re-handshake (pre-extraction
 					// behavior — the stage was conditional, the converge was not).
@@ -14052,7 +14216,22 @@ export class SyncEngine {
 			// the heal pool, which budgets it and closes the room on convergence
 			// (#658); later live deltas ride the note_yjs_update fan-out room-free.
 			if (this.isCanvasPath(normalized)) {
-				if (noteId) this.openRoomPooled(normalized, noteId, "canvas");
+				if (noteId) {
+					// Recorded by `commitCrdtConvergence`, once disk holds the canvas.
+					// A row older than what is recorded has nothing to add.
+					const known = this.syncState.get(normalized)?.seq;
+					if (change.content_hash && !(known != null && (change.seq ?? known) < known)) {
+						this.stageConvergence(
+							noteId,
+							normalized,
+							change.content_hash,
+							null,
+							change.version,
+							change.seq,
+						);
+					}
+					this.openRoomPooled(normalized, noteId, "canvas");
+				}
 				rlog().info(
 					"pull",
 					`CRDT canvas: enroll for Yjs convergence ${noteRef(change.path)}`,
@@ -14393,6 +14572,11 @@ export class SyncEngine {
 								);
 								return false;
 							}
+							// The copy holds the whole text now, so the load that follows
+							// may replace it on disk without copying it again.
+							if (this.awaitsUpload(normalized)) {
+								this.recordCrdtBaseline(normalized, localNow, { mergeBase: false });
+							}
 							new Notice(
 								t(
 									"Engram: sync conflict on {path} — your local edit was saved as {copy}",
@@ -14696,8 +14880,8 @@ export class SyncEngine {
 		// Only once there are attachment rows to check: this loads the wasm core.
 		const askServer = await this.api.canMatchAttachmentDigests();
 		for (const [path, rowHash] of lastHash) {
-			if (ruledOut.has(path) || this.shouldIgnore(path) || this.refusesInboundFile(path))
-				continue;
+			if (ruledOut.has(path) || this.shouldIgnore(path)) continue;
+			if (this.refusesInboundFile(path, inboundAttachmentProblem)) continue;
 			const landing = this.inboundLandingPath(path);
 			const file = this.app.vault.getFileByPath(landing);
 			if (!file) continue;
@@ -14768,7 +14952,7 @@ export class SyncEngine {
 		seq?: number,
 	): Promise<boolean> {
 		if (this.shouldIgnore(change.path)) return false;
-		if (this.refusesInboundFile(change.path)) return false;
+		if (this.refusesInboundFile(change.path, inboundAttachmentProblem)) return false;
 
 		// Fetched from the server's path (`change.path`), landed and recorded
 		// where the file lives here (see inboundLandingPath).
@@ -15125,6 +15309,11 @@ export class SyncEngine {
 		for (const issue of this.issues.all()) {
 			if (left <= 0) return;
 			if (issue.category !== "blob_missing" || !issue.rowHash) continue;
+			// Never healable: the row is refused at this path, so the issue is false.
+			if (this.refusesInboundFile(issue.path, inboundAttachmentProblem)) {
+				this.issues.clear(issue.path);
+				continue;
+			}
 			const synced = this.syncState.get(issue.path);
 			if (
 				synced?.serverHash !== issue.rowHash ||
@@ -16216,7 +16405,7 @@ export class SyncEngine {
 	private pushCandidates(sinceMs: number): TFile[] {
 		return this.app.vault.getFiles().filter((f: TFile) => {
 			if (!this.isSyncable(f) || this.shouldIgnore(f.path)) return false;
-			if (!this.syncState.has(f.path)) {
+			if (!this.isTracked(f.path)) {
 				// The server deleted this path after the row we held, and the file
 				// was not touched since: a copy the delete failed to remove, never a
 				// new file. Uploading it re-creates what the server deleted.
@@ -16303,7 +16492,7 @@ export class SyncEngine {
 			this.selfHealSince = startedAt;
 			return { ...idle, ran: true };
 		}
-		const untracked = candidates.filter((f) => !this.syncState.has(f.path)).length;
+		const untracked = candidates.filter((f) => !this.isTracked(f.path)).length;
 		const { pushed, failed } = await this.pushModifiedFiles(
 			new Date(this.selfHealSince).toISOString(),
 		);

@@ -497,13 +497,19 @@ export interface FileSyncState {
 	 *  or below this mark is history, not divergence — backfilling it reverts
 	 *  newer live-applied content). Never advances the global replay cursor. */
 	seq?: number;
+	/** The server listed this path as a note, under this device's id for it,
+	 *  while disk held the text the row records. Says only that the server had
+	 *  the note (see SyncEngine.hasServerNoteProof), nothing about content. */
+	serverNote?: true;
 	/** Set by a LOCAL rename until its relocating `crdt_create` is acked: the
 	 *  server still holds the note at the old path (see SyncEngine.renamePath). */
 	relocating?: true;
-	/** `hash: 0` set on purpose by `clearPushedBaselineForId` (the server
-	 *  dropped a frame: re-send), not a head-only placeholder. Cleared by the
-	 *  next recorded hash (`patchSyncedRow`, or a whole-row stamp). */
-	unbanked?: true;
+	/** `hash: 0` set on purpose, not a head-only placeholder. `true`: the
+	 *  server dropped a frame, so re-send (`clearPushedBaselineForId`).
+	 *  `"never_sent"`: a kept note queued for its first upload
+	 *  (`resendUnprovenNotes`, SyncEngine.awaitsUpload). Cleared by the next
+	 *  recorded hash (`patchSyncedRow`, or a whole-row stamp). */
+	unbanked?: true | "never_sent";
 }
 
 /** A single entry in the sync log ring buffer. */
