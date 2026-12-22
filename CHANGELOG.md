@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.46.0](https://github.com/engram-app/Engram-obsidian/compare/1.45.2...1.46.0) (2026-12-22)
+
+
+### Features
+
+* emit canonical frontmatter via Rust core ([#794](https://github.com/engram-app/Engram-obsidian/issues/794)) ([2a4da8a](https://github.com/engram-app/Engram-obsidian/commit/2a4da8a11ed10b6391adea5794a14d8b835da1bb))
+
+
+### Bug Fixes
+
+* upload notes refused at the cap once it lifts ([#809](https://github.com/engram-app/Engram-obsidian/issues/809)) ([2eb97fe](https://github.com/engram-app/Engram-obsidian/commit/2eb97febf35ea4438c93713efa205e5eeac6c945))
+
 ## [1.45.2](https://github.com/engram-app/Engram-obsidian/compare/1.45.1...1.45.2) (2026-12-22)
 
 
