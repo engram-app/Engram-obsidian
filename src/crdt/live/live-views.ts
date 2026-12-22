@@ -87,6 +87,7 @@ export interface CrdtLiveViewsDeps {
 	/** Optional: surface a last-release flush/projection failure (the doc is left
 	 *  resident in that case) instead of dropping the rejection on the floor. */
 	onReleaseError?: (path: string, err: unknown) => void;
+	isLoadUndecided?(noteId: string): boolean;
 	/** `SyncEngine.loadMergeBase`: the base for the load gate's reconcile. */
 	loadMergeBase?(path: string, server: string): Promise<string | null>;
 	/** `SyncEngine.keepConflictCopy`: the load gate's keep-both. */
@@ -151,6 +152,10 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 
 	awaitsServer(noteId: string): boolean {
 		return this.deps.manager.awaitsServerState(noteId);
+	}
+
+	isLoadUndecided(noteId: string): boolean {
+		return this.deps.isLoadUndecided?.(noteId) ?? false;
 	}
 
 	onLoadGateOpen(noteId: string, cb: () => void): () => void {

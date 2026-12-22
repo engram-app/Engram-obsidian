@@ -125,6 +125,9 @@ export interface LiveBindingCoordinator {
 	enroll(noteId: string): void;
 	/** The load gate holds this doc (`ProviderRegistry.awaitsServerState`). */
 	awaitsServer(noteId: string): boolean;
+	/** An earlier session left this note's first load unsettled
+	 *  (`SyncEngine.isLoadUndecided`): the editor and the doc hold two texts. */
+	isLoadUndecided?(noteId: string): boolean;
 	/** Run `cb` once if the load gate opens on an empty server state
 	 *  (`ProviderRegistry.onLoadGateOpen`); returns the unsubscribe. */
 	onLoadGateOpen(noteId: string, cb: () => void): () => void;
@@ -381,7 +384,10 @@ export class LiveBindingValue implements PluginValue {
 	private onReady(noteId: string, text: Y.Text): void {
 		// A newer attach (file switch / adopt) or destroy superseded this.
 		if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
-		this.reconcileAndGoLive(text);
+		// Two texts nobody has merged yet: keep both, never just adopt the doc's.
+		if (text.length > 0 && this.boundCoordinator?.isLoadUndecided?.(noteId))
+			this.resolveLoaded(text);
+		else this.reconcileAndGoLive(text);
 	}
 
 	/** Initial reconcile then activate. Delegates the decision to decideReconcile

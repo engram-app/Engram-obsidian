@@ -310,6 +310,70 @@ describe("the app closes before the copy is written", () => {
 		next.engine.importSyncState(JSON.parse(saved));
 		return { ...next, id };
 	}
+	test.each([[""], ["typed "]])(
+		"opened first, with %j typed: one copy with it",
+		async (typed) => {
+			const d = await nextStart();
+			const { open, end } = openEditors(d);
+			const pane = open(P);
+			if (typed) pane.type(0, typed);
+			await settle();
+			pane.save();
+			await settle();
+			await d.engine.settleLeftLoad(P, d.id); // cold start gets to it late
+			await settle();
+			expect(d.copies).toEqual([typed + MINE]);
+			expect([pane.text(), d.disk.get(P)]).toEqual([API, API]);
+			expect(await d.reg.projectedText(d.id)).toBe(API);
+			expect(d.engine.isLoadUndecided(d.id)).toBe(false);
+			pane.close();
+			end();
+		},
+	);
+	test("deleted by another device: its text is kept in a copy", async () => {
+		const d = await nextStart();
+		d.engine.crdt.hasUndeliveredOps = () => false;
+		expect(await d.engine.shouldKeepDriftCopy(P, MINE, d.id)).toBe(true);
+	});
+	test("six catch-up rows with nothing new: one copy", async () => {
+		const d = await nextStart();
+		d.engine.stageAndConverge = () => {}; // offline: nothing settles it in between
+		for (let seq = 2; seq < 8; seq++) {
+			const row = { id: d.id, path: P, content: API, content_hash: `h${seq}`, seq };
+			await d.engine.applyChange({ ...row, version: seq, deleted: false });
+		}
+		expect(d.copies).toEqual([MINE]);
+	});
+	test("the copy cannot be written: the Sync Center says so until it can", async () => {
+		const d = await nextStart();
+		const keep = d.engine.writeDriftConflictCopy;
+		d.engine.writeDriftConflictCopy = async () => {
+			throw new Error("disk full");
+		};
+		await d.engine.settleLeftLoad(P, d.id);
+		await d.engine.pushFile(d.files.get(P), true);
+		await settle();
+		expect(d.engine.issues.get(P)?.category).toBe("copy_failed");
+		expect(d.disk.get(P)).toBe(MINE);
+		d.engine.writeDriftConflictCopy = keep;
+		await d.engine.settleLeftLoad(P, d.id);
+		await settle();
+		expect(d.copies).toEqual([MINE]);
+		expect(d.engine.issues.get(P)).toBeUndefined();
+	});
+	test("a name too long for the conflict suffix is cut to fit", async () => {
+		const made: string[] = [];
+		const d = fmVault({ [P]: MINE });
+		delete d.engine.writeDriftConflictCopy; // the real one
+		d.engine.createFileWithFolders = async (p: string) => void made.push(p);
+		for (const name of ["n".repeat(250), "\u{1F600}".repeat(62)]) {
+			await d.engine.writeDriftConflictCopy(`Dir/${name}.md`, MINE);
+			const file = made.pop()?.slice("Dir/".length) as string;
+			expect(new TextEncoder().encode(file).length).toBeLessThanOrEqual(255);
+			expect(file).toMatch(/ \(conflict [^)]+\)\.md$/);
+			expect(file.isWellFormed()).toBe(true);
+		}
+	});
 	test.each([
 		["cold start", (d: any) => d.engine.settleLeftLoad(P, d.id)],
 		[

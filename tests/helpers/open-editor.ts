@@ -28,6 +28,7 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 		loadMergeBase: (p: string, server: string, id?: string, opened?: string | null) =>
 			d.engine.loadMergeBase(p, server, id, opened),
 		openLoads: d.engine,
+		isLoadUndecided: (id: string) => d.engine.isLoadUndecided(id),
 		keepConflictCopy: (p: string, text: string) => d.engine.keepConflictCopy(p, text),
 		restoreLocalText: (p, text) => d.engine.restoreLocalText(p, text),
 	} as any);

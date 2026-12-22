@@ -3279,6 +3279,7 @@ export default class EngramSyncPlugin extends Plugin {
 							resolveExistingId: (path) => this.noteIdMap.get(path),
 							flushToDisk: (path, content) =>
 								this.syncEngine.flushReleased(path, content),
+							isLoadUndecided: (id) => this.syncEngine.isLoadUndecided(id),
 							loadMergeBase: (path, server) =>
 								this.syncEngine.loadMergeBase(path, server),
 							keepConflictCopy: (path, text) =>
