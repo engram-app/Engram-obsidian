@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.45.1](https://github.com/engram-app/Engram-obsidian/compare/1.45.0...1.45.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* keep quoted frontmatter keys on sync ([#795](https://github.com/engram-app/Engram-obsidian/issues/795)) ([ce365da](https://github.com/engram-app/Engram-obsidian/commit/ce365da332ba3680eb68a19fa8fba3345b63b938))
+
 ## [1.45.0](https://github.com/engram-app/Engram-obsidian/compare/1.44.2...1.45.0) (2026-12-16)
 
 
