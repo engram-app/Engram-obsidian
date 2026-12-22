@@ -3028,7 +3028,12 @@ export class SyncEngine {
 		const normalized = normalizePath(path);
 		const before = this.fileLoads.get(normalized);
 		const load = (async () => {
-			if (before) await withTimeout(before, DISK_LIMIT_MS).catch(() => {});
+			if (before) {
+				await withTimeout(before, DISK_LIMIT_MS).catch(() => {});
+				// That write may have merged the file's text in: `content` is old.
+				const now = await this.currentDocText(normalized);
+				if (now?.trim()) content = now;
+			}
 			return (await this.writeCrdtNote(path, content, loadedId)) !== null;
 		})();
 		this.fileLoads.set(normalized, load);

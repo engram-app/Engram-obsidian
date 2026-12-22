@@ -572,6 +572,27 @@ describe("a note made here that the server accepted, edited while its create was
 		await d.reg.destroyAll();
 	});
 
+	test("a second first-load write with the text from before the merge: no copy", async () => {
+		const sent = "one\n\ntwo\n";
+		const d = fmDevice("queued", `${sent}typed\n`, inSession());
+		d.engine.ownGenesis.set(d.ID, sent);
+		const write = d.engine.writeCrdtNote.bind(d.engine);
+		let second: Promise<boolean> | undefined;
+		d.engine.writeCrdtNote = (...args: any[]) => {
+			// Queued while the first is writing, so it carries the unmerged text.
+			second ??= Promise.resolve().then(() => d.engine.flushFromCrdt(d.PATH, sent, d.ID));
+			return (write as any)(...args);
+		};
+		await d.reg.applyRemoteUpdate(d.ID, stateOf(sent), 0);
+		expect(second).toBeDefined();
+		await second;
+		await settle();
+		expect(d.copies).toEqual([]);
+		expect(d.disk.get(d.PATH)).toBe(`${sent}typed\n`);
+		expect(await d.reg.projectedText(d.ID)).toBe(`${sent}typed\n`);
+		await d.reg.destroyAll();
+	});
+
 	test("another note's text under another id is still a race: one copy", async () => {
 		const d = fmDevice("plain", MINE, inSession());
 		d.engine.stampOwnGenesis("our-own-id", d.PATH, MINE); // our create, answered with d.ID
