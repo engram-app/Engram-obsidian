@@ -2972,7 +2972,7 @@ export class SyncEngine {
 		if (!this.isCrdtEligiblePath(normalized)) return false;
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return false;
 		if (!this.needsColdReconcile(normalized, disk)) return false;
-		if (this.awaitsUpload(normalized)) return true; // the server never had this text
+		if (this.isUnsyncedNewFile(normalized)) return true; // the server never had this text
 		if (!noteId || typeof this.crdt?.hasUndeliveredOps !== "function") return true;
 		if (!this.crdt.hasUndeliveredOps(noteId)) return false;
 		// Project FIRST: it awaits hydration (and the persisted ack load). An
@@ -14922,7 +14922,7 @@ export class SyncEngine {
 							}
 							// The copy holds the whole text now, so the load that follows
 							// may replace it on disk without copying it again.
-							if (this.awaitsUpload(normalized)) {
+							if (this.isUnsyncedNewFile(normalized)) {
 								this.recordCrdtBaseline(normalized, localNow, { mergeBase: false });
 							}
 							new Notice(
