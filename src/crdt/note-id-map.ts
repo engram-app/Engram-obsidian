@@ -140,8 +140,10 @@ export class NoteIdMap {
 	 *  asked `get` and decided to mint (pushFile, queue replay). Pending until
 	 *  `confirmUpload`, so its claim is not published before then. */
 	mint(path: string): string {
+		const before = this.store.get(path);
 		const id = this.store.mint(path);
 		this.flush();
+		if (before !== null) this.onIdChanged?.(path);
 		return id;
 	}
 
@@ -185,7 +187,7 @@ export class NoteIdMap {
 		if (before !== null && before !== id) this.onIdChanged?.(path);
 	}
 
-	/** Fired when `set` moves `path` off an id it already resolved to (a
+	/** Fired when `set` or `mint` moves `path` off an id it already resolved to (a
 	 *  manifest heal replacing a stray local mint, a cross-wire repair). An
 	 *  editor binding re-resolves its id only inside a CM update, so an idle
 	 *  editor bound under the old id stays on that dead doc while the wire syncs

@@ -4735,16 +4735,27 @@ export class SyncEngine {
 		}
 	}
 
-	/** True when the sync row at a note's path was recorded by an attachment
-	 *  there (plugins before `inboundAttachmentProblem` did that) and never by the
-	 *  note sync: a hash pair only, and no note id the server has acknowledged. */
-	private isAttachmentRowOnNote(path: string): boolean {
+	/** Positive proof that the server held the file at `path` as a NOTE: a field
+	 *  only a server ack or the server's note feed writes. The manifest delete
+	 *  pass may trash a note only on this. Neither a hash (an attachment row
+	 *  has one, see `inboundAttachmentProblem`) nor a note id (an unacked mint
+	 *  is saved, and looks acked after a restart) proves it. */
+	private hasServerNoteProof(path: string): boolean {
 		const row = this.syncState.get(path);
-		if (!row?.serverHash || !isNotePath(path)) return false;
-		if (row.crdtHead != null || row.seq !== undefined || row.version !== undefined)
-			return false;
+		return row?.crdtHead != null || row?.seq != null || row?.version != null;
+	}
+
+	/** Make the note at `path` a push candidate again, as a new note: without a
+	 *  row the next sweep sends it. A pending mint (or one whose create is still
+	 *  queued) keeps its id. Any other id may be one the server has tombstoned,
+	 *  and a create under that is refused as `recently_deleted` or revives the
+	 *  old lineage, so the note gets a fresh one. */
+	private resendAsNewNote(path: string): void {
+		this.dropPath(path);
 		const id = this.noteIdMap?.get(path);
-		return !id || this.isUnackedMint(id);
+		if (id && !this.isUnackedMint(id) && !this.crdtHasPendingOp?.(id)) {
+			this.noteIdMap?.mint(path);
+		}
 	}
 
 	private getCrdtHead(path: string): string | undefined {
@@ -9421,6 +9432,12 @@ export class SyncEngine {
 					return false;
 				}
 				const serverPath = resp.note.path;
+				// The version is the row's proof of this ack (`hasServerNoteProof`).
+				const acked: FileSyncState = {
+					hash,
+					version: resp.note.version,
+					serverHash: resp.note.content_hash,
+				};
 				if (file.path !== pushedPath) {
 					// Renamed locally while in flight; handleRename owns the new path.
 					devLog().log(
@@ -9451,7 +9468,7 @@ export class SyncEngine {
 					// just "already handled" rather than "deliberately skipped".
 					this.baseStore?.rename(normalizePath(pushedPath), normalizePath(serverPath));
 					this.dropPath(normalizePath(pushedPath), { dropBase: false });
-					this.stampSyncedRow(normalizePath(serverPath), { hash });
+					this.stampSyncedRow(normalizePath(serverPath), acked);
 					// The server MOVED the note (path sanitization), so the old path's
 					// claim is genuinely dead and must be released, not just
 					// forgotten: a forget hides the old key from `pathForId`, which
@@ -9461,7 +9478,7 @@ export class SyncEngine {
 					this.noteIdMap?.release(normalizePath(pushedPath));
 					this.noteIdMap?.set(normalizePath(serverPath), resp.note.id);
 				} else {
-					this.stampSyncedRow(normalizePath(file.path), { hash });
+					this.stampSyncedRow(normalizePath(file.path), acked);
 					this.noteIdMap?.set(normalizePath(file.path), resp.note.id);
 				}
 				if (file.path === pushedPath) {
@@ -13699,10 +13716,14 @@ export class SyncEngine {
 				// confirmed: absent because the server still has it at the old
 				// path, not because anyone deleted it.
 				if (this.isPendingLocalMoveTarget(np)) continue;
-				// The row came from an attachment, so its absence says nothing about
-				// the note here, which the server may never have had.
-				if (this.isAttachmentRowOnNote(np)) {
-					rlog().info("pull", `Reconcile: kept a never-synced note: ${noteRef(np)}`);
+				// Nothing says the server ever had this note, so its absence is not
+				// a delete, and this may be the only copy: keep it and upload it.
+				if (isNotePath(np) && !this.hasServerNoteProof(np)) {
+					this.resendAsNewNote(np);
+					rlog().warn(
+						"pull",
+						`Reconcile: kept a note with no server proof, re-uploading: ${noteRef(np)}`,
+					);
 					continue;
 				}
 
@@ -13845,7 +13866,16 @@ export class SyncEngine {
 					// uncomputable client-side), so this stage cannot be
 					// content-verified; commitCrdtConvergence keeps the pre-wave-5
 					// best-effort behavior for it (commit on the next non-empty frame).
-					this.stageAndConverge(noteId, path, entry.content_hash, null);
+					// The entry's own seq: committing without one erased the row's
+					// (`hasServerNoteProof`).
+					this.stageAndConverge(
+						noteId,
+						path,
+						entry.content_hash,
+						null,
+						undefined,
+						entry.seq,
+					);
 				} else {
 					// No hash to stage: still fire the re-handshake (pre-extraction
 					// behavior — the stage was conditional, the converge was not).

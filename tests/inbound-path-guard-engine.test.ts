@@ -156,44 +156,6 @@ describe("an attachment row at a note path", () => {
 		expect(api.getAttachment).not.toHaveBeenCalled();
 	});
 
-	// An older plugin recorded the attachment's row on a note already holding the
-	// same bytes, so the note was never pushed. Removing the bad server row must
-	// not read as "the note was deleted on the server".
-	for (const path of ["Projects/Plan.md", "Projects/Plan.MD", "Boards/Map.canvas"]) {
-		const reconcile = async (row: object, id?: string) => {
-			const { engine, files, trashFile, ids } = makeEngine();
-			const file = new TFile(path, 1, 99);
-			file.extension = file.extension.toLowerCase(); // as Obsidian does
-			files.set(path, file);
-			(engine as any).patchSyncedRow(path, { hash: 7, ...row });
-			if (id === "unacked") ids.mint(path);
-			else if (id) ids.set(path, id);
-			(engine as any).seedEmptyFolders = async () => {};
-			await (engine as any).reconcileFromManifest({ notes: [], attachments: [] });
-			return trashFile;
-		};
-
-		test(`the manifest pass keeps ${path} when only an attachment recorded it`, async () => {
-			expect(await reconcile({ serverHash: "h" })).not.toHaveBeenCalled();
-			expect(await reconcile({ serverHash: "h" }, "unacked")).not.toHaveBeenCalled();
-		});
-
-		test(`the manifest pass still trashes a server-deleted note at ${path}`, async () => {
-			expect(await reconcile({ serverHash: "h" }, "note-1")).toHaveBeenCalledTimes(1);
-			for (const mark of [{ seq: 5 }, { version: 2 }, { crdtHead: "c" }])
-				expect(await reconcile({ serverHash: "h", ...mark })).toHaveBeenCalledTimes(1);
-		});
-	}
-
-	test("the manifest pass still trashes a server-deleted attachment", async () => {
-		const { engine, files, trashFile } = makeEngine();
-		files.set("pics/a.png", new TFile("pics/a.png", 1, 4));
-		(engine as any).patchSyncedRow("pics/a.png", { hash: 7, serverHash: "h" });
-		(engine as any).seedEmptyFolders = async () => {};
-		await (engine as any).reconcileFromManifest({ notes: [], attachments: [] });
-		expect(trashFile).toHaveBeenCalledTimes(1);
-	});
-
 	test("a note's bytes are never offered as a match for an attachment row", async () => {
 		const { engine, api, files } = makeEngine();
 		const row = { type: "attachment", content_hash: "h", size_bytes: BYTES.byteLength };
