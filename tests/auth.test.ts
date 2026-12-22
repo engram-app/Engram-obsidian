@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from "bun:test";
 import { ApiKeyAuth, OAuthAuth, seededAccessToken } from "../src/auth";
 import type { EngramSyncSettings } from "../src/types";
 import { DEFAULT_SETTINGS } from "../src/types";
@@ -681,6 +681,73 @@ describe("OAuthAuth: a refresh whose response is lost", () => {
 
 		expect(saved).toEqual(["engram_rt_2"]);
 		expect(auth.getRefreshToken()).toBe("engram_rt_2");
+	});
+
+	it.each([
+		["a 401", () => Promise.reject(Object.assign(new Error("401"), { status: 401 }))],
+		["a network error", () => Promise.reject(new Error("net::ERR_FAILED"))],
+		["a second token pair", () => Promise.resolve(tokens(2))],
+	])("a late response survives the open retry ending in %s", async (_name, outcome) => {
+		const saved: unknown[] = [];
+		const invalidated = mock(() => {});
+		let respondLate!: (v: unknown) => void;
+		let endRetry!: (v: unknown) => void;
+		const refresh = mock()
+			.mockReturnValueOnce(new Promise((r) => (respondLate = r)))
+			.mockReturnValueOnce(new Promise((r) => (endRetry = r)));
+		const auth = new OAuthAuth(
+			"engram_rt_0",
+			"vault-1",
+			"user@test.com",
+			refresh,
+			(t) => {
+				saved.push(t.refreshToken);
+			},
+			null,
+			0,
+			invalidated,
+		);
+
+		auth.getToken().catch(() => {});
+		await advance(15_000);
+		await advance(4_000);
+		expect(refresh).toHaveBeenCalledTimes(2);
+		let parked = "";
+		auth.getToken().then(
+			(t) => (parked = t),
+			(e: Error) => (parked = `rejected: ${e.message}`),
+		);
+		respondLate(tokens(1));
+		await settleMicrotasks();
+		endRetry(outcome());
+		await settleMicrotasks();
+
+		expect(parked).toBe("jwt_1");
+		expect(invalidated).not.toHaveBeenCalled();
+		expect(auth.isAuthenticated()).toBe(true);
+		expect(auth.getRefreshToken()).toBe("engram_rt_1");
+		expect(saved).toEqual(["engram_rt_1"]);
+		expect(await auth.getToken()).toBe("jwt_1");
+		expect(refresh).toHaveBeenCalledTimes(2);
+	});
+
+	it("a retry timer that fires after sleep does not present the token", async () => {
+		const refresh = mock(async () => {
+			throw new Error("net::ERR_NETWORK_IO_SUSPENDED");
+		});
+		const auth = build(refresh);
+
+		await expect(auth.getToken()).rejects.toThrow();
+		// Not setSystemTime: bun drops it as soon as the timers advance.
+		const awake = Date.now() + 2 * 3_600_000;
+		const clock = spyOn(Date, "now").mockImplementation(() => awake);
+		try {
+			await advance(5_000);
+		} finally {
+			clock.mockRestore();
+		}
+
+		expect(refresh).toHaveBeenCalledTimes(1);
 	});
 
 	it.each(["dispose", "signOut"] as const)(

@@ -236,8 +236,10 @@ export class OAuthAuth implements AuthProvider {
 		}
 		const presented = this.refreshToken;
 		const pending = this.refreshFn(presented);
+		let answered = false;
 		try {
 			const result = await withTimeout(pending, REFRESH_TIMEOUT_MS);
+			answered = true;
 			if (this.disposed) {
 				// Disposed mid-flight: serve the (still-valid) access token to the
 				// callers already parked on this refresh so an in-progress sync
@@ -250,12 +252,21 @@ export class OAuthAuth implements AuthProvider {
 				);
 				return result.access_token;
 			}
+			// A late reply moved the chain on while this one was open: keep that.
+			if (this.refreshToken !== presented) return this.accessToken ?? result.access_token;
 			return await this.adopt(result);
 		} catch (err) {
 			if (this.disposed) {
 				// The disposed provider's fate says nothing about the live chain —
 				// no state mutation, no logging, and never onAuthInvalidated (which
 				// would clear the NEW provider's persisted auth).
+				throw err;
+			}
+			if (!answered && this.refreshToken !== presented) {
+				// Same case, but this one failed. That says nothing about the token
+				// held now, so it must neither drop it nor sign the user out.
+				rlog().warn("auth", `superseded OAuth refresh failed: ${errMsg(err)}`);
+				if (this.accessToken) return this.accessToken;
 				throw err;
 			}
 			this.authenticated = false;
@@ -329,6 +340,8 @@ export class OAuthAuth implements AuthProvider {
 		if (Date.now() + delay - startedAt > LOST_RESPONSE_WINDOW_MS) return;
 		this.retryTimer = window.setTimeout(() => {
 			this.retryTimer = null;
+			// Sleep delays timers by hours: past the window a retry cannot help.
+			if (Date.now() - startedAt > LOST_RESPONSE_WINDOW_MS) return;
 			// Failure is already logged by doRefresh and leaves the next try to callers.
 			this.tokenOrRefresh({ startedAt, attempt: attempt + 1 }).catch(() => {});
 		}, delay);
