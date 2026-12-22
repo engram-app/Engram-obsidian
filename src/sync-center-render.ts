@@ -50,6 +50,7 @@ const CATEGORY_ORDER: SyncIssueCategory[] = [
 	"unsupported",
 	"auth",
 	"conflict",
+	"copy_failed",
 	"name_taken",
 	"blob_missing",
 	"server",

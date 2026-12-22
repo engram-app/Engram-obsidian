@@ -3490,6 +3490,7 @@ export class SyncEngine {
 		opts?: { markCreated?: boolean; mergeBase?: false | "if-doc-holds" },
 	): void {
 		this.heldCopies.delete(normalized);
+		if (this.issues.get(normalized)?.category === "copy_failed") this.issues.clear(normalized);
 		this.patchSyncedRow(
 			normalized,
 			{
@@ -3764,6 +3765,7 @@ export class SyncEngine {
 					"conflict",
 					`load interlock: copy failed for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
 				);
+				this.reportCopyFailed(normalized, e);
 			}
 			// No copy: force the edit into the note (possibly dirty, never lost), or
 			// with no base, leave disk as it is.
@@ -3990,6 +3992,22 @@ export class SyncEngine {
 		for (const noteId of [...this.heldForServer]) void this.loadServerState(noteId);
 	}
 
+	/** The note stays as it is and unsynced until its copy can be written: show
+	 *  it in the Sync Center. Cleared by the next recorded baseline. */
+	private reportCopyFailed(path: string, err: unknown): void {
+		const now = Date.now();
+		this.issues.record({
+			path,
+			kind: "note",
+			category: "copy_failed",
+			message: errMsg(err, path),
+			firstFailedAt: now,
+			lastFailedAt: now,
+			attempts: 1,
+		});
+		this.emitStatus();
+	}
+
 	/** Keep `text` beside `path` as a conflict copy (the keep-both of the
 	 *  load gate's open editor, or of a conflicting disk merge). False when
 	 *  the copy could not be written. */
@@ -4011,6 +4029,7 @@ export class SyncEngine {
 				"conflict",
 				`${why}: keep-both copy failed for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
 			);
+			this.reportCopyFailed(normalized, e);
 			return false;
 		}
 	}
@@ -14906,6 +14925,7 @@ export class SyncEngine {
 									"conflict",
 									`drift-copy capture failed for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
 								);
+								this.reportCopyFailed(normalized, e);
 							}
 							if (copy === null) {
 								// The local edit could NOT be backed up. Do NOT converge:
@@ -18574,15 +18594,24 @@ export class SyncEngine {
  *  in-place modify that silently clobbers the first copy. Keeps the file's own
  *  extension, whatever it is: a canvas copy stays a canvas, and an
  *  attachment copy stays an image (a `.md` suffix made Obsidian read the
- *  only copy of the bytes as a note). A name with no extension gets `.md`. */
+ *  only copy of the bytes as a note). A name with no extension gets `.md`. A
+ *  long name is cut to fit a file system's limit, or no copy could be made. */
 function conflictCopyPath(normalized: string): string {
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 	const dot = normalized.lastIndexOf(".");
 	const hasExt = dot > normalized.lastIndexOf("/") + 1;
 	const base = hasExt ? normalized.slice(0, dot) : normalized;
-	const ext = hasExt ? normalized.slice(dot + 1) : "md";
-	return `${base} (conflict ${stamp}).${ext}`;
+	const suffix = ` (conflict ${stamp}).${hasExt ? normalized.slice(dot + 1) : "md"}`;
+	const slash = base.lastIndexOf("/") + 1;
+	const room = MAX_FILE_NAME_BYTES - utf8Bytes(suffix);
+	let name = [...base.slice(slash)];
+	while (utf8Bytes(name.join("")) > room) name = name.slice(0, -1);
+	return `${base.slice(0, slash)}${name.join("").trimEnd()}${suffix}`;
 }
+
+/** What common file systems allow for one name. */
+const MAX_FILE_NAME_BYTES = 255;
+const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
 
 /** A path compared without case or Unicode-normalization differences. */
 function foldPath(path: string): string {

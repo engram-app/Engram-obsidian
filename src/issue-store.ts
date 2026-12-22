@@ -303,6 +303,7 @@ export function issueDisposition(
 		case "unsupported":
 		case "auth":
 		case "conflict":
+		case "copy_failed":
 		case "name_taken":
 		case "frontmatter":
 		case "blob_missing":
@@ -377,6 +378,13 @@ export function remediation(
 			return {
 				title: t("Unresolved conflict"),
 				hint: t("Open the file to resolve the conflict, then sync again."),
+			};
+		case "copy_failed":
+			return {
+				title: t("Couldn't save a second copy"),
+				hint: t(
+					"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.",
+				),
 			};
 		case "name_taken":
 			return {

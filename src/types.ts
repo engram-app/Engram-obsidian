@@ -531,6 +531,8 @@ export type SyncIssueCategory =
 	| "server"
 	| "network"
 	| "conflict"
+	/** The copy that keeps this device's text could not be written. */
+	| "copy_failed"
 	/** The server already holds this name (another note or folder). */
 	| "name_taken"
 	| "needs_pro"
