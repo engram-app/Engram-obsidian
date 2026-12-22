@@ -60,7 +60,8 @@ pre-push:
         # esbuild.config.mjs, .githooks/*, and package.json *unless* the
         # only edit is its version line (mirrors the backend mix.exs strip).
         TEST_AFFECTING_REGEX='\.(ts|tsx)$|^bun\.lock$|^tsconfig.*\.json$|^esbuild\.config\.mjs$|^\.githooks/|^package\.json$'
-        AFFECTING="$(git diff --name-only origin/main...HEAD 2>/dev/null | grep -E "$TEST_AFFECTING_REGEX" || true)"
+        # --no-renames lists the old path too, so tests still importing it run.
+        AFFECTING="$(git diff --name-only --no-renames origin/main...HEAD 2>/dev/null | grep -E "$TEST_AFFECTING_REGEX" || true)"
         if [ "$(echo "$AFFECTING" | tr -d '\n ')" = "package.json" ]; then
           NON_VERSION_DIFF="$(git diff --unified=0 origin/main...HEAD -- package.json 2>/dev/null \
             | grep -E '^[+-]' \
