@@ -119,8 +119,9 @@ export async function setup(serverHash?: string, kept?: Kept) {
 			if (net.mode === "refused") return false;
 			const dec = decoding.createDecoder(fromB64(b64));
 			decoding.readVarUint(dec);
-			if (net.mode === "up" && decoding.readVarUint(dec) === 2) {
-				Y.applyUpdate(server, updateOf(b64));
+			if (net.mode === "up") {
+				// 0 is a state vector: no content, answered all the same.
+				if (decoding.readVarUint(dec) !== 0) Y.applyUpdate(server, updateOf(b64));
 				void Promise.resolve().then(onStored); // the server's reply
 			}
 			return true;
@@ -196,6 +197,18 @@ export async function setup(serverHash?: string, kept?: Kept) {
 			await settle();
 		},
 		net,
+		/** The whole doc is sent and acked; frames refused before that stay buffered. */
+		fullStateAck: async () => {
+			const receipt = await registry.encodeDeliveryReceipt(ID);
+			Y.applyUpdate(server, await registry.encodeStateAsUpdate(ID));
+			registry.markDelivered(ID, receipt);
+			await settle();
+		},
+		/** Offer the buffered frames again (the create gate opened). */
+		flushHeld: async () => {
+			await registry.flushHeldState(ID);
+			await settle();
+		},
 		/** From now on the note's IndexedDB store takes no write (quota): the doc's
 		 *  own only, or its bookkeeping too. */
 		stopSaving: async (what: "doc" | "all") => {

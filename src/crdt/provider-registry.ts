@@ -649,12 +649,13 @@ export class ProviderRegistry {
 			// here could silently drift from the shipped one (it did: the suite
 			// exercised only the duplicate, so #1130 could regress green).
 			// The frame is this doc's bytes, so it carries this doc's generation.
-			send: (frame, kind) => {
-				const era = entry.confirmEra;
-				return this.opts.send(noteId, frame, kind, entry.gen, () => {
+			send: (frame, kind, era) =>
+				this.opts.send(noteId, frame, kind, entry.gen, () => {
 					if (kind === "op") this.opStored(noteId, entry, era);
-				});
-			},
+				}),
+			// Taken when the edit is made: a frame held back past a full-state ack
+			// was covered by that ack and must not count for newer edits.
+			era: () => entry.confirmEra,
 
 			onSynced: () => {
 				this.opts.onSynced?.(noteId);

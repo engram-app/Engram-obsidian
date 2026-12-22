@@ -277,6 +277,37 @@ test("the server storing a later edit does not confirm an earlier lost one", asy
 	expect(kept(n)).toEqual([`${want} T3.`]);
 });
 
+test("a frame held back past a full-state ack does not answer for a later lost edit", async () => {
+	const n = await setup();
+	const edit = async (text: string, mode: "up" | "refused" | "lost") => {
+		n.net.mode = mode;
+		n.append(text);
+		await n.push();
+		await settle();
+	};
+	await edit(" T1.", "refused");
+	n.net.mode = "up";
+	await n.fullStateAck();
+	await n.flushHeld();
+	await edit(" T2.", "lost");
+	await edit(" T3.", "up");
+	expect(row(n).unconfirmed).toBe(true);
+	await n.rejoin();
+	await n.sweep();
+	await settle();
+	expect(n.serverText()).toBe(`${START} T1. T2. T3.`);
+});
+
+test("the server's answer to a handshake frame confirms no edit", async () => {
+	const n = await folded("startup", "lost");
+	n.net.mode = "up";
+	(n.registry as any).entries.get(n.map.get(PATH)).provider.requestMissing();
+	await settle();
+	expect(row(n).unconfirmed).toBe(true);
+	await n.remoteDelete("live");
+	expect(kept(n)).toEqual([want]);
+});
+
 test("a skipped push, a server row and a new note id leave the mark on", async () => {
 	const n = await folded("startup", "lost");
 	expect(await n.push()).toBe(false);
