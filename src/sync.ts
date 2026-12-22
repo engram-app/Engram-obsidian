@@ -10424,7 +10424,9 @@ export class SyncEngine {
 			id: null,
 			onRow: (c) => {
 				if (c.type === "attachment") {
-					if (c.path) attachments.set(c.path, { deleted: c.deleted });
+					// A refused row is never applied, so it is not a pending download.
+					if (c.path && !inboundAttachmentProblem(c.path, this.app.vault.configDir))
+						attachments.set(c.path, { deleted: c.deleted });
 				} else if (c.id && c.path) {
 					// Both guards: an id-less or path-less row (a folder-marker op
 					// leaking into the note feed, mirrored from applyOp) would key
@@ -12382,6 +12384,9 @@ export class SyncEngine {
 		);
 
 		const isAttachment = event.kind === "attachment";
+		// Before the blob_missing and delete branches: an attachment delete carries
+		// no id, so below it would resolve to the note at that path and trash it.
+		if (isAttachment && this.refusesInboundFile(event.path, inboundAttachmentProblem)) return;
 
 		// Never trust inline-EMPTY content when a content_hash is present (e2e
 		// test_34 "received=yes materialized=no"): the folder-rename cascade
@@ -15126,6 +15131,11 @@ export class SyncEngine {
 		for (const issue of this.issues.all()) {
 			if (left <= 0) return;
 			if (issue.category !== "blob_missing" || !issue.rowHash) continue;
+			// Never healable: the row is refused at this path, so the issue is false.
+			if (this.refusesInboundFile(issue.path, inboundAttachmentProblem)) {
+				this.issues.clear(issue.path);
+				continue;
+			}
 			const synced = this.syncState.get(issue.path);
 			if (
 				synced?.serverHash !== issue.rowHash ||

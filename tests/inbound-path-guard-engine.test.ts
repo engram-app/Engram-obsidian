@@ -50,8 +50,9 @@ function makeEngine(configDir = ".obsidian") {
 		mock().mockResolvedValue(undefined),
 	);
 	engine.setReady();
-	engine.setNoteIdMap(new NoteIdMap());
-	return { engine, vault, files, trashFile };
+	const ids = new NoteIdMap();
+	engine.setNoteIdMap(ids);
+	return { engine, vault, files, trashFile, ids };
 }
 
 async function pullAttachment(engine: SyncEngine, path: string) {
@@ -111,6 +112,25 @@ describe("an attachment row at a note path", () => {
 			expect(trashFile).not.toHaveBeenCalled();
 			expect(files.has(path)).toBe(true);
 		});
+
+		for (const [name, event] of [
+			["delete", { event_type: "delete" }],
+			["upsert", { event_type: "upsert", content_hash: "h" }],
+			["blob_missing", { event_type: "upsert", content_hash: "h", blob_missing: true }],
+		] as const) {
+			test(`a live attachment ${name} leaves the note at ${path} alone`, async () => {
+				const { engine, vault, files, trashFile, ids } = makeEngine();
+				files.set(path, new TFile(path, 1, 99));
+				ids.set(path, "note-1");
+
+				await engine.handleStreamEvent({ ...event, kind: "attachment", path } as any);
+
+				expect(trashFile).not.toHaveBeenCalled();
+				expect(vault.modifyBinary).not.toHaveBeenCalled();
+				expect(ids.get(path)).toBe("note-1");
+				expect(engine.issues.get(path)).toBeUndefined();
+			});
+		}
 
 		test(`never creates ${path}`, async () => {
 			const { engine, vault } = makeEngine();
