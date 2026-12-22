@@ -13,6 +13,7 @@ import { describe, expect, test } from "bun:test";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
 import { fnv1a } from "../src/content-hash";
+import { seedContentInto } from "../src/crdt/note-seed";
 import { isUpdateFrame, toB64 } from "../src/crdt/wire";
 import { FM_SHAPES, fmDevice, fmVault } from "./helpers/first-sync-fm";
 import { openEditors } from "./helpers/open-editor";
@@ -728,8 +729,9 @@ describe("review of the first version", () => {
 		const d = fmDevice(name, "base\n");
 		const server = new Y.Doc();
 		const text = server.getText("content");
-		const push = (t: string) => {
+		const push = (t: string, cut = 0) => {
 			const before = Y.encodeStateVector(server);
+			text.delete(0, cut);
 			text.insert(text.length, t);
 			return d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(server, before), 0);
 		};
@@ -787,35 +789,107 @@ describe("review of the first version", () => {
 		await d.reg.destroyAll();
 	});
 
-	test("unloaded with a write waiting: not counted as written, repaired at the next start", async () => {
-		const d = await waiting("Unload");
-		const two = d.push("two\n").then(
-			() => "written",
-			() => "not written",
-		);
-		await settle(10);
-		const down = d.reg.destroyAll();
-		d.slow.fire();
-		await down;
-		expect(await two).toBe("not written");
+	test.each([
+		["unloaded, a line added", 0, "base\none\ntwo\n", []],
+		// Closing drops the proof that the doc had the file's text: in doubt, a copy.
+		["unloaded, lines replaced", 9, "two\n", ["base\none\n"]],
+		["killed, lines replaced", 9, "two\n", []],
+	])(
+		"closed with a write waiting (%s): not counted as written, repaired at the next start",
+		async (how, cut, want, copies) => {
+			const d = await waiting(how);
+			const two = d.push("two\n", cut).then(
+				() => "written",
+				() => "not written",
+			);
+			await settle(10);
+			if (how.startsWith("killed")) {
+				d.engine.app.vault.modify = () => new Promise(() => {}); // cut off here
+				d.slow.fire();
+			} else {
+				const down = d.reg.destroyAll();
+				d.slow.fire();
+				await down;
+				expect(await two).toBe("not written");
+			}
+			await settle();
+			const left = d.disk.get(d.PATH) as string;
+			expect(left).toBe("base\none\n");
+
+			const next = fmVault({ [d.PATH]: left }, LONG_AGO, d.ids);
+			next.engine.importSyncState({ [d.PATH]: { hash: fnv1a(left), crdtHead: "h1" } });
+			const b64 = toB64(Y.encodeStateAsUpdate(d.server));
+			next.engine.readServerDocState = async () => ({ b64, gen: 0, head: "h2" });
+			next.engine.crdt.hasUndeliveredOps = () => false;
+			await next.engine.convergeColdNoteRoomFree(
+				d.ID,
+				d.PATH,
+				{ path: d.PATH, version: 2, seq: 2 },
+				want,
+				"server-hash",
+			);
+			expect(next.disk.get(d.PATH)).toBe(want);
+			expect(next.copies).toEqual(copies);
+			expect(next.diskSynced().synced).toBe(true);
+			await next.reg.destroyAll();
+		},
+	);
+
+	/** A note left open with properties that are not valid YAML yet, then the
+	 *  app is killed. The autosave recorded the file; the doc never took the
+	 *  block. `remote`: another device added a line meanwhile. */
+	async function killedWhileTyping(name: string, remote: string | null) {
+		const d = fmDevice(name, "---\ntitle: a\n---\nbody\n");
+		const server = new Y.Doc();
+		seedContentInto(server, server.getText("content"), "---\ntitle: a\n---\nbody\n", false);
+		await d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(server), 0);
 		await settle();
+		const { open, end } = openEditors(d);
+		const pane = open(d.PATH);
+		await settle();
+		pane.type(pane.text().indexOf("---\nbody"), "notes: [one, two\nimportant: keep me\n");
+		pane.type(pane.text().length, "more\n");
+		pane.save();
+		await settle(80);
 		const left = d.disk.get(d.PATH) as string;
-		expect(left).toBe("base\none\n");
+		expect(left).toContain("important: keep me");
+		expect(d.diskSynced().synced).toBe(true);
+		const rows = JSON.stringify(d.engine.exportSyncState());
+		end(); // killed: no close, no last flush
+		Y.applyUpdate(server, Y.encodeStateAsUpdate((d.reg as any).entries.get(d.ID).doc));
+		if (remote) {
+			server.getText("content").insert(0, remote);
+			d.live.isBound = () => false;
+			d.engine.app.vault.modify = async () => {
+				throw new Error("killed before the write");
+			};
+			await d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(server), 0).catch(() => {});
+		}
+		await settle(); // the saved doc
 
 		const next = fmVault({ [d.PATH]: left }, LONG_AGO, d.ids);
-		next.engine.importSyncState({ [d.PATH]: { hash: fnv1a(left), crdtHead: "h1" } });
-		const b64 = toB64(Y.encodeStateAsUpdate(d.server));
+		next.engine.importSyncState(JSON.parse(rows));
+		const b64 = toB64(Y.encodeStateAsUpdate(server));
 		next.engine.readServerDocState = async () => ({ b64, gen: 0, head: "h2" });
 		next.engine.crdt.hasUndeliveredOps = () => false;
-		await next.engine.convergeColdNoteRoomFree(
-			d.ID,
-			d.PATH,
-			{ path: d.PATH, version: 2, seq: 2 },
-			"base\none\ntwo\n",
-			"server-hash",
-		);
-		expect(next.disk.get(d.PATH)).toBe("base\none\ntwo\n");
-		expect(next.diskSynced().synced).toBe(true);
-		await next.reg.destroyAll();
+		const row = { path: d.PATH, version: 2, seq: 2 };
+		await next.engine.convergeColdNoteRoomFree(d.ID, d.PATH, row, "x", "server-hash");
+		await settle();
+		expect(await next.reg.projectedText(d.ID)).toContain("more");
+		return { ...next, left, now: next.disk.get(d.PATH) as string };
+	}
+
+	test("killed with invalid properties, no other edit: the file stays as it is", async () => {
+		const d = await killedWhileTyping("InvalidOwn", null);
+		expect(d.now).toBe(d.left);
+		expect(d.copies).toEqual([]);
+		await d.reg.destroyAll();
+	});
+
+	test("killed with invalid properties and another device's line waiting: both are kept", async () => {
+		const d = await killedWhileTyping("InvalidRemote", "theirs\n");
+		expect(d.now).toContain("theirs");
+		expect(d.copies).toEqual([d.left]);
+		await d.reg.destroyAll();
 	});
 });

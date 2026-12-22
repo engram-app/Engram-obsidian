@@ -1867,6 +1867,13 @@ export class ProviderRegistry {
 
 	// --- Lifecycle no-ops the persistent doc doesn't need -----------------------
 
+	/** Did this note's doc and file last agree on exactly `text`? False when
+	 *  unknown: a baseline alone only says what the file held. */
+	isMergeBase(noteId: string, text: string): boolean {
+		const e = this.entries.get(noteId);
+		return e?.lifetime.active === true && this.mergeBaseFor(noteId, e) === text;
+	}
+
 	/** Has a remote update been applied (and so flushed) since this doc was
 	 *  loaded? Undefined when it isn't resident. */
 	flushedSinceLoad(noteId: string): boolean | undefined {

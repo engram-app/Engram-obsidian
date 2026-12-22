@@ -28,12 +28,16 @@ import { sameCanvas } from "./crdt/canvas-codec";
 import { DISK_LIMIT_MS } from "./crdt/disk-limit";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import {
+	differsInRefusedProperties,
 	flushTarget,
+	keepDiskFrontmatter,
 	sameNoteMeaning,
 	sameNoteText,
 	splitFrontmatter,
 } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
+import { toLf } from "./crdt/line-endings";
+import { holdsAllOf } from "./crdt/live/live-binding-decisions";
 import type { NoteIdMap } from "./crdt/note-id-map";
 import type { ProviderRegistry } from "./crdt/provider-registry";
 import { encodeUpdateFrame, fromB64, toB64 } from "./crdt/wire";
@@ -6416,7 +6420,12 @@ export class SyncEngine {
 
 	/** The server's state brought nothing new, so nothing was flushed: the saved
 	 *  doc may still be ahead of the file, when the app closed with a write
-	 *  waiting. Only an untouched file is brought up to date. */
+	 *  waiting. Only an untouched file is brought up to date.
+	 *
+	 *  Untouched is not "the doc has it": an open editor's save records the file
+	 *  even when the doc refused its properties (YAML still being typed). So
+	 *  without proof that the doc took the file's text in, what the doc lacks is
+	 *  kept: in place when only such properties differ, else in a copy. */
 	private async writeIfDiskBehind(noteId: string, normalized: string): Promise<void> {
 		if (this.crdt?.flushedSinceLoad?.(noteId) !== false) return;
 		const file = this.app.vault.getFileByPath(normalized);
@@ -6425,6 +6434,16 @@ export class SyncEngine {
 		if (!this.isUnchangedSynced(normalized, disk) && !this.isLoadUndecided(noteId)) return;
 		const text = await this.crdt.projectedText(noteId);
 		if (sameNoteText(text, disk)) return;
+		if (
+			!this.isLoadUndecided(noteId) && // its flush keeps both texts itself
+			!this.crdt.isMergeBase?.(noteId, disk) &&
+			!holdsAllOf(keepDiskFrontmatter(text, disk), toLf(disk))
+		) {
+			if (differsInRefusedProperties(text, disk)) return;
+			const why = "catch-up: the file has text its doc never took in";
+			if (!(await this.keepConflictCopy(normalized, disk, why)))
+				throw new Error("the file is behind its doc and could not be copied");
+		}
 		if (!(await this.flushFromCrdt(normalized, text)))
 			throw new Error("the file is behind its doc and could not be written");
 	}

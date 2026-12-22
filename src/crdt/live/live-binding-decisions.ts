@@ -243,3 +243,11 @@ export function decideLoadedReconcile(
 		toEditor: textDiffToChangeSpec(editorText, merged.text),
 	};
 }
+
+/** Is `text` the text `part` with typing added, so that keeping `text` keeps
+ *  `part`? Only insertions, and few for its length: a very short text is found
+ *  in pieces inside any long one. */
+export function holdsAllOf(text: string, part: string): boolean {
+	const changes = textDiffToChangeSpec(part, text);
+	return changes.every((c) => c.from === c.to) && changes.length * 8 <= part.length + 8;
+}
