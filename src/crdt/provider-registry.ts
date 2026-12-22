@@ -245,7 +245,8 @@ interface Entry {
 	 *  ingest that differs from the doc is a keep-both, never a merge or a
 	 *  two-way diff: no caller can hand `merge3` a base it cannot vouch for. */
 	mergeBaseInvalid: boolean;
-	/** Keys already hidden (`hiddenKeys`) when the doc was hydrated: damage an
+	/** Keys already hidden (`hiddenKeys`) when the doc loaded (from
+	 *  IndexedDB, or its first server state): damage an
 	 *  old plugin left, as opposed to a delete racing an edit that arrives in
 	 *  this session. A remote flush may adopt only these, once each, so an old
 	 *  device that drops the key again cannot start a loop. */
@@ -684,6 +685,10 @@ export class ProviderRegistry {
 				}
 				return;
 			}
+			// A first load can bring a doc that is already damaged. If it is a
+			// delete that raced an edit instead, a file that still has the key
+			// brings it back: once, and nothing is lost.
+			if (firstLoad && kind === "note") entry.hiddenAtLoad = hiddenKeys(doc);
 			// The server sent this, so the merged doc is still all server state
 			// when nothing local was outstanding before it.
 			if (!entry.localSinceAck && entry.lifetime.active) {

@@ -5,6 +5,7 @@
  */
 import { expect, test } from "bun:test";
 import { IndexeddbPersistence } from "y-indexeddb";
+import { parse } from "yaml";
 import * as Y from "yjs";
 import {
 	CONTENT_KEY,
@@ -132,5 +133,36 @@ test("a remote delete of a damaged key removes the value and the property", asyn
 	const d = await device(damagedDoc(), FILE);
 	await d.peerEdit((peer) => peer.getMap(FRONTMATTER_KEY).delete("2024"));
 	expect(d.now()).not.toContain("2024");
+	await d.reg.destroyAll();
+});
+
+for (const [name, text] of [
+	["unchanged", FILE],
+	["edited since the baseline", FILE.replace("body", "body typed")],
+] as const) {
+	test(`first load of a damaged server doc over a file ${name} keeps the key`, async () => {
+		const d = fmDevice("first-load", text); // nothing persisted
+		d.engine.recordCrdtBaseline(d.PATH, FILE);
+		await d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(damagedDoc()));
+		expect(d.disk.get(d.PATH)).toContain('"2024": 1');
+		const order = frontmatterOf(await d.reg.getDoc(d.ID)).order;
+		expect(order).toEqual(["first", "2024", "title"]);
+		await d.reg.destroyAll();
+	});
+}
+
+// A template placeholder is a map key to YAML; 1.45.0 stored it under the YAML
+// library's name for it, with no order entry.
+test("a `{{title}}` line survives an edit to another property of a closed note", async () => {
+	const file = "---\nfirst: 1\n{{title}}: x\nstatus: a\n---\nbody\n";
+	const doc = seeded("---\nfirst: 1\nstatus: a\n---\nbody\n");
+	const stored = Object.keys(parse("{{title}}: x"))[0] as string;
+	doc.getMap<string>(FRONTMATTER_KEY).set(stored, '"x"');
+	const d = await device(doc, file);
+	const edited = file.replace("status: a", "status: b");
+	await d.ingest(edited);
+	expect(d.now()).toBe(edited);
+	expect((await d.state()).values.status).toBe('"b"');
+	expect(d.copies).toEqual([]);
 	await d.reg.destroyAll();
 });
