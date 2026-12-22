@@ -60,7 +60,12 @@ folder op moves markers server-side and none of this runs.
 - **Live creates share one request** (`queuedFolderCreates`, Engram#2161).
   Obsidian fires one `create` per folder of a copied tree. The first goes at
   once, the rest wait and go together. A delete or rename reaches a waiting
-  create; a 429 hands the queue to `failedFolderCreates`.
+  create; a 429 or a gate that closes hands the queue to
+  `failedFolderCreates`, which the next poll sends.
+- **A delete or rename during the request** (`sentFolderCreates`): the path is
+  in no other set then. When the create lands, the old path becomes an owed
+  delete (`failedFolderDeletes`, so no poll re-makes it) and the new path is
+  queued. With folder ops on, the op moves what was already sent.
 
 ## Limits (accepted)
 - `explicitMoves`, `droppedExplicitFolders` and `pendingFolderLeaves` are in

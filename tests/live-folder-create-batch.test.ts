@@ -184,4 +184,133 @@ describe("live folder creates (Engram#2161)", () => {
 		await (engine as any).drainGateJournal();
 		expect(sent).toEqual([["A", "B", "C"], ["D"]]);
 	});
+
+	/** A server that stores what it is sent and lists what it stores. */
+	const realServer = () => {
+		const stored = new Set<string>();
+		const { api } = engine as any;
+		const { createFolder, createFolders } = api;
+		api.createFolder = async (f: string) => {
+			const resp = await createFolder(f);
+			stored.add(f);
+			return resp;
+		};
+		api.createFolders = async (fs: string[]) => {
+			const resp = await createFolders(fs);
+			for (const f of fs) stored.add(f);
+			return resp;
+		};
+		api.deleteFolder = mock(async (f: string) => void stored.delete(f));
+		api.listExplicitFolders = mock(async () => [...stored]);
+		return stored;
+	};
+
+	test("a gate that closes with creates waiting sends none; the next poll does", async () => {
+		release = [];
+		const all = [create("First"), create("B"), create("C")];
+		await flush();
+		engine.setSyncBlocked(true, "signed_out");
+		release[0]?.();
+		release = null;
+		await Promise.all(all);
+		expect(sent).toEqual([["First"]]);
+
+		engine.setSyncBlocked(false);
+		(engine as any).app.vault.getAbstractFileByPath = (p: string) => new TFolder(p, []);
+		await engine.resyncFolders();
+		expect(sent).toEqual([["First"], ["B", "C"]]);
+	});
+
+	test("a gate that closes during a replayed run stops it between requests", async () => {
+		release = [];
+		const paths = Array.from({ length: 700 }, (_, i) => `T/${i}`);
+		for (const path of paths) (engine as any).gateJournal.add({ op: "folder-create", path });
+		const drained = (engine as any).drainGateJournal();
+		await flush();
+		engine.setSyncBlocked(true, "signed_out");
+		release[0]?.();
+		release = null;
+		await drained;
+		expect(sent.map((s) => s.length)).toEqual([500]);
+		expect((engine as any).failedFolderCreates.size).toBe(200);
+	});
+
+	test("a folder deleted while its create is in flight is deleted on the server, not re-made", async () => {
+		const stored = realServer();
+		release = [];
+		const all = [create("First"), create("Gone"), create("Keep")];
+		await flush();
+		release[0]?.();
+		await flush();
+		expect(sent[1]).toEqual(["Gone", "Keep"]);
+		await engine.handleFolderDelete({ path: "Gone" });
+		release[1]?.();
+		await Promise.all(all);
+		await engine.resyncFolders();
+		const { api, app } = engine as any;
+		expect([...stored]).toEqual(["First", "Keep"]);
+		expect(api.deleteFolder.mock.calls).toEqual([["Gone"]]);
+		expect(app.vault.createFolder.mock.calls.flat()).not.toContain("Gone");
+		expect(explicit.has("Gone")).toBe(false);
+	});
+
+	test("a folder deleted and made again while its create is in flight stays", async () => {
+		const stored = realServer();
+		release = [];
+		const all = [create("A")];
+		await flush();
+		await engine.handleFolderDelete({ path: "A" });
+		all.push(create("A"));
+		release[0]?.();
+		release = null;
+		await Promise.all(all);
+		await engine.resyncFolders();
+		expect([...stored]).toEqual(["A"]);
+		expect(explicit.has("A")).toBe(true);
+		expect((engine as any).api.deleteFolder).not.toHaveBeenCalled();
+	});
+
+	test("a folder renamed while its create is in flight ends at the new name only", async () => {
+		const stored = realServer();
+		release = [];
+		const all = [create("Old")];
+		await flush();
+		await engine.handleRename(new TFolder("New", []), "Old");
+		release[0]?.();
+		release = null;
+		await Promise.all(all);
+		await flush();
+		await engine.resyncFolders();
+		expect(sent).toEqual([["Old"], ["New"]]);
+		expect([...stored]).toEqual(["New"]);
+		const { app } = engine as any;
+		expect(app.vault.createFolder.mock.calls.flat()).not.toContain("Old");
+		expect(explicit.has("Old")).toBe(false);
+		expect(explicit.has("New")).toBe(true);
+	});
+
+	test("old backend: a delete or rename still reaches the creates sent one by one", async () => {
+		(engine as any).folderBatchMissing = true;
+		release = [];
+		const all = ["First", "A", "Gone", "Old"].map(create);
+		await flush();
+		release[0]?.();
+		await flush();
+		expect(sent).toEqual([["First"], ["A"]]);
+		await engine.handleFolderDelete({ path: "Gone" });
+		await engine.handleRename(new TFolder("New", []), "Old");
+		release[1]?.();
+		release = null;
+		await Promise.all(all);
+		await flush();
+		expect(sent).toEqual([["First"], ["A"], ["New"]]);
+	});
+
+	test("folder ops on: a failed create follows a rename", async () => {
+		(engine as any).folderOps.enabled = () => true;
+		fail = () => ({ status: 500 });
+		await create("Old");
+		await engine.handleRename(new TFolder("New", []), "Old");
+		expect([...(engine as any).failedFolderCreates]).toEqual(["New"]);
+	});
 });
