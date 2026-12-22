@@ -200,6 +200,10 @@ function distrustPersistedHead(state: FileSyncState): FileSyncState {
  *  storm. */
 export const BLOB_HEAL_PUSHES_PER_PASS = 20;
 
+/** Most note ids one manifest delete pass names in its log line; the count
+ *  beside it is always whole. */
+const MANIFEST_TRASH_IDS_LOGGED = 20;
+
 /** Most heal pushes one row hash ever gets when each fails transiently
  *  (see handleBlobMissing). A definitive outcome stops it sooner. */
 export const BLOB_HEAL_MAX_ATTEMPTS = 3;
@@ -3379,13 +3383,24 @@ export class SyncEngine {
 	 *
 	 *  Resetting to the `hash: 0` no-baseline default is the honest state: we do
 	 *  not know the server has this content, so the next push must re-send it.
-	 *  Never touches crdtHead/version — only the claim about what was delivered. */
+	 *  Never touches crdtHead/version — only the claim about what was delivered.
+	 *
+	 *  A note this session minted and never got acked (its create was refused
+	 *  at the plan's note cap, say) keeps having NO row: there is no claim to
+	 *  walk back, and a row reads as "synced", which let the note past the cap
+	 *  hold and hid it from the sweep that uploads it once the cap lifts.
+	 *
+	 *  An id from an earlier session may be one the server deleted, so its note
+	 *  does get a row: the next catch-up (made a full one by `proofChecked`,
+	 *  even on an idle vault) gives it a fresh id (`resendUnprovenNotes`). */
 	clearPushedBaselineForId(docId: string): void {
 		const path = this.noteIdMap?.pathForId(docId);
 		if (!path) return;
 		const np = normalizePath(path);
+		if (!this.syncState.has(np) && this.isUnackedMint(docId)) return;
 		const unbanked = this.awaitsUpload(np) ? "never_sent" : true;
 		this.patchSyncedRow(np, { hash: 0, unbanked });
+		if (unbanked === true && this.isUnprovenNote(np)) this.proofChecked = false;
 	}
 
 	/** `ProviderRegistry.awaitsServerState` for a path. */
@@ -4428,7 +4443,8 @@ export class SyncEngine {
 	 *  short-circuits the manifest fetch + the manifest-driven catch-up steps.
 	 *  Persisted under `manifestSeq`; wiped with the per-vault state. */
 	private manifestSeq = 0;
-	/** This session already read a full manifest to prove old rows (`catchUp`). */
+	/** A full manifest already settled every row without proof (`catchUp`). Unset
+	 *  when a dropped frame leaves a new one (`clearPushedBaselineForId`). */
 	private proofChecked = false;
 
 	/** Cursor value of the last validator rewind — bounds the validator to ONE
@@ -10936,14 +10952,21 @@ export class SyncEngine {
 			// its folders, deletes and change_seq must not land in the new one.
 			const switched = this.vaultFence();
 			// Rows with no proof (older plugins) get it from a full manifest, so
-			// ask for one once per session while any is left.
+			// ask for one while any is left unchecked.
 			const proofDue =
 				!this.proofChecked &&
 				[...this.syncState.keys()].some((p) => this.isUnprovenNote(p));
-			const manifest = await this.api.getManifest(
-				this.manifestSeq > 0 && !proofDue ? this.manifestSeq : undefined,
-			);
-			if (manifest) this.proofChecked = true;
+			// Set before the fetch: a row left unproven while it is in flight is
+			// newer than this manifest, and its unset must survive for the next.
+			this.proofChecked = true;
+			let manifest: ManifestResponse | null = null;
+			try {
+				manifest = await this.api.getManifest(
+					this.manifestSeq > 0 && !proofDue ? this.manifestSeq : undefined,
+				);
+			} finally {
+				if (!manifest) this.proofChecked = false;
+			}
 			if (switched()) {
 				rlog().warn("pull", "catch-up dropped: the vault changed mid-fetch");
 				return { files: 0, failed: 0, deletes: 0 };
@@ -13757,6 +13780,20 @@ export class SyncEngine {
 		return applied;
 	}
 
+	/** Report what one manifest delete pass trashed (`ids`: the note id, null for
+	 *  a file without one). The count ships from every device, diagnostics off
+	 *  included; the ids only with diagnostics on. Never a path. As `info` this
+	 *  never reached Loki, so a pass that trashed a user's only copies was
+	 *  invisible. */
+	private reportManifestTrash(ids: (string | null)[]): void {
+		if (ids.length === 0) return;
+		const noteIds = ids.filter((id) => id !== null);
+		rlog().anomaly("sync", "manifest_trash", { files: ids.length, notes: noteIds.length });
+		if (noteIds.length === 0) return;
+		const shown = noteIds.slice(0, MANIFEST_TRASH_IDS_LOGGED).join(",");
+		rlog().warn("pull", `Reconcile: trashed as server-deleted | note_ids=${shown}`);
+	}
+
 	/** Manifest-diff reconcile: trash files the server deleted while we were
 	 *  away (in baseline, absent from the manifest) and drop their baseline, then
 	 *  seed markers for folders the server can't derive (empty / non-syncable
@@ -13807,6 +13844,8 @@ export class SyncEngine {
 			const listed = new Map(m.notes.map((n) => [normalizePath(n.path), n.id]));
 			const listedIds = new Set(listed.values());
 
+			const trashed: (string | null)[] = [];
+
 			// §F structural pass over local syncable files.
 			for (const file of this.app.vault.getFiles()) {
 				if (!this.isSyncable(file) || this.shouldIgnore(file.path)) continue;
@@ -13842,10 +13881,7 @@ export class SyncEngine {
 				try {
 					await this.trashRemotelyDeleted(file);
 					this.dropPath(np);
-					rlog().info(
-						"pull",
-						`Reconcile: server-deleted → trashed ${noteRef(file.path)}`,
-					);
+					trashed.push(id ?? null);
 				} catch (e) {
 					rlog().error(
 						"pull",
@@ -13854,6 +13890,7 @@ export class SyncEngine {
 					);
 				}
 			}
+			this.reportManifestTrash(trashed);
 		} else {
 			rlog().info(
 				"pull",
