@@ -42,13 +42,15 @@ function updateOf(b64: string): Uint8Array {
 	return decoding.readVarUint8Array(dec);
 }
 
-/** What outlives an app restart: disk, IndexedDB, the resend marks, sync state. */
+/** What outlives an app restart: disk, IndexedDB, the resend marks, sync
+ *  state, the durable queue. */
 interface Kept {
 	ID: string;
 	disk: Map<string, string>;
 	server: Y.Doc;
 	marks: Map<string, unknown>;
 	syncState: any;
+	queue: any[];
 }
 
 async function setup(serverHash?: string, kept?: Kept) {
@@ -86,7 +88,7 @@ async function setup(serverHash?: string, kept?: Kept) {
 			getName: () => "Test Vault",
 			adapter: { exists: async (p: string) => disk.has(p) },
 		},
-		fileManager: { trashFile: mock().mockResolvedValue(undefined) },
+		fileManager: { trashFile: async (f: TFile) => void disk.delete(f.path) },
 		workspace: { getActiveViewOfType: () => null },
 	} as any;
 
@@ -136,6 +138,7 @@ async function setup(serverHash?: string, kept?: Kept) {
 	engine.importSyncState(
 		kept?.syncState ?? { [PATH]: { hash: fnv1a(START), crdtHead: "h", serverHash } },
 	);
+	if (kept) engine.loadQueue(kept.queue);
 	reg.setConnected(true);
 	if (!kept) {
 		server.getText("content").insert(0, START);
@@ -166,6 +169,13 @@ async function setup(serverHash?: string, kept?: Kept) {
 		push: () => engine.pushFile(fileFor(PATH)),
 		/** The server sends back ops this device already holds. */
 		selfEcho: (update: Uint8Array) => engine.applyPushedNoteUpdate(ID, update, "h"),
+		/** Another device types at the top of the note. */
+		remoteEdit: async (s: string) => {
+			const before = Y.encodeStateVector(server);
+			server.getText("content").insert(0, s);
+			await engine.applyPushedNoteUpdate(ID, Y.encodeStateAsUpdate(server, before), "h2");
+			await settle();
+		},
 		net,
 		serverText: () => server.getText("content").toString(),
 		/** An edit made while the app was closed, found at startup. */
@@ -189,12 +199,34 @@ async function setup(serverHash?: string, kept?: Kept) {
 		/** Quit now, start again with what survives. */
 		restart: async () => {
 			const syncState = structuredClone(engine.exportSyncState());
+			const queue = structuredClone((engine as any).queue.persistable());
 			await registry.destroyAll();
-			return setup(undefined, { ID, disk, server, marks, syncState });
+			return setup(undefined, { ID, disk, server, marks, syncState, queue });
 		},
 		docState: () => registry.encodeStateAsUpdate(ID),
 		docText: () => registry.projectedText(ID),
 		copies: () => [...disk.keys()].filter((p) => p.includes("(conflict")),
+		/** Another device deleted the note: as a catch-up row, or live. */
+		remoteDelete: (route: "row" | "live") =>
+			route === "row"
+				? engine.applyChange({
+						path: PATH,
+						note_id: ID,
+						title: "ticks",
+						folder: "",
+						tags: [],
+						mtime: 0,
+						updated_at: "",
+						deleted: true,
+						seq: 9,
+					} as any)
+				: engine.handleStreamEvent({
+						event_type: "delete",
+						kind: "note",
+						path: PATH,
+						id: ID,
+						seq: 9,
+					} as any),
 	};
 }
 
@@ -341,4 +373,73 @@ describe("a captured edit reaches the server although its push skips", () => {
 			});
 		});
 	}
+});
+
+// A recorded baseline says "disk is synced", so a remote delete would trash an
+// edit that never reached the server without the copy that protects it.
+describe("a remote delete keeps a copy of a folded edit the server may lack", () => {
+	const want = `${START} T1. T2.`;
+
+	/** T1 synced, T2 folded outside a push with the socket in `mode`. */
+	async function folded(by: "capture" | "startup", mode: "up" | "refused") {
+		const n = await setup();
+		n.append(" T1.");
+		await n.push();
+		const echoOfT1 = await n.docState();
+		n.net.mode = mode;
+		n.append(" T2.");
+		if (by === "capture") await n.selfEcho(echoOfT1);
+		else await n.coldEdit();
+		return n;
+	}
+
+	for (const route of ["row", "live"] as const) {
+		for (const by of ["capture", "startup"] as const) {
+			for (const mode of ["up", "refused"] as const) {
+				test(`${by} fold, socket ${mode}, ${route} delete before the push`, async () => {
+					const n = await folded(by, mode);
+					await n.remoteDelete(route);
+					expect(n.disk.has(PATH)).toBe(false);
+					expect(n.copies().map((p) => n.disk.get(p))).toEqual([want]);
+				});
+			}
+		}
+
+		test(`socket down, ${route} delete after the push skipped`, async () => {
+			const n = await folded("startup", "refused");
+			expect(await n.push()).toBe(false);
+			await n.remoteDelete(route);
+			expect(n.copies().map((p) => n.disk.get(p))).toEqual([want]);
+		});
+
+		test(`socket down, ${route} delete after a restart`, async () => {
+			const n = await (await folded("startup", "refused")).restart();
+			await n.remoteDelete(route);
+			expect(n.copies().map((p) => n.disk.get(p))).toEqual([want]);
+		});
+
+		test(`control: socket up and the push ran, ${route} delete leaves no copy`, async () => {
+			const n = await folded("startup", "up");
+			await n.push();
+			await n.remoteDelete(route);
+			expect(n.disk.has(PATH)).toBe(false);
+			expect(n.copies()).toEqual([]);
+		});
+	}
+});
+
+test("a remote edit racing the fold merges with it, and the next disk edit keeps both", async () => {
+	const n = await setup();
+	n.append(" T1.");
+	await n.push();
+	n.append(" T2.");
+	await n.remoteEdit("REMOTE ");
+	expect(n.disk.get(PATH)).toBe(`REMOTE ${START} T1. T2.`);
+	n.append(" T3.");
+	await n.push();
+	expect({ copies: n.copies(), disk: n.disk.get(PATH), server: n.serverText() }).toEqual({
+		copies: [],
+		disk: `REMOTE ${all}`,
+		server: `REMOTE ${all}`,
+	});
 });

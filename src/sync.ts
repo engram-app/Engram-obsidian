@@ -2889,10 +2889,13 @@ export class SyncEngine {
 		// holding the image bytes. Attachments have no CRDT room to lose.
 		if (!this.isCrdtEligiblePath(normalized)) return false;
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return false;
-		if (!this.needsColdReconcile(normalized, disk)) return false;
+		const undelivered = this.holdsUndeliveredFold(normalized, disk, noteId);
+		if (!undelivered && !this.needsColdReconcile(normalized, disk)) return false;
 		if (this.awaitsUpload(normalized)) return true; // the server never had this text
 		if (!noteId || typeof this.crdt?.hasUndeliveredOps !== "function") return true;
-		if (!this.crdt.hasUndeliveredOps(noteId)) return false;
+		// A doc that is not resident (a restart) reads as holding nothing, so
+		// known undelivered work goes on to the receipt, which hydrates it.
+		if (!undelivered && !this.crdt.hasUndeliveredOps(noteId)) return false;
 		// Project FIRST: it awaits hydration (and the persisted ack load). An
 		// entry still loading holds an empty doc, whose receipt reads true.
 		let docText: string;
@@ -3450,13 +3453,33 @@ export class SyncEngine {
 		noteId: string,
 		disk: string,
 		reread?: () => Promise<string>,
+		beforePush = false,
 	): Promise<string | null> {
 		if (!this.crdt) return null;
 		const consumed = await this.crdt.applyLocalEdit(noteId, disk, undefined, reread);
 		if (consumed !== null && this.hasServerNote(noteId)) {
+			if (beforePush) this.foldedBeforePush.set(noteId, fnv1a(consumed));
+			else this.foldedBeforePush.delete(noteId);
 			this.recordCrdtBaseline(normalizePath(file.path), consumed);
 		}
 		return consumed;
+	}
+
+	/** note_id -> hash of the disk text a fold outside a push recorded as the
+	 *  baseline, until the note's own push runs. The baseline says "synced",
+	 *  but nothing shows the server has the edit yet, so a remote delete must
+	 *  still keep a copy of it (`holdsUndeliveredFold`). A later flush or edit
+	 *  changes the disk hash, which ends the claim by itself. */
+	private readonly foldedBeforePush = this.track(["vault", "destroy"], new Map<string, number>());
+
+	/** Does disk hold an edit whose baseline is recorded but which may not have
+	 *  reached the server: folded with its push still to come, or waiting in
+	 *  the durable queue? `needsColdReconcile` reads such a note as in sync. */
+	private holdsUndeliveredFold(path: string, disk: string, noteId: string | null): boolean {
+		if (!noteId) return false;
+		if (this.foldedBeforePush.get(noteId) === fnv1a(disk)) return true;
+		const queued = this.queue.get(path, this.settings.vaultId ?? undefined);
+		return queued?.action === "upsert" && queued.crdt === true && queued.noteId === noteId;
 	}
 
 	/** `foldDiskEdit` outside a push. While the crdt topic is down the fold's
@@ -3468,7 +3491,7 @@ export class SyncEngine {
 		disk: string,
 		reread: () => Promise<string>,
 	): Promise<string | null> {
-		const consumed = await this.foldDiskEdit(file, noteId, disk, reread);
+		const consumed = await this.foldDiskEdit(file, noteId, disk, reread, true);
 		if (!(this.crdtLive?.() ?? true)) {
 			await this.enqueueCrdtEdit(file, noteId);
 			void this.flushQueue();
@@ -6431,6 +6454,7 @@ export class SyncEngine {
 		path?: string,
 	): Promise<void> {
 		this.ownGenesis.delete(noteId);
+		this.foldedBeforePush.delete(noteId);
 		await this.crdt?.removeDoc(noteId, deleteSeq, path);
 		this.crdtEnrollment?.reset(noteId);
 	}
@@ -8839,6 +8863,8 @@ export class SyncEngine {
 				(echoHash === existing.hash ||
 					this.flushingHash.get(normalizePath(file.path))?.has(echoHash) === true)
 			) {
+				const id = this.noteIdMap?.get(normalizePath(file.path));
+				if (id) this.foldedBeforePush.delete(id);
 				devLog().log("push", `skip (echo): ${file.path}`);
 				rlog().info("push", `Echo skip: ${noteRef(file.path)} | hash=${echoHash}`);
 				return false;
@@ -14133,7 +14159,11 @@ export class SyncEngine {
 				const localContent = await this.app.vault.cachedRead(existing);
 				const localHash = fnv1a(localContent);
 				const lastSynced = this.syncState.get(normalized);
-				const hasUnsyncedEdits = !lastSynced || lastSynced.hash !== localHash;
+				const hasUnsyncedEdits =
+					!lastSynced ||
+					lastSynced.hash !== localHash ||
+					(crdtManaged &&
+						this.holdsUndeliveredFold(normalized, localContent, crdtNoteId));
 				if (hasUnsyncedEdits) {
 					// The hash proxy misfires for CRDT-managed notes: a
 					// CRDT-DELIVERED body frequently has no syncState baseline
