@@ -21,8 +21,12 @@
  * internal), so the cast bypasses the compile-time visibility check without
  * loosening it for production callers.
  */
-import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import EngramSyncPlugin from "../src/main";
+import { loadWasmCore } from "../src/wasm-core";
+
+// connectChannel waits for a cold wasm core before it wires the CRDT stack.
+beforeAll(() => loadWasmCore());
 
 // connectChannel() unconditionally calls channel.connect() (real NoteChannel),
 // which opens a real WebSocket, install an inert mock, mirroring channel.test.ts.
