@@ -63,9 +63,13 @@ folder op moves markers server-side and none of this runs.
   create; a 429 or a gate that closes hands the queue to
   `failedFolderCreates`, which the next poll sends.
 - **A delete or rename during the request** (`sentFolderCreates`): the path is
-  in no other set then. When the create lands, the old path becomes an owed
-  delete (`failedFolderDeletes`, so no poll re-makes it) and the new path is
-  queued. With folder ops on, the op moves what was already sent.
+  in no other set then. The old path becomes an owed delete at once
+  (`failedFolderDeletes`), not when the reply lands: the server broadcasts
+  before it answers, so a poll can list the folder first and re-make it on
+  disk. The new path is queued when the create lands. A good poll forgets an
+  owed delete the server does not list, else it would delete a folder made
+  there later on the web. With folder ops on, the op moves what was already
+  sent.
 
 ## Limits (accepted)
 - `explicitMoves`, `droppedExplicitFolders` and `pendingFolderLeaves` are in

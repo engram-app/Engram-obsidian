@@ -8411,19 +8411,22 @@ export class SyncEngine {
 		if (!from || !to || from === to) return;
 		for (const sent of this.sentFolderCreates) {
 			for (const [p, at] of sent) {
+				if (movedPath(p, from, to) !== null) this.failedFolderDeletes.add(p);
 				const now = at === null ? null : movedPath(at, from, to);
 				if (now !== null) sent.set(p, now);
 			}
 		}
 	}
 
-	/** The server made `paths`, but each folder was deleted or renamed while
-	 *  the request ran. Marked synchronously as an owed delete, so no poll
-	 *  re-makes them on disk; the poll started here sends the deletes. */
-	private dropStrayFolderCreates(paths: readonly string[]): void {
-		if (paths.length === 0) return;
-		for (const p of paths) this.failedFolderDeletes.add(p);
-		void this.folderResync();
+	/** The same for a local delete of `key`. Here and on a rename the requested
+	 *  path becomes an owed delete AT ONCE, not when the reply lands: the server
+	 *  broadcasts before it answers, so a poll can list the folder first and
+	 *  re-make it on disk, and a request that timed out may still have landed. */
+	private deleteSentFolderCreate(key: string): void {
+		for (const sent of this.sentFolderCreates) {
+			if (sent.has(key)) this.failedFolderDeletes.add(key);
+			for (const [p, at] of sent) if (at === key) sent.set(p, null);
+		}
 	}
 
 	/** Create explicit markers on the server and track the ones that landed
@@ -8519,7 +8522,8 @@ export class SyncEngine {
 				const here = (p: string) => stays(p) || this.queuedFolderCreates.has(p);
 				const kept = ok.filter(here);
 				const stored = new Set(kept);
-				this.dropStrayFolderCreates(ok.filter((p) => !stored.has(p)));
+				// Made, but the folder left meanwhile: a poll sends the owed delete.
+				if (kept.length < ok.length) void this.folderResync();
 				requeueRenamed(answered);
 				if (batched) await explicit.addAll(kept);
 				else if (kept.length > 0) await explicit.add(head);
@@ -8679,7 +8683,10 @@ export class SyncEngine {
 		await this.deleteFolderNow(folder.path);
 	}
 
-	/** Folders the user deleted locally whose server DELETE failed. */
+	/** Folders the server may still list though they left this device: a DELETE
+	 *  that failed, or a create that was in flight when the folder was deleted or
+	 *  renamed. A poll that lists one deletes it. Cleared then, when a good poll
+	 *  does not list it, when the folder is made again, and on vault switch. */
 	private failedFolderDeletes = this.track(["destroy", "vault"], new Set<string>());
 
 	private async deleteFolderNow(path: string): Promise<void> {
@@ -8688,9 +8695,7 @@ export class SyncEngine {
 		if (this.suppressDeletes) return;
 		this.failedFolderCreates.delete(key);
 		this.queuedFolderCreates.delete(key);
-		for (const sent of this.sentFolderCreates) {
-			for (const [p, at] of sent) if (at === key) sent.set(p, null);
-		}
+		this.deleteSentFolderCreate(key);
 		if (!this.explicitFolders) return;
 		if (!this.explicitFolders.has(path)) return;
 		// A renamed marker whose new marker is not on the server yet: keep the
@@ -15918,6 +15923,11 @@ export class SyncEngine {
 		// tracked set, and the new vault's next pass trashes every folder on it
 		// that the new vault does not list.
 		const switched = this.vaultFence();
+		// Owed deletes this list can settle: not those whose create is still
+		// running, which may land after the list was read.
+		const settled = [...this.failedFolderDeletes].filter(
+			(p) => ![...this.sentFolderCreates].some((sent) => sent.has(p)),
+		);
 		let names: string[];
 		try {
 			names = await this.api.listExplicitFolders();
@@ -15927,6 +15937,12 @@ export class SyncEngine {
 			return;
 		}
 		if (switched()) return;
+		// Nothing left to delete: kept, it would delete a folder made there later
+		// on another device. The server's own list, before the fence edits it.
+		if (settled.length > 0) {
+			const onServer = new Set(names.map(cleanFolderPath));
+			for (const p of settled) if (!onServer.has(p)) this.failedFolderDeletes.delete(p);
+		}
 		names = this.fenceOwnFolderWrites(names, poll);
 
 		// Online again: send the creates that failed (an offline local create

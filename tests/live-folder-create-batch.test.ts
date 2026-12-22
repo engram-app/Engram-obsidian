@@ -313,4 +313,90 @@ describe("live folder creates (Engram#2161)", () => {
 		await engine.handleRename(new TFolder("New", []), "Old");
 		expect([...(engine as any).failedFolderCreates]).toEqual(["New"]);
 	});
+
+	/** `realServer` that stores BEFORE it answers (its broadcast goes out first),
+	 *  plus a disk that holds what the engine makes. */
+	const serverAheadOfReply = (disk: string[]) => {
+		const { api, app } = engine as any;
+		const answer = { createFolder: api.createFolder, createFolders: api.createFolders };
+		const stored = realServer();
+		for (const name of ["createFolder", "createFolders"] as const) {
+			const call = answer[name];
+			api[name] = async (arg: string | string[]) => {
+				for (const f of [arg].flat()) stored.add(f);
+				return call(arg);
+			};
+		}
+		const onDisk = new Set(disk);
+		app.vault.getAbstractFileByPath = (p: string) =>
+			onDisk.has(p) ? new TFolder(p, []) : null;
+		app.vault.createFolder = mock(async (p: string) => void onDisk.add(p));
+		return { stored, onDisk };
+	};
+
+	for (const outcome of ["answers", "times out"]) {
+		test(`a poll before the create ${outcome} does not re-make a deleted or renamed folder`, async () => {
+			const { stored, onDisk } = serverAheadOfReply(["First", "Gone", "Old"]);
+			release = [];
+			const all = [create("First"), create("Gone"), create("Old")];
+			await flush();
+			release[0]?.();
+			await flush();
+			onDisk.delete("Gone");
+			await engine.handleFolderDelete({ path: "Gone" });
+			onDisk.delete("Old");
+			onDisk.add("New");
+			await engine.handleRename(new TFolder("New", []), "Old");
+			await engine.resyncFolders();
+			expect([...onDisk].sort()).toEqual(["First", "New"]);
+
+			if (outcome === "times out")
+				fail = (f) => (f.includes("Gone") ? new Error("timeout") : null);
+			release[1]?.();
+			release = null;
+			await Promise.all(all);
+			await flush();
+			await engine.resyncFolders();
+			await engine.resyncFolders();
+			expect([...onDisk].sort()).toEqual(["First", "New"]);
+			expect([...stored].sort()).toEqual(["First", "New"]);
+			expect(explicit.all().sort()).toEqual(["First", "New"]);
+		});
+	}
+
+	test("an owed delete the server has no marker for is forgotten, not kept for a later folder", async () => {
+		const { stored, onDisk } = serverAheadOfReply(["A"]);
+		release = [];
+		const all = [create("A")];
+		await flush();
+		await engine.resyncFolders(); // lists A before the create answers: tracked
+		onDisk.delete("A");
+		await engine.handleFolderDelete({ path: "A" }); // tracked, so deleted at once
+		release[0]?.();
+		release = null;
+		await Promise.all(all);
+		await engine.resyncFolders();
+		expect([...stored]).toEqual([]);
+
+		stored.add("A"); // made again on the web
+		await engine.resyncFolders();
+		expect([...stored]).toEqual(["A"]);
+		expect(onDisk.has("A")).toBe(true);
+	});
+
+	test("a poll that misses a running create does not forget its owed delete", async () => {
+		const stored = realServer(); // stores only when it answers
+		release = [];
+		const all = [create("Gone")];
+		await flush();
+		await engine.handleFolderDelete({ path: "Gone" });
+		await engine.resyncFolders();
+		release[0]?.();
+		release = null;
+		await Promise.all(all);
+		await engine.resyncFolders();
+		const { app } = engine as any;
+		expect([...stored]).toEqual([]);
+		expect(app.vault.createFolder.mock.calls.flat()).not.toContain("Gone");
+	});
 });
