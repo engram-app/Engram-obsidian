@@ -254,6 +254,43 @@ describe("a new note typed in the editor and closed before its upload", () => {
 	);
 });
 
+describe("the app closes before the copy is written", () => {
+	const P = "Race/Cut.md";
+	/** The next session, over the saved rows and docs. */
+	async function nextStart() {
+		const d = fmVault({ [P]: MINE }, inSession());
+		const id = d.ids.get(P) as string;
+		d.engine.writeDriftConflictCopy = () => new Promise(() => {}); // cut off here
+		void d.engine.applyPushedNoteUpdate(id, stateOf(API), "h", 0);
+		await settle(80);
+		const saved = JSON.stringify(d.engine.exportSyncState());
+		const next = fmVault({ [P]: MINE }, LONG_AGO, d.ids);
+		next.engine.importSyncState(JSON.parse(saved));
+		return { ...next, id };
+	}
+	test.each([
+		["cold start", (d: any) => d.engine.settleLeftLoad(P, d.id)],
+		[
+			"the next write",
+			async (d: any) => d.engine.flushFromCrdt(P, await d.reg.projectedText(d.id)),
+		],
+		[
+			"a push first",
+			(d: any) =>
+				d.engine.pushFile(d.files.get(P)).then(() => d.engine.settleLeftLoad(P, d.id)),
+		],
+	])("%s keeps both texts, one copy", async (_name, act) => {
+		const d = await nextStart();
+		expect(d.engine.isLoadUndecided(d.id)).toBe(true);
+		await act(d);
+		await settle();
+		expect(d.copies).toEqual([MINE]);
+		expect(d.disk.get(P)).toBe(API);
+		expect(await d.reg.projectedText(d.id)).toBe(API);
+		expect(d.engine.isLoadUndecided(d.id)).toBe(false);
+	});
+});
+
 describe("first sync of an existing vault, no baselines", () => {
 	const N = 1000;
 	async function firstSync(

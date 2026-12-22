@@ -347,6 +347,9 @@ export interface ProviderRegistryOpts {
 	/** Adopt-first gate: content byte-identical to the last-synced content must
 	 *  NOT seed (would fork a second lineage → #846 doubling). */
 	isUnchangedSynced?: (noteId: string, content: string) => boolean;
+	/** The note's first server text and this device's own are not settled yet
+	 *  (`SyncEngine.isLoadUndecided`): a diff of disk would delete the server's. */
+	loadUndecided?: (noteId: string) => boolean;
 	/** The server holds this note. With an empty doc that means this device has
 	 *  not loaded the server's state yet, so local input must wait (see
 	 *  `awaitsServerState`). */
@@ -915,6 +918,7 @@ export class ProviderRegistry {
 		// The load gate (`awaitsServerState`). Disk unchanged since sync is no
 		// input at all. Anything else is held on disk, unconsumed, while the
 		// engine loads the server state and merges it.
+		if (this.opts.loadUndecided?.(noteId) && docHasAnyHistory(e.doc, e.kind)) return null;
 		if (this.awaitsServerState(noteId)) {
 			if (this.opts.isUnchangedSynced?.(noteId, diskContent)) return diskContent;
 			this.opts.onAwaitingServer?.(noteId);

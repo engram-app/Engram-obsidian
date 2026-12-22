@@ -2809,9 +2809,26 @@ export class SyncEngine {
 			// The mark itself, not `awaitsUpload`: a head lands on the row before the
 			// server's text does, and the text is no less unsent for it.
 			row?.unbanked === "never_sent" ||
+			row?.unbanked === "undecided" ||
 			this.creatingPaths.has(normalized) ||
 			this.createdThisSession(path)
 		);
+	}
+
+	/** The first load of a note this device made is not settled: its text is only
+	 *  in the file, the server's only in the doc. Saved with the row, so an app
+	 *  that closes in between settles it at the next start instead of taking the
+	 *  file for an edit of the server's text. */
+	isLoadUndecided(noteId: string): boolean {
+		const path = this.noteIdMap?.pathForId(noteId);
+		if (!path) return false;
+		return this.syncState.get(normalizePath(path))?.unbanked === "undecided";
+	}
+
+	/** Settle a load an earlier session left undecided (cold start). */
+	async settleLeftLoad(path: string, noteId: string): Promise<void> {
+		const text = await this.crdt?.projectedText(noteId);
+		if (text?.trim()) await this.flushFromCrdt(path, text, noteId);
 	}
 
 	/** A create that has to wait in the queue: mark a new file, so a restart still
@@ -3057,6 +3074,11 @@ export class SyncEngine {
 				? flushTarget(text, await this.app.vault.cachedRead(onDiskNow)).onDisk
 				: text;
 		};
+		// Whoever writes while the first load is undecided settles it.
+		const loadId = this.noteIdMap?.get(normalized);
+		if (loadedId === undefined && loadId && this.isLoadUndecided(loadId)) loadedId = loadId;
+		if (loadedId !== undefined && content.trim() !== "" && this.isUnsyncedNewFile(normalized))
+			this.patchSyncedRow(normalized, { hash: 0, unbanked: "undecided" });
 		// A first load's text is the registry's projection of that load: the
 		// interlock below resolves held input against exactly that.
 		if (loadedId === undefined) content = (await latest()) ?? content;
@@ -3469,7 +3491,8 @@ export class SyncEngine {
 		const path = this.noteIdMap?.pathForId(docId);
 		if (!path) return;
 		const np = normalizePath(path);
-		const unbanked = this.awaitsUpload(np) ? "never_sent" : true;
+		const at = this.syncState.get(np)?.unbanked;
+		const unbanked = at === "undecided" ? at : this.awaitsUpload(np) ? "never_sent" : true;
 		this.patchSyncedRow(np, { hash: 0, unbanked });
 	}
 
@@ -6347,7 +6370,7 @@ export class SyncEngine {
 		const file = this.app.vault.getFileByPath(normalized);
 		if (!file || this.isLiveBound(normalized)) return;
 		const disk = await this.app.vault.cachedRead(file);
-		if (!this.isUnchangedSynced(normalized, disk)) return;
+		if (!this.isUnchangedSynced(normalized, disk) && !this.isLoadUndecided(noteId)) return;
 		const text = await this.crdt.projectedText(noteId);
 		if (sameNoteText(text, disk)) return;
 		if (!(await this.flushFromCrdt(normalized, text)))

@@ -1456,6 +1456,11 @@ export default class EngramSyncPlugin extends Plugin {
 							if (!this.syncEngine.needsColdReconcile(file.path, diskContent)) return;
 							// Never uploaded: the sweep creates it, like a fresh note.
 							if (this.syncEngine.awaitsUpload(file.path)) return;
+							// Its first load was cut off: keep both texts, do not diff.
+							if (this.syncEngine.isLoadUndecided(noteId)) {
+								if (this.crdtLiveViews?.isBound(file.path)) return;
+								return this.syncEngine.settleLeftLoad(file.path, noteId);
+							}
 							return reconcileColdStart(
 								{
 									path: file.path,

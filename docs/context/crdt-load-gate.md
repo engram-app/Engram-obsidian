@@ -75,6 +75,10 @@ A create sent after the server announced its note goes out under that note's id
 and proves nothing. Text that lands while the interlock works gets another round
 (at most 5) and goes into the same copy, and the write itself only replaces the
 text the interlock saw.
+Until that is settled the row says `unbanked: "undecided"`: no disk text is
+diffed into the doc, and whoever writes the file next, also after a restart,
+runs the interlock first. A file typed here and closed before its upload is not
+recorded as synced by its autosave or by the flush on close.
 `adoptHistoryLessNote` no longer handles drift itself: it applies, and
 this one choke point resolves.
 

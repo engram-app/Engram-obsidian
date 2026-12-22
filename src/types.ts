@@ -507,9 +507,11 @@ export interface FileSyncState {
 	/** `hash: 0` set on purpose, not a head-only placeholder. `true`: the
 	 *  server dropped a frame, so re-send (`clearPushedBaselineForId`).
 	 *  `"never_sent"`: a kept note queued for its first upload
-	 *  (`resendUnprovenNotes`, SyncEngine.awaitsUpload). Cleared by the next
+	 *  (`resendUnprovenNotes`, SyncEngine.awaitsUpload). `"undecided"`: the
+	 *  doc holds the server's first text and the file this device's own, not
+	 *  settled yet (SyncEngine.isLoadUndecided). Cleared by the next
 	 *  recorded hash (`patchSyncedRow`, or a whole-row stamp). */
-	unbanked?: true | "never_sent";
+	unbanked?: true | "never_sent" | "undecided";
 }
 
 /** A single entry in the sync log ring buffer. */

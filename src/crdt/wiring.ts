@@ -35,7 +35,8 @@ type WiringSyncEngine = Pick<
 	| "prepareLineageReset"
 	| "adoptResetLineage"
 	| "readLineageAdoptState"
->;
+> &
+	Partial<Pick<SyncEngine, "isLoadUndecided">>;
 
 /** How often the structural invariants are swept. Cheap (set arithmetic over
  *  in-memory state), so this is about log volume, not CPU. */
@@ -407,6 +408,7 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		// input until the server's state is loaded (see awaitsServerState).
 		// "Server-known" is the same oracle the create-ack gate reads.
 		serverHolds: deps.canSendLive,
+		loadUndecided: (noteId) => syncEngine.isLoadUndecided?.(noteId) === true,
 		onAwaitingServer: (noteId) => void syncEngine.loadServerState(noteId),
 		onPersistError: (noteId, err) => {
 			rlog().warn(
