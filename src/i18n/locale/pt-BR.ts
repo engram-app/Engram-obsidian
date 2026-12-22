@@ -110,6 +110,7 @@ const ptBR: Dict = {
 		"Não foi possível acessar Engram — verifique a conexão",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Não foi possível criar o cofre — o nome pode ser inválido ou já estar em uso.",
+	"Couldn't save a second copy": "Não foi possível salvar uma segunda cópia",
 	"Couldn't send your feedback, please try again.":
 		"Não foi possível enviar seu feedback, por favor, tente novamente.",
 	Create: "Criar",
@@ -629,6 +630,8 @@ const ptBR: Dict = {
 		"Este tipo de arquivo não é aceito por este servidor.",
 	"This note could not be processed and was skipped.":
 		"Esta nota não pôde ser processada e foi ignorada.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Esta nota é diferente da versão no servidor, e a tentativa de salvar uma cópia da sua versão falhou. Nada foi sobrescrito. Libere espaço ou diminua o tamanho do nome da nota, e sincronize novamente.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Este servidor é auto-hospedado, portanto, os comentários não são coletados aqui. ",
 	"This server isn't accepting this attachment for your account.":

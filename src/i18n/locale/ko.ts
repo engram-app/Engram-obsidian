@@ -101,6 +101,7 @@ const ko: Dict = {
 	"Could not reach Engram — check connection": "Engram 연결 오류 - 연결 상태를 확인하세요",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"보관함 생성에 실패했습니다. 이름이 유효하지 않거나 이미 사용 중일 수 있습니다.",
+	"Couldn't save a second copy": "두 번째 복사본을 저장할 수 없습니다",
 	"Couldn't send your feedback, please try again.":
 		"의견 전송에 실패했습니다. 다시 시도해주세요.",
 	Create: "만들기",
@@ -547,6 +548,8 @@ const ko: Dict = {
 	"This file type isn't accepted by this server.": "이 파일 형식은 서버에서 지원하지 않습니다.",
 	"This note could not be processed and was skipped.":
 		"이 노트를 처리할 수 없었으며, 건너뜁니다.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"이 노트는 서버에 있는 것과 다릅니다. 귀하의 버전 복사본 저장이 실패했습니다. 데이터는 덮어쓰여지지 않았습니다. 저장 공간을 확보하거나 노트 이름을 줄인 후 다시 동기화하십시오.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"이 서버는 자체 호스팅 서버이므로, 피드백은 이곳에서 수집되지 않습니다. ",
 	"This server isn't accepting this attachment for your account.":

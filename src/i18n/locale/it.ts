@@ -110,6 +110,7 @@ const it: Dict = {
 		"Impossibile raggiungere Engram — controlla la connessione",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Impossibile creare il Vault — il nome potrebbe essere non valido o già in uso.",
+	"Couldn't save a second copy": "Impossibile salvare una seconda copia",
 	"Couldn't send your feedback, please try again.":
 		"Impossibile inviare il tuo feedback, riprova.",
 	Create: "Crea",
@@ -631,6 +632,8 @@ const it: Dict = {
 		"Questo tipo di file non è accettato da questo server.",
 	"This note could not be processed and was skipped.":
 		"Questa nota non può essere elaborata ed è stata saltata.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Questa nota è diversa da quella sul server, e il salvataggio di una copia della tua versione è fallito. Nulla è stato sovrascritto. Libera spazio o accorcia il nome della nota, quindi sincronizza di nuovo.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Questo server è ospitato privatamente, quindi il feedback non viene raccolto qui. ",
 	"This server isn't accepting this attachment for your account.":

@@ -105,6 +105,7 @@ const ja: Dict = {
 	"Could not reach Engram — check connection": "Engramに接続できません。接続を確認してください",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"保管庫の作成に失敗しました。名前が無効であるか、すでに使用されている可能性があります。",
+	"Couldn't save a second copy": "二番目のコピーを保存できませんでした",
 	"Couldn't send your feedback, please try again.":
 		"フィードバックの送信に失敗しました。再度お試しください。",
 	Create: "作成",
@@ -555,6 +556,8 @@ const ja: Dict = {
 		"このファイル形式はサーバーでサポートされていません。",
 	"This note could not be processed and was skipped.":
 		"このノートの処理に失敗し、スキップされました。",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"このノートはサーバー上のものと異なり、お客様のバージョンのコピーを保存できませんでした。内容は上書きされませんでした。空き容量を増やしたり、ノートの名前を短くしたりして、再度同期してください。",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"このサーバーは自己ホスト型なので、フィードバックはここで収集されません。",
 	"This server isn't accepting this attachment for your account.":

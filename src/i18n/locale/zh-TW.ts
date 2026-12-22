@@ -94,6 +94,7 @@ const zhTW: Dict = {
 	"Could not reach Engram — check connection": "無法連線到 Engram，請檢查連線",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"無法建立儲存庫 — 名稱可能無效或已被使用。",
+	"Couldn't save a second copy": "無法儲存第二個副本",
 	"Couldn't send your feedback, please try again.": "回饋傳送失敗，請再試一次。",
 	Create: "建立",
 	"Create a hosted account at {signup}, or self-host the server ({guide}).":
@@ -519,6 +520,8 @@ const zhTW: Dict = {
 		"此裝置的儲存庫是空的。要從伺服器下載 {what} 嗎？",
 	"This file type isn't accepted by this server.": "此檔案類型本伺服器不支援。",
 	"This note could not be processed and was skipped.": "該筆記無法處理，已跳過。",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"該筆記與伺服器上的版本不同，儲存您的版本時發生錯誤。沒有任何內容被覆蓋。請釋放一些空間或縮短筆記的名稱，然後再次同步。",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"此伺服器為自行託管，因此不在此處收集回饋。",
 	"This server isn't accepting this attachment for your account.":

@@ -108,6 +108,7 @@ const fr: Dict = {
 		"Impossible de contacter Engram — vérifie ta connexion",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Impossible de créer le coffre — le nom est peut-être invalide ou déjà utilisé.",
+	"Couldn't save a second copy": "Impossible de sauvegarder une deuxième copie",
 	"Couldn't send your feedback, please try again.":
 		"Impossible d'envoyer ton feedback, essaie à nouveau.",
 	Create: "Créer",
@@ -629,6 +630,8 @@ const fr: Dict = {
 		"Ce type de fichier n'est pas accepté par ce serveur.",
 	"This note could not be processed and was skipped.":
 		"Cette note n'a pas pu être traitée et a été ignorée.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Cette note diffère de celle sur le serveur, et la sauvegarde de ta version a échoué. Rien n'a été écrasé. Libère de l'espace ou raccourcis le nom de la note, puis synchronise à nouveau.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Ce serveur est auto-hébergé, donc les retours ne sont pas collectés ici. ",
 	"This server isn't accepting this attachment for your account.":

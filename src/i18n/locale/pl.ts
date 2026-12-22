@@ -110,6 +110,7 @@ const pl: Dict = {
 	"Could not reach Engram — check connection": "Nie można połączyć z Engram — sprawdź połączenie",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Nie można utworzyć sejfu – nazwa może być nieprawidłowa lub już w użyciu.",
+	"Couldn't save a second copy": "Nie można zapisać drugiej kopii",
 	"Couldn't send your feedback, please try again.":
 		"Nie udało się przesłać Twojej opinii, spróbuj ponownie.",
 	Create: "Utwórz",
@@ -647,6 +648,8 @@ const pl: Dict = {
 		"Ten typ pliku nie jest akceptowany przez ten serwer.",
 	"This note could not be processed and was skipped.":
 		"Nie można było przetworzyć tej notatki i pominięto ją.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Ta notatka różni się od tej na serwerze, a zapisanie kopii twojej wersji się nie powiodło. Nic nie zostało nadpisane. Zwolnij trochę miejsca lub skróć nazwę notatki, a następnie zsynchronizuj ponownie.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Ten serwer jest hostowany samodzielnie, więc tutaj nie są zbierane żadne dane. ",
 	"This server isn't accepting this attachment for your account.":
