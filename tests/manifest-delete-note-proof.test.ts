@@ -816,3 +816,32 @@ describe("two devices each kept their own note at the path", () => {
 		});
 	}
 });
+
+describe("a row whose frame the server dropped, under an id it has deleted", () => {
+	const path = "Projects/Plan.md";
+	for (const row of [undefined, { hash: 7, serverHash: "h" }]) {
+		test(`${row ? "an attachment's row" : "no row"} before: kept and uploaded under a new id`, async () => {
+			const w = world();
+			w.write(path, "body");
+			w.notes.set(path, { id: "dead-id", body: "", seq: 1 });
+			w.removeOnServer(path);
+			w.deletes.clear();
+			const first = w.start(row ? { [path]: row } : {}, { [path]: "dead-id" });
+			first.engine.clearPushedBaselineForId("dead-id"); // note_not_found
+			await first.restart().poll();
+			expect(w.trashed).toEqual([]);
+			expect(w.notes.get(path)?.body).toBe("body");
+			expect(w.notes.get(path)?.id).not.toBe("dead-id");
+		});
+	}
+
+	test("a note waiting for its upload still waits after a dropped frame", async () => {
+		const w = world();
+		w.write(path, "body");
+		const s = w.start({ [path]: { hash: 7 } }, {}, 0, true);
+		await s.engine.catchUp();
+		const id = s.ids.getOrMint(path);
+		s.engine.clearPushedBaselineForId(id);
+		expect(s.engine.awaitsUpload(path)).toBe(true);
+	});
+});

@@ -3383,7 +3383,9 @@ export class SyncEngine {
 	clearPushedBaselineForId(docId: string): void {
 		const path = this.noteIdMap?.pathForId(docId);
 		if (!path) return;
-		this.patchSyncedRow(normalizePath(path), { hash: 0, unbanked: true });
+		const np = normalizePath(path);
+		const unbanked = this.awaitsUpload(np) ? "never_sent" : true;
+		this.patchSyncedRow(np, { hash: 0, unbanked });
 	}
 
 	/** `ProviderRegistry.awaitsServerState` for a path. */
@@ -4766,7 +4768,7 @@ export class SyncEngine {
 	 *  here first reads as a conflict and ours is copied. It is not sync
 	 *  evidence: ask `isTracked`, not `syncState.has`, for that. */
 	awaitsUpload(path: string): boolean {
-		return this.syncState.get(path)?.unbanked === true && this.isUnprovenNote(path);
+		return this.syncState.get(path)?.unbanked === "never_sent" && this.isUnprovenNote(path);
 	}
 
 	/** This device has synced `path`: a row that is not just `awaitsUpload`. */
@@ -4810,7 +4812,7 @@ export class SyncEngine {
 				this.noteIdMap?.mint(path);
 			}
 			this.dropPath(path); // the merge base too
-			this.stampSyncedRow(path, { hash: 0, unbanked: true });
+			this.stampSyncedRow(path, { hash: 0, unbanked: "never_sent" });
 			rlog().warn("pull", `Re-uploading a note with no server proof: ${noteRef(path)}`);
 		}
 		return waiting;

@@ -504,11 +504,12 @@ export interface FileSyncState {
 	/** Set by a LOCAL rename until its relocating `crdt_create` is acked: the
 	 *  server still holds the note at the old path (see SyncEngine.renamePath). */
 	relocating?: true;
-	/** `hash: 0` set on purpose, not a head-only placeholder: the server dropped
-	 *  a frame, so re-send (`clearPushedBaselineForId`), or never had the note
-	 *  (`resendUnprovenNotes`, see SyncEngine.awaitsUpload). Cleared by the
-	 *  next recorded hash (`patchSyncedRow`, or a whole-row stamp). */
-	unbanked?: true;
+	/** `hash: 0` set on purpose, not a head-only placeholder. `true`: the
+	 *  server dropped a frame, so re-send (`clearPushedBaselineForId`).
+	 *  `"never_sent"`: a kept note queued for its first upload
+	 *  (`resendUnprovenNotes`, SyncEngine.awaitsUpload). Cleared by the next
+	 *  recorded hash (`patchSyncedRow`, or a whole-row stamp). */
+	unbanked?: true | "never_sent";
 }
 
 /** A single entry in the sync log ring buffer. */
