@@ -11,7 +11,7 @@
  *
  * Pure string logic with no Obsidian imports, so tests and every layer share it.
  */
-import { BINARY_EXTENSIONS, TEXT_EXTENSIONS } from "./file-kind";
+import { BINARY_EXTENSIONS, isNotePath, TEXT_EXTENSIONS } from "./file-kind";
 import { isVaultPath } from "./vault-path";
 
 /** Folders that sync never writes into, in folded form. The vault's own
@@ -170,8 +170,7 @@ export function inboundFileProblem(path: string, configDir?: string): string | n
 export function inboundAttachmentProblem(path: string, configDir?: string): string | null {
 	const problem = inboundFileProblem(path, configDir);
 	if (problem) return problem;
-	const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
-	return TEXT_EXTENSIONS.has(ext) ? "attachment at a note path" : null;
+	return isNotePath(path) ? "attachment at a note path" : null;
 }
 
 /** Thrown by the disk-write backstops when a refused path reaches them. */

@@ -44,6 +44,7 @@ import {
 	BINARY_EXTENSIONS,
 	isCanvasPath as canvasPath,
 	isCrdtEligiblePath as crdtEligiblePath,
+	isNotePath,
 	TEXT_EXTENSIONS,
 } from "./file-kind";
 import { fileTimes, msToSeconds } from "./file-times";
@@ -4732,6 +4733,18 @@ export class SyncEngine {
 		for (const [path, state] of Object.entries(kept)) {
 			this.stampSyncedRow(path, distrustPersistedHead(state));
 		}
+	}
+
+	/** True when the sync row at a note's path was recorded by an attachment
+	 *  there (plugins before `inboundAttachmentProblem` did that) and never by the
+	 *  note sync: a hash pair only, and no note id the server has acknowledged. */
+	private isAttachmentRowOnNote(path: string): boolean {
+		const row = this.syncState.get(path);
+		if (!row?.serverHash || !isNotePath(path)) return false;
+		if (row.crdtHead != null || row.seq !== undefined || row.version !== undefined)
+			return false;
+		const id = this.noteIdMap?.get(path);
+		return !id || this.isUnackedMint(id);
 	}
 
 	private getCrdtHead(path: string): string | undefined {
@@ -13686,6 +13699,12 @@ export class SyncEngine {
 				// confirmed: absent because the server still has it at the old
 				// path, not because anyone deleted it.
 				if (this.isPendingLocalMoveTarget(np)) continue;
+				// The row came from an attachment, so its absence says nothing about
+				// the note here, which the server may never have had.
+				if (this.isAttachmentRowOnNote(np)) {
+					rlog().info("pull", `Reconcile: kept a never-synced note: ${noteRef(np)}`);
+					continue;
+				}
 
 				// In baseline but gone from the server → server-deleted while away.
 				try {
