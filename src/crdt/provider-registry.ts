@@ -286,6 +286,8 @@ interface Entry {
 	/** In-flight disk-flush from the last remote merge; applyRemoteUpdate awaits
 	 *  it so a write failure can leave crdtHead unadvanced (#235). */
 	pendingFlush: Promise<void> | null;
+	/** A flush is waiting behind the running one (`queueFlush`). */
+	flushWaiting: boolean;
 	/** The first server state is not on disk yet: the next flush must still
 	 *  resolve local input held there. */
 	firstLoadOpen: boolean;
@@ -655,6 +657,7 @@ export class ProviderRegistry {
 			hiddenAtLoad: new Set(),
 			mergeBaseWrite: null,
 			pendingFlush: null,
+			flushWaiting: false,
 			firstLoadOpen: false,
 			flushHungLogged: false,
 			lifetime: new Lifetime(),
@@ -735,7 +738,10 @@ export class ProviderRegistry {
 	 *  the doc is flushed once more behind it. */
 	private queueFlush(noteId: string, entry: Entry): void {
 		const write = async (): Promise<void> => {
-			if (!entry.lifetime.active) return; // deleted while it waited its turn
+			// Closed while it waited its turn. Deleted: nothing to write. Unloaded:
+			// disk is behind the doc, so it must not count as written.
+			if (this.removed.has(noteId)) return;
+			if (!entry.lifetime.active) throw new NoteDestroyedError(noteId);
 			const projected = this.project(entry);
 			// Compare the BLOCK against what the last flush projected, not against
 			// the editor. The editor is the wrong oracle: in Live Preview the CM
@@ -779,8 +785,19 @@ export class ProviderRegistry {
 				throw err;
 			}
 		};
+		// One running, one waiting: the waiting write projects when it starts, so
+		// it covers every update that arrives before then.
+		if (entry.flushWaiting) return;
 		const prior = entry.pendingFlush;
-		const flush = prior ? prior.catch(() => undefined).then(limited) : limited();
+		if (prior) entry.flushWaiting = true;
+		const flush = prior
+			? prior
+					.catch(() => undefined)
+					.then(() => {
+						entry.flushWaiting = false;
+						return limited();
+					})
+			: limited();
 		entry.pendingFlush = flush;
 		// Clear pendingFlush once it SETTLES (success or failure) so it only ever
 		// reflects an in-flight flush. The room path (readSyncMessage) has no
@@ -1847,6 +1864,13 @@ export class ProviderRegistry {
 
 	// --- Lifecycle no-ops the persistent doc doesn't need -----------------------
 
+	/** Has a remote update been applied (and so flushed) since this doc was
+	 *  loaded? Undefined when it isn't resident. */
+	flushedSinceLoad(noteId: string): boolean | undefined {
+		const e = this.entries.get(noteId);
+		return e?.lifetime.active ? e.remoteSeq > 0 : undefined;
+	}
+
 	/** The doc is NEVER closed on a transport reconnect (that was the
 	 *  re-mint/re-push doubling). */
 	/** Idle eviction: free the Y.Doc + provider + its open IndexedDB connection
@@ -1862,7 +1886,9 @@ export class ProviderRegistry {
 	 *  data-loss class ("moving between files, only some make it"). */
 	closeDoc(noteId: string): void {
 		const e = this.entries.get(noteId);
-		if (e?.lifetime.active && e.provider.isFullySynced()) void this.destroy(noteId, false);
+		// A write still running or waiting needs the doc: closing now would drop it.
+		if (e?.lifetime.active && !e.pendingFlush && e.provider.isFullySynced())
+			void this.destroy(noteId, false);
 	}
 
 	/** No LRU eviction — the doc is persistent; protect/unprotect are no-ops. */

@@ -9,10 +9,12 @@
  * text was gone from disk, doc and server with no copy.
  */
 import { describe, expect, test } from "bun:test";
+import { TFile } from "obsidian";
 import * as Y from "yjs";
+import { fnv1a } from "../src/content-hash";
 import { isUpdateFrame, toB64 } from "../src/crdt/wire";
 import { type CrdtOp, CrdtOpQueue } from "../src/crdt-op-queue";
-import { fmDevice, fmVault } from "./helpers/first-sync-fm";
+import { FM_SHAPES, fmDevice, fmVault } from "./helpers/first-sync-fm";
 
 const API = "# Raced\n\napi-content\n";
 const MINE = "# Raced\n\nplugin-content\n";
@@ -350,5 +352,262 @@ describe("remote writes to one note", () => {
 		await settle(600);
 		expect(writes).toBe(after);
 		expect(d.sent.filter(isUpdateFrame).length).toBe(sent);
+	});
+});
+
+describe("a note made here that the server accepted, edited while its create was in flight", () => {
+	for (const [name, fm] of Object.entries(FM_SHAPES)) {
+		const sentBody = `${fm}body\n`;
+		const edited = `${sentBody}typed during the create\n`;
+		const ack = (d: ReturnType<typeof fmDevice>) =>
+			d.engine.seedBodyAfterCreate({
+				effectiveId: d.ID,
+				normalized: d.PATH,
+				file: d.file,
+				seeded: true,
+				sameId: true,
+				genesisOutcome: "stored",
+				genesisUpdate: d.reg.encodeGenesisUpdate(sentBody),
+				genesisContent: sentBody,
+			});
+		const settled = async (d: ReturnType<typeof fmDevice>) => {
+			expect(d.copies).toEqual([]);
+			const doc = await d.reg.projectedText(d.ID);
+			for (const text of [doc, d.disk.get(d.PATH) as string])
+				expect(text.split("typed during the create").length).toBe(2); // once
+			expect(d.diskSynced().synced).toBe(true);
+			await d.reg.destroyAll();
+		};
+
+		test(`${name}: the ack merges the edit, no copy`, async () => {
+			const d = fmDevice(name, edited, inSession());
+			await d.engine.adoptCreateAck(d.ID, d.PATH, await ack(d), { flushHeld: false });
+			await settled(d);
+		});
+
+		test(`${name}: two edits during the create, no copy`, async () => {
+			const d = fmDevice(name, edited, inSession());
+			const read = d.engine.app.vault.cachedRead;
+			let reads = 0;
+			d.engine.app.vault.cachedRead = async (f: any) => {
+				if (++reads === 2) d.disk.set(d.PATH, `${edited}second edit\n`);
+				return read(f);
+			};
+			await d.engine.adoptCreateAck(d.ID, d.PATH, await ack(d), { flushHeld: false });
+			await settle();
+			expect(d.disk.get(d.PATH)).toContain("second edit");
+			await d.engine.pushFile(d.file);
+			expect(await d.reg.projectedText(d.ID)).toContain("second edit");
+			await settled(d);
+		});
+
+		test(`${name}: our own text comes back before the ack, no copy`, async () => {
+			const d = fmDevice(name, sentBody, inSession());
+			d.engine.stampOwnGenesis(d.ID, d.PATH, sentBody);
+			d.disk.set(d.PATH, edited);
+			await d.reg.applyRemoteUpdate(d.ID, d.reg.encodeGenesisUpdate(sentBody), 0);
+			await d.engine.adoptCreateAck(d.ID, d.PATH, await ack(d), { flushHeld: false });
+			await settled(d);
+		});
+	}
+
+	test("another note's text under another id is still a race: one copy", async () => {
+		const d = fmDevice("plain", MINE, inSession());
+		d.engine.stampOwnGenesis("our-own-id", d.PATH, MINE); // our create, answered with d.ID
+		await d.reg.applyRemoteUpdate(d.ID, stateOf(API), 0);
+		expect(d.copies).toEqual([MINE]);
+		expect(d.disk.get(d.PATH)).toBe(API);
+		await d.reg.destroyAll();
+	});
+});
+
+describe("review of the first version", () => {
+	test("text that lands while the copy is being written goes into that copy", async () => {
+		const P = "Race/Fill.md";
+		const d = fmVault({ [P]: MINE }, inSession());
+		const [copying, go] = [signal(), signal()];
+		const files = new Map<string, string>();
+		d.engine.writeDriftConflictCopy = async (p: string, text: string, into?: string) => {
+			const at = into ?? `${p}.${files.size}`;
+			files.set(at, text);
+			copying.fire();
+			await go.done;
+			return at;
+		};
+		const write = d.engine.flushFromCrdt(P, API, d.ids.get(P));
+		await copying.done;
+		d.disk.set(P, `${MINE}template filled\n`);
+		go.fire();
+		await write;
+		expect(d.disk.get(P)).toBe(API);
+		expect([...files.values()]).toEqual([`${MINE}template filled\n`]);
+	});
+
+	test("text that lands between the last look and the write is kept too", async () => {
+		const P = "Race/Late.md";
+		const d = fmVault({ [P]: "" }, inSession()); // new and still blank: a template fills it
+		let first = true;
+		d.engine.app.vault.process = async (f: { path: string }, fn: (now: string) => string) => {
+			if (first) d.disk.set(f.path, MINE);
+			first = false;
+			d.disk.set(f.path, fn(d.disk.get(f.path) as string));
+		};
+		await d.engine.flushFromCrdt(P, API, d.ids.get(P));
+		expect(d.disk.get(P)).toBe(API);
+		expect(d.copies).toEqual([MINE]);
+	});
+
+	test("a create sent under the server's own id does not make its text ours", async () => {
+		const P = "Race/Announced.md";
+		const d = fmVault({ [P]: MINE }, inSession());
+		const id = d.ids.get(P) as string; // not minted here: the server announced it
+		await d.engine.genesisUpdateFor(id, P, MINE);
+		await d.reg.applyRemoteUpdate(id, stateOf(API), 0);
+		expect(d.copies).toEqual([MINE]);
+		await d.reg.destroyAll();
+	});
+
+	test("a file that never stops changing is left alone", async () => {
+		const P = "Race/Busy.md";
+		const d = fmVault({ [P]: MINE }, inSession());
+		let n = 0;
+		d.engine.writeDriftConflictCopy = async (p: string) => {
+			d.disk.set(P, `${MINE}${++n}\n`);
+			return `${p}.copy`;
+		};
+		expect(await d.engine.flushFromCrdt(P, API, d.ids.get(P))).toBe(false);
+		expect(d.disk.get(P)).toBe(`${MINE}${n}\n`);
+	});
+
+	test("the plugin's own new file, not recorded yet, is not user text", async () => {
+		const P = "Dl/New.md";
+		const d = fmVault({ "x.md": "x" }, inSession());
+		const made = signal();
+		const v = d.engine.app.vault;
+		v.createFolder = async () => {};
+		v.create = async (p: string, text: string) => {
+			d.disk.set(p, text);
+			const f = new TFile(p) as any;
+			f.stat = { ...f.stat, ctime: inSession() };
+			d.files.set(p, f);
+			await made.done;
+			return f;
+		};
+		const one = d.engine.flushFromCrdt(P, "v1\n");
+		await settle(10);
+		const two = d.engine.flushFromCrdt(P, "v1\nv2\n", "id-new");
+		await settle(10);
+		made.fire();
+		await Promise.all([one, two]);
+		expect(d.copies).toEqual([]);
+		expect(d.disk.get(P)).toBe("v1\nv2\n");
+	});
+
+	test("a queued new note renamed before the restart keeps its text", async () => {
+		const P = "Phone/Renamed.md";
+		const d = fmVault({ [P]: MINE }, LONG_AGO);
+		const id = d.ids.get(P) as string;
+		d.engine.restoreNewFiles([
+			{ kind: "create", docId: id, payload: { path: "Phone/Note.md", newHere: true } },
+		]);
+		await d.reg.applyRemoteUpdate(id, stateOf(API), 0);
+		expect(d.copies).toEqual([MINE]);
+		await d.reg.destroyAll();
+	});
+
+	/** A synced note, its first write held back and a second one waiting. */
+	async function waiting(name: string, limit?: number) {
+		const d = fmDevice(name, "base\n");
+		const server = new Y.Doc();
+		const text = server.getText("content");
+		const push = (t: string) => {
+			const before = Y.encodeStateVector(server);
+			text.insert(text.length, t);
+			return d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(server, before), 0);
+		};
+		await push("base\n");
+		if (limit) (d.reg as any).opts.flushLimitMs = limit;
+		const slow = signal();
+		let writes = 0;
+		const modify = async (f: { path: string }, t: string) => {
+			if (++writes === 1) await slow.done;
+			d.disk.set(f.path, t);
+		};
+		d.engine.app.vault.modify = modify;
+		const one = push("one\n");
+		await settle(10);
+		return { ...d, server, push, slow, one, writes: () => writes };
+	}
+
+	test("many updates behind a slow write make one more write, with the last text", async () => {
+		const d = await waiting("Many");
+		const rest = Promise.all(Array.from({ length: 10 }, (_, i) => d.push(`${i}\n`)));
+		await settle(10);
+		d.slow.fire();
+		await Promise.all([d.one, rest]);
+		expect(d.writes()).toBe(2);
+		expect(d.disk.get(d.PATH)).toBe(d.server.getText("content").toString());
+		await d.reg.destroyAll();
+	});
+
+	test("a local edit waits at most two limits behind a hung disk", async () => {
+		const d = await waiting("Hung", 150);
+		d.one.catch(() => {});
+		d.engine.app.vault.modify = () => d.slow.done; // every write hangs
+		for (let i = 0; i < 10; i++) void d.push(`${i}\n`).catch(() => {});
+		let done = false;
+		void d.reg
+			.applyLocalEdit(d.ID, "base\nmine\n", undefined, async () => "base\nmine\n")
+			.then(() => {
+				done = true;
+			});
+		await settle(700); // eleven writes in a row would take 1650
+		expect(done).toBe(true);
+		d.slow.fire();
+		await settle();
+		await d.reg.destroyAll();
+	});
+
+	test("an idle note with a write waiting is not closed under it", async () => {
+		const d = await waiting("Idle");
+		const two = d.push("two\n");
+		const closed = d.one.then(() => d.engine.hibernateIfIdle(d.PATH, d.ID));
+		d.slow.fire();
+		await Promise.all([closed, two]);
+		await settle();
+		expect(d.disk.get(d.PATH)).toBe("base\none\ntwo\n");
+		await d.reg.destroyAll();
+	});
+
+	test("unloaded with a write waiting: not counted as written, repaired at the next start", async () => {
+		const d = await waiting("Unload");
+		const two = d.push("two\n").then(
+			() => "written",
+			() => "not written",
+		);
+		await settle(10);
+		const down = d.reg.destroyAll();
+		d.slow.fire();
+		await down;
+		expect(await two).toBe("not written");
+		await settle();
+		const left = d.disk.get(d.PATH) as string;
+		expect(left).toBe("base\none\n");
+
+		const next = fmVault({ [d.PATH]: left }, LONG_AGO, d.ids);
+		next.engine.importSyncState({ [d.PATH]: { hash: fnv1a(left), crdtHead: "h1" } });
+		const b64 = toB64(Y.encodeStateAsUpdate(d.server));
+		next.engine.readServerDocState = async () => ({ b64, gen: 0, head: "h2" });
+		next.engine.crdt.hasUndeliveredOps = () => false;
+		await next.engine.convergeColdNoteRoomFree(
+			d.ID,
+			d.PATH,
+			{ path: d.PATH, version: 2, seq: 2 },
+			"base\none\ntwo\n",
+			"server-hash",
+		);
+		expect(next.disk.get(d.PATH)).toBe("base\none\ntwo\n");
+		expect(next.diskSynced().synced).toBe(true);
+		await next.reg.destroyAll();
 	});
 });

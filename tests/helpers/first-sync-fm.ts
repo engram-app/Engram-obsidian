@@ -29,23 +29,25 @@ export const FM_SHAPES: Record<string, string> = {
 let seq = 0;
 
 /** One note at `FmFirstSync/<name>.md` holding `initial` on disk. */
-export function fmDevice(name: string, initial: string) {
+export function fmDevice(name: string, initial: string, ctime?: number) {
 	const PATH = `FmFirstSync/${name}.md`;
-	const { ids, files, ...rest } = fmVault({ [PATH]: initial });
-	return { PATH, ID: ids.get(PATH) as string, file: files.get(PATH) as TFile, ...rest };
+	const { ids, files, ...rest } = fmVault({ [PATH]: initial }, ctime);
+	return { PATH, ids, ID: ids.get(PATH) as string, file: files.get(PATH) as TFile, ...rest };
 }
 
-/** Many notes on one device. `ctime`: when the files were created. */
-export function fmVault(notes: Record<string, string>, ctime?: number) {
+/** Many notes on one device. `ctime`: when the files were created (default:
+ *  long before the session; never "now", which is a coin toss against it).
+ *  `idOf`: note ids to reuse, for a restart over the same saved docs. */
+export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map<string, string>) {
 	const disk = new Map<string, string>(Object.entries(notes));
 	const files = new Map<string, TFile>();
 	const ids = new Map<string, string>();
 	const map = new NoteIdMap();
 	for (const p of disk.keys()) {
 		const f = new TFile(p);
-		if (ctime !== undefined) (f as any).stat = { ...(f as any).stat, ctime };
+		(f as any).stat = { ...(f as any).stat, ctime };
 		files.set(p, f);
-		ids.set(p, `fm-first-sync-${++seq}`);
+		ids.set(p, idOf?.get(p) ?? `fm-first-sync-${++seq}`);
 		map.set(p, ids.get(p) as string);
 	}
 	const at = (p: string) => files.get(p) ?? null;

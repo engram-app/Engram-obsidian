@@ -455,6 +455,16 @@ const CONVERGENCE_HOLD_MS = 120_000;
 /** Debounce window for the ok->degraded transition Notice: aggregates a
  *  burst of newly-degraded notes (e.g. a batch push) into one Notice. */
 const DEGRADED_NOTICE_DEBOUNCE_MS = 1500;
+/** What the load interlock decided: the text to write, and the disk text it saw.
+ *  `handled` is the disk text already in the doc or a copy (`base`: in the doc). */
+interface LoadResolution {
+	text: string;
+	base: string | null;
+	handled: string | null;
+	disk?: string;
+}
+/** How often the load interlock looks again when the file changes under it. */
+const HELD_TEXT_ROUNDS = 5;
 const DEGRADED_NOTICE_DURATION_MS = 10_000;
 
 // Re-exported so existing importers keep working; the implementation moved to
@@ -2542,7 +2552,10 @@ export class SyncEngine {
 		content: string,
 	): Promise<{ update: Uint8Array; fromThrowaway: boolean } | undefined> {
 		// Every create (inline and queued) asks this first, framed or not.
-		if (this.crdt && noteId) this.stampOwnGenesis(noteId, path, content);
+		// Only under an id minted here: a create sent after the server's own note
+		// was announced goes out under that note's id, and its text is not ours.
+		if (this.crdt && noteId && this.isUnackedMint(noteId))
+			this.stampOwnGenesis(noteId, path, content);
 		if (!this.crdt || !this.eligibleForGenesisFrame(path, content)) return undefined;
 
 		// No resolvable id: cannot ask about history and cannot encode the doc's
@@ -2805,11 +2818,14 @@ export class SyncEngine {
 	}
 
 	/** Startup: which files the saved create queue says were new. */
-	restoreNewFiles(ops: ReadonlyArray<{ kind: string; payload: unknown }>): void {
+	restoreNewFiles(ops: ReadonlyArray<{ kind: string; docId: string; payload: unknown }>): void {
 		for (const op of ops) {
 			const p = op.payload as CrdtOpPayload | null;
 			if (op.kind === "create" && p?.newHere && p.path) {
-				this.restoredNewFiles.add(normalizePath(p.path));
+				// By id first: the file may have been renamed since it was queued.
+				this.restoredNewFiles.add(
+					normalizePath(this.noteIdMap?.pathForId(op.docId) ?? p.path),
+				);
 			}
 		}
 	}
@@ -2996,7 +3012,13 @@ export class SyncEngine {
 	 *  gate is shut, the write was refused, or it failed). A caller that
 	 *  branches on what was written must use this, not its own snapshot: the
 	 *  write may hold the doc's newer text. */
-	async writeCrdtNote(path: string, content: string, loadedId?: string): Promise<string | null> {
+	async writeCrdtNote(
+		path: string,
+		content: string,
+		loadedId?: string,
+		/** An earlier try's outcome, when newer text reached the file before its write. */
+		retry?: LoadResolution & { round: number },
+	): Promise<string | null> {
 		if (this.syncBlocked) {
 			// FALSE, not true. This wrote nothing, and claiming otherwise is what
 			// made the 2026-08-13 prod failure invisible: the `true` propagated
@@ -3069,11 +3091,18 @@ export class SyncEngine {
 		// input. With nothing held it answered the load projection, which the
 		// doc may have moved past while it awaited, so that one is re-asked.
 		let verbatim = false;
+		let resolved: LoadResolution | null = null;
+		/** Disk text the write may replace; undefined: whatever is there. */
+		let still: string | undefined;
 		if (loadedId !== undefined && file instanceof TFile) {
-			const resolved = await this.resolveDriftOnLoad(normalized, file, loadedId, content);
+			const from = retry ?? { text: content, base: null, handled: null };
+			resolved = await this.resolveDriftOnLoad(normalized, file, loadedId, from);
 			if (resolved === null) return null;
-			verbatim = resolved !== content;
-			content = resolved;
+			verbatim = resolved.text !== content;
+			content = resolved.text;
+			if (resolved.handled !== null || this.isUnsyncedNewFile(normalized)) {
+				still = resolved.disk;
+			}
 		}
 		const ask = verbatim ? undefined : latest;
 		if (ask) content = (await ask()) ?? content;
@@ -3139,8 +3168,13 @@ export class SyncEngine {
 			// device has never had on disk (it lived only in the Yjs doc). Create
 			// it, or the note stays invisible here although its content is in the
 			// local CRDT doc.
-			const written = await this.writeNoteFile(normalized, file, content, ask, mark);
-			if (written === null) return null;
+			const written = await this.writeNoteFile(normalized, file, content, ask, mark, still);
+			if (written === undefined && resolved !== null) {
+				const round = (retry?.round ?? 0) + 1;
+				if (round >= HELD_TEXT_ROUNDS) return null; // keeps changing: leave it
+				return await this.writeCrdtNote(path, content, loadedId, { ...resolved, round });
+			}
+			if (written === null || written === undefined) return null;
 			// CRDT delivery IS a sync: record the last-synced baseline so the REST
 			// reconcile path treats this note as server-known. Without it a
 			// CRDT-delivered note has syncedHash=none, and a legitimate server
@@ -3593,75 +3627,134 @@ export class SyncEngine {
 	 *  the 3-way merge from `provableBase` (also seeded into the doc, so it
 	 *  syncs) when that is clean; else `server` after ONE conflict copy of disk.
 	 *  A new file no sync has recorded counts as local input too.
-	 *  Null when the copy could not be written: the caller must not overwrite. */
+	 *  Null when the copy could not be written: the caller must not overwrite.
+	 *  `from` carries a round's outcome on when the write finds newer text. */
 	private async resolveDriftOnLoad(
 		normalized: string,
 		file: TFile,
 		noteId: string,
-		server: string,
-	): Promise<string | null> {
-		let disk: string;
-		try {
-			disk = await this.app.vault.cachedRead(file);
-		} catch {
-			return server; // unreadable: nothing to protect that we can see
-		}
-		const raced = this.isUnsyncedNewFile(normalized);
-		if (disk === server || !(raced || this.needsColdReconcile(normalized, disk))) return server;
-		// The codec re-formats a canvas: the same one is not a conflict.
-		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return server;
-		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return server;
-		// Formatting alone is not worth a copy.
-		if (raced && (disk.trim() === "" || sameNoteText(server, disk))) return server;
-		const base = this.provableBase(normalized, server);
-		this.forgetDiscoveryBase(normalized); // read once: the doc has history now
-		const crdt = this.crdt;
-		if (base !== null && crdt) {
-			let merged: string | null = null;
+		from: LoadResolution,
+	): Promise<LoadResolution | null> {
+		let { text: server, base, handled } = from;
+		// Under the id this device's own open create asked for, the server's text
+		// descends from that create: what we sent is the base, and disk's later
+		// text an ordinary edit. A race is answered under another id.
+		const own = this.ownGenesis.get(noteId);
+		// Canonical, as the doc projects it: a raw base would read the codec's
+		// own rewrite of the properties as an edit.
+		if (handled === null && own !== undefined) base = this.crdt?.canonicalText?.(own) ?? own;
+		for (let round = 0; round < HELD_TEXT_ROUNDS; round++) {
+			let disk: string;
 			try {
-				merged = await crdt.mergeLocalEditFromBase(noteId, base, server, disk);
-			} catch (e) {
-				rlog().warn(
-					"crdt",
-					`load interlock: merge failed for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
-				);
-			}
-			if (merged !== null) {
-				rlog().info(
-					"crdt",
-					`load interlock: held disk edit merged | ${noteRef(normalized)}`,
-				);
-				if (!(this.crdtLive?.() ?? true)) {
-					// Topic down: the merged seed's live send is dropped; queue it.
-					await this.enqueueCrdtEdit(file, noteId);
-					void this.flushQueue();
-				}
-				return merged;
-			}
-		}
-		try {
-			const copy = await this.keepHeldText(normalized, disk);
-			rlog().info(
-				"conflict",
-				`load interlock: held disk edit diverged → keep-both | original=${noteRef(normalized)} copy=${noteRef(copy)}`,
-			);
-			return server;
-		} catch (e) {
-			rlog().error(
-				"conflict",
-				`load interlock: copy failed for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
-			);
-		}
-		// No copy: force the edit into the note (possibly dirty, never lost), or
-		// with no base, leave disk as it is.
-		if (base !== null && crdt) {
-			try {
-				return await crdt.mergeLocalEditFromBase(noteId, base, server, disk, true);
+				disk = await this.app.vault.cachedRead(file);
 			} catch {
-				// fall through: keep disk
+				return { text: server, base, handled }; // unreadable: nothing we can see
 			}
+			// Text that landed while the last round was merging or copying gets
+			// its own round, or the write below would go over it.
+			const done = { text: server, base, handled, disk };
+			if (disk === server || disk === handled) return done;
+			if (handled === null) {
+				if (!this.holdsLocalText(normalized, server, disk, own)) return done;
+				if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return done;
+				base ??= this.provableBase(normalized, server);
+				this.forgetDiscoveryBase(normalized); // read once: the doc has history now
+			}
+			const merged = await this.mergeHeldText(normalized, file, noteId, base, server, disk);
+			if (merged !== null) {
+				this.mergedOnLoad.add(noteId);
+				// The doc holds this disk text now, so it is the next round's base.
+				[server, base, handled] = [merged, disk, disk];
+				continue;
+			}
+			try {
+				const copy = await this.keepHeldText(normalized, disk);
+				rlog().info(
+					"conflict",
+					`load interlock: held disk edit diverged → keep-both | original=${noteRef(normalized)} copy=${noteRef(copy)}`,
+				);
+				this.mergedOnLoad.add(noteId);
+				[base, handled] = [null, disk];
+				continue;
+			} catch (e) {
+				rlog().error(
+					"conflict",
+					`load interlock: copy failed for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
+				);
+			}
+			// No copy: force the edit into the note (possibly dirty, never lost), or
+			// with no base, leave disk as it is.
+			if (base !== null && this.crdt) {
+				try {
+					const text = await this.crdt.mergeLocalEditFromBase(
+						noteId,
+						base,
+						server,
+						disk,
+						true,
+					);
+					return text === null ? null : { text, base: disk, handled: disk, disk };
+				} catch {
+					// fall through: keep disk
+				}
+			}
+			return null;
 		}
-		return null;
+		return null; // the file keeps changing: leave it, the next flush resolves it
+	}
+
+	/** Notes whose first load already took disk's text in (merged or copied), for
+	 *  `seedBodyAfterCreate`: a second merge of the same edit makes a copy. */
+	private readonly mergedOnLoad = this.track(["vault", "destroy"], new Set<string>());
+
+	/** Does disk hold text no sync has seen? Never the engine's own write that
+	 *  is not recorded yet (#578), and for a new file not formatting alone. */
+	private holdsLocalText(
+		normalized: string,
+		server: string,
+		disk: string,
+		/** What this device's own create sent, when the server's text is that. */
+		own?: string,
+	): boolean {
+		// The codec re-formats a canvas: the same one is not a conflict.
+		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return false;
+		if (this.needsColdReconcile(normalized, disk)) return true;
+		return (
+			(own !== undefined ? disk !== own : this.isUnsyncedNewFile(normalized)) &&
+			!this.flushingHash.get(normalized)?.has(fnv1a(disk)) &&
+			disk.trim() !== "" &&
+			!sameNoteText(server, disk)
+		);
+	}
+
+	/** Merge held disk text into the loaded doc from `base`. Returns the merged
+	 *  text, or null when there is no base or the merge is not clean. */
+	private async mergeHeldText(
+		normalized: string,
+		file: TFile,
+		noteId: string,
+		base: string | null,
+		server: string,
+		disk: string,
+	): Promise<string | null> {
+		if (base === null || !this.crdt) return null;
+		let merged: string | null = null;
+		try {
+			merged = await this.crdt.mergeLocalEditFromBase(noteId, base, server, disk);
+		} catch (e) {
+			rlog().warn(
+				"crdt",
+				`load interlock: merge failed for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
+			);
+		}
+		if (merged === null) return null;
+		rlog().info("crdt", `load interlock: held disk edit merged | ${noteRef(normalized)}`);
+		if (!(this.crdtLive?.() ?? true)) {
+			// Topic down: the merged seed's live send is dropped; queue it.
+			await this.enqueueCrdtEdit(file, noteId);
+			void this.flushQueue();
+		}
+		return merged;
 	}
 
 	/** The copy of each path's held text, until the write replacing that text is
@@ -3676,7 +3769,10 @@ export class SyncEngine {
 		const hash = fnv1a(disk);
 		const running = this.heldCopies.get(normalized);
 		if (running?.hash === hash) return running.copy;
-		const copy = this.writeDriftConflictCopy(normalized, disk);
+		// Newer text of the same file goes into the same copy.
+		const copy = running
+			? running.copy.then((at) => this.writeDriftConflictCopy(normalized, disk, at))
+			: this.writeDriftConflictCopy(normalized, disk);
 		this.heldCopies.set(normalized, { hash, copy });
 		void copy.catch(() => this.heldCopies.delete(normalized)); // the next write retries
 		return copy;
@@ -3933,7 +4029,16 @@ export class SyncEngine {
 	 *  benign "already exists" race to a modify with the same content, so only
 	 *  real errors (disk full, permission, illegal path) propagate. Returns the
 	 *  conflict path written. */
-	private async writeDriftConflictCopy(normalized: string, localDisk: string): Promise<string> {
+	private async writeDriftConflictCopy(
+		normalized: string,
+		localDisk: string,
+		into?: string,
+	): Promise<string> {
+		const existing = into && this.app.vault.getFileByPath(into);
+		if (existing) {
+			await this.modifyFile(existing, localDisk);
+			return into;
+		}
 		// Millisecond-precision stamp (not date-only): two double-divergence
 		// resolutions on the SAME note within one day would otherwise produce an
 		// identical path, and createFileWithFolders degrades that collision to an
@@ -5909,6 +6014,10 @@ export class SyncEngine {
 				} catch {
 					// unreadable — proceed without drift protection
 				}
+				// The server stored what we sent: the load below merges disk from it.
+				this.mergedOnLoad.delete(effectiveId);
+				if (!this.ownGenesis.has(effectiveId))
+					this.ownGenesis.set(effectiveId, opts.genesisContent);
 				// Genesis lands on a lineage-less row: generation 0 by construction.
 				await this.crdt.applyRemoteUpdate(effectiveId, opts.genesisUpdate, 0);
 				// The baseline is what the apply's flush left on disk, not
@@ -5931,7 +6040,8 @@ export class SyncEngine {
 				// while the ack was in flight (a catch-up landing before this apply),
 				// and a two-way diff of disk onto it deleted that edit: disk never
 				// had it. Overlapping edits keep both rather than drop either.
-				if (preApplyDisk !== null && preApplyDisk !== opts.genesisContent) {
+				const drifted = preApplyDisk !== null && preApplyDisk !== opts.genesisContent;
+				if (!this.mergedOnLoad.delete(effectiveId) && preApplyDisk !== null && drifted) {
 					// What disk holds after the apply's flush, read BEFORE the merge:
 					// the write below is guarded against it (an edit landing while the
 					// merge runs is never overwritten), and it is the baseline when
@@ -6202,6 +6312,21 @@ export class SyncEngine {
 		}
 	}
 
+	/** The server's state brought nothing new, so nothing was flushed: the saved
+	 *  doc may still be ahead of the file, when the app closed with a write
+	 *  waiting. Only an untouched file is brought up to date. */
+	private async writeIfDiskBehind(noteId: string, normalized: string): Promise<void> {
+		if (this.crdt?.flushedSinceLoad?.(noteId) !== false) return;
+		const file = this.app.vault.getFileByPath(normalized);
+		if (!file || this.isLiveBound(normalized)) return;
+		const disk = await this.app.vault.cachedRead(file);
+		if (!this.isUnchangedSynced(normalized, disk)) return;
+		const text = await this.crdt.projectedText(noteId);
+		if (sameNoteText(text, disk)) return;
+		if (!(await this.flushFromCrdt(normalized, text)))
+			throw new Error("the file is behind its doc and could not be written");
+	}
+
 	/** Converge a diverged COLD note (nobody has it open) without allocating a
 	 *  server room — #1409's open half.
 	 *
@@ -6312,6 +6437,7 @@ export class SyncEngine {
 				if (!(await this.crdt.applyRemoteUpdate(noteId, update, state.gen))) {
 					throw new Error("the registry refused the crdt_doc_state update");
 				}
+				await this.writeIfDiskBehind(noteId, normalized);
 				// `onSynced` fires ONLY from NoteProvider.handleFrame on an
 				// inbound syncStep2 — an applyRemoteUpdate does not fire it. So
 				// the staged episode has to be driven to commit explicitly, or
@@ -15456,7 +15582,8 @@ export class SyncEngine {
 	 *  exactly-one-rewriter invariant). renameFile would be correct only against
 	 *  a server that does not rewrite at all. */
 	/** Write a note's file (modify it, or create it with its folders) and
-	 *  return the text that went to disk, or null when nothing did. The one
+	 *  return the text that went to disk, null when nothing did, or undefined
+	 *  when the file no longer holds `still` (then nothing is written). The one
 	 *  write path for CRDT notes (`writeCrdtNote`); see `textForWrite`. */
 	private async writeNoteFile(
 		normalized: string,
@@ -15464,13 +15591,29 @@ export class SyncEngine {
 		content: string,
 		latest?: () => Promise<string | null>,
 		mark?: (text: string) => void,
-	): Promise<string | null> {
+		still?: string,
+	): Promise<string | null | undefined> {
 		this.assertInboundPath(normalized, "file");
 		if (!(file instanceof TFile)) {
 			return this.createFileWithFolders(normalized, content, latest, mark);
 		}
 		assertVaultPath(file.path, "write");
 		const text = await this.textForWrite(content, latest, mark);
+		if (still === undefined) {
+			await this.app.vault.modify(file, text);
+			return text;
+		}
+		// `process` compares and writes in one step; without it (old Obsidian) a
+		// small gap between the two stays.
+		if (this.app.vault.process) {
+			let wrote = false;
+			await this.app.vault.process(file, (now) => {
+				wrote = now === still;
+				return wrote ? text : now;
+			});
+			return wrote ? text : undefined;
+		}
+		if ((await this.app.vault.cachedRead(file)) !== still) return undefined;
 		await this.app.vault.modify(file, text);
 		return text;
 	}
