@@ -325,6 +325,38 @@ describe("every parsed key reaches the order, however it is spelled", () => {
 		expect(projectNote(order, values, "body")).toBe("---\ntitle: T\nyes: 1\n---\nbody");
 	});
 
+	test("a file without the key does not delete the hidden value", () => {
+		const doc = damaged();
+		seed("---\ntitle: T2\n---\nbody edited", doc, true);
+		seedFrontmatterInto(doc, "---\ntitle: T3\n---\nbody edited");
+		seedFrontmatterInto(doc, "body edited");
+		expect(frontmatterOf(doc)).toEqual({ order: [], values: { yes: "1" } });
+	});
+
+	test("an ordinary delete, rename or cleared block still removes the value", () => {
+		for (const [text, left] of [
+			["---\ntitle: T\n---\nbody", ["title"]],
+			["---\ntitle: T\nagree: 1\n---\nbody", ["agree", "title"]],
+			["---\n---\nbody", []],
+			["body", []],
+		] as const) {
+			const doc = seed("---\ntitle: T\n'yes': 1\n---\nbody");
+			seed(text, doc, true);
+			expect(Object.keys(frontmatterOf(doc).values).sort()).toEqual([...left]);
+		}
+	});
+
+	// Why a hidden value is kept but not shown again: it can be the user's own delete.
+	test("a delete racing another device's edit leaves a hidden value too", () => {
+		const a = seed("---\ntitle: T\ndue: 1\n---\nbody");
+		const b = new Y.Doc();
+		Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+		seed("---\ntitle: T\n---\nbody", a, true);
+		seed("---\ntitle: T\ndue: 2\n---\nbody", b, true);
+		Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+		expect(frontmatterOf(a)).toEqual({ order: ["title"], values: { title: '"T"', due: "2" } });
+	});
+
 	test("the open-note ingest keeps a quoted key", () => {
 		const doc = seed("---\nyes: 1\n---\nbody");
 		seedFrontmatterInto(doc, '---\n"yes": 1\n---\nbody');

@@ -58,7 +58,13 @@ export function docHasAnyHistory(doc: Y.Doc, kind: "note" | "canvas"): boolean {
 
 /** Upsert parsed frontmatter into the doc's Y.Map/Y.Array (only changed keys
  *  written, absent keys deleted, order replaced). A locally-parsed good value
- *  supersedes any stale degraded raw span for the same key. */
+ *  supersedes any stale degraded raw span for the same key.
+ *
+ *  A value whose key is not in the doc's order is kept: no projection ever
+ *  showed it, so its absence from the text is not a delete. Plugins 1.10.0 to
+ *  1.45.0 left such values when they dropped a quoted key from the order, and
+ *  the value can be the last copy. It is not put back in the order here: a
+ *  delete racing another device's edit of the key leaves the same shape. */
 export function applyFrontmatterInto(
 	doc: Y.Doc,
 	order: string[],
@@ -68,6 +74,7 @@ export function applyFrontmatterInto(
 	const arr = doc.getArray<string>(ORDER_KEY);
 	const rawMap = doc.getMap<string>(RAW_FRONTMATTER_KEY);
 	const current = map.toJSON() as Record<string, string>;
+	const shown = new Set(arr.toArray());
 	doc.transact(() => {
 		for (const [k, v] of Object.entries(values)) {
 			if (current[k] !== v) map.set(k, v);
@@ -77,7 +84,7 @@ export function applyFrontmatterInto(
 			if (rawMap.has(k)) rawMap.delete(k);
 		}
 		for (const k of Object.keys(current)) {
-			if (!(k in values)) map.delete(k);
+			if (!(k in values) && shown.has(k)) map.delete(k);
 		}
 		// Guarded like the map upsert above, and for the same reason: a CRDT
 		// records ops, not intentions. An unconditional delete+insert of an
