@@ -172,9 +172,31 @@ function ensureTrailingNewline(s: string): string {
 	return s.endsWith("\n") ? s : `${s}\n`;
 }
 
-// Emit a single GOOD key as canonical YAML (its value is a JSON string). One key
-// per call so raw spans can interleave in source order, mirroring the backend
-// Frontmatter.emit_key/2.
+/** Renders a frontmatter block (no fences) from the doc's key order, each good
+ *  key's JSON value and each degraded key's verbatim span. */
+export type BlockEmitter = (
+	order: readonly string[],
+	values: Record<string, string>,
+	raws: Record<string, string>,
+) => string;
+
+// The canonical block: engram_core::frontmatter_emit, the backend's own
+// serializer, run as wasm (wasm-core.ts registers it once the module loads
+// and passes its self-check). Injected rather than imported so this codec
+// stays pure. Its contract is tests/fixtures/frontmatter_canonical.json,
+// generated from the Rust module (tests/frontmatter-canonical.test.ts).
+let canonicalEmit: BlockEmitter | null = null;
+
+/** wasm-core.ts's seam: the canonical emitter, or null to forget it. */
+export function useCanonicalEmitter(emit: BlockEmitter | null): void {
+	canonicalEmit = emit;
+}
+
+// FALLBACK ONLY, for a host where the wasm core cannot load (no WebAssembly
+// or DecompressionStream, a CSP): the `yaml` package's render, which matches
+// the canonical block in keys and values but not always in quoting, so the
+// server's text and this one can differ in bytes there. keepDiskFrontmatter
+// keeps such a difference off disk when the meaning matches.
 function emitKey(key: string, valueJson: string): string {
 	const value: unknown = JSON.parse(valueJson);
 	return ensureTrailingNewline(yamlStringify({ [key]: value }));
@@ -190,6 +212,7 @@ export function emitFrontmatter(
 	values: Record<string, string>,
 	raws: Record<string, string> = {},
 ): string {
+	if (canonicalEmit) return canonicalEmit(order, values, raws);
 	const has = (m: Record<string, string>, k: string) =>
 		// biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn needs lib ES2022, we target ES2021
 		Object.prototype.hasOwnProperty.call(m, k);

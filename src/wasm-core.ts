@@ -1,15 +1,20 @@
 // Rust core (wasm/), compiled to wasm32 and inlined into main.js gzip-
 // compressed (wasm/inline-wasm.mjs): Obsidian installs only
 // main.js/manifest.json/styles.css, so a sidecar .wasm file would never reach
-// users. Loaded lazily, on the first attachment work that asks for it (not at
-// plugin load): the built-in DecompressionStream unpacks it, then it compiles.
+// users. Loaded lazily, on the first work that asks for it: the CRDT stack
+// awaits it before it starts (main.ts), so every projected note's frontmatter
+// is the backend's canonical block; attachment work asks too. The built-in
+// DecompressionStream unpacks it, then it compiles.
 // Optional by design: until the load resolves, or if it fails (no
 // WebAssembly, no DecompressionStream, as on iOS before 16.4, a CSP without
 // 'wasm-unsafe-eval', a corrupt build), every caller stays on its JS path, and
 // the callers that have no JS path (attachment formats v2 and v3: direct-to-
 // storage transfer, the hash-match digest) use the server route instead.
+// The frontmatter block falls back to the old `yaml` render in that case
+// (frontmatter-codec.ts), which can differ from the server's bytes.
 
 import bundledWasm from "../wasm/engram_core.wasm";
+import { type BlockEmitter, useCanonicalEmitter } from "./crdt/frontmatter-codec";
 import type {
 	Bytes,
 	SegmentCore,
@@ -62,6 +67,11 @@ interface Exports {
 	rd_body(h: number, i: number, len: number): number;
 	rd_finish(h: number): number;
 	rd_free(h: number): void;
+	// The canonical frontmatter block (wasm/src/frontmatter.rs over
+	// engram_core::frontmatter_emit).
+	fm_in_ptr(len: number): number;
+	fm_emit(len: number): number;
+	fm_out_ptr(): number;
 }
 
 export interface WasmCore {
@@ -72,6 +82,9 @@ export interface WasmCore {
 	/** Attachment content formats v2 and v3 (engram_core), behind the shared
 	 *  direct-transfer core's interface. */
 	segment: SegmentCore;
+	/** The canonical frontmatter block (engram_core::frontmatter_emit, the
+	 *  backend's serializer): same contract as `emitFrontmatter`. */
+	frontmatterBlock: BlockEmitter;
 }
 
 // Must match BUF_LEN in wasm/src/lib.rs. A multiple of 3, so both the hash and
@@ -114,6 +127,7 @@ export async function whenWasmCore(): Promise<WasmCore | undefined> {
 export function resetWasmCore(): void {
 	core = undefined;
 	loading = undefined;
+	useCanonicalEmitter(null);
 }
 
 /** The wasm core is missing (no WebAssembly, a CSP, a failed self-check):
@@ -212,6 +226,45 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 	/** A copy of BODY's first `len` bytes after `v3_frame` or `rd_body`. */
 	const body = (len: number): Bytes =>
 		new Uint8Array(ex.memory.buffer, ex.body_ptr(), len).slice();
+	const utf8In = new TextEncoder();
+	const utf8Out = new TextDecoder();
+	// One framed buffer per block (wasm/src/frontmatter.rs): each record is a
+	// kind byte, the key, and for a value or raw span its text, every string
+	// as u32 LE length + UTF-8. The order goes in with its repeats; Rust
+	// dedupes it, so no rule is copied here.
+	const frontmatterBlock: BlockEmitter = (order, values, raws) => {
+		const recs: [number, Uint8Array, Uint8Array | null][] = [];
+		for (const k of order) recs.push([0, utf8In.encode(k), null]);
+		for (const [kind, map] of [
+			[1, values],
+			[2, raws],
+		] as const) {
+			for (const k of Object.keys(map)) {
+				recs.push([kind, utf8In.encode(k), utf8In.encode(map[k])]);
+			}
+		}
+		let len = 0;
+		for (const [, k, v] of recs) len += 5 + k.length + (v ? 4 + v.length : 0);
+		const ptr = ex.fm_in_ptr(len);
+		if (ptr === 0) throw new RangeError("frontmatter too large");
+		// fm_in_ptr may have grown memory: take the buffer after it.
+		const bytes = new Uint8Array(ex.memory.buffer, ptr, len);
+		const dv = new DataView(ex.memory.buffer, ptr, len);
+		let at = 0;
+		const put = (s: Uint8Array) => {
+			dv.setUint32(at, s.length, true);
+			bytes.set(s, at + 4);
+			at += 4 + s.length;
+		};
+		for (const [kind, k, v] of recs) {
+			bytes[at++] = kind;
+			put(k);
+			if (v) put(v);
+		}
+		const n = size(ex.fm_emit(len), "this frontmatter");
+		return utf8Out.decode(new Uint8Array(ex.memory.buffer, ex.fm_out_ptr(), n));
+	};
+
 	const reader = (h: number): SegmentReader | null => {
 		if (h < 0) return null;
 		const count = size(ex.rd_count(h), "this reader");
@@ -301,6 +354,7 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 			return parts.join("");
 		},
 		segment,
+		frontmatterBlock,
 	};
 	// Known answers: "hello" -> "aGVsbG8=", and fnv1a("aGVsbG8="); an empty
 	// file's v2 digest (SHA-256 of a zero u32), a one-segment AAD's final flag
@@ -325,6 +379,12 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 	) {
 		throw new Error("wasm core failed its segment self-check");
 	}
+	// A repeated key written once, as a dash list (a module without the
+	// frontmatter exports fails here, before any note is projected).
+	if (frontmatterBlock(["t", "t"], { t: '["a"]' }, {}) !== "t:\n  - a\n") {
+		throw new Error("wasm core failed its frontmatter self-check");
+	}
 	core = candidate;
+	useCanonicalEmitter(frontmatterBlock);
 	return performance.now() - t0;
 }

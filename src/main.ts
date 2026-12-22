@@ -126,6 +126,7 @@ import {
 	upgradeRequiredMinVersion,
 } from "./upgrade-required";
 import { isVaultPath, logDroppedNonVault } from "./vault-path";
+import { whenWasmCore } from "./wasm-core";
 
 /** Generate a stable client ID for vault registration.
  *  Uses SHA-256 of the vault's absolute path (desktop) or name (mobile fallback). */
@@ -3179,6 +3180,17 @@ export default class EngramSyncPlugin extends Plugin {
 							"connectChannel aborted after ensureDocSchema — superseded by newer setup",
 						);
 						return;
+					}
+					// The CRDT stack projects every note's frontmatter through the wasm
+					// core's canonical serializer (the backend's, byte for byte), so it
+					// starts only once the core has loaded or failed (then the codec
+					// falls back to its JS render). Settles in milliseconds.
+					if (!this.crdtWiring) {
+						await whenWasmCore();
+						if (epoch !== this.channelEpoch) {
+							rlog().info("channel", "connectChannel aborted after wasm core load");
+							return;
+						}
 					}
 					// Task 6 (note_id-keyed CRDT): the CrdtManager/CrdtChannel/CrdtEnrollment
 					// trio and their id->path resolving callbacks (plus the strand-heal
