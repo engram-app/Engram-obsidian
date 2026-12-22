@@ -10,7 +10,10 @@ export interface SecretStore {
 
 /** Bearer credentials kept out of the vault's data.json when SecretStorage
  *  exists. Older Obsidian keeps them in data.json, as before. */
-const SECRET_FIELDS = ["apiKey", "refreshToken", "accessToken"] as const;
+const LOGIN_FIELDS = ["apiKey", "refreshToken", "accessToken"] as const;
+/** `pendingRefreshToken` comes after `refreshToken`: it is only valid next to
+ *  the token it replaces, so both functions below decide it by that one. */
+const SECRET_FIELDS = [...LOGIN_FIELDS, "pendingRefreshToken"] as const;
 type SecretField = (typeof SECRET_FIELDS)[number];
 type Slot = Partial<Pick<EngramSyncSettings, SecretField>>;
 
@@ -76,12 +79,17 @@ export function loadSecrets(
 	for (const [slot, mode] of slots(settings)) {
 		// The active slot is merged over defaults, so read presence from raw.
 		const onDisk = (slot === settings ? (raw ?? {}) : slot) as Record<string, unknown>;
+		// Read before the loop: the stashed slot is filled in place.
+		const refreshOnDisk = typeof onDisk.refreshToken === "string";
 		for (const f of SECRET_FIELDS) {
 			const v = onDisk[f];
 			if (typeof v === "string") {
 				if (v && trySet(store, secretId(mode, f), v)) migrate = true;
 				continue;
 			}
+			// The refresh token came from disk, so a stored next token belongs to
+			// another one: sending the two together would be refused.
+			if (f === "pendingRefreshToken" && refreshOnDisk) continue;
 			let stored: string | null = null;
 			try {
 				stored = store.getSecret(secretId(mode, f));
@@ -105,7 +113,8 @@ export function signedOutBySync(
 	store: SecretStore | null,
 ): boolean {
 	if (!store || !settings.authMethod) return false;
-	if (!SECRET_FIELDS.some((f) => raw?.[f] === undefined)) return false;
+	// Not the pending token: it is absent from nearly every data.json.
+	if (!LOGIN_FIELDS.some((f) => raw?.[f] === undefined)) return false;
 	return !settings.apiKey && !settings.refreshToken;
 }
 
@@ -128,6 +137,14 @@ export function settingsForDisk(
 			const stored = trySet(store, secretId(mode, f), v);
 			// A missing stash stays missing on disk; only its keychain entries blank.
 			if (slot !== out && !out.inactiveBackend) continue;
+			if (f === "pendingRefreshToken") {
+				// Leaves disk even when empty: a "" synced from another device would
+				// drop this device's pending token. Stays next to a refresh token
+				// that had to stay.
+				if (stored && !slot.refreshToken) delete slot[f];
+				else slot[f] = v;
+				continue;
+			}
 			if (!v) slot[f] = "";
 			else if (stored) delete slot[f];
 		}

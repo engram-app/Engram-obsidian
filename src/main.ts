@@ -2311,7 +2311,7 @@ export default class EngramSyncPlugin extends Plugin {
 
 	private createAuthProvider(): AuthProvider | null {
 		if (this.settings.refreshToken) {
-			const refreshFn: RefreshFn = async (token) => {
+			const refreshFn: RefreshFn = async (token, next) => {
 				const apiUrl = EngramApi.normalizeBaseUrl(this.settings.apiUrl);
 				// Bounded: getToken() serializes EVERY api call behind this refresh,
 				// so a wedged half-open refresh silences the whole plugin (no HTTP
@@ -2323,7 +2323,10 @@ export default class EngramSyncPlugin extends Plugin {
 						url: `${apiUrl}/auth/token/refresh`,
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ refresh_token: token }),
+						body: JSON.stringify({
+							refresh_token: token,
+							next_refresh_token: next,
+						}),
 						throw: false,
 					}),
 					15_000,
@@ -2378,6 +2381,8 @@ export default class EngramSyncPlugin extends Plugin {
 					// so a restart/update no longer consumes the single-use
 					// refresh token (the cause of the load-time 401 loop).
 					this.settings.refreshToken = refreshToken;
+					// Answered: the same save drops the pending token.
+					this.settings.pendingRefreshToken = undefined;
 					this.settings.accessToken = accessToken;
 					this.settings.accessTokenExpiresAt = expiresAt;
 					// Bind the cached token to the vault it was minted for, so a
@@ -2389,6 +2394,17 @@ export default class EngramSyncPlugin extends Plugin {
 				seed.token,
 				seed.expiresAt,
 				() => this.handleAuthInvalidated(),
+				{
+					initial: this.settings.pendingRefreshToken || null,
+					save: async (next, refreshToken) => {
+						// A relink writes the new login before it retires this provider;
+						// a token chosen for the old login must not land next to it.
+						if (this.settings.refreshToken !== refreshToken) return;
+						this.settings.pendingRefreshToken = next;
+						// Not saveSettings, for the reason given above.
+						await this.savePluginData(this.syncEngine.getLastSync());
+					},
+				},
 			);
 		}
 
@@ -2512,6 +2528,7 @@ export default class EngramSyncPlugin extends Plugin {
 			this.syncEngine.dropHeldDeletes("account_changed");
 		}
 		this.settings.refreshToken = refreshToken;
+		this.settings.pendingRefreshToken = undefined;
 		this.settings.userEmail = userEmail;
 		this.settings.authMethod = "oauth";
 		// A device link or account swap moves us to a DIFFERENT vault, so the
@@ -2589,6 +2606,7 @@ export default class EngramSyncPlugin extends Plugin {
 		// data.json: that file replicates to every machine syncing .obsidian.
 		this.settings.inactiveBackend = undefined;
 		this.settings.refreshToken = undefined;
+		this.settings.pendingRefreshToken = undefined;
 		this.settings.userEmail = undefined;
 		this.settings.authMethod = null;
 		this.settings.accessToken = undefined;

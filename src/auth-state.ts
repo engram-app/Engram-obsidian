@@ -210,6 +210,7 @@ export function interpretHealthProbe(status: number, body: unknown): PreflightRe
 const CLEARED_AUTH_VALUES = {
 	apiKey: "",
 	refreshToken: undefined,
+	pendingRefreshToken: undefined,
 	userEmail: undefined,
 	authMethod: null,
 	vaultId: null,

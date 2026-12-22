@@ -1,3 +1,4 @@
+import { arrayBufferToBase64 } from "./base64";
 import { errMsg, NotAuthenticatedError, statusOf } from "./error-util";
 import { rlog } from "./remote-log";
 /**
@@ -54,11 +55,36 @@ export interface AuthProvider {
 	dispose?(): void;
 }
 
-export type RefreshFn = (refreshToken: string) => Promise<{
+export type RefreshFn = (
+	refreshToken: string,
+	nextRefreshToken?: string,
+) => Promise<{
 	access_token: string;
 	refresh_token: string;
 	expires_in: number;
 }>;
+
+/** Keeps the next refresh token, chosen on this device, until the server has
+ *  answered. The server replaces the old token before its reply arrives; when
+ *  that reply is lost, only the same pair sent again proves this is a repeat
+ *  and not a stolen token (engram-app/Engram#3236). */
+export interface PendingRefreshStore {
+	/** Left by a refresh that never got an answer, maybe before a restart. */
+	initial: string | null;
+	/** Persist `next` as the replacement for `refreshToken`. */
+	save(next: string, refreshToken: string): Promise<void>;
+}
+
+/** A refresh token in the server's own format: the prefix and 32 random bytes
+ *  in unpadded url-safe base64. The server ignores any other shape. */
+export function newRefreshToken(): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(32));
+	const body = arrayBufferToBase64(bytes.buffer)
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_")
+		.replace(/=+$/, "");
+	return `engram_rt_${body}`;
+}
 
 /** The token state persisted after each refresh so a reload can restore it. */
 export interface PersistedTokens {
@@ -131,6 +157,9 @@ export class OAuthAuth implements AuthProvider {
 	// has its result discarded — persisting it would clobber the NEW provider's
 	// tokens on disk with the forked chain.
 	private disposed = false;
+	private readonly pendingStore?: PendingRefreshStore;
+	private pendingNext: string | null;
+	private pendingSaved: boolean;
 
 	/** Buffer in ms — refresh if token expires within this window. */
 	private static EXPIRY_BUFFER_MS = 60_000;
@@ -144,6 +173,7 @@ export class OAuthAuth implements AuthProvider {
 		initialAccessToken: string | null = null,
 		initialExpiresAt = 0,
 		onAuthInvalidated?: () => void | Promise<void>,
+		pendingStore?: PendingRefreshStore,
 	) {
 		this.refreshToken = refreshToken;
 		this.vaultId = vaultId;
@@ -153,6 +183,9 @@ export class OAuthAuth implements AuthProvider {
 		this.accessToken = initialAccessToken;
 		this.expiresAt = initialExpiresAt;
 		this.onAuthInvalidated = onAuthInvalidated;
+		this.pendingStore = pendingStore;
+		this.pendingNext = pendingStore?.initial ?? null;
+		this.pendingSaved = this.pendingNext !== null;
 	}
 
 	/** Retire this provider: no further network calls, rotations, or callbacks. */
@@ -201,6 +234,27 @@ export class OAuthAuth implements AuthProvider {
 		}
 	}
 
+	/** The next token to ask for: the unanswered one, or a new one, saved
+	 *  before it is sent. A failed save is retried on the next attempt and never
+	 *  blocks this one: it costs the recovery, not the refresh. */
+	private async nextRefreshToken(store: PendingRefreshStore): Promise<string> {
+		// Equal means a crash hit between the two writes of the last rotation.
+		if (!this.pendingNext || this.pendingNext === this.refreshToken) {
+			this.pendingNext = newRefreshToken();
+			this.pendingSaved = false;
+		}
+		const next = this.pendingNext;
+		if (!this.pendingSaved) {
+			try {
+				await store.save(next, this.refreshToken);
+				this.pendingSaved = true;
+			} catch (e) {
+				rlog().warn("auth", `Saving the next refresh token failed: ${errMsg(e)}`);
+			}
+		}
+		return next;
+	}
+
 	private async doRefresh(): Promise<string> {
 		// A cleared token (after a definitive rejection) can never succeed — fail
 		// fast instead of replaying an empty/dead token against the server.
@@ -209,7 +263,16 @@ export class OAuthAuth implements AuthProvider {
 			throw new NotAuthenticatedError("Not authenticated: refresh token cleared");
 		}
 		try {
-			const result = await this.refreshFn(this.refreshToken);
+			let request: ReturnType<RefreshFn>;
+			if (this.pendingStore) {
+				const next = await this.nextRefreshToken(this.pendingStore);
+				// Replaced during the save: this chain is no longer ours to rotate.
+				if (this.disposed) throw new Error("OAuthAuth disposed: provider was replaced");
+				request = this.refreshFn(this.refreshToken, next);
+			} else {
+				request = this.refreshFn(this.refreshToken);
+			}
+			const result = await request;
 			if (this.disposed) {
 				// Disposed mid-flight: serve the (still-valid) access token to the
 				// callers already parked on this refresh so an in-progress sync
@@ -223,7 +286,9 @@ export class OAuthAuth implements AuthProvider {
 				return result.access_token;
 			}
 			this.accessToken = result.access_token;
+			// Always the reply's: an older server ignores the token we chose.
 			this.refreshToken = result.refresh_token;
+			this.pendingNext = null;
 			this.expiresAt = Date.now() + result.expires_in * 1000;
 			this.authenticated = true;
 			// Await persistence so callers can't act on the new access token
@@ -263,6 +328,7 @@ export class OAuthAuth implements AuthProvider {
 				// deliberately keep the token so a blip doesn't force a re-login.
 				this.authInvalidatedFired = true;
 				this.refreshToken = "";
+				this.pendingNext = null;
 				try {
 					await this.onAuthInvalidated?.();
 				} catch (cbErr) {
@@ -301,6 +367,7 @@ export class OAuthAuth implements AuthProvider {
 	signOut(): void {
 		this.accessToken = null;
 		this.refreshToken = "";
+		this.pendingNext = null;
 		this.expiresAt = 0;
 		this.authenticated = false;
 		this.vaultId = null;
