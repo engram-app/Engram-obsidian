@@ -59,7 +59,7 @@ Rust: the backend e2e suite (builds the plugin from source), `pr-build.yml` and
 and wasm32), `cargo test`, then rebuilds and fails if the committed bytes
 differ. The build is byte-reproducible across machines: no debug info, and
 `--remap-path-prefix` rewrites the checkout and cargo-home paths that panic
-locations in std-linked code would otherwise carry. The module is ~475 KB
+locations in std-linked code would otherwise carry. The module is ~558 KB
 (~64 KB before format v3 linked zstd's encoder and decoder) and imports
 nothing from its host; `tests/wasm-core.test.ts` checks both the empty import
 list and the exports.
