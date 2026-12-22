@@ -63,6 +63,15 @@ function trySet(store: SecretStore, id: string, value: string): boolean {
 	}
 }
 
+/** An unreadable store reads as empty: signed out, same as before migration. */
+function tryGet(store: SecretStore, id: string): string | null {
+	try {
+		return store.getSecret(id);
+	} catch {
+		return null;
+	}
+}
+
 /** Load: fill credentials missing from data.json from the store. A string on
  *  disk wins: it exists only before migration, after a failed store write, after
  *  a downgrade-and-relogin, or as the "" sign-out marker, and is never older than
@@ -79,23 +88,23 @@ export function loadSecrets(
 	for (const [slot, mode] of slots(settings)) {
 		// The active slot is merged over defaults, so read presence from raw.
 		const onDisk = (slot === settings ? (raw ?? {}) : slot) as Record<string, unknown>;
-		// Read before the loop: the stashed slot is filled in place.
-		const refreshOnDisk = typeof onDisk.refreshToken === "string";
+		// Read before the loop, which fills the slot and the store. A stored next
+		// token belongs to the stored refresh token: sending it with another one
+		// from disk would be refused. Both hold the same one after a refused write.
+		const diskRefresh = onDisk.refreshToken;
+		const storedPendingFits =
+			typeof diskRefresh !== "string" ||
+			diskRefresh === tryGet(store, secretId(mode, "refreshToken"));
 		for (const f of SECRET_FIELDS) {
 			const v = onDisk[f];
-			if (typeof v === "string") {
+			// An empty pending token on disk is no sign-out marker: a later one may
+			// have been saved to the store alone.
+			if (typeof v === "string" && (v || f !== "pendingRefreshToken")) {
 				if (v && trySet(store, secretId(mode, f), v)) migrate = true;
 				continue;
 			}
-			// The refresh token came from disk, so a stored next token belongs to
-			// another one: sending the two together would be refused.
-			if (f === "pendingRefreshToken" && refreshOnDisk) continue;
-			let stored: string | null = null;
-			try {
-				stored = store.getSecret(secretId(mode, f));
-			} catch {
-				// Unreadable store: leave the field as loaded (signed out), same as before migration.
-			}
+			if (f === "pendingRefreshToken" && !storedPendingFits) continue;
+			const stored = tryGet(store, secretId(mode, f));
 			if (stored) slot[f] = stored;
 		}
 	}

@@ -337,6 +337,29 @@ describe("saving the next token", () => {
 		expect(sent()[1]).toEqual(sent()[0]);
 	});
 
+	test("a login left in data.json by a refused keychain write keeps its pending token", async () => {
+		const disk = new Disk();
+		const store = new MemStore();
+		const p = start(disk, store, {});
+		const setSecret = store.setSecret.bind(store);
+		store.setSecret = () => {
+			throw new Error("locked");
+		};
+		request.mockImplementationOnce(accepts);
+		await refresh(p);
+		expect(disk.settings().refreshToken).toBe(p.settings.refreshToken);
+
+		// The keychain works again, so the next pending token goes there alone.
+		store.setSecret = setSecret;
+		request.mockImplementation(lost);
+		(p.authProvider as OAuthAuth).invalidateAccessToken();
+		await refreshFails(p);
+		const q = start(disk, store);
+		(q.authProvider as OAuthAuth).invalidateAccessToken();
+		await refreshFails(q);
+		expect(sent()[2]).toEqual(sent()[1]);
+	});
+
 	test("a pending token left by another login is not sent", async () => {
 		// 1.46.0 does not know the field: a relink there leaves it behind. The
 		// server refuses a pair from two logins, which would be a sign-out.
