@@ -17,7 +17,12 @@ import {
 	projectNote,
 	rawFrontmatterOf,
 } from "../src/crdt/frontmatter-codec";
-import { applyFrontmatterInto, seedContentInto, seedFrontmatterInto } from "../src/crdt/note-seed";
+import {
+	applyFrontmatterInto,
+	liftBodyFence,
+	seedContentInto,
+	seedFrontmatterInto,
+} from "../src/crdt/note-seed";
 
 function seed(content: string, doc = new Y.Doc(), lca = false): Y.Doc {
 	seedContentInto(doc, doc.getText(CONTENT_KEY), content, lca);
@@ -253,5 +258,68 @@ describe("emptying a properties block clears the keys (#483 review)", () => {
 		const held = seeded();
 		seedFrontmatterInto(held, "---\nbad: [unclosed\n---\nbody\n");
 		expect(project(held)).toContain("secret: leaked");
+	});
+});
+
+// The key order used to be read off the text with `^key:`, so any key whose
+// source spelling differs from its parsed name was left out of
+// `frontmatter_order`. A key missing from the order is never projected: the
+// server and every other device lose the property.
+describe("every parsed key reaches the order, however it is spelled", () => {
+	const spellings: [name: string, line: string, key: string][] = [
+		["double-quoted yes", '"yes": 1', "yes"],
+		["single-quoted no", "'no': 1", "no"],
+		["quoted on", "'on': 1", "on"],
+		["quoted off", '"off": 1', "off"],
+		["quoted integer", '"2024": 1', "2024"],
+		["quoted decimal", "'1.5': 1", "1.5"],
+		["quoted date", '"2026-12-21": 1', "2026-12-21"],
+		["quoted key with a colon", "'a: b': 1", "a: b"],
+		["plain key with a colon", "a:b: 1", "a:b"],
+		["quoted key with a space", '"due date": 1', "due date"],
+		["escaped quote in the key", "'it''s': 1", "it's"],
+		["quoted hash", "'#x': 1", "#x"],
+		["space before the colon", "k : 1", "k"],
+		["plain decimal the parser renames", "1.0: 1", "1"],
+	];
+
+	for (const [name, line, key] of spellings) {
+		test(`${name} keeps its value and its place`, () => {
+			const block = `---\nfirst: 1\n${line}\nlast: 2\n---\nbody`;
+			const doc = seed(block);
+			expect(frontmatterOf(doc).order).toEqual(["first", key, "last"]);
+			// Another device writes the projection; ingesting that file must
+			// not lose the key either (this codec quotes some keys itself).
+			const { order, values } = frontmatterOf(doc);
+			const other = seed(projectNote(order, values, "body"));
+			expect(frontmatterOf(other)).toEqual({ order, values });
+		});
+	}
+
+	test("a body edit on server-rendered text does not drop the key from a synced doc", () => {
+		// The server holds `yes` and renders it quoted onto this device's disk.
+		const server = new Y.Doc();
+		seed("---\nyes: 1\ntitle: T\n---\nbody", server);
+		const device = new Y.Doc();
+		Y.applyUpdate(device, Y.encodeStateAsUpdate(server));
+		seed("---\n'yes': 1\ntitle: T\n---\nbody edited", device, true);
+		Y.applyUpdate(server, Y.encodeStateAsUpdate(device));
+		expect(frontmatterOf(server).order).toEqual(["yes", "title"]);
+	});
+
+	test("the open-note ingest keeps a quoted key", () => {
+		const doc = seed("---\nyes: 1\n---\nbody");
+		seedFrontmatterInto(doc, '---\n"yes": 1\n---\nbody');
+		expect(frontmatterOf(doc).order).toEqual(["yes"]);
+	});
+
+	test("lifting a fence out of the body keeps a quoted key", () => {
+		const doc = new Y.Doc();
+		doc.getText(CONTENT_KEY).insert(0, '---\n"yes": 1\ntitle: T\n---\nbody');
+		expect(liftBodyFence(doc, "test")).toBe(true);
+		expect(frontmatterOf(doc)).toEqual({
+			order: ["yes", "title"],
+			values: { yes: "1", title: '"T"' },
+		});
 	});
 });

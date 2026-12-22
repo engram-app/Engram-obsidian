@@ -2,7 +2,7 @@
 // the backend Elixir Engram.Notes.Frontmatter. No Obsidian imports so it is
 // unit-testable under bun and reusable.
 
-import { parse as yamlParse, stringify as yamlStringify } from "yaml";
+import { isMap, isScalar, parseDocument, stringify as yamlStringify } from "yaml";
 import type * as Y from "yjs";
 import { toLf } from "./line-endings";
 
@@ -123,8 +123,16 @@ export type FrontmatterParse =
 export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	if (fmBlock.trim() === "") return { kind: "empty" };
 	let doc: unknown;
+	let keys: string[];
 	try {
-		doc = yamlParse(fmBlock);
+		const parsed = parseDocument(fmBlock);
+		if (parsed.errors.length > 0) return { kind: "degraded" };
+		doc = parsed.toJS();
+		keys = isMap(parsed.contents)
+			? parsed.contents.items.map(({ key }) =>
+					isScalar<string | number | boolean | null>(key) ? String(key.value ?? "") : "",
+				)
+			: [];
 	} catch {
 		return { kind: "degraded" };
 	}
@@ -133,7 +141,7 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	if (doc === null || doc === undefined) return { kind: "empty" };
 	if (typeof doc !== "object" || Array.isArray(doc)) return { kind: "degraded" };
 	const map = doc as Record<string, unknown>;
-	const order = topLevelKeyOrder(fmBlock, map);
+	const order = sourceKeyOrder(keys, map);
 	const values: Record<string, string> = {};
 	for (const k of Object.keys(map)) values[k] = canonicalJson(map[k]);
 	return { kind: "ok", order, values };
@@ -150,23 +158,13 @@ export function parseFrontmatter(
 	return null;
 }
 
-// Recover source order: top-level keys appear as `key:` at column 0.
-function topLevelKeyOrder(block: string, map: Record<string, unknown>): string[] {
-	const order: string[] = [];
-	for (const line of block.split("\n")) {
-		const m = line.match(/^([^\s:][^:]*):/);
-		if (!m) continue;
-		const key = m[1];
-		if (
-			key !== undefined &&
-			// biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn needs lib ES2022, we target ES2021
-			Object.prototype.hasOwnProperty.call(map, key) &&
-			!order.includes(key)
-		) {
-			order.push(key);
-		}
-	}
-	return order;
+// Source order from the parsed nodes, not the text: `"yes": 1` and `k : 1` must
+// keep their place. Every key of the map is in the result, because a key missing
+// from the order is never projected, which deletes the property everywhere.
+function sourceKeyOrder(keys: string[], map: Record<string, unknown>): string[] {
+	const present = Object.keys(map);
+	const known = new Set(present);
+	return uniqueKeyOrder([...keys.filter((k) => known.has(k)), ...present]);
 }
 
 function ensureTrailingNewline(s: string): string {
