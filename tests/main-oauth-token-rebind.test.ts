@@ -15,8 +15,9 @@
  * saveOAuthTokens has none, so the doomed channel persists. The fix is to wire
  * the new provider onto `this.api` BEFORE saveSettings() runs the rebuild.
  */
-import { describe, expect, mock, spyOn, test } from "bun:test";
+import { describe, expect, jest, mock, spyOn, test } from "bun:test";
 import { OAuthAuth } from "../src/auth";
+import { applyApiUrlChange, pluginSwitchTarget } from "../src/auth-state";
 import EngramSyncPlugin from "../src/main";
 
 describe("saveOAuthTokens auth-provider ordering", () => {
@@ -320,5 +321,84 @@ describe("swap-site hardening round 2 (#420 review)", () => {
 		// The api must not be left holding the disposed provider — every later
 		// call would throw "OAuthAuth disposed" instead of running unauthenticated.
 		expect(wired).toEqual([null]);
+	});
+});
+
+describe("a late refresh reply during a credential swap", () => {
+	// Every swap awaits the vault-state reset between writing the incoming
+	// credentials and installing the new provider. A timed-out refresh of the
+	// outgoing provider can still answer in that gap.
+	type Plugin = EngramSyncPlugin & {
+		clearAuthAndPromptRelink(reason: string, notify: boolean): Promise<void>;
+	};
+	const swaps: [string, (p: Plugin) => Promise<unknown>, string | undefined][] = [
+		["saveOAuthTokens", (p) => p.saveOAuthTokens("rt_new", "vault-2", "n@test.com"), "rt_new"],
+		["switchBackendMode", (p) => p.switchBackendMode("selfhost"), "rt_selfhost"],
+		["clearAuthAndPromptRelink", (p) => p.clearAuthAndPromptRelink("test", false), undefined],
+		[
+			"applyApiUrlChange",
+			(p) => applyApiUrlChange(pluginSwitchTarget(p), "https://other.test", async () => {}),
+			undefined,
+		],
+	];
+
+	test.each(swaps)("%s keeps the incoming credentials", async (_name, swap, expected) => {
+		jest.useFakeTimers();
+		try {
+			const flush = async () => {
+				for (let i = 0; i < 20; i++) await Promise.resolve();
+			};
+			const settings: Record<string, unknown> = {
+				backendMode: "cloud",
+				apiUrl: "https://api.engram.page",
+				refreshToken: "rt_old",
+				vaultId: "vault-1",
+				inactiveBackend: { apiUrl: "https://self.test", refreshToken: "rt_selfhost" },
+			};
+			let respond!: (v: unknown) => void;
+			const old = new OAuthAuth(
+				"rt_old",
+				"vault-1",
+				"o@test.com",
+				(() => new Promise((r) => (respond = r))) as never,
+				(tokens) => {
+					settings.refreshToken = tokens.refreshToken;
+				},
+			);
+			old.getToken().catch(() => {});
+			jest.advanceTimersByTime(15_000);
+			await flush();
+
+			let resets = 0;
+			const plugin = Object.assign(Object.create(EngramSyncPlugin.prototype), {
+				settings,
+				authProvider: old,
+				createAuthProvider: () => null,
+				api: { setAuthProvider() {}, setVaultId() {} },
+				noteStream: null,
+				async saveSettings() {},
+				async savePluginData() {},
+				updateStatusBar() {},
+				syncEngine: {
+					dropHeldDeletes() {},
+					bumpAuthGeneration() {},
+					setSyncBlocked() {},
+					getLastSync: () => 0,
+					getStatus: () => "idle",
+					async resetForVaultChange() {
+						resets++;
+						respond({ access_token: "jwt", refresh_token: "rt_late", expires_in: 900 });
+						await flush();
+					},
+				},
+			}) as Plugin;
+
+			await swap(plugin);
+
+			expect(resets).toBe(1);
+			expect(settings.refreshToken).toBe(expected);
+		} finally {
+			jest.useRealTimers();
+		}
 	});
 });

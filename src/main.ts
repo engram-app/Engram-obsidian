@@ -2258,6 +2258,9 @@ export default class EngramSyncPlugin extends Plugin {
 	private async clearAuthAndPromptRelink(reason: string, notify: boolean): Promise<void> {
 		if (!this.settings.refreshToken && !this.settings.apiKey) return;
 		rlog().info("auth", `Clearing auth + prompting re-link (${reason})`);
+		// Before the await below: a late refresh reply must not write tokens back.
+		this.api.setAuthProvider(null);
+		this.replaceAuthProvider(null);
 		Object.assign(this.settings, withClearedAuth(this.settings));
 		// `withClearedAuth` nulls `vaultId` — which makes this a vault change,
 		// and every one of those has to wipe the vault-scoped identity state.
@@ -2267,8 +2270,6 @@ export default class EngramSyncPlugin extends Plugin {
 		// nulled value rather than a literal so this stays true if the cleared
 		// set ever changes.
 		await this.discardVaultScopedState(this.settings.vaultId ?? null);
-		this.api.setAuthProvider(null);
-		this.replaceAuthProvider(null);
 		this.noteStream?.disconnect();
 		this.noteStream = null;
 		this.liveConnected = false;
@@ -2505,6 +2506,9 @@ export default class EngramSyncPlugin extends Plugin {
 		if (this.settings.userEmail && this.settings.userEmail !== userEmail) {
 			this.syncEngine.dropHeldDeletes("account_changed");
 		}
+		// Retired before the new credentials land, not after the await below: a
+		// late refresh reply of the old login would overwrite them.
+		this.replaceAuthProvider(null);
 		this.settings.refreshToken = refreshToken;
 		this.settings.userEmail = userEmail;
 		this.settings.authMethod = "oauth";
@@ -2558,6 +2562,9 @@ export default class EngramSyncPlugin extends Plugin {
 		// on switch-back and trip reuse detection (revoking the whole family).
 		if (this.authProvider instanceof OAuthAuth) await this.authProvider.settle();
 		if (!switchMode(this.settings, target, ENGRAM_CLOUD_URL)) return false;
+		// Before the await below: a retry or late reply of the outgoing provider
+		// would use the incoming backend's URL and overwrite its credentials.
+		this.replaceAuthProvider(null);
 
 		// `BACKEND_SCOPED_FIELDS` includes `vaultId`, so `switchMode` just moved
 		// us to a different vault on a different SERVER. Nothing here reset the
