@@ -8,7 +8,7 @@ import * as Y from "yjs";
 import type { EngramApi } from "../../src/api";
 import { NoteIdMap } from "../../src/crdt/note-id-map";
 import type { ProviderRegistry } from "../../src/crdt/provider-registry";
-import { fromB64 } from "../../src/crdt/wire";
+import { fromB64, toB64 } from "../../src/crdt/wire";
 import { createCrdtWiring } from "../../src/crdt/wiring";
 import { fnv1a, SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
@@ -134,6 +134,10 @@ export async function setup(serverHash?: string, kept?: Kept) {
 	engine.setCrdtLiveCheck(() => net.mode !== "refused");
 	engine.setCrdtEnrollment(wiring.enrollment);
 	engine.setCrdtPorts({
+		docState: async () => {
+			if (net.mode !== "up") throw new Error("not joined");
+			return { b64: toB64(Y.encodeStateAsUpdate(server)), head: "h", gen: 0 };
+		},
 		docUpdate: async (_id: string, b64: string) => {
 			if (net.mode !== "up") throw new Error("not joined");
 			Y.applyUpdate(server, updateOf(b64));
@@ -243,6 +247,7 @@ export async function setup(serverHash?: string, kept?: Kept) {
 			registry.setConnected(false);
 			engine.reopenRoomsOnRejoin([]);
 			registry.setConnected(true);
+			engine.retryHeldLocalEdits();
 			await engine.flushQueue();
 			await settle();
 		},

@@ -475,3 +475,49 @@ test("an edit written while the delete is being decided is in the copy", async (
 		expect(kept(n)).toEqual([`${want} T3.`]);
 	}
 });
+
+test("remote text the doc lost is not merged back in as a local edit", async () => {
+	for (const by of ["startup", "push"] as const) {
+		let n = await setup();
+		await n.stopSaving("doc");
+		await n.remoteEdit("REMOTE ");
+		n.net.mode = "lost";
+		n.append(" T1.");
+		if (by === "startup") await n.coldEdit();
+		else await n.push();
+		await settle();
+		n = await n.restart();
+		if ((n.engine as any).needsColdReconcile(PATH, n.disk.get(PATH))) await n.coldEdit();
+		await n.rejoin();
+		await n.serverSync();
+		await n.sweep();
+		await settle();
+		const texts = { disk: n.disk.get(PATH), server: n.serverText(), copies: n.copies() };
+		const all = `REMOTE ${START} T1.`;
+		expect({ by, ...texts }).toEqual({ by, disk: all, server: all, copies: [] });
+	}
+});
+
+test("upgrade, doc store gone: text the server has in other bytes leaves no copy", async () => {
+	for (const [disk, server] of [
+		["one\r\ntwo\r\n", "one\ntwo\n"],
+		["---\ntags: [a, b]\n---\nbody\n", "---\ntags:\n  - a\n  - b\n---\nbody\n"],
+	] as const) {
+		let n = await setup();
+		n.disk.set(PATH, disk);
+		await n.push();
+		await settle();
+		const state = n.engine.exportSyncState();
+		n.net.mode = "lost";
+		(n.registry as any).clearDelivered(n.map.get(PATH)); // on the resend list
+		n = await n.restart({ savedState: state, dropField: true, loseStore: true });
+		await n.serverSync();
+		await n.rejoin();
+		await n.serverSync();
+		expect({ server, copies: n.copies(), disk: n.disk.get(PATH) }).toEqual({
+			server,
+			copies: [],
+			disk: disk.replaceAll("\r\n", "\n"), // a write uses one ending
+		});
+	}
+});

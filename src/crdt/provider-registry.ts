@@ -582,6 +582,23 @@ export class ProviderRegistry {
 		return !docHasAnyHistory(e.doc, e.kind);
 	}
 
+	/** True while the loaded doc is known to have lost its last writes and no
+	 *  server state has come in since. Disk may hold remote text the doc lost:
+	 *  merged now, it goes out as a new local edit beside the server's own copy
+	 *  of it. So a disk edit waits, as for an empty doc (`awaitsServerState`). */
+	awaitsLostText(noteId: string): boolean {
+		const e = this.entries.get(noteId);
+		if (!e?.heldLost || e.hadHistory || e.serverEmpty) return false;
+		return this.opts.serverHolds?.(noteId) === true;
+	}
+
+	/** The doc as it loaded without its last writes: what disk was made from,
+	 *  so the base for merging disk with the server's text. Null otherwise. */
+	lostTextBase(noteId: string): string | null {
+		const e = this.entries.get(noteId);
+		return e?.heldLost && !e.agreedSinceLoad ? e.mergeBase : null;
+	}
+
 	/** The loaded server state `update` carries no lineage: open the gate so
 	 *  the held edit seeds. False (gate stays shut) when it does carry one. */
 	async openLoadGate(noteId: string, update: Uint8Array): Promise<boolean> {
@@ -915,7 +932,7 @@ export class ProviderRegistry {
 		// The load gate (`awaitsServerState`). Disk unchanged since sync is no
 		// input at all. Anything else is held on disk, unconsumed, while the
 		// engine loads the server state and merges it.
-		if (this.awaitsServerState(noteId)) {
+		if (this.awaitsServerState(noteId) || this.awaitsLostText(noteId)) {
 			if (this.opts.isUnchangedSynced?.(noteId, diskContent)) return diskContent;
 			this.opts.onAwaitingServer?.(noteId);
 			return null;
@@ -1324,6 +1341,9 @@ export class ProviderRegistry {
 				// The base text is not in this doc, so it is no ancestor of it. The
 				// doc as loaded is: disk was made from it plus what was lost.
 				e.mergeBase = docHasAnyHistory(e.doc, e.kind) ? this.project(e) : null;
+				// The next server state is a first load again: what was lost may be
+				// the server's own text (`awaitsLostText`).
+				e.hadHistory = false;
 				return;
 			}
 			const { text, hash } = rec as { text?: unknown; hash?: unknown };

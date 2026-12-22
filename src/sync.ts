@@ -3756,10 +3756,12 @@ export class SyncEngine {
 		if (disk === server || !this.needsColdReconcile(normalized, disk)) return server;
 		// The codec re-formats a canvas: the same one is not a conflict.
 		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return server;
+		// Line endings or YAML formatting only: the write keeps disk's YAML.
+		if (sameNoteMeaning(disk, server)) return server;
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return server;
-		const base = this.provableBase(normalized, server);
-		this.forgetDiscoveryBase(normalized); // read once: the doc has history now
 		const crdt = this.crdt;
+		const base = this.provableBase(normalized, server) ?? crdt?.lostTextBase?.(noteId) ?? null;
+		this.forgetDiscoveryBase(normalized); // read once: the doc has history now
 		if (base !== null && crdt) {
 			let merged: string | null = null;
 			try {
@@ -3876,7 +3878,7 @@ export class SyncEngine {
 		const normalized = normalizePath(path);
 		try {
 			// Already loaded by another route (fan-out, room): nothing is held.
-			if (await crdt.hasAnyHistory(noteId)) {
+			if ((await crdt.hasAnyHistory(noteId)) && !crdt.awaitsLostText?.(noteId)) {
 				this.heldForServer.delete(noteId);
 				return;
 			}
