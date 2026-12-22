@@ -399,4 +399,31 @@ describe("live folder creates (Engram#2161)", () => {
 		expect([...stored]).toEqual([]);
 		expect(app.vault.createFolder.mock.calls.flat()).not.toContain("Gone");
 	});
+
+	for (const [why, error] of [
+		["is rate limited", { status: 429 }],
+		["is refused", { status: 422 }],
+		["errors", { status: 500 }],
+	] as const) {
+		for (const left of ["deleted", "renamed"]) {
+			test(`a create that ${why} after its folder was ${left} leaves no owed delete behind`, async () => {
+				const stored = realServer();
+				release = [];
+				const done = create("A");
+				await flush();
+				if (left === "deleted") await engine.handleFolderDelete({ path: "A" });
+				else await engine.handleRename(new TFolder("B", []), "A");
+				fail = (f) => (f.includes("A") ? error : null);
+				release[0]?.();
+				release = null;
+				await done;
+				await flush();
+				fail = null;
+
+				stored.add("A"); // made later on the web
+				await engine.resyncFolders();
+				expect(stored.has("A")).toBe(true);
+			});
+		}
+	}
 });

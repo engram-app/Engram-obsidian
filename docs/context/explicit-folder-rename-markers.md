@@ -68,10 +68,15 @@ folder op moves markers server-side and none of this runs.
   before it answers, so a poll can list the folder first and re-make it on
   disk. The new path is queued when the create lands. A good poll forgets an
   owed delete the server does not list, else it would delete a folder made
-  there later on the web. With folder ops on, the op moves what was already
+  there later on the web, and one runs as soon as the request ends, landed or
+  failed. With folder ops on, the op moves what was already
   sent.
 
 ## Limits (accepted)
+- A folder deleted or renamed during its create request while offline stays an
+  owed delete until the next good poll. An empty folder made at that path on
+  another device before then loses its marker. A create that times out and is
+  stored only after that poll can come back.
 - `explicitMoves`, `droppedExplicitFolders` and `pendingFolderLeaves` are in
   memory. After a restart the journaled delete runs even if its create has
   not landed yet, and a dropped folder still on disk can be seeded again.

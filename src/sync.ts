@@ -8456,6 +8456,10 @@ export class SyncEngine {
 			return await this.sendFolderCreates(explicit, paths, sent, retryOnPoll);
 		} finally {
 			this.sentFolderCreates.delete(sent);
+			// A folder left while the call ran, so its old path is an owed delete.
+			// A poll settles it now, landed or failed: kept longer, it would
+			// delete a folder made there meanwhile on another device.
+			if ([...sent].some(([p, at]) => p !== at)) void this.folderResync();
 		}
 	}
 
@@ -8522,8 +8526,6 @@ export class SyncEngine {
 				const here = (p: string) => stays(p) || this.queuedFolderCreates.has(p);
 				const kept = ok.filter(here);
 				const stored = new Set(kept);
-				// Made, but the folder left meanwhile: a poll sends the owed delete.
-				if (kept.length < ok.length) void this.folderResync();
 				requeueRenamed(answered);
 				if (batched) await explicit.addAll(kept);
 				else if (kept.length > 0) await explicit.add(head);
