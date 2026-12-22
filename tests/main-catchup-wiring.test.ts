@@ -21,8 +21,17 @@
  * internal), so the cast bypasses the compile-time visibility check without
  * loosening it for production callers.
  */
-import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { emitFrontmatter } from "../src/crdt/frontmatter-codec";
 import EngramSyncPlugin from "../src/main";
+import { loadWasmCore, wasmCore, whenWasmCore } from "../src/wasm-core";
+import { slowWasm } from "./helpers/slow-wasm";
+
+// An esbuild define that onunload's logger teardown reads.
+(globalThis as unknown as { DEV_MODE?: boolean }).DEV_MODE ??= false;
+
+// connectChannel waits for a cold wasm core before it wires the CRDT stack.
+beforeAll(() => loadWasmCore());
 
 // connectChannel() unconditionally calls channel.connect() (real NoteChannel),
 // which opens a real WebSocket, install an inert mock, mirroring channel.test.ts.
@@ -425,6 +434,123 @@ describe("index room connect/disconnect wiring", () => {
 
 		expect(connected).toBe(1);
 	});
+});
+
+describe("connectChannel and a wasm core that does not settle", () => {
+	const joined = async (f: ReturnType<typeof makeFakeThis>, ms: number) => {
+		for (let t = 0; t < ms && !f.noteStream?.onCrdtJoined; t += 5)
+			await new Promise((r) => setTimeout(r, 5));
+		return Boolean(f.noteStream?.onCrdtJoined);
+	};
+	const connect = () => {
+		const f = makeFakeThis(
+			() => Promise.resolve(),
+			() => Promise.resolve(0),
+		);
+		runConnectChannel(f);
+		return f;
+	};
+
+	test("sync starts at the deadline, and a reconnect does not wait again", async () => {
+		const slow = slowWasm();
+		try {
+			const first = connect();
+			expect(await joined(first, 40)).toBe(false);
+			await slow.expire();
+			expect(await joined(first, 3_000)).toBe(true);
+			// A second wait would hang: nothing expires it.
+			expect(await joined(connect(), 3_000)).toBe(true);
+			expect(await slow.loads()).toBe(1);
+		} finally {
+			slow.restore();
+			await loadWasmCore();
+		}
+	});
+
+	test("a core that lands late does not change the render on a reconnect", async () => {
+		const slow = slowWasm();
+		try {
+			const first = connect();
+			await slow.expire();
+			expect(await joined(first, 3_000)).toBe(true);
+			slow.release();
+			for (let i = 0; i < 200 && !wasmCore(); i++)
+				await new Promise((r) => setTimeout(r, 10));
+			expect(wasmCore()).toBeDefined();
+			expect(await joined(connect(), 3_000)).toBe(true);
+			expect(emitFrontmatter(["yes"], { yes: "1" })).toBe("yes: 1\n");
+		} finally {
+			slow.restore();
+			await loadWasmCore();
+		}
+	});
+});
+
+describe("unloading while connectChannel waits", () => {
+	const plugin = () => {
+		const f = makeFakeThis(
+			() => Promise.resolve(),
+			() => Promise.resolve(0),
+		);
+		Object.assign(f, { legalNoticeToasts: new Map(), savePluginData: () => Promise.resolve() });
+		Object.assign(f.api, { beacon: { flush: () => {} } });
+		Object.assign(f.syncEngine, {
+			stashPendingAttachmentDeletes: () => Promise.resolve(),
+			getLastSync: () => 0,
+			destroy: () => {},
+		});
+		Object.assign(f.noteIdMap, { flushNow: () => {} });
+		Object.assign(f.indexRoom, { destroy: () => {} });
+		return f;
+	};
+	const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	let sockets = 0;
+	class CountedWebSocket extends MockWebSocket {
+		constructor(url: string) {
+			super(url);
+			sockets++;
+		}
+	}
+	const g = globalThis as unknown as { WebSocket: unknown };
+	beforeEach(() => {
+		sockets = 0;
+		g.WebSocket = CountedWebSocket;
+	});
+	afterAll(() => {
+		g.WebSocket = MockWebSocket;
+	});
+
+	for (const unload of [false, true]) {
+		test(`for the wasm core: ${unload ? "no socket opens afterwards" : "the socket opens if it stays loaded"}`, async () => {
+			const slow = slowWasm();
+			try {
+				const f = plugin();
+				runConnectChannel(f);
+				await slow.loads();
+				expect(sockets).toBe(0);
+				if (unload) f.onunload();
+				await slow.expire();
+				await whenWasmCore();
+				await wait(50);
+				expect(sockets).toBe(unload ? 0 : 1);
+				expect(Boolean(f.crdtWiring)).toBe(!unload);
+			} finally {
+				slow.restore();
+				await loadWasmCore();
+			}
+		});
+
+		test(`for getMe: ${unload ? "no socket opens afterwards" : "the socket opens if it stays loaded"}`, async () => {
+			const f = plugin();
+			let answer!: (me: { id: string; email: string }) => void;
+			f.api.getMe = () => new Promise((r) => (answer = r));
+			runConnectChannel(f);
+			if (unload) f.onunload();
+			answer({ id: "user-1", email: "a@example.com" });
+			await wait(50);
+			expect(sockets).toBe(unload ? 0 : 1);
+		});
+	}
 });
 
 describe("connectChannel server-features wiring", () => {

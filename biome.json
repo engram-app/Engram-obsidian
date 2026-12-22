@@ -33,6 +33,7 @@
 			"!**/esbuild.config.mjs",
 			"!**/version-bump.mjs",
 			"!**/tests/fixtures/frontmatter_fence.json",
+			"!**/tests/fixtures/frontmatter_canonical.json",
 			"!**/tests/fixtures/segment_v2.json",
 			"!**/tests/fixtures/segment_v3.json"
 		]

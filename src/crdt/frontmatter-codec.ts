@@ -116,7 +116,15 @@ function sortDeep(v: unknown): unknown {
  *              what the doc already has; the user is mid-edit and the block
  *              will parse again in a moment. */
 export type FrontmatterParse =
-	| { kind: "ok"; order: string[]; values: Record<string, string> }
+	| {
+			kind: "ok";
+			order: string[];
+			values: Record<string, string>;
+			/** A plain number or boolean key's source text (`1.50`), by the name
+			 *  the parser gave it (`1.5`), where they differ. The server and the
+			 *  web keep the source text; see `inDocNames` (note-seed.ts). */
+			spellings: Record<string, string>;
+	  }
 	| { kind: "empty" }
 	| { kind: "degraded" };
 
@@ -124,15 +132,20 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	if (fmBlock.trim() === "") return { kind: "empty" };
 	let doc: unknown;
 	let keys: string[];
+	const spellings: Record<string, string> = {};
 	try {
 		const parsed = parseDocument(fmBlock);
 		if (parsed.errors.length > 0) return { kind: "degraded" };
 		doc = parsed.toJS();
-		keys = isMap(parsed.contents)
-			? parsed.contents.items.map(({ key }) =>
-					isScalar<string | number | boolean | null>(key) ? String(key.value ?? "") : "",
-				)
-			: [];
+		keys = [];
+		for (const { key } of isMap(parsed.contents) ? parsed.contents.items : []) {
+			const known = isScalar<string | number | boolean | null>(key) ? key : null;
+			const name = String(known?.value ?? "");
+			keys.push(name);
+			if (known && typeof known.value !== "string" && known.value !== null) {
+				if (known.source && known.source !== name) spellings[name] = known.source;
+			}
+		}
 	} catch {
 		return { kind: "degraded" };
 	}
@@ -144,7 +157,13 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	const order = sourceKeyOrder(keys, map);
 	const values: Record<string, string> = {};
 	for (const k of Object.keys(map)) values[k] = canonicalJson(map[k]);
-	return { kind: "ok", order, values };
+	// Two source keys that meet in one name are not renamed: `1.50` beside a
+	// quoted `"1.50"` (the spelling is taken), or beside `"1.5"` (the value kept
+	// for `1.5` is the quoted key's, not `1.50`'s).
+	for (const [k, written] of Object.entries(spellings)) {
+		if (order.includes(written) || keys.indexOf(k) !== keys.lastIndexOf(k)) delete spellings[k];
+	}
+	return { kind: "ok", order, values, spellings };
 }
 
 /** Back-compat shape for callers that only need "did it give me a mapping".
@@ -172,9 +191,32 @@ function ensureTrailingNewline(s: string): string {
 	return s.endsWith("\n") ? s : `${s}\n`;
 }
 
-// Emit a single GOOD key as canonical YAML (its value is a JSON string). One key
-// per call so raw spans can interleave in source order, mirroring the backend
-// Frontmatter.emit_key/2.
+/** Renders a frontmatter block (no fences) from the doc's key order, each good
+ *  key's JSON value and each degraded key's verbatim span. Null when the input
+ *  is too large for it (8 MiB): the `yaml` render takes that one. */
+export type BlockEmitter = (
+	order: readonly string[],
+	values: Record<string, string>,
+	raws: Record<string, string>,
+) => string | null;
+
+// The canonical block: engram_core::frontmatter_emit, the backend's own
+// serializer, run as wasm (wasm-core.ts registers it once the module loads
+// and passes its self-check). Injected rather than imported so this codec
+// stays pure. Its contract is tests/fixtures/frontmatter_canonical.json,
+// generated from the Rust module (tests/frontmatter-canonical.test.ts).
+let canonicalEmit: BlockEmitter | null = null;
+
+/** wasm-core.ts's seam: the canonical emitter, or null to forget it. */
+export function useCanonicalEmitter(emit: BlockEmitter | null): void {
+	canonicalEmit = emit;
+}
+
+// FALLBACK ONLY, for a host where the wasm core cannot load (no WebAssembly
+// or DecompressionStream, a CSP): the `yaml` package's render, which matches
+// the canonical block in keys and values but not always in quoting, so the
+// server's text and this one can differ in bytes there. keepDiskFrontmatter
+// keeps such a difference off disk when the meaning matches.
 function emitKey(key: string, valueJson: string): string {
 	const value: unknown = JSON.parse(valueJson);
 	return ensureTrailingNewline(yamlStringify({ [key]: value }));
@@ -190,6 +232,8 @@ export function emitFrontmatter(
 	values: Record<string, string>,
 	raws: Record<string, string> = {},
 ): string {
+	const canonical = canonicalEmit?.(order, values, raws);
+	if (canonical != null) return canonical;
 	const has = (m: Record<string, string>, k: string) =>
 		// biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn needs lib ES2022, we target ES2021
 		Object.prototype.hasOwnProperty.call(m, k);
@@ -226,9 +270,17 @@ function sameFrontmatterMeaning(a: string | null, b: string | null): boolean {
 	const pb = b === null ? ({ kind: "empty" } as const) : parseFrontmatterBlock(b);
 	if (pa.kind === "empty" || pb.kind === "empty") return pa.kind === pb.kind;
 	if (pa.kind !== "ok" || pb.kind !== "ok") return false;
+	// A number key has two names (`spellings`), and a doc may hold either: the
+	// file's `1.50` is the doc's `1.5` (an old plugin wrote it) or `1.50`.
 	return (
-		canonicalJson(pa.order) === canonicalJson(pb.order) &&
-		canonicalJson(pa.values) === canonicalJson(pb.values)
+		pa.order.length === pb.order.length &&
+		pa.order.every((a, i) => {
+			const b = pb.order[i]!;
+			const as = pa.spellings[a] ?? a;
+			const bs = pb.spellings[b] ?? b;
+			const sameKey = a === b || as === bs || a === bs || as === b;
+			return sameKey && pa.values[a] === pb.values[b];
+		})
 	);
 }
 

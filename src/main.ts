@@ -126,6 +126,7 @@ import {
 	upgradeRequiredMinVersion,
 } from "./upgrade-required";
 import { isVaultPath, logDroppedNonVault } from "./vault-path";
+import { wasmCore, whenWasmCore } from "./wasm-core";
 
 /** Generate a stable client ID for vault registration.
  *  Uses SHA-256 of the vault's absolute path (desktop) or name (mobile fallback). */
@@ -455,7 +456,7 @@ export default class EngramSyncPlugin extends Plugin {
 	 *  gates reuse on this instead of liveConnected so a saveSettings() during
 	 *  a mid-blip disconnect doesn't tear down a healthy CRDT stack. */
 	private everConnected = false;
-	// Bumped every setupNoteStream(). connectChannel() captures it and aborts if
+	// Bumped every setupNoteStream() and on unload. connectChannel() captures it and aborts if
 	// it changed before its async getMe() resolved — otherwise a re-auth (e.g.
 	// OAuth swap) that calls setupNoteStream() again while a prior connect is
 	// in flight would let the stale connect spawn a SECOND NoteChannel that was
@@ -780,8 +781,8 @@ export default class EngramSyncPlugin extends Plugin {
 			"lifecycle",
 			`Plugin loading | v${this.manifest.version} | ${Platform.isMobile ? "mobile" : "desktop"}`,
 		);
-		// The wasm core is not loaded here: the first attachment work loads it
-		// (src/wasm-core.ts), so plugin load never pays for unpacking it.
+		// The wasm core is not loaded here: connecting live sync or the first
+		// attachment work loads it (src/wasm-core.ts), so onload never waits for it.
 
 		this.syncEngine = new SyncEngine(this.app, this.api, this.settings, async (data) => {
 			// Merge whichever of {lastSync, catchupSeq, manifestSeq} the engine handed us into
@@ -1643,6 +1644,9 @@ export default class EngramSyncPlugin extends Plugin {
 		// over the NEW instance's data.json and fork the rotating token chain
 		// (two live refreshers → server reuse detection revokes the family).
 		this.unloaded = true;
+		// A connect still waiting (getMe, the wasm core) must not open a socket
+		// for an instance that is gone.
+		this.channelEpoch++;
 		// Before anything is torn down: deletes still in the batch window go
 		// to the durable queue (best effort, like savePluginData below).
 		void this.syncEngine?.stashPendingAttachmentDeletes().catch((e: unknown) => {
@@ -3181,6 +3185,18 @@ export default class EngramSyncPlugin extends Plugin {
 							"connectChannel aborted after ensureDocSchema — superseded by newer setup",
 						);
 						return;
+					}
+					// The CRDT stack projects every note's frontmatter through the wasm
+					// core's canonical serializer (the backend's, byte for byte), so it
+					// starts only once the core has loaded, failed or passed its deadline
+					// (then the codec keeps its JS render). Usually milliseconds. The socket
+					// connects after the handlers below are set, so no join is missed.
+					if (!this.crdtWiring && !wasmCore()) {
+						await whenWasmCore();
+						if (epoch !== this.channelEpoch) {
+							rlog().info("channel", "connectChannel aborted after wasm core load");
+							return;
+						}
 					}
 					// Task 6 (note_id-keyed CRDT): the CrdtManager/CrdtChannel/CrdtEnrollment
 					// trio and their id->path resolving callbacks (plus the strand-heal
