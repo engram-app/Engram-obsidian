@@ -271,6 +271,10 @@ describe("every parsed key reaches the order, however it is spelled", () => {
 		["single-quoted no", "'no': 1", "no"],
 		["quoted on", "'on': 1", "on"],
 		["quoted off", '"off": 1', "off"],
+		["quoted true", '"true": 1', "true"],
+		["plain true, which this codec renders quoted", "true: 1", "true"],
+		["plain integer, which this codec renders quoted", "2024: 1", "2024"],
+		["escaped double quote in the key", '"a\\"b": 1', 'a"b'],
 		["quoted integer", '"2024": 1', "2024"],
 		["quoted decimal", "'1.5': 1", "1.5"],
 		["quoted date", '"2026-12-21": 1', "2026-12-21"],
@@ -305,6 +309,20 @@ describe("every parsed key reaches the order, however it is spelled", () => {
 		seed("---\n'yes': 1\ntitle: T\n---\nbody edited", device, true);
 		Y.applyUpdate(server, Y.encodeStateAsUpdate(device));
 		expect(frontmatterOf(server).order).toEqual(["yes", "title"]);
+	});
+
+	// The shape the old order code left behind: the value in the map, no order entry.
+	const damaged = () => {
+		const doc = seed("---\ntitle: T\n---\nbody");
+		doc.getMap<string>("frontmatter").set("yes", "1");
+		return doc;
+	};
+
+	test("a doc that lost the order entry heals when the file still has the key", () => {
+		const doc = damaged();
+		seedFrontmatterInto(doc, '---\ntitle: T\n"yes": 1\n---\nbody');
+		const { order, values } = frontmatterOf(doc);
+		expect(projectNote(order, values, "body")).toBe("---\ntitle: T\nyes: 1\n---\nbody");
 	});
 
 	test("the open-note ingest keeps a quoted key", () => {
