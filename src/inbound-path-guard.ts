@@ -164,6 +164,16 @@ export function inboundFileProblem(path: string, configDir?: string): string | n
 	return null;
 }
 
+/** `inboundFileProblem` for an attachment row: also refuses a note's path. A
+ *  note there belongs to the note sync, so attachment bytes would overwrite it
+ *  and an attachment delete would trash it. */
+export function inboundAttachmentProblem(path: string, configDir?: string): string | null {
+	const problem = inboundFileProblem(path, configDir);
+	if (problem) return problem;
+	const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+	return TEXT_EXTENSIONS.has(ext) ? "attachment at a note path" : null;
+}
+
 /** Thrown by the disk-write backstops when a refused path reaches them. */
 export class UnsafeInboundPathError extends Error {
 	constructor(reason: string) {

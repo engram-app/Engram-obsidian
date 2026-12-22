@@ -36,9 +36,10 @@ function makeEngine(configDir = ".obsidian") {
 		cachedRead: mock().mockResolvedValue(""),
 		getName: () => "Test Vault",
 	};
+	const trashFile = mock().mockResolvedValue(undefined);
 	const app = {
 		vault,
-		fileManager: { trashFile: mock().mockResolvedValue(undefined) },
+		fileManager: { trashFile },
 		workspace: { getActiveViewOfType: mock().mockReturnValue(null) },
 	} as any;
 	const api = { ping: mock().mockResolvedValue({ ok: true }) } as unknown as EngramApi;
@@ -50,7 +51,7 @@ function makeEngine(configDir = ".obsidian") {
 	);
 	engine.setReady();
 	engine.setNoteIdMap(new NoteIdMap());
-	return { engine, vault };
+	return { engine, vault, files, trashFile };
 }
 
 async function pullAttachment(engine: SyncEngine, path: string) {
@@ -95,6 +96,28 @@ describe("inbound attachment paths", () => {
 		expect(await pullAttachment(engine, "assets/Photo.JPG")).toBe(true);
 		expect(vault.createBinary).toHaveBeenCalledTimes(2);
 	});
+});
+
+describe("an attachment row at a note path", () => {
+	for (const path of ["Projects/Plan.md", "Projects/Plan.MD", "Boards/Map.canvas"]) {
+		test(`never overwrites or trashes the note at ${path}`, async () => {
+			const { engine, vault, files, trashFile } = makeEngine();
+			files.set(path, new TFile(path, 1, 99));
+
+			expect(await pullAttachment(engine, path)).toBe(false);
+			expect(await engine.applyAttachmentChange({ path, deleted: true } as any)).toBe(false);
+
+			expect(vault.modifyBinary).not.toHaveBeenCalled();
+			expect(trashFile).not.toHaveBeenCalled();
+			expect(files.has(path)).toBe(true);
+		});
+
+		test(`never creates ${path}`, async () => {
+			const { engine, vault } = makeEngine();
+			expect(await pullAttachment(engine, path)).toBe(false);
+			expect(vault.createBinary).not.toHaveBeenCalled();
+		});
+	}
 });
 
 describe("inbound note paths", () => {

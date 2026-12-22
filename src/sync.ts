@@ -64,6 +64,7 @@ import {
 import { cleanFolderPath } from "./folder-path";
 import {
 	ignoredPathProblem,
+	inboundAttachmentProblem,
 	inboundFileProblem,
 	inboundPathProblem,
 	UnsafeInboundPathError,
@@ -4917,8 +4918,8 @@ export class SyncEngine {
 	/** True when server data for `path` must not be written as a file here:
 	 *  a built-in ignore, or a file type the plugin does not sync. Logged, as
 	 *  the server should never send one. */
-	private refusesInboundFile(path: string): boolean {
-		const problem = inboundFileProblem(path, this.app.vault.configDir);
+	private refusesInboundFile(path: string, problemOf = inboundFileProblem): boolean {
+		const problem = problemOf(path, this.app.vault.configDir);
 		if (!problem) return false;
 		rlog().warn("pull", `Skipped an inbound file (${problem}): ${noteRef(path)}`);
 		return true;
@@ -14696,8 +14697,8 @@ export class SyncEngine {
 		// Only once there are attachment rows to check: this loads the wasm core.
 		const askServer = await this.api.canMatchAttachmentDigests();
 		for (const [path, rowHash] of lastHash) {
-			if (ruledOut.has(path) || this.shouldIgnore(path) || this.refusesInboundFile(path))
-				continue;
+			if (ruledOut.has(path) || this.shouldIgnore(path)) continue;
+			if (this.refusesInboundFile(path, inboundAttachmentProblem)) continue;
 			const landing = this.inboundLandingPath(path);
 			const file = this.app.vault.getFileByPath(landing);
 			if (!file) continue;
@@ -14768,7 +14769,7 @@ export class SyncEngine {
 		seq?: number,
 	): Promise<boolean> {
 		if (this.shouldIgnore(change.path)) return false;
-		if (this.refusesInboundFile(change.path)) return false;
+		if (this.refusesInboundFile(change.path, inboundAttachmentProblem)) return false;
 
 		// Fetched from the server's path (`change.path`), landed and recorded
 		// where the file lives here (see inboundLandingPath).
