@@ -41,7 +41,7 @@ import {
 	seedContentInto,
 	seedFrontmatterInto,
 } from "./note-seed";
-import { fromB64, MESSAGE_SYNC } from "./wire";
+import { fromB64, MESSAGE_SYNC, toB64 } from "./wire";
 
 export type DocKind = "note" | "canvas";
 
@@ -251,6 +251,16 @@ interface Entry {
 	 *  this session. A remote flush may adopt only these, once each, so an old
 	 *  device that drops the key again cannot start a loop. */
 	hiddenAtLoad: Set<string>;
+	/** The last baseline this doc took in: its hash, and the doc's snapshot
+	 *  then. Saved in the merge base's record, beside the doc. After a load it
+	 *  tells whether the doc still has that text (`holdsText`). */
+	held: { hash: number; snap: string } | null;
+	/** The loaded doc lacks what `held` says it took: its last writes, or its
+	 *  whole store, were lost. */
+	heldLost: boolean;
+	/** A baseline was recorded since the load. A doc in memory loses nothing,
+	 *  so only a loaded doc can lack the row's text. */
+	agreedSinceLoad: boolean;
 	/** `loadMergeBase` has run (or there is nothing to load). */
 	mergeBaseLoaded: boolean;
 	/** The in-flight write of `mergeBase`; awaited before the store closes. */
@@ -283,6 +293,11 @@ interface Entry {
 	 *  change with no frame), keeps them apart until a full-state ack. */
 	opsSinceConfirm: number;
 	opsStored: number;
+	/** The part of `opsSinceConfirm` that has no live frame to be answered: work
+	 *  from before the load, or a dropped confirmation. Only a full-state ack
+	 *  settles it, asked for once all live frames are answered. */
+	opsWithoutFrame: number;
+	settleAsked: boolean;
 	/** Bumped on each confirmation, so a late reply cannot count twice. */
 	confirmEra: number;
 	/** The delete set of the peer's last syncStep2, held until its syncStep1
@@ -336,6 +351,11 @@ export interface ProviderRegistryOpts {
 	/** The server confirmed everything this doc holds (true), or a local edit
 	 *  went past that (false). Fired on each such event, not only on a change. */
 	onConfirmed?: (noteId: string, confirmed: boolean) => void;
+	/** A doc finished loading, before anyone can read or change it. */
+	onLoaded?: (noteId: string) => void;
+	/** Every live edit is stored, but older work is not known to be: send the
+	 *  whole doc once. */
+	onUnsettled?: (noteId: string) => void;
 	/** Server bytes of ANOTHER generation reached this note (dropped). Newer:
 	 *  this doc is an old lineage. Older: a late frame, or a server restored
 	 *  from before a compaction. `LineageRecovery` tells which and recovers. */
@@ -667,6 +687,9 @@ export class ProviderRegistry {
 			mergeBaseCleared: false,
 			mergeBaseInvalid: false,
 			mergeBaseLoaded: false,
+			held: null,
+			heldLost: false,
+			agreedSinceLoad: false,
 			hiddenAtLoad: new Set(),
 			mergeBaseWrite: null,
 			pendingFlush: null,
@@ -676,6 +699,8 @@ export class ProviderRegistry {
 			localSinceAck: true,
 			opsSinceConfirm: 1,
 			opsStored: 0,
+			opsWithoutFrame: 1,
+			settleAsked: false,
 			confirmEra: 0,
 			ackedIsDoc: false,
 			ackedDirty: false,
@@ -777,8 +802,10 @@ export class ProviderRegistry {
 			// vector of the hydrated doc), so the server returns only the diff.
 			provider.activate();
 			if (this.connected) provider.setConnected(true);
-			await this.loadAcked(noteId, entry);
+			// The base first: a confirmation asks what the loaded doc holds.
 			await this.loadMergeBase(noteId, entry);
+			await this.loadAcked(noteId, entry);
+			if (entry.lifetime.active) this.opts.onLoaded?.(noteId);
 		});
 		this.entries.set(noteId, entry);
 		return entry;
@@ -1137,7 +1164,17 @@ export class ProviderRegistry {
 	 *  and hash in one record, so a crash or a force-quit keeps them together. */
 	setMergeBase(noteId: string, text: string | null): void {
 		const e = this.entries.get(noteId);
-		if (!e?.lifetime.active || e.kind !== "note") return;
+		if (!e?.lifetime.active) return;
+		e.agreedSinceLoad = true;
+		const newlyHeld = text !== null && (e.heldLost || e.held?.hash !== fnv1a(text));
+		if (text !== null && newlyHeld) {
+			e.held = { hash: fnv1a(text), snap: toB64(snapshotOf(e.doc)) };
+			e.heldLost = false;
+		}
+		if (e.kind !== "note") {
+			if (newlyHeld) this.persistMergeBase(noteId, e);
+			return;
+		}
 		e.mergeBaseTouched = true;
 		// A real base supersedes any invalidation asked for before it.
 		if (text !== null) this.pendingInvalidation.delete(noteId);
@@ -1148,7 +1185,7 @@ export class ProviderRegistry {
 			e.mergeBase === text &&
 			e.mergeBaseCleared === (text === null) &&
 			e.mergeBaseInvalid === wasInvalid;
-		if (unchanged) return;
+		if (unchanged && !newlyHeld) return;
 		e.mergeBase = text;
 		e.mergeBaseCleared = text === null;
 		this.persistMergeBase(noteId, e);
@@ -1159,9 +1196,10 @@ export class ProviderRegistry {
 	private persistMergeBase(noteId: string, e: Entry): void {
 		const text = e.mergeBase;
 		const invalid = e.mergeBaseInvalid;
+		const held = e.held;
 		const prior = e.mergeBaseWrite ?? Promise.resolve();
 		const write = prior.then(async () => {
-			if (e.mergeBase !== text || e.mergeBaseInvalid !== invalid) return; // superseded
+			if (e.mergeBase !== text || e.mergeBaseInvalid !== invalid || e.held !== held) return; // superseded
 			try {
 				const rec =
 					text === null
@@ -1169,7 +1207,7 @@ export class ProviderRegistry {
 							? { text, invalid }
 							: { text }
 						: { text, hash: fnv1a(text) };
-				await e.persistence.set(MERGE_BASE_KEY, JSON.stringify(rec));
+				await e.persistence.set(MERGE_BASE_KEY, JSON.stringify({ ...rec, held }));
 			} catch (err) {
 				this.opts.onPersistError?.(noteId, err);
 				// The older record is self-consistent and would load after a
@@ -1219,7 +1257,11 @@ export class ProviderRegistry {
 	 *  is cleared. One O(n) compare per autosave. */
 	recordEditorSave(noteId: string, text: string): void {
 		const e = this.entries.get(noteId);
-		if (!e?.lifetime.active || e.kind !== "note") return;
+		if (!e?.lifetime.active) return;
+		if (e.kind !== "note") {
+			this.setMergeBase(noteId, fnv1a(this.project(e)) === fnv1a(text) ? text : null);
+			return;
+		}
 		// By meaning: the doc re-serialises the user's YAML, and the RAW text is
 		// what later disk edits are diffed against.
 		this.setMergeBase(noteId, sameNoteMeaning(this.project(e), text) ? text : null);
@@ -1268,12 +1310,19 @@ export class ProviderRegistry {
 	}
 
 	private async readMergeBase(noteId: string, e: Entry): Promise<void> {
-		if (e.kind !== "note") return;
 		try {
 			const stored: unknown = await e.persistence.get(MERGE_BASE_KEY);
-			if (!e.lifetime.active || e.mergeBaseTouched || typeof stored !== "string") return;
+			if (!e.lifetime.active || e.agreedSinceLoad || typeof stored !== "string") return;
 			const rec: unknown = JSON.parse(stored);
 			if (typeof rec !== "object" || rec === null) return;
+			this.readHeld(e, (rec as { held?: unknown }).held);
+			if (e.kind !== "note" || e.mergeBaseTouched) return;
+			if (e.heldLost) {
+				// The base text is not in this doc, so it is no ancestor of it. The
+				// doc as loaded is: disk was made from it plus what was lost.
+				e.mergeBase = docHasAnyHistory(e.doc, e.kind) ? this.project(e) : null;
+				return;
+			}
 			const { text, hash } = rec as { text?: unknown; hash?: unknown };
 			if (text === null) {
 				e.mergeBaseCleared = true;
@@ -1282,6 +1331,44 @@ export class ProviderRegistry {
 		} catch (err) {
 			this.opts.onPersistError?.(noteId, err);
 		}
+	}
+
+	/** Take the saved `held` and check it against the doc as loaded. */
+	private readHeld(e: Entry, held: unknown): void {
+		const { hash, snap } = (held ?? {}) as { hash?: unknown; snap?: unknown };
+		if (typeof hash !== "number" || typeof snap !== "string") return;
+		const took = Y.decodeSnapshot(fromB64(snap));
+		const doc = Y.snapshot(e.doc);
+		e.held = { hash, snap };
+		e.heldLost = !(svCovers(doc.sv, took.sv) && dsCovers(doc.ds.clients, took.ds.clients));
+	}
+
+	/** Does the doc have the text that hashes to `hash`, a row's baseline?
+	 *  `yes`: now, or it took it and moved on. `behind`: the doc lost it, and is
+	 *  itself an older state that text was made from (it is the merge base).
+	 *  `no`: it lacks it, or nothing shows it does. Undefined: not loaded, or
+	 *  not a question (a baseline was recorded since the load). */
+	holdsText(noteId: string, hash: number): "yes" | "behind" | "no" | undefined {
+		const e = this.entries.get(noteId);
+		if (!e?.lifetime.active || !e.mergeBaseLoaded) return undefined;
+		if (e.held?.hash === hash && !e.heldLost) return "yes";
+		const now = fnv1a(this.project(e));
+		if (now === hash) return "yes";
+		if (e.agreedSinceLoad) return undefined;
+		if (!docHasAnyHistory(e.doc, e.kind)) return "no";
+		return e.held && (e.heldLost || e.held.hash === now) ? "behind" : "no";
+	}
+
+	/** Nothing shows what the loaded doc and disk last agreed on: the next disk
+	 *  edit that differs from the doc is kept beside it, never merged. */
+	distrustMergeBase(noteId: string): void {
+		const e = this.entries.get(noteId);
+		if (!e?.lifetime.active || e.kind !== "note" || !docHasAnyHistory(e.doc, e.kind)) return;
+		e.mergeBaseTouched = true;
+		e.mergeBase = null;
+		e.mergeBaseCleared = true;
+		e.mergeBaseInvalid = true;
+		this.persistMergeBase(noteId, e);
 	}
 
 	/** Merge a disk edit made FROM `base` onto the doc, with no await between
@@ -1413,7 +1500,13 @@ export class ProviderRegistry {
 		e.ackedIsDoc = false;
 		this.markAckedDirty(noteId, e);
 		// An edit (or a merge) may have landed between the receipt and the ack.
-		this.settleAck(noteId, e, eqBytes(snapshotOf(e.doc), receipt));
+		const covered = eqBytes(snapshotOf(e.doc), receipt);
+		this.settleAck(noteId, e, covered);
+		if (covered) return;
+		// It still proves the work that had no frame, all older than the receipt.
+		e.opsSinceConfirm -= e.opsWithoutFrame;
+		e.opsWithoutFrame = 0;
+		this.settleIfAllStored(noteId, e);
 	}
 
 	/** The one place that decides "the server holds this whole doc" (or not),
@@ -1424,6 +1517,8 @@ export class ProviderRegistry {
 		if (!covered) return;
 		e.opsSinceConfirm = 0;
 		e.opsStored = 0;
+		e.opsWithoutFrame = 0;
+		e.settleAsked = false;
 		e.confirmEra += 1;
 		this.opts.onConfirmed?.(noteId, true);
 	}
@@ -1434,7 +1529,17 @@ export class ProviderRegistry {
 	private opStored(noteId: string, e: Entry, era: number): void {
 		if (!e.lifetime.active || e.confirmEra !== era) return;
 		e.opsStored += 1;
-		if (e.opsStored !== e.opsSinceConfirm) return;
+		this.settleIfAllStored(noteId, e);
+	}
+
+	private settleIfAllStored(noteId: string, e: Entry): void {
+		if (e.opsStored !== e.opsSinceConfirm) {
+			if (!e.settleAsked && e.opsStored === e.opsSinceConfirm - e.opsWithoutFrame) {
+				e.settleAsked = true;
+				this.opts.onUnsettled?.(noteId);
+			}
+			return;
+		}
 		e.ackedIsDoc = true;
 		e.deliveredReceipt = undefined;
 		this.markAckedDirty(noteId, e);
@@ -1569,6 +1674,8 @@ export class ProviderRegistry {
 		e.localSinceAck = true;
 		// Whatever was stored may be gone: only a full-state ack settles it now.
 		e.opsSinceConfirm += 1;
+		e.opsWithoutFrame += 1;
+		e.settleAsked = false;
 		this.trackResend(noteId, true);
 		this.opts.onConfirmed?.(noteId, false);
 		// The safety-direction write goes out now, not on the debounce.
@@ -1609,9 +1716,9 @@ export class ProviderRegistry {
 		const e = await this.entry(noteId);
 		// A frame of another lineage is dropped whole (#958), handshake or not.
 		if (!this.sameGeneration(noteId, e, gen)) return;
-		// Only a note on the resend list needs the coverage proof; skip the
-		// decode (a whole STEP2 update) for every other frame.
-		const peer = this.resendIds.has(noteId) ? readHandshakeFrame(frameB64) : null;
+		// Only a doc not known to be on the server needs the coverage proof (its
+		// own edits, or one with no stored mark); skip the decode (a whole STEP2 update) for every other frame.
+		const peer = e.localSinceAck ? readHandshakeFrame(frameB64) : null;
 		if (peer?.step === 2) e.peerDeletes = peer.deletes;
 		e.provider.receive(frameB64);
 		if (peer?.step === 1) this.ackIfPeerCovers(noteId, e, peer.vector);

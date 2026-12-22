@@ -513,7 +513,7 @@ export interface FileSyncState {
 	/** This note holds local text the server has not confirmed. `hash` says only
 	 *  what the note's doc took from disk, never that the server has it. Written
 	 *  with the row, so a crash cannot keep one without the other. Cleared only
-	 *  by a server confirmation (see SyncEngine.setConfirmed), never by a send or
+	 *  by a server confirmation (see SyncEngine.settleRow), never by a send or
 	 *  a skipped push. Absent on rows of older versions: confirmed, unless the
 	 *  registry's resend list has the note. */
 	unconfirmed?: true;

@@ -1,0 +1,167 @@
+/**
+ * Engram-obsidian#818: a note's doc can lose an edit the sync row still calls
+ * "taken in" (a failed IndexedDB write, an evicted store). A server
+ * confirmation then proves nothing about the edit. No text may be lost, and a
+ * lost store alone must not make copies.
+ */
+import { expect, test } from "bun:test";
+import { fnv1a } from "../src/sync";
+import { PATH, START, settle, setup } from "./helpers/one-note-two-devices";
+
+type Note = any;
+const want = `${START} T1. T2.`;
+const texts = (n: Note): string[] => [...n.disk.values()];
+const row = (n: Note) => n.engine.exportSyncState()[PATH];
+const removeBy = async (n: Note, route: string) => {
+	if (route !== "manifest") return n.remoteDelete(route);
+	n.engine.seedEmptyFolders = async () => {};
+	return n.engine.reconcileFromManifest({ notes: [], attachments: [], folders: [] });
+};
+const load = async (n: Note) => {
+	await n.docText();
+	await settle();
+};
+
+/** T1 is on the server. T2 is folded at startup or pushed, its frame is lost,
+ *  the doc's store loses it, and the app restarts. */
+async function lost(what: "store" | "doc" | "all", by: "fold" | "push" = "fold"): Promise<Note> {
+	const n: Note = await setup();
+	n.append(" T1.");
+	await n.push();
+	await settle();
+	if (what !== "store") await n.stopSaving(what);
+	n.net.mode = "lost";
+	n.append(" T2.");
+	if (by === "fold") await n.coldEdit();
+	else await n.push();
+	expect(row(n)).toMatchObject({ hash: fnv1a(want), unconfirmed: true });
+	return n.restart({ loseStore: what === "store" });
+}
+
+for (const what of ["store", "doc", "all"] as const) {
+	for (const by of ["fold", "push"] as const) {
+		for (const route of ["row", "live", "manifest"] as const) {
+			test(`${what} lost after a ${by}, doc loaded, ${route} delete: the text is kept`, async () => {
+				const n = await lost(what, by);
+				n.net.mode = "refused";
+				await load(n);
+				await removeBy(n, route);
+				expect(n.disk.has(PATH)).toBe(false);
+				expect(texts(n)).toEqual([want]);
+				expect(n.serverText()).toBe(`${START} T1.`);
+			});
+			test(`${what} lost after a ${by}, rejoin, ${route} delete: the text is kept`, async () => {
+				const n = await lost(what, by);
+				await n.rejoin();
+				const onServer = n.serverText() === want;
+				await removeBy(n, route);
+				expect(n.disk.has(PATH)).toBe(false);
+				if (!onServer) expect(texts(n)).toEqual([want]);
+			});
+		}
+		test(`${what} lost after a ${by}, server state loads, no delete: the text is kept`, async () => {
+			const n = await lost(what, by);
+			n.net.mode = "up";
+			await n.serverSync();
+			expect(texts(n)).toContain(want);
+		});
+		test(`${what} lost after a ${by}, another device edits: both texts survive`, async () => {
+			const n = await lost(what, by);
+			n.net.mode = "up";
+			await load(n);
+			await n.remoteEdit("R ");
+			// An empty doc cannot use one edit: the engine asks for the whole doc.
+			if (what === "store") await n.serverSync();
+			await n.push();
+			await settle();
+			expect(n.disk.get(PATH)).toContain("R ");
+			expect(texts(n).some((t) => t.includes("T2."))).toBe(true);
+			expect(n.serverText()).toContain("R ");
+			if (what !== "store") {
+				expect(texts(n)).toEqual([`R ${want}`]); // merged, no copy
+				expect(n.serverText()).toBe(`R ${want}`);
+			}
+		});
+	}
+}
+
+test("a lost store with nothing unconfirmed: no copy, disk and server unchanged", async () => {
+	let n: Note = await setup();
+	n.append(" T1.");
+	await n.push();
+	await settle();
+	expect(row(n).unconfirmed).toBeUndefined();
+	n = await n.restart({ loseStore: true });
+	await n.serverSync();
+	await n.rejoin();
+	expect(texts(n)).toEqual([`${START} T1.`]);
+	expect(n.serverText()).toBe(`${START} T1.`);
+	expect(row(n).unconfirmed).toBeUndefined();
+});
+
+test("typed past the last save, then a restart: the doc is ahead, not lost", async () => {
+	let n: Note = await setup();
+	n.append(" T1.");
+	await n.push();
+	await settle();
+	n.net.mode = "lost";
+	const doc = await n.registry.getDoc(n.map.get(PATH));
+	doc.getText("content").insert(0, "typed ");
+	await settle();
+	expect(row(n).unconfirmed).toBe(true);
+	n = await n.restart();
+	await load(n);
+	expect(row(n)).toMatchObject({ hash: fnv1a(`${START} T1.`), unconfirmed: true });
+	await n.rejoin();
+	expect(n.serverText()).toBe(`typed ${START} T1.`);
+	expect(n.copies()).toEqual([]);
+	expect(row(n).unconfirmed).toBeUndefined();
+});
+
+test("10,000 notes lose their store at once: no copies, no overwrite, only marked docs load", async () => {
+	const first: Note = await lost("store");
+	const rows: Record<string, any> = first.engine.exportSyncState();
+	for (let i = 0; i < 10_000; i++) {
+		const path = `old/${i}.md`;
+		first.disk.set(path, `body ${i}`);
+		first.map.set(path, `old-id-${i}`);
+		rows[path] = { hash: fnv1a(`body ${i}`), crdtHead: "h", version: 1, seq: i + 1 };
+	}
+	first.engine.importSyncState(rows);
+	const loads: string[] = [];
+	const reg = first.registry;
+	const ensure = reg.ensureEntrySync.bind(reg);
+	reg.ensureEntrySync = (id: string) => {
+		if (!reg.entries.has(id)) loads.push(id);
+		return ensure(id);
+	};
+	await first.rejoin();
+	expect(loads.filter((id) => id.startsWith("old-id-"))).toEqual([]);
+	for (let i = 0; i < 10_000; i++) {
+		if (first.disk.get(`old/${i}.md`) !== `body ${i}`) throw new Error(`old/${i}.md changed`);
+	}
+	expect([...first.disk.keys()].filter((p: string) => p.startsWith("old/")).length).toBe(10_000);
+	expect(texts(first).some((t) => t.includes("T2."))).toBe(true);
+}, 60_000);
+
+for (const route of ["row", "live", "manifest"] as const) {
+	test(`a doc with no stored server mark settles once its edits are stored, ${route} delete: no copy`, async () => {
+		let n: Note = await setup();
+		await settle();
+		const e = n.registry.entries.get(n.map.get(PATH));
+		await n.registry.flushAcked();
+		await e.persistence.del(e.ackedKey);
+		e.persistence.set = async () => {};
+		n = await n.restart({ forgetMarks: true, dropField: true });
+		await load(n);
+		n.append(" T1.");
+		await n.push();
+		n.append(" T2.");
+		await n.push();
+		await settle();
+		expect(n.serverText()).toBe(want);
+		expect(row(n).unconfirmed).toBeUndefined();
+		await removeBy(n, route);
+		expect(texts(n)).toEqual([]);
+	});
+}

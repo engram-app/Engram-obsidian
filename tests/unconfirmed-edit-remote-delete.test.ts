@@ -334,3 +334,111 @@ test("a crash before the save loses mark and baseline together: the edit is kept
 	await manifestDelete(after);
 	expect(kept(after)).toEqual([want]);
 });
+
+const texts = (n: any): string[] => [...n.disk.values()];
+
+test("orphan sweep: a renamed-away duplicate with an unconfirmed edit leaves a copy", async () => {
+	for (const [mode, expected] of [
+		["lost", [want]],
+		["up", []],
+	] as const) {
+		const n: any = await folded("startup", mode);
+		await settle();
+		n.map.delete(PATH);
+		n.engine.pendingOrphanSweep.add(PATH);
+		n.engine.manifestOwners = { owners: new Map(), fetchedAt: Date.now() };
+		await n.engine.sweepPendingOrphans();
+		expect(texts(n)).toEqual([...expected]);
+	}
+});
+
+test("refused create: text the server never had is kept, a synced old copy is not", async () => {
+	const n: any = await setup();
+	n.engine.setCrdtPorts({
+		create: async () => {
+			throw new Error('request failed: {"reason":"recently_deleted"}');
+		},
+	});
+	n.disk.set("new.md", "NEW TEXT");
+	await n.engine.pushFile(n.app.vault.getFileByPath("new.md"));
+	await settle();
+	expect(n.disk.has("new.md")).toBe(false);
+	expect(texts(n)).toEqual([START, "NEW TEXT"]);
+	expect(n.serverText()).toBe(START);
+});
+
+test("a rename's old copy: an edit the doc never took is kept beside the new path", async () => {
+	for (const edited of [true, false]) {
+		const n: any = await setup();
+		const id = n.map.get(PATH);
+		// The note already sits at its new path; the old file is still here.
+		n.disk.set("moved.md", START);
+		n.map.set("moved.md", id);
+		if (edited) n.append(" OLD-LEG");
+		await n.engine.handleStreamEvent({
+			event_type: "delete",
+			kind: "note",
+			path: PATH,
+			id,
+			seq: 9,
+		});
+		await settle();
+		expect(n.disk.has(PATH)).toBe(false);
+		expect(n.disk.get("moved.md")).toBe(START);
+		const copies = n.copies();
+		expect(copies.map((p: string) => n.disk.get(p))).toEqual(
+			edited ? [`${START} OLD-LEG`] : [],
+		);
+		if (edited) expect(copies[0].startsWith("moved (conflict")).toBe(true);
+	}
+});
+
+test("a note only the resend list knows (its row's mark is gone) keeps its copy", async () => {
+	const n = await folded("startup", "lost");
+	delete (n.engine as any).syncState.get(PATH).unconfirmed;
+	await n.remoteDelete("live");
+	expect(kept(n)).toEqual([want]);
+});
+
+test("a refused full send undoes nothing: later stored edits do not confirm the note", async () => {
+	const n = await folded("startup", "up");
+	await settle();
+	n.registry.clearDelivered(n.map.get(PATH) as string);
+	n.engine.setCrdtPorts({
+		docUpdate: async () => {
+			throw new Error("refused");
+		},
+	} as any); // no way to send it whole
+	n.append(" T3.");
+	await n.push();
+	await settle();
+	expect(row(n).unconfirmed).toBe(true);
+});
+
+test("a vault switch while the manifest pass reads a note leaves the file", async () => {
+	const n: any = await folded("startup", "lost");
+	const real = n.registry.projectedText.bind(n.registry);
+	n.registry.projectedText = async (id: string) => {
+		const text = await real(id);
+		n.engine.vaultGeneration++;
+		return text;
+	};
+	await manifestDelete(n);
+	expect(n.disk.get(PATH)).toBe(want);
+});
+
+test("an edit written while the delete is being decided is in the copy", async () => {
+	for (const mode of ["lost", "up"] as const) {
+		const n: any = await folded("startup", mode);
+		await settle();
+		const read = n.app.vault.cachedRead;
+		let reads = 0;
+		n.app.vault.cachedRead = async (f: any) => {
+			const text = await read(f);
+			if (++reads === 1) n.disk.set(PATH, `${want} T3.`);
+			return text;
+		};
+		await manifestDelete(n);
+		expect(kept(n)).toEqual([`${want} T3.`]);
+	}
+});

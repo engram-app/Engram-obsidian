@@ -2867,29 +2867,70 @@ export class SyncEngine {
 		);
 	}
 
-	/** The server confirmed all of a note's local text, or an edit went past
+	/** The server confirmed all the note's doc holds, or a local edit went past
 	 *  that. In memory: it is saved with the row's next save, the same one that
 	 *  saves the edit's baseline. */
 	setConfirmed(noteId: string, confirmed: boolean): void {
+		if (confirmed) {
+			this.settleRow(noteId);
+			return;
+		}
 		const path = this.noteIdMap?.pathForId(noteId);
 		const row = path ? this.syncState.get(normalizePath(path)) : undefined;
-		if (!row) return;
-		if (confirmed) delete row.unconfirmed;
-		else row.unconfirmed = true;
+		if (row) row.unconfirmed = true;
 	}
 
-	/** `row`, about to replace `path`'s row, with the mark it must carry: what
-	 *  the registry knows about the note, else the mark already there. No row
-	 *  write is itself a confirmation. */
+	/** The ONE place a row's `unconfirmed` mark is cleared, for every kind of
+	 *  confirmation, and where a loaded doc is checked against a marked row.
+	 *
+	 *  A confirmation proves only what the DOC holds. The doc can have lost the
+	 *  row's text (a failed or evicted IndexedDB store), while the baseline still
+	 *  says "taken in", so nothing else would know the edit exists. Then the edit
+	 *  counts as never taken in: without its baseline the next pass folds it
+	 *  again, and until then it reads as an unsynced edit everywhere. */
+	settleRow(noteId: string): void {
+		const path = this.noteIdMap?.pathForId(noteId);
+		const np = path ? normalizePath(path) : null;
+		const row = np ? this.syncState.get(np) : undefined;
+		if (!np || !row?.unconfirmed || row.hash === 0) return;
+		const holds = this.crdt?.holdsText?.(noteId, row.hash);
+		if (holds === "yes") {
+			if (this.crdt?.confirmed?.(noteId) === true) delete row.unconfirmed;
+			return;
+		}
+		if (holds === undefined) return;
+		if (holds === "no") this.crdt?.distrustMergeBase?.(noteId);
+		rlog().warn(
+			"crdt",
+			`stored doc lacks this note's last local edit, taking it in again: ${noteRef(np)} note_id=${noteId}`,
+		);
+		this.clearPushedBaselineForId(noteId);
+		const file = this.app.vault.getFileByPath(np);
+		if (file) this.handleModify(file);
+	}
+
+	/** Every live edit of a note is stored, but the server never confirmed what
+	 *  its doc held before them (a doc older than the acked mark): send it whole
+	 *  once, whose ack settles it. */
+	settleOlderWork(noteId: string): void {
+		void this.resendUnacked([noteId]);
+	}
+
+	/** `row`, about to replace `path`'s row, with the mark if the note has one.
+	 *  No row write clears it (`settleRow` does). */
 	private withUnconfirmed(path: string, row: FileSyncState): FileSyncState {
 		const noteId = this.noteIdMap?.get(path);
-		const known = noteId ? this.crdt?.confirmed?.(noteId) : undefined;
-		const { unconfirmed, ...rest } = row;
 		const marked =
-			known === undefined
-				? unconfirmed === true || this.syncState.get(path)?.unconfirmed === true
-				: !known;
-		return marked ? { ...rest, unconfirmed: true } : rest;
+			row.unconfirmed === true ||
+			this.syncState.get(path)?.unconfirmed === true ||
+			(noteId != null && this.crdt?.confirmed?.(noteId) === false);
+		return marked ? { ...row, unconfirmed: true } : row;
+	}
+
+	/** After a row write: a mark the server already answered for can go. */
+	private settleIfConfirmed(path: string): void {
+		const noteId = this.noteIdMap?.get(path);
+		if (noteId && this.crdt?.confirmed?.(noteId) === true) this.settleRow(noteId);
 	}
 
 	/** Must `disk` be kept as a conflict copy before the server's word removes
@@ -2943,16 +2984,24 @@ export class SyncEngine {
 		file: TFile,
 		noteId: string | null,
 		why: string,
-		/** Where the note's doc lives on after a rename; unset when it dies. */
-		movedTo?: string,
+		opts: {
+			/** Where the note's doc lives on after a rename; unset when it dies. */
+			movedTo?: string;
+			/** The server refused this text, and no row says it ever had it. */
+			neverSynced?: boolean;
+		} = {},
 	): Promise<void> {
 		const path = normalizePath(file.path);
 		if (!this.isCrdtEligiblePath(path)) return;
 		try {
 			const disk = await this.app.vault.cachedRead(file);
-			if (!(await this.shouldKeepDriftCopy(path, disk, noteId, movedTo !== undefined)))
-				return;
-			const copy = await this.writeDriftConflictCopy(movedTo ?? path, disk);
+			const keep =
+				opts.neverSynced === true ||
+				(await this.shouldKeepDriftCopy(path, disk, noteId, opts.movedTo !== undefined));
+			// An edit may land while that loads the doc: it was never sent.
+			const now = await this.app.vault.cachedRead(file);
+			if (!keep && now === disk) return;
+			const copy = await this.writeDriftConflictCopy(opts.movedTo ?? path, now);
 			rlog().info(
 				"conflict",
 				`${why}: unconfirmed text → keep-both | original=${noteRef(path)} copy=${noteRef(copy)}`,
@@ -3249,6 +3298,7 @@ export class SyncEngine {
 	 *  track (already-normalized paths stay untouched here). */
 	private stampSyncedRow(path: string, state: FileSyncState): void {
 		this.syncState.set(path, this.withUnconfirmed(path, state));
+		this.settleIfConfirmed(path);
 		this.noteRowWrite(path);
 	}
 
@@ -3321,6 +3371,7 @@ export class SyncEngine {
 			const noteId = this.noteIdMap?.get(path);
 			if (noteId) this.crdt?.invalidateMergeBase?.(noteId, patch.hash);
 		}
+		if (!withBase) this.settleIfConfirmed(path);
 		this.noteRowWrite(path);
 	}
 
@@ -3430,6 +3481,7 @@ export class SyncEngine {
 		if (!noteId) return;
 		if (opts?.mergeBase === "if-doc-holds") this.crdt?.recordEditorSave?.(noteId, content);
 		else this.crdt?.setMergeBase?.(noteId, opts?.mergeBase === false ? null : content);
+		this.settleIfConfirmed(normalized);
 	}
 
 	/** Un-bank the echo baseline for a frame the server DROPPED (note_not_found).
@@ -3583,6 +3635,8 @@ export class SyncEngine {
 			return; // unreadable — let the remote apply proceed rather than block sync
 		}
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return;
+		// Loading the doc may find it lost this row's edit (`settleRow`).
+		if (this.syncState.get(normalized)?.unconfirmed) await this.crdt.hasHistory?.(noteId);
 		if (!this.needsColdReconcile(normalized, disk)) return; // in-sync / no baseline
 		try {
 			// Live reread: `disk` is a frozen snapshot and the manager's entry
@@ -9478,7 +9532,10 @@ export class SyncEngine {
 								"push",
 								`recently_deleted — trashing local ${noteRef(pushedPath)} to honor remote delete`,
 							);
-							await this.keepUnconfirmedText(file, noteId, "refused create");
+							await this.keepUnconfirmedText(file, noteId, "refused create", {
+								neverSynced: !this.syncState.has(normalizePath(file.path)),
+							});
+							if (switched()) return false;
 							await this.trashRemotelyDeleted(file);
 							this.logEntry("push", pushedPath, "skipped", "recently_deleted");
 							return false;
@@ -12910,12 +12967,9 @@ export class SyncEngine {
 					// revive a destroyed Y.Doc), which is the live half of the
 					// 2026-08-18 "rename lands, then typing stops syncing" report.
 					this.files.mark(normalized, "renamedAway", ECHO_COOLDOWN_MS);
-					await this.keepUnconfirmedText(
-						existing,
-						roomId,
-						"rename old copy",
-						normalizePath(relocatedPath),
-					);
+					await this.keepUnconfirmedText(existing, roomId, "rename old copy", {
+						movedTo: normalizePath(relocatedPath),
+					});
 					await this.applyRemoteRemoval(existing, { seq: event.seq });
 				}
 				// Only clear a stale old-path→id mapping if one still points at the
@@ -13920,6 +13974,7 @@ export class SyncEngine {
 		// self-fetch path below captures it here.
 		const authGen = authGenAtFetch ?? this.authGeneration;
 		const rowSeq = rowSeqAtFetch ?? this.rowWriteSeq;
+		const switched = this.vaultFence();
 		const m = manifest === undefined ? await this.api.getManifest() : manifest;
 		if (!m) return;
 
@@ -13978,6 +14033,7 @@ export class SyncEngine {
 				// In baseline but gone from the server → server-deleted while away.
 				try {
 					await this.keepUnconfirmedText(file, id ?? null, "manifest delete");
+					if (switched()) return;
 					await this.trashRemotelyDeleted(file);
 					this.dropPath(np);
 					trashed.push(id ?? null);

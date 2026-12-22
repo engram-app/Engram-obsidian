@@ -32,6 +32,17 @@ function updateOf(b64: string): Uint8Array {
 	return decoding.readVarUint8Array(dec);
 }
 
+/** The browser evicted every note's IndexedDB store. */
+async function deleteDocStores(): Promise<void> {
+	for (const { name } of await indexedDB.databases()) {
+		if (!name) continue;
+		await new Promise<void>((resolve) => {
+			const req = indexedDB.deleteDatabase(name);
+			req.onsuccess = req.onerror = req.onblocked = () => resolve();
+		});
+	}
+}
+
 /** What outlives an app restart: disk, IndexedDB, the resend marks, sync
  *  state, the durable queue. */
 interface Kept {
@@ -173,6 +184,25 @@ export async function setup(serverHash?: string, kept?: Kept) {
 			await settle();
 		},
 		net,
+		/** From now on the note's IndexedDB store takes no write (quota): the doc's
+		 *  own only, or its bookkeeping too. */
+		stopSaving: async (what: "doc" | "all") => {
+			await settle();
+			await (registry as any).flushAcked();
+			const e: any = (registry as any).entries.get(ID);
+			e.doc.off("update", e.persistence._storeUpdate);
+			if (what === "all") {
+				e.persistence.set = async () => {
+					throw new Error("quota");
+				};
+				e.persistence.del = e.persistence.set;
+			}
+		},
+		/** The server's whole doc arrives (a fan-out or a room's first answer). */
+		serverSync: async () => {
+			await engine.applyPushedNoteUpdate(ID, Y.encodeStateAsUpdate(server), "h9");
+			await settle();
+		},
 		serverText: () => server.getText("content").toString(),
 		/** An edit made while the app was closed, found at startup. */
 		coldEdit: () =>
@@ -194,7 +224,12 @@ export async function setup(serverHash?: string, kept?: Kept) {
 		sweep: () => engine.selfHealSweep(),
 		/** Quit now, start again with what survives. */
 		restart: async (
-			opts: { forgetMarks?: boolean; dropField?: boolean; savedState?: any } = {},
+			opts: {
+				forgetMarks?: boolean;
+				dropField?: boolean;
+				savedState?: any;
+				loseStore?: boolean;
+			} = {},
 		) => {
 			await (registry as any).flushAcked();
 			const syncState = structuredClone(opts.savedState ?? engine.exportSyncState());
@@ -202,6 +237,7 @@ export async function setup(serverHash?: string, kept?: Kept) {
 			if (opts.forgetMarks) marks.clear();
 			const queue = structuredClone((engine as any).queue.persistable());
 			await registry.destroyAll();
+			if (opts.loseStore) await deleteDocStores();
 			return setup(undefined, { ID, disk, server, marks, syncState, queue });
 		},
 		docState: () => registry.encodeStateAsUpdate(ID),

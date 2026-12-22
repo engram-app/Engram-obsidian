@@ -60,7 +60,11 @@ Recording makes the edit's push skip as an echo, so the doc's own delivery must 
 Two facts, never one:
 
 - **baseline and merge base** (`hash`): what the note's doc took from disk. Every fold sets it.
-- **`unconfirmed`** on the same sync row: the note holds local text the server has not confirmed. Any local doc change sets it. Only `ProviderRegistry.settleAck` clears it: a full-state ack, a handshake proving coverage, or the server's `ok` to every live edit frame since the last confirmed state (`opStored`). A send, a skipped push, a row rewrite and a restart do not.
+- **`unconfirmed`** on the same sync row: the note holds local text the server has not confirmed. Any local doc change sets it. Only `SyncEngine.settleRow` clears it, after a server confirmation: a full-state ack, a handshake proving coverage, or the server's `ok` to every live edit frame since the last confirmed state (`opStored`). A send, a skipped push, a row rewrite and a restart do not.
+
+A confirmation proves only what the **doc** holds, and a loaded doc can lack the row's text (a failed IndexedDB write, an evicted store). So each baseline is saved beside the doc with the doc's snapshot (`held`), and `settleRow` asks `holdsText`. A doc that lost the text drops the row's baseline, and the edit is taken in again: merged from the doc as loaded when that is a known older state, else kept as a conflict copy. A lost store with nothing unconfirmed changes nothing. Tests: `tests/lost-doc-store.test.ts`.
+
+A doc with no stored server mark (written before the mark existed) cannot count its older work by live replies, so once its live edits are all stored it is sent whole once (`onUnsettled`), or its handshake settles it.
 
 `keepUnconfirmedText` is the one question before the server's word removes a note's file: live delete, catch-up delete, the manifest delete pass, a rename's old copy, the orphan sweep, a refused create. A new path that trashes a note must call it.
 

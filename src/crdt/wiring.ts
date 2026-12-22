@@ -19,6 +19,8 @@ type WiringSyncEngine = Pick<
 	| "isUnchangedSynced"
 	| "keepConflictCopy"
 	| "setConfirmed"
+	| "settleRow"
+	| "settleOlderWork"
 	| "writeNoteIfDiskStill"
 	| "materializeEmptyDiscovered"
 	| "reconcileNoteIdMapFromManifest"
@@ -345,6 +347,8 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 				: false;
 		},
 		onConfirmed: (noteId, confirmed) => syncEngine.setConfirmed(noteId, confirmed),
+		onLoaded: (noteId) => syncEngine.settleRow(noteId),
+		onUnsettled: (noteId) => syncEngine.settleOlderWork(noteId),
 		send: (docId, frame, kind, gen, onStored) => {
 			// Create-before-edit: hold OPS until the note's server row exists. Never
 			// hold a "handshake" frame (syncStep1, or the syncStep2 written in reply

@@ -59,6 +59,8 @@ function makeDevice(
 
 	const syncEngine = {
 		setConfirmed: () => {},
+		settleRow: () => {},
+		settleOlderWork: () => {},
 		flushFromCrdt:
 			opts?.flushFromCrdt ??
 			(async (path: string, content: string) => {
@@ -127,6 +129,8 @@ async function destroy(...devices: Device[]): Promise<void> {
 function fanoutStubEngine() {
 	return {
 		setConfirmed: () => {},
+		settleRow: () => {},
+		settleOlderWork: () => {},
 		flushFromCrdt: async () => {},
 		flushStrandedNote: async () => true,
 		isUnchangedSynced: () => false,
@@ -250,6 +254,8 @@ test("#235: a flushFromCrdt write failure rejects applyRemoteUpdate (head stays 
 	const syncEngine = {
 		// Real flushFromCrdt returns false when the disk write throws.
 		setConfirmed: () => {},
+		settleRow: () => {},
+		settleOlderWork: () => {},
 		flushFromCrdt: async () => false,
 		isUnchangedSynced: () => false,
 		materializeEmptyDiscovered: async () => {},
@@ -392,7 +398,12 @@ test("a refused stranded-flush disk write is logged, not silently dropped", asyn
 			b.map.set("FB/fail.md", noteId);
 			return 1;
 		},
-		{ flushFromCrdt: async () => false, setConfirmed: () => {} },
+		{
+			flushFromCrdt: async () => false,
+			setConfirmed: () => {},
+			settleRow: () => {},
+			settleOlderWork: () => {},
+		},
 	);
 	connect(a, b);
 
@@ -474,6 +485,8 @@ test("a refused live frame records a durable delivery, not a rejoin enroll", asy
 		noteIdMap: map,
 		syncEngine: {
 			setConfirmed: () => {},
+			settleRow: () => {},
+			settleOlderWork: () => {},
 			flushFromCrdt: async () => true,
 			isUnchangedSynced: () => false,
 			materializeEmptyDiscovered: async () => {},
@@ -509,6 +522,8 @@ test("a create-gated op frame also records a durable delivery", async () => {
 		noteIdMap: map,
 		syncEngine: {
 			setConfirmed: () => {},
+			settleRow: () => {},
+			settleOlderWork: () => {},
 			flushFromCrdt: async () => true,
 			isUnchangedSynced: () => false,
 			materializeEmptyDiscovered: async () => {},
@@ -552,6 +567,8 @@ test("wiring gate: syncStep1 reaches sendCrdt for a held doc, ops do not", async
 		noteIdMap: map,
 		syncEngine: {
 			setConfirmed: () => {},
+			settleRow: () => {},
+			settleOlderWork: () => {},
 			flushFromCrdt: async () => true,
 			isUnchangedSynced: () => false,
 			materializeEmptyDiscovered: async () => {},
@@ -605,6 +622,8 @@ test("#1550: a note_not_found reply drives the orphaned-claim repair, ahead of t
 	const calls: string[] = [];
 	const syncEngine = {
 		setConfirmed: () => {},
+		settleRow: () => {},
+		settleOlderWork: () => {},
 		flushFromCrdt: async () => true,
 		isUnchangedSynced: () => false,
 		materializeEmptyDiscovered: async () => {},
