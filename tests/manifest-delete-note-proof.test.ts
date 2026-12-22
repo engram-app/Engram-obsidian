@@ -13,7 +13,7 @@ import { TFile } from "obsidian";
 import * as Y from "yjs";
 import type { EngramApi } from "../src/api";
 import { fnv1a, fnv1aBase64 } from "../src/content-hash";
-import { seedCanvasInto } from "../src/crdt/canvas-codec";
+import { projectCanvas, seedCanvasInto } from "../src/crdt/canvas-codec";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { NoteProvider } from "../src/crdt/note-provider";
 import { seedContentInto } from "../src/crdt/note-seed";
@@ -34,6 +34,10 @@ function world() {
 	/** The op-log's delete rows; a test clears it to model a collected one. */
 	const deletes = new Map<string, { path: string; seq: number }>();
 	const faults = { feed: false, write: false, refused: 0 };
+	/** The server's CRDT docs, by note id: they outlive a device's restart. */
+	const serverDocs = new Map<string, Y.Doc>();
+	/** Room replies wait on this; a test swaps it to model a slow socket. */
+	const socket = { ready: Promise.resolve() };
 	const trashed: string[] = [];
 	const uploads: string[] = [];
 	let seq = 10;
@@ -41,6 +45,7 @@ function world() {
 	const write = (path: string, body: string, mtime = LONG_AGO) => {
 		const file = new TFile(path, mtime, body.length);
 		file.extension = file.extension.toLowerCase(); // as Obsidian does
+		file.stat.ctime = disk.get(path)?.file.stat.ctime ?? mtime; // an edit keeps it
 		disk.set(path, { file, body });
 	};
 	const store = (path: string, id: string, body: string) => {
@@ -62,6 +67,14 @@ function world() {
 		if (!note) throw new Error(`no note at ${from}`);
 		notes.delete(from);
 		notes.set(to, { ...note, seq: ++seq });
+	};
+	/** Another device's canvas save, merged into the server's doc. */
+	const editCanvasOnServer = (path: string, body: string) => {
+		const note = notes.get(path);
+		const doc = note && serverDocs.get(note.id);
+		if (!note || !doc) throw new Error(`no synced canvas at ${path}`);
+		seedCanvasInto(doc, body);
+		notes.set(path, { ...note, body, seq: ++seq });
 	};
 	/** `crdt_catchup_since`: the live rows and tombstones past the cursor. */
 	const feed = async (since: number) => {
@@ -165,12 +178,16 @@ function world() {
 				if (!note) return true;
 				let room = rooms.get(id);
 				if (!room) {
-					const doc = new Y.Doc();
-					if (note[0].endsWith("canvas")) seedCanvasInto(doc, note[1].body);
-					else seedContentInto(doc, doc.getText("content"), note[1].body, false);
+					let doc = serverDocs.get(id);
+					if (!doc) {
+						doc = new Y.Doc();
+						if (note[0].endsWith("canvas")) seedCanvasInto(doc, note[1].body);
+						else seedContentInto(doc, doc.getText("content"), note[1].body, false);
+						serverDocs.set(id, doc);
+					}
 					room = new NoteProvider(doc, {
 						send: (reply) => {
-							queueMicrotask(() => void registry.receive(id, reply));
+							void socket.ready.then(() => registry.receive(id, reply));
 							return true;
 						},
 					});
@@ -180,9 +197,14 @@ function world() {
 				room.receive(frame);
 				return true;
 			},
-			onFlushToDisk: async (id, body) => {
+			// As createCrdtWiring does for a closed note.
+			onFlushToDisk: async (id, body, _fmChanged, firstLoad) => {
 				const path = ids.pathForId(id);
-				return path ? await engine.flushFromCrdt(path, body) : false;
+				if (!path) return undefined;
+				const loaded = firstLoad ? id : undefined;
+				return (await engine.flushFromCrdt(path, body, loaded)) === false
+					? false
+					: undefined;
 			},
 			onSynced: (id) => void engine.commitCrdtConvergence(id),
 		});
@@ -192,6 +214,9 @@ function world() {
 			enroll: (id) => registry.enroll(id),
 			reset: (id) => registry.reset(id),
 		});
+		return () => {
+			for (const room of rooms.values()) room.destroy();
+		};
 	};
 
 	const start = (
@@ -227,7 +252,7 @@ function world() {
 		} as unknown as ProviderRegistry);
 		engine.setNoteIdMap(ids);
 		engine.setCrdtEnrollment({ enroll: () => {}, reset: () => {} });
-		if (real) connectRegistry(engine, ids);
+		const hangUp = real ? connectRegistry(engine, ids) : () => {};
 		engine.setCatchupSeq(cursor);
 		engine.setCrdtPorts({
 			live: () => true,
@@ -258,13 +283,15 @@ function world() {
 				await engine.selfHealSweep();
 			},
 			/** Save, quit, load. */
-			restart: () =>
-				start(
+			restart: () => {
+				hangUp();
+				return start(
 					JSON.parse(JSON.stringify(engine.exportSyncState())),
 					JSON.parse(JSON.stringify(ids.toJSON())),
 					engine.getCatchupSeq(),
 					real,
-				),
+				);
+			},
 		};
 	};
 	return {
@@ -278,6 +305,9 @@ function world() {
 		write,
 		removeOnServer,
 		renameOnServer,
+		editCanvasOnServer,
+		serverDocs,
+		socket,
 		start,
 		seq: () => seq,
 	};
@@ -555,6 +585,59 @@ describe("a canvas received through catch-up", () => {
 			seq: 9,
 			serverHash: "h9",
 		});
+	});
+
+	const withNodes = (...ids: string[]) =>
+		JSON.stringify({ nodes: ids.map((id) => ({ id, type: "text", text: id })), edges: [] });
+	const nodeIds = (json = "{}") =>
+		((JSON.parse(json).nodes ?? []) as { id: string }[]).map((n) => n.id).sort();
+	/** A device that just received the canvas, and what a user's save does. */
+	const received = async () => {
+		const w = world();
+		w.notes.set(path, { id: "id-1", body: withNodes("base"), seq: 9 });
+		const s = w.start({}, {}, 0, true);
+		await s.poll();
+		await waitFor(() => s.engine.exportSyncState()[path]?.seq === 9, "first sync");
+		const save = async (engine: SyncEngine, ...ids: string[]) => {
+			w.write(path, withNodes(...ids), Date.now());
+			const file = w.disk.get(path)?.file;
+			if (!file) throw new Error("canvas missing");
+			await (engine as any).pushFile(file);
+		};
+		const onDisk = () => nodeIds(w.disk.get(path)?.body);
+		const onServer = () => {
+			const doc = w.serverDocs.get("id-1");
+			return nodeIds(doc && projectCanvas(doc));
+		};
+		return { w, s, save, onDisk, onServer };
+	};
+
+	test("the first save, in the session that received it, is kept and sent", async () => {
+		const { s, save, onDisk, onServer } = await received();
+		await save(s.engine, "base", "mine");
+		await settle();
+		expect(onDisk()).toEqual(["base", "mine"]);
+		expect(onServer()).toEqual(["base", "mine"]);
+	});
+
+	// Why a canvas push is not held for a staged convergence: the reply's flush
+	// writes the doc over disk, so a save the doc has not taken yet is lost.
+	test("a save made while the server's edit is in flight survives it", async () => {
+		const { w, s: first, save, onDisk, onServer } = await received();
+		const s = first.restart();
+		let deliver = () => {};
+		w.socket.ready = new Promise((done) => {
+			deliver = done;
+		});
+		w.editCanvasOnServer(path, withNodes("base", "theirs"));
+		await s.engine.catchUp();
+		await save(s.engine, "base", "mine");
+		deliver();
+
+		await waitFor(() => onDisk().includes("theirs"), "server edit");
+		await settle();
+		expect(onDisk()).toEqual(["base", "mine", "theirs"]);
+		expect(onServer()).toEqual(["base", "mine", "theirs"]);
 	});
 
 	test("records nothing when the write failed", async () => {

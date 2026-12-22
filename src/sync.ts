@@ -11930,7 +11930,14 @@ export class SyncEngine {
 			//
 			// Via markServerKnown so the placeholder can only fill a hole, never
 			// overwrite an authoritative head this note already has.
-			if (staged.content) this.markServerKnown(path);
+			//
+			// A canvas stages no text, so its doc answers. Unmarked, its first
+			// save went out as a create, was taken for the body that create sent
+			// (`ownBaseBody`), and the server's canvas was written over it.
+			const delivered = this.isCanvasPath(path)
+				? await this.crdt?.hasHistory(noteId)
+				: staged.content;
+			if (delivered) this.markServerKnown(path);
 			rlog().info(
 				"crdt",
 				`socket converge: STEP2 committed ${noteRef(path)} note_id=${noteId}`,
