@@ -10424,9 +10424,7 @@ export class SyncEngine {
 			id: null,
 			onRow: (c) => {
 				if (c.type === "attachment") {
-					// A refused row is never applied, so it is not a pending download.
-					if (c.path && !inboundAttachmentProblem(c.path, this.app.vault.configDir))
-						attachments.set(c.path, { deleted: c.deleted });
+					if (c.path) attachments.set(c.path, { deleted: c.deleted });
 				} else if (c.id && c.path) {
 					// Both guards: an id-less or path-less row (a folder-marker op
 					// leaking into the note feed, mirrored from applyOp) would key

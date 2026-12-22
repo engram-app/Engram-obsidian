@@ -42,17 +42,22 @@ function makeEngine(configDir = ".obsidian") {
 		fileManager: { trashFile },
 		workspace: { getActiveViewOfType: mock().mockReturnValue(null) },
 	} as any;
-	const api = { ping: mock().mockResolvedValue({ ok: true }) } as unknown as EngramApi;
+	const api = {
+		ping: mock().mockResolvedValue({ ok: true }),
+		getAttachment: mock().mockResolvedValue({ bytes: BYTES }),
+		canMatchAttachmentDigests: mock().mockResolvedValue(true),
+		matchAttachmentDigests: mock().mockResolvedValue(new Map()),
+	};
 	const engine = new SyncEngine(
 		app,
-		api,
+		api as unknown as EngramApi,
 		{ ...DEFAULT_SETTINGS },
 		mock().mockResolvedValue(undefined),
 	);
 	engine.setReady();
 	const ids = new NoteIdMap();
 	engine.setNoteIdMap(ids);
-	return { engine, vault, files, trashFile, ids };
+	return { engine, vault, files, trashFile, ids, api };
 }
 
 async function pullAttachment(engine: SyncEngine, path: string) {
@@ -138,6 +143,30 @@ describe("an attachment row at a note path", () => {
 			expect(vault.createBinary).not.toHaveBeenCalled();
 		});
 	}
+
+	test("a stored blob_missing issue on a note is dropped, with no download", async () => {
+		const { engine, api, files } = makeEngine();
+		const path = "Projects/Plan.md";
+		files.set(path, new TFile(path, 1, 99));
+		engine.issues.record({ path, category: "blob_missing", rowHash: "h" } as any);
+
+		await (engine as any).drainPendingBlobHeals();
+
+		expect(engine.issues.get(path)).toBeUndefined();
+		expect(api.getAttachment).not.toHaveBeenCalled();
+	});
+
+	test("a note's bytes are never offered as a match for an attachment row", async () => {
+		const { engine, api, files } = makeEngine();
+		const row = { type: "attachment", content_hash: "h", size_bytes: BYTES.byteLength };
+		const paths = ["Projects/Plan.md", "pics/a.png"];
+		for (const p of paths) files.set(p, new TFile(p, 1, BYTES.byteLength));
+
+		await (engine as any).proveIdenticalAttachments(paths.map((path) => ({ ...row, path })));
+
+		const asked = api.matchAttachmentDigests.mock.calls.flatMap(([rows]: any) => rows);
+		expect(asked.map((r: any) => r.path)).toEqual(["pics/a.png"]);
+	});
 });
 
 describe("inbound note paths", () => {
