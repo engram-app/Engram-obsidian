@@ -4038,6 +4038,12 @@ export class SyncEngine {
 		return this.crdt.applyRemoteUpdate(noteId, fromB64(state.b64), state.gen);
 	}
 
+	/** Each note's latest conflict copy, by the text it was given. */
+	private readonly lastDriftCopy = this.track(
+		["vault", "destroy"],
+		new Map<string, { hash: number; copy: Promise<string> }>(),
+	);
+
 	/** Write `localDisk` to a dated `<name> (conflict <date>).md` copy beside
 	 *  `normalized`. The copy gets NO synced row: it is a new local file the
 	 *  server has never seen, so the vault create event pushes it like any
@@ -4046,8 +4052,25 @@ export class SyncEngine {
 	 *  Throws on a GENUINE write failure — `createFileWithFolders` degrades a
 	 *  benign "already exists" race to a modify with the same content, so only
 	 *  real errors (disk full, permission, illegal path) propagate. Returns the
-	 *  conflict path written. */
+	 *  path of the copy that holds the text. */
 	private async writeDriftConflictCopy(normalized: string, localDisk: string): Promise<string> {
+		// Several paths can find the same edit at once (a catch-up row and the
+		// doc's load): one copy of it is enough while that copy still holds it.
+		const hash = fnv1a(localDisk);
+		const last = this.lastDriftCopy.get(normalized);
+		if (last?.hash === hash) {
+			const at = await last.copy.catch(() => null);
+			const file = at === null ? null : this.app.vault.getFileByPath(at);
+			if (at !== null && file && (await this.app.vault.cachedRead(file)) === localDisk) {
+				return at;
+			}
+		}
+		const copy = this.createDriftConflictCopy(normalized, localDisk);
+		this.lastDriftCopy.set(normalized, { hash, copy });
+		return copy;
+	}
+
+	private async createDriftConflictCopy(normalized: string, localDisk: string): Promise<string> {
 		// Millisecond-precision stamp (not date-only): two double-divergence
 		// resolutions on the SAME note within one day would otherwise produce an
 		// identical path, and createFileWithFolders degrades that collision to an

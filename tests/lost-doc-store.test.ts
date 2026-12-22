@@ -243,3 +243,44 @@ test("a cold fold that waits while the server's text lands does not revert it", 
 	});
 	expect(texts(n).sort()).toEqual([theirs, want].sort());
 });
+
+test("a catch-up row and a live update race on a slow disk: one copy", async () => {
+	const n = await lost("store");
+	const theirs = `REMOTE ${START}`;
+	await n.srvReplace(theirs);
+	n.net.mode = "up";
+	const create = n.app.vault.create;
+	let row: Promise<unknown> | null = null;
+	n.app.vault.create = async (p: string, c: string) => {
+		row ??= n.row(theirs, "h7", 7); // arrives while the first copy is written
+		await settle(20);
+		return create(p, c);
+	};
+	await n.serverSync();
+	await row;
+	await settle();
+	expect(row).not.toBeNull();
+	expect(texts(n).sort()).toEqual([theirs, want].sort());
+});
+
+test("a copy is reused only while it holds the same text", async () => {
+	const n: Note = await setup();
+	const copy = (text: string) => n.engine.writeDriftConflictCopy(PATH, text);
+	const first = await copy("a");
+	await settle(3); // copies are named to the millisecond
+	expect(await Promise.all([copy("a"), copy("a")])).toEqual([first, first]);
+	await settle(3);
+	const second = await copy("b");
+	expect(second).not.toBe(first);
+	n.disk.set(second, "the user changed it");
+	await settle(3);
+	const third = await copy("b");
+	expect([n.disk.get(first), n.disk.get(second), n.disk.get(third)]).toEqual([
+		"a",
+		"the user changed it",
+		"b",
+	]);
+	n.disk.delete(third);
+	await settle(3);
+	expect(n.disk.get(await copy("b"))).toBe("b");
+});
