@@ -462,6 +462,7 @@ interface LoadResolution {
 	base: string | null;
 	handled: string | null;
 	disk?: string;
+	typing?: boolean;
 }
 /** How often the load interlock looks again when the file changes under it. */
 const HELD_TEXT_ROUNDS = 5;
@@ -1142,15 +1143,12 @@ export class SyncEngine {
 			// away from otherwise replaced the rename's own create, and the replay
 			// recreated the note at the old path, dragging the file back with it.
 			this.crdtEnqueue = enqueue
-				? (op) =>
-						enqueue(
-							op.kind === "create"
-								? this.stampNewHere({
-										...op,
-										path: this.noteIdMap?.pathForId(op.docId) ?? op.path,
-									})
-								: op,
-						)
+				? (op) => {
+						if (op.kind !== "create") return enqueue(op);
+						const path = this.noteIdMap?.pathForId(op.docId) ?? op.path;
+						this.markQueuedNewFile(path);
+						return enqueue({ ...op, path });
+					}
 				: null;
 		}
 		if ("capGate" in ports) this.notesCapGate = ports.capGate ?? null;
@@ -2796,38 +2794,33 @@ export class SyncEngine {
 		return typeof ctime === "number" && ctime >= this.ownGenesisSince;
 	}
 
-	/** A file written here this session that no sync has recorded: its text
-	 *  exists nowhere else, so another writer's note at the same path must not
-	 *  replace it silently (#804). An older file without a baseline is a first
-	 *  sync, a reinstall or lost plugin data: thousands at once, and the server's
-	 *  text wins there as before. */
+	/** A file whose text no sync has recorded and this device made: created this
+	 *  session, being created on the server now, or marked for its first upload
+	 *  (`awaitsUpload`, which survives a restart). Its text exists nowhere else, so
+	 *  another writer's note at the path must not replace it silently (#804). Any
+	 *  other file without a baseline is a first sync, a reinstall or lost plugin
+	 *  data: thousands at once, and the server's text wins there as before. */
 	private isUnsyncedNewFile(path: string): boolean {
 		const normalized = normalizePath(path);
+		const row = this.syncState.get(normalized);
 		// `hash: 0` is a head-only placeholder: no text was ever recorded.
-		if ((this.syncState.get(normalized)?.hash ?? 0) !== 0) return false;
-		return this.createdThisSession(path) || this.restoredNewFiles.has(normalized);
+		if ((row?.hash ?? 0) !== 0) return false;
+		return (
+			// The mark itself, not `awaitsUpload`: a head lands on the row before the
+			// server's text does, and the text is no less unsent for it.
+			row?.unbanked === "never_sent" ||
+			this.creatingPaths.has(normalized) ||
+			this.createdThisSession(path)
+		);
 	}
 
-	/** Paths whose queued create, saved before a restart, was for a new file. */
-	private readonly restoredNewFiles = this.track(["vault", "destroy"], new Set<string>());
-
-	/** Mark a queued create of a new file, so the mark survives a restart. Taken
-	 *  when queued: an interrupted first sync queues creates for old files too. */
-	private stampNewHere(op: CrdtEnqueueOp): CrdtEnqueueOp {
-		return this.isUnsyncedNewFile(op.path) ? { ...op, newHere: true } : op;
-	}
-
-	/** Startup: which files the saved create queue says were new. */
-	restoreNewFiles(ops: ReadonlyArray<{ kind: string; docId: string; payload: unknown }>): void {
-		for (const op of ops) {
-			const p = op.payload as CrdtOpPayload | null;
-			if (op.kind === "create" && p?.newHere && p.path) {
-				// By id first: the file may have been renamed since it was queued.
-				this.restoredNewFiles.add(
-					normalizePath(this.noteIdMap?.pathForId(op.docId) ?? p.path),
-				);
-			}
-		}
+	/** A create that has to wait in the queue: mark a new file, so a restart still
+	 *  knows its text was never sent. Not an old one, which an interrupted first
+	 *  sync queues too. */
+	private markQueuedNewFile(path: string): void {
+		const normalized = normalizePath(path);
+		if (!this.syncState.has(normalized) && this.isUnsyncedNewFile(normalized))
+			this.stampSyncedRow(normalized, { hash: 0, unbanked: "never_sent" });
 	}
 
 	/** Hashes of the bodies in-flight `flushFromCrdt` calls are writing, per
@@ -3098,6 +3091,8 @@ export class SyncEngine {
 			const from = retry ?? { text: content, base: null, handled: null };
 			resolved = await this.resolveDriftOnLoad(normalized, file, loadedId, from);
 			if (resolved === null) return null;
+			if (resolved.typing && resolved.base !== null)
+				return this.leaveToTyping(normalized, loadedId, resolved.base);
 			verbatim = resolved.text !== content;
 			content = resolved.text;
 			if (resolved.handled !== null || this.isUnsyncedNewFile(normalized)) {
@@ -3169,7 +3164,9 @@ export class SyncEngine {
 			// it, or the note stays invisible here although its content is in the
 			// local CRDT doc.
 			const written = await this.writeNoteFile(normalized, file, content, ask, mark, still);
-			if (written === undefined && resolved !== null) {
+			if (written === undefined && resolved !== null && loadedId) {
+				if (resolved.handled !== null && resolved.base !== null)
+					return this.leaveToTyping(normalized, loadedId, resolved.base);
 				const round = (retry?.round ?? 0) + 1;
 				if (round >= HELD_TEXT_ROUNDS) return null; // keeps changing: leave it
 				return await this.writeCrdtNote(path, content, loadedId, { ...resolved, round });
@@ -3197,6 +3194,7 @@ export class SyncEngine {
 				(landed instanceof TFile && (await this.app.vault.cachedRead(landed)) === written)
 			) {
 				this.recordCrdtBaseline(normalized, written);
+				if (loadedId && resolved?.handled) this.mergedOnLoad.set(loadedId, written);
 			}
 			return written;
 		} catch (e) {
@@ -3375,7 +3373,6 @@ export class SyncEngine {
 	 *  create whose content happens to hash the same (rename a note away, then
 	 *  make a new one at the old path). */
 	private renamePath(from: string, to: string, origin: "local" | "remote"): void {
-		if (this.restoredNewFiles.delete(from)) this.restoredNewFiles.add(to);
 		const row = this.syncState.get(from);
 		this.syncState.delete(from);
 		this.rowWrittenAt.delete(from);
@@ -3628,6 +3625,7 @@ export class SyncEngine {
 	 *  syncs) when that is clean; else `server` after ONE conflict copy of disk.
 	 *  A new file no sync has recorded counts as local input too.
 	 *  Null when the copy could not be written: the caller must not overwrite.
+	 *  `typing`: the file changed after a merge (`leaveToTyping`), do not write either.
 	 *  `from` carries a round's outcome on when the write finds newer text. */
 	private async resolveDriftOnLoad(
 		normalized: string,
@@ -3654,6 +3652,7 @@ export class SyncEngine {
 			// its own round, or the write below would go over it.
 			const done = { text: server, base, handled, disk };
 			if (disk === server || disk === handled) return done;
+			if (handled !== null && base !== null) return { ...done, typing: true };
 			if (handled === null) {
 				if (!this.holdsLocalText(normalized, server, disk, own)) return done;
 				if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return done;
@@ -3662,7 +3661,7 @@ export class SyncEngine {
 			}
 			const merged = await this.mergeHeldText(normalized, file, noteId, base, server, disk);
 			if (merged !== null) {
-				this.mergedOnLoad.add(noteId);
+				this.mergedOnLoad.set(noteId, disk);
 				// The doc holds this disk text now, so it is the next round's base.
 				[server, base, handled] = [merged, disk, disk];
 				continue;
@@ -3673,7 +3672,7 @@ export class SyncEngine {
 					"conflict",
 					`load interlock: held disk edit diverged → keep-both | original=${noteRef(normalized)} copy=${noteRef(copy)}`,
 				);
-				this.mergedOnLoad.add(noteId);
+				this.mergedOnLoad.set(noteId, disk);
 				[base, handled] = [null, disk];
 				continue;
 			} catch (e) {
@@ -3703,9 +3702,19 @@ export class SyncEngine {
 		return null; // the file keeps changing: leave it, the next flush resolves it
 	}
 
+	/** The file changed after the doc took its text in (`merged`): leave it. What
+	 *  came after is an ordinary edit from there, which its own modify event
+	 *  pushes, and that push writes the doc's text back. */
+	private leaveToTyping(normalized: string, noteId: string, merged: string): string {
+		this.recordCrdtBaseline(normalized, merged);
+		this.mergedOnLoad.set(noteId, merged);
+		return merged;
+	}
+
 	/** Notes whose first load already took disk's text in (merged or copied), for
-	 *  `seedBodyAfterCreate`: a second merge of the same edit makes a copy. */
-	private readonly mergedOnLoad = this.track(["vault", "destroy"], new Set<string>());
+	 *  `seedBodyAfterCreate`: a second merge of the same edit makes a copy. The
+	 *  value is the text that load accounts for, which is the baseline. */
+	private readonly mergedOnLoad = this.track(["vault", "destroy"], new Map<string, string>());
 
 	/** Does disk hold text no sync has seen? Never the engine's own write that
 	 *  is not recorded yet (#578), and for a new file not formatting alone. */
@@ -3718,9 +3727,9 @@ export class SyncEngine {
 	): boolean {
 		// The codec re-formats a canvas: the same one is not a conflict.
 		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return false;
-		if (this.needsColdReconcile(normalized, disk)) return true;
+		const unsent = own !== undefined ? disk !== own : this.isUnsyncedNewFile(normalized);
+		if (!unsent) return this.needsColdReconcile(normalized, disk);
 		return (
-			(own !== undefined ? disk !== own : this.isUnsyncedNewFile(normalized)) &&
 			!this.flushingHash.get(normalized)?.has(fnv1a(disk)) &&
 			disk.trim() !== "" &&
 			!sameNoteText(server, disk)
@@ -5529,24 +5538,30 @@ export class SyncEngine {
 	 *  that the server holds these exact bytes — under `occupied` it holds
 	 *  different ones, and the catch-up pull is what settles that.
 	 *
+	 *  `sent`: the body the server stored from us. Null when it holds someone
+	 *  else's: a new file of ours then gets no baseline, or the server's text,
+	 *  once it can be read, would replace it as if it had been synced (#804). The
+	 *  load gate holds the empty doc open for that case (`awaitsServerState`).
 	 *  An unreadable disk leaves the baseline alone: a WRONG hash would suppress
 	 *  a real push forever, which is worse than the re-arm it would prevent.
 	 *  Always returns null — the "nothing transmitted" contract. */
 	private async deferToServerLineage(
 		normalized: string,
 		file: TFile,
+		sent: string | null,
 		why: string,
 	): Promise<null> {
-		try {
-			this.recordCrdtBaseline(normalized, await this.app.vault.cachedRead(file), {
-				mergeBase: false,
-			});
-		} catch (e) {
-			rlog().warn(
-				"crdt",
-				`create: deferring ${noteRef(normalized)} but its disk content is unreadable ` +
-					`(${errMsg(e, normalized)}) — the next cold write may re-encode it`,
-			);
+		if (sent !== null || !this.isUnsyncedNewFile(normalized)) {
+			try {
+				const text = sent ?? (await this.app.vault.cachedRead(file));
+				this.recordCrdtBaseline(normalized, text, { mergeBase: false });
+			} catch (e) {
+				rlog().warn(
+					"crdt",
+					`create: deferring ${noteRef(normalized)} but its disk content is unreadable ` +
+						`(${errMsg(e, normalized)}) — the next cold write may re-encode it`,
+				);
+			}
 		}
 		rlog().warn(
 			"crdt",
@@ -6041,7 +6056,10 @@ export class SyncEngine {
 				// and a two-way diff of disk onto it deleted that edit: disk never
 				// had it. Overlapping edits keep both rather than drop either.
 				const drifted = preApplyDisk !== null && preApplyDisk !== opts.genesisContent;
-				if (!this.mergedOnLoad.delete(effectiveId) && preApplyDisk !== null && drifted) {
+				const loaded = this.mergedOnLoad.get(effectiveId);
+				this.mergedOnLoad.delete(effectiveId);
+				if (loaded !== undefined) consumed = loaded;
+				else if (preApplyDisk !== null && drifted) {
 					// What disk holds after the apply's flush, read BEFORE the merge:
 					// the write below is guarded against it (an edit landing while the
 					// merge runs is never overwritten), and it is the baseline when
@@ -6086,6 +6104,7 @@ export class SyncEngine {
 			return await this.deferToServerLineage(
 				normalized,
 				file,
+				opts.genesisContent ?? null,
 				`server seeded it under a different id and its state is unavailable`,
 			);
 		}
@@ -6145,6 +6164,7 @@ export class SyncEngine {
 					return await this.deferToServerLineage(
 						normalized,
 						file,
+						null,
 						`server holds a body for it and its lineage is unavailable`,
 					);
 				}

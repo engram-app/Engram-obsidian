@@ -244,7 +244,7 @@ export type CrdtOpChannel = {
 /** What a queued note op carries besides its docId. `baseSv` (deletes only):
  *  base64 Yjs state vector of the note as this device last saw it, so the
  *  server can refuse a delete that would lose an edit made elsewhere since. */
-export type CrdtOpPayload = { path?: string; baseSv?: string; newHere?: boolean };
+export type CrdtOpPayload = { path?: string; baseSv?: string };
 
 /** A create/delete handed to the durable queue (`SyncEngine.crdtEnqueue`). */
 export type CrdtEnqueueOp = {
@@ -252,9 +252,6 @@ export type CrdtEnqueueOp = {
 	docId: string;
 	path: string;
 	baseSv?: string;
-	/** Create only: a new file written on this device that no sync has recorded.
-	 *  Saved with the op, so a restart does not make the file look old (#804). */
-	newHere?: boolean;
 };
 
 /** The bytes a genesis frame was built from, kept alongside the wire frame so

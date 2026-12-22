@@ -13,7 +13,6 @@ import { TFile } from "obsidian";
 import * as Y from "yjs";
 import { fnv1a } from "../src/content-hash";
 import { isUpdateFrame, toB64 } from "../src/crdt/wire";
-import { type CrdtOp, CrdtOpQueue } from "../src/crdt-op-queue";
 import { FM_SHAPES, fmDevice, fmVault } from "./helpers/first-sync-fm";
 
 const API = "# Raced\n\napi-content\n";
@@ -134,63 +133,77 @@ describe("create race", () => {
 
 describe("a note created offline, then a restart", () => {
 	const PATH = "Phone/Note.md";
-	/** Offline session: the push is queued, and the queue is saved as JSON. */
-	async function offlineSession(ctime: number): Promise<CrdtOp[]> {
+	/** Offline session: the push is queued, and the sync rows are saved with it. */
+	async function offlineSession(ctime: number, renamedTo?: string): Promise<string> {
 		const d = fmVault({ [PATH]: MINE }, ctime);
-		let saved = "[]";
-		const queue = new CrdtOpQueue({
-			send: async () => {
-				throw new Error("offline");
-			},
-			now: () => Date.now(),
-			persistDelayMs: 1,
-		});
-		queue.setPersist((ops) => {
-			saved = JSON.stringify(ops);
-		});
-		d.engine.setCrdtPorts({
-			enqueue: (op: any) =>
-				queue.enqueue({
-					id: "op",
-					kind: op.kind,
-					docId: op.docId,
-					payload: { path: op.path, newHere: op.newHere },
-					enqueuedAt: Date.now(),
-					attempts: 0,
-				}),
-		});
+		const queued: string[] = [];
+		d.engine.setCrdtPorts({ enqueue: (op: any) => queued.push(`${op.kind} ${op.path}`) });
 		await d.engine.pushFile(d.files.get(PATH), true);
 		await settle();
-		queue.dispose();
-		return JSON.parse(saved);
+		expect(queued).toEqual([`create ${PATH}`]);
+		if (renamedTo) d.engine.renamePath(PATH, renamedTo);
+		return JSON.stringify(d.engine.exportSyncState());
 	}
 	/** Next session, with files older than it: the server's note arrives twice. */
-	async function restart(ops: CrdtOp[], server: string) {
-		const d = fmVault({ [PATH]: MINE }, LONG_AGO);
-		// As main.ts does at startup.
-		const queue = new CrdtOpQueue({
-			send: async () => ({ ok: true }) as any,
-			now: () => Date.now(),
-		});
-		queue.load(ops);
-		d.engine.restoreNewFiles?.(queue.all());
-		const id = d.ids.get(PATH) as string;
+	async function restart(saved: string, server: string, path = PATH) {
+		const d = fmVault({ [path]: MINE }, LONG_AGO);
+		d.engine.importSyncState(JSON.parse(saved));
+		const id = d.ids.get(path) as string;
 		for (let i = 0; i < 2; i++) await d.reg.applyRemoteUpdate(id, stateOf(server), 0);
 		return d;
 	}
 	test("the server has other text there: exactly one copy", async () => {
-		const ops = await offlineSession(inSession());
-		expect(ops.map((o) => (o.payload as any).path)).toEqual([PATH]);
-		const d = await restart(ops, API);
+		const d = await restart(await offlineSession(inSession()), API);
+		expect(d.copies).toEqual([MINE]);
+	});
+	test("renamed before the restart: still exactly one copy", async () => {
+		const NEW = "Phone/Renamed.md";
+		const d = await restart(await offlineSession(inSession(), NEW), API, NEW);
 		expect(d.copies).toEqual([MINE]);
 	});
 	test("the server has the same text: no copy", async () => {
 		expect((await restart(await offlineSession(inSession()), MINE)).copies).toEqual([]);
 	});
 	test("an old file queued by an interrupted first sync: no copy", async () => {
-		const ops = await offlineSession(LONG_AGO);
-		expect(ops.length).toBe(1);
-		expect((await restart(ops, API)).copies).toEqual([]);
+		expect((await restart(await offlineSession(LONG_AGO), API)).copies).toEqual([]);
+	});
+});
+
+describe("another device's note takes the path just before our upload (review of #802)", () => {
+	const PATH = "Race/Taken.md";
+	let n = 0;
+	/** A real create, answered with the other device's note. `reads`: does the
+	 *  read of that note work? */
+	async function upload(reads: boolean, row?: object) {
+		const SERVER_ID = `taken-by-another-device-${++n}`; // the saved docs outlive a test
+		const d = fmVault({ [PATH]: MINE }, LONG_AGO);
+		if (row) d.engine.importSyncState({ [PATH]: row });
+		const b64 = toB64(stateOf(API));
+		d.engine.setCrdtPorts({
+			live: () => true,
+			create: async () => ({ docId: SERVER_ID, seeded: false, genesisOutcome: "occupied" }),
+			docState: async () => {
+				if (!reads) throw new Error("rate_limited");
+				return { b64, gen: 0, head: "h1" };
+			},
+		});
+		await d.engine.pushFile(d.files.get(PATH), true);
+		if (!reads) await d.reg.applyRemoteUpdate(SERVER_ID, stateOf(API), 0); // arrives later
+		await settle();
+		return { ...d, SERVER_ID };
+	}
+	const never = { hash: 0, unbanked: "never_sent" };
+	test.each([
+		["a plain older note, the read works", true, undefined],
+		["a plain older note, the read fails", false, undefined],
+		["a note waiting for its upload, the read works", true, never],
+		["a note waiting for its upload, the read fails", false, never],
+	])("%s: one copy", async (_name, reads, row) => {
+		const d = await upload(reads, row);
+		expect(d.disk.get(PATH)).toBe(API);
+		expect(await d.reg.projectedText(d.SERVER_ID)).toBe(API);
+		expect(d.copies).toEqual([MINE]);
+		await d.reg.destroyAll();
 	});
 });
 
@@ -411,6 +424,29 @@ describe("a note made here that the server accepted, edited while its create was
 		});
 	}
 
+	test("typing right after the merge: the next push brings both sides together", async () => {
+		const sent = "one\n\ntwo\n";
+		const d = fmDevice("typing", `${sent}typed\n`, inSession());
+		d.engine.ownGenesis.set(d.ID, sent);
+		const merge = d.reg.mergeLocalEditFromBase.bind(d.reg);
+		let merges = 0;
+		d.reg.mergeLocalEditFromBase = async (...a: any[]) => {
+			const out = await (merge as any)(...a);
+			if (++merges === 1) d.disk.set(d.PATH, `${sent}typed\nmore\n`);
+			return out;
+		};
+		await d.reg.applyRemoteUpdate(d.ID, stateOf(`zero\n${sent}`), 0); // edited there since
+		expect(d.disk.get(d.PATH)).toBe(`${sent}typed\nmore\n`); // not overwritten
+		await d.engine.adoptCreateAck(d.ID, d.PATH, null, { flushHeld: false }); // acked
+		await d.engine.pushFile(d.file);
+		await settle();
+		const both = `zero\n${sent}typed\nmore\n`;
+		expect(await d.reg.projectedText(d.ID)).toBe(both);
+		expect(d.disk.get(d.PATH)).toBe(both);
+		expect(d.copies).toEqual([]);
+		await d.reg.destroyAll();
+	});
+
 	test("another note's text under another id is still a race: one copy", async () => {
 		const d = fmDevice("plain", MINE, inSession());
 		d.engine.stampOwnGenesis("our-own-id", d.PATH, MINE); // our create, answered with d.ID
@@ -501,18 +537,6 @@ describe("review of the first version", () => {
 		await Promise.all([one, two]);
 		expect(d.copies).toEqual([]);
 		expect(d.disk.get(P)).toBe("v1\nv2\n");
-	});
-
-	test("a queued new note renamed before the restart keeps its text", async () => {
-		const P = "Phone/Renamed.md";
-		const d = fmVault({ [P]: MINE }, LONG_AGO);
-		const id = d.ids.get(P) as string;
-		d.engine.restoreNewFiles([
-			{ kind: "create", docId: id, payload: { path: "Phone/Note.md", newHere: true } },
-		]);
-		await d.reg.applyRemoteUpdate(id, stateOf(API), 0);
-		expect(d.copies).toEqual([MINE]);
-		await d.reg.destroyAll();
 	});
 
 	/** A synced note, its first write held back and a second one waiting. */
