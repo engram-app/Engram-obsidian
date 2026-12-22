@@ -215,6 +215,31 @@ describe("NoteChannel.sendCrdt", () => {
 		expect(stored).toEqual(["b"]);
 	});
 
+	test("a reply naming an unknown or built-in ref confirms nothing and throws nothing", async () => {
+		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
+		await channel.connect();
+		simulateOpen(lastWsInstance);
+		ackCrdtJoin();
+		let stored = 0;
+		channel.sendCrdt("a", "dGVzdA==", 0, () => stored++);
+		const own = (JSON.parse(lastWsInstance.sent.at(-1) as string) as string[])[1];
+		const reply = (ref: unknown) =>
+			simulateMessage(lastWsInstance, [
+				"3",
+				ref,
+				"crdt:u1:v1",
+				"phx_reply",
+				{ status: "ok", response: {} },
+			]);
+		for (const ref of ["constructor", "__proto__", "toString", "get", "999999", "", null, {}]) {
+			expect(() => reply(ref)).not.toThrow();
+		}
+		expect(stored).toBe(0);
+		reply(own);
+		expect(stored).toBe(1);
+		channel.disconnect();
+	});
+
 	test("emits (returns true) a crdt_msg event with doc_id and b64 after the crdt: join is acked", async () => {
 		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
 		await channel.connect();
