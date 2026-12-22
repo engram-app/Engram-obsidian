@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.45.2](https://github.com/engram-app/Engram-obsidian/compare/1.45.1...1.45.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* never write an attachment over a note ([#802](https://github.com/engram-app/Engram-obsidian/issues/802)) ([4b3c44f](https://github.com/engram-app/Engram-obsidian/commit/4b3c44fbc48297577330232f0a9bbe8a4a6ff81a))
+* sync i18n core, lighten pre-push hook ([#801](https://github.com/engram-app/Engram-obsidian/issues/801)) ([360950f](https://github.com/engram-app/Engram-obsidian/commit/360950f61e22d7d800c3b85fb3b23e9b2b60334f))
+
 ## [1.45.1](https://github.com/engram-app/Engram-obsidian/compare/1.45.0...1.45.1) (2026-12-22)
 
 
