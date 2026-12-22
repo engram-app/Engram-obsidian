@@ -332,6 +332,20 @@ describe("the app closes before the copy is written", () => {
 	});
 });
 
+test.each([
+	["undecided", "undecided", true],
+	["with a plain row", undefined, true],
+	["already waiting for its upload", "never_sent", false],
+])("the server lost a note that is %s: the next catch-up checks it", (_name, unbanked, checks) => {
+	const PATH = "Race/Lost.md";
+	const d = fmVault({ [PATH]: MINE }, LONG_AGO);
+	d.engine.importSyncState({ [PATH]: { hash: 0, unbanked } });
+	d.engine.proofChecked = true;
+	d.engine.clearPushedBaselineForId(d.ids.get(PATH)); // note_not_found
+	expect(d.engine.proofChecked).toBe(!checks);
+	expect(d.engine.syncState.get(PATH).unbanked).toBe(unbanked ?? true);
+});
+
 test("the copy fails: later edits of the undecided file do not delete the server's text", async () => {
 	const PATH = "Race/Undecided.md";
 	const d = fmVault({ [PATH]: MINE }, inSession());

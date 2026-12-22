@@ -3543,7 +3543,7 @@ export class SyncEngine {
 			this.awaitsUpload(np) || (!this.syncState.has(np) && this.isUnackedMint(docId));
 		const unbanked = at === "undecided" ? at : neverSent ? "never_sent" : true;
 		this.patchSyncedRow(np, { hash: 0, unbanked });
-		if (unbanked === true && this.isUnprovenNote(np)) this.proofChecked = false;
+		if (unbanked !== "never_sent" && this.isUnprovenNote(np)) this.proofChecked = false;
 	}
 
 	/** `ProviderRegistry.awaitsServerState` for a path. */
