@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from "bun:test";
 import { ApiKeyAuth, OAuthAuth, seededAccessToken } from "../src/auth";
 import type { EngramSyncSettings } from "../src/types";
 import { DEFAULT_SETTINGS } from "../src/types";
@@ -571,5 +571,145 @@ describe("OAuthAuth.settle — drain an in-flight rotation before retiring (#420
 		rejectRefresh(new Error("network down"));
 		await settled;
 		expect(await inflight).toBe("swallowed");
+	});
+});
+
+describe("OAuthAuth: a refresh whose response is lost", () => {
+	const tokens = (n: number) => ({
+		access_token: `jwt_${n}`,
+		refresh_token: `engram_rt_${n}`,
+		expires_in: 900,
+	});
+	const settleMicrotasks = async () => {
+		for (let i = 0; i < 20; i++) await Promise.resolve();
+	};
+	const advance = async (ms: number) => {
+		jest.advanceTimersByTime(ms);
+		await settleMicrotasks();
+	};
+	const build = (refresh: ReturnType<typeof mock>, saved: unknown[] = []) =>
+		new OAuthAuth("engram_rt_0", "vault-1", "user@test.com", refresh, (t) => {
+			saved.push(t.refreshToken);
+		});
+
+	beforeEach(() => {
+		jest.useFakeTimers();
+	});
+	afterEach(() => {
+		jest.useRealTimers();
+	});
+
+	it("is retried on its own well before the caller's 30 s reconnect", async () => {
+		const saved: unknown[] = [];
+		const refresh = mock()
+			.mockRejectedValueOnce(new Error("net::ERR_NETWORK_CHANGED"))
+			.mockResolvedValueOnce(tokens(1));
+		const auth = build(refresh, saved);
+
+		await expect(auth.getToken()).rejects.toThrow("ERR_NETWORK_CHANGED");
+		await advance(5_000);
+
+		expect(refresh).toHaveBeenCalledTimes(2);
+		expect(saved).toEqual(["engram_rt_1"]);
+		expect(await auth.getToken()).toBe("jwt_1");
+		expect(refresh).toHaveBeenCalledTimes(2);
+	});
+
+	it("stops the quick retries inside 25 s, leaving the rest to callers", async () => {
+		const refresh = mock(async () => {
+			throw new Error("net::ERR_INTERNET_DISCONNECTED");
+		});
+		const auth = build(refresh);
+
+		await expect(auth.getToken()).rejects.toThrow();
+		for (let s = 0; s < 25; s++) await advance(1_000);
+		const calls = refresh.mock.calls.length;
+		expect(calls).toBe(4);
+		await advance(10 * 60_000);
+		expect(refresh).toHaveBeenCalledTimes(calls);
+	});
+
+	it("a timed-out refresh is retried once inside the window", async () => {
+		const refresh = mock(() => new Promise(() => {}));
+		const auth = build(refresh);
+
+		// Not awaited: a getToken with no timeout would hang the run here.
+		let failure = "";
+		auth.getToken().catch((e: Error) => (failure = e.message));
+		await advance(15_000);
+		expect(failure).toContain("timed out");
+		await advance(4_000);
+		expect(refresh).toHaveBeenCalledTimes(2);
+		await advance(15_000);
+		await advance(60_000);
+		expect(refresh).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the tokens of a response that arrives after the timeout", async () => {
+		const saved: unknown[] = [];
+		let respond!: (v: unknown) => void;
+		const refresh = mock(() => new Promise((r) => (respond = r)));
+		const auth = build(refresh, saved);
+
+		// Not awaited: a getToken with no timeout would hang the run here.
+		let failure = "";
+		auth.getToken().catch((e: Error) => (failure = e.message));
+		await advance(15_000);
+		expect(failure).toContain("timed out");
+		respond(tokens(1));
+		await settleMicrotasks();
+
+		expect(saved).toEqual(["engram_rt_1"]);
+		expect(await auth.getToken()).toBe("jwt_1");
+		await advance(60_000);
+		expect(refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it("ignores a late response once a retry has moved the chain on", async () => {
+		const saved: unknown[] = [];
+		let respondLate!: (v: unknown) => void;
+		const refresh = mock()
+			.mockReturnValueOnce(new Promise((r) => (respondLate = r)))
+			.mockResolvedValueOnce(tokens(2));
+		const auth = build(refresh, saved);
+
+		auth.getToken().catch(() => {});
+		await advance(15_000);
+		await advance(4_000);
+		respondLate(tokens(1));
+		await settleMicrotasks();
+
+		expect(saved).toEqual(["engram_rt_2"]);
+		expect(auth.getRefreshToken()).toBe("engram_rt_2");
+	});
+
+	it.each(["dispose", "signOut"] as const)(
+		"%s cancels the retry and drops a late response",
+		async (end) => {
+			const saved: unknown[] = [];
+			let respond!: (v: unknown) => void;
+			const refresh = mock(() => new Promise((r) => (respond = r)));
+			const auth = build(refresh, saved);
+
+			auth.getToken().catch(() => {});
+			await advance(15_000);
+			auth[end]();
+			respond(tokens(1));
+			await advance(60_000);
+
+			expect(saved).toEqual([]);
+			expect(refresh).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it("does not retry when the server did answer (503)", async () => {
+		const refresh = mock(async () => {
+			throw Object.assign(new Error("Refresh failed: 503"), { status: 503 });
+		});
+		const auth = build(refresh);
+
+		await expect(auth.getToken()).rejects.toThrow("503");
+		await advance(60_000);
+		expect(refresh).toHaveBeenCalledTimes(1);
 	});
 });

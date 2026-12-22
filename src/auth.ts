@@ -1,3 +1,4 @@
+import { expBackoff } from "./backoff";
 import { errMsg, NotAuthenticatedError, statusOf } from "./error-util";
 import { rlog } from "./remote-log";
 /**
@@ -5,6 +6,24 @@ import { rlog } from "./remote-log";
  * The rest of the plugin calls getToken() and doesn't know which method is active.
  */
 import type { EngramSyncSettings } from "./types";
+import { RequestTimeoutError, withTimeout } from "./with-timeout";
+
+/** Bound on how long callers wait for one refresh. getToken() serializes EVERY
+ *  api call behind it, so a wedged half-open refresh would silence the whole
+ *  plugin. The timeout carries no `status`, so it counts as transient. */
+const REFRESH_TIMEOUT_MS = 15_000;
+/** A refresh with no answer may still have rotated the token on the server,
+ *  which accepts the old one again only for a short while (30 s). Callers come
+ *  back later than that (socket reconnect 30 to 45 s, fallback poll 5 min), so
+ *  the provider retries by itself, and only inside this window. */
+const LOST_RESPONSE_WINDOW_MS = 25_000;
+const LOST_RESPONSE_RETRY_MS = 3_000;
+
+/** One run of quick retries after an unanswered refresh. */
+interface RetryRun {
+	startedAt: number;
+	attempt: number;
+}
 
 /** Decide whether a persisted access token may be seeded into a fresh OAuth
  *  provider. A cached token is only trustworthy if it was minted for the
@@ -131,6 +150,7 @@ export class OAuthAuth implements AuthProvider {
 	// has its result discarded — persisting it would clobber the NEW provider's
 	// tokens on disk with the forked chain.
 	private disposed = false;
+	private retryTimer: number | null = null;
 
 	/** Buffer in ms — refresh if token expires within this window. */
 	private static EXPIRY_BUFFER_MS = 60_000;
@@ -158,6 +178,7 @@ export class OAuthAuth implements AuthProvider {
 	/** Retire this provider: no further network calls, rotations, or callbacks. */
 	dispose(): void {
 		this.disposed = true;
+		this.cancelRetry();
 	}
 
 	/** Wait for any in-flight refresh to finish (success or failure) WITHOUT
@@ -176,6 +197,10 @@ export class OAuthAuth implements AuthProvider {
 	}
 
 	async getToken(): Promise<string> {
+		return this.tokenOrRefresh({ startedAt: Date.now(), attempt: 0 });
+	}
+
+	private async tokenOrRefresh(run: RetryRun): Promise<string> {
 		if (this.disposed) {
 			throw new Error("OAuthAuth disposed: provider was replaced");
 		}
@@ -193,7 +218,8 @@ export class OAuthAuth implements AuthProvider {
 			`OAuth.getToken — triggering refresh (refreshTokenLen=${this.refreshToken.length} hadAccessToken=${this.accessToken !== null} expiresInMs=${this.expiresAt - Date.now()})`,
 		);
 
-		this.inflightRefresh = this.doRefresh();
+		this.cancelRetry();
+		this.inflightRefresh = this.doRefresh(run);
 		try {
 			return await this.inflightRefresh;
 		} finally {
@@ -201,15 +227,17 @@ export class OAuthAuth implements AuthProvider {
 		}
 	}
 
-	private async doRefresh(): Promise<string> {
+	private async doRefresh(run: RetryRun): Promise<string> {
 		// A cleared token (after a definitive rejection) can never succeed — fail
 		// fast instead of replaying an empty/dead token against the server.
 		if (!this.refreshToken) {
 			this.authenticated = false;
 			throw new NotAuthenticatedError("Not authenticated: refresh token cleared");
 		}
+		const presented = this.refreshToken;
+		const pending = this.refreshFn(presented);
 		try {
-			const result = await this.refreshFn(this.refreshToken);
+			const result = await withTimeout(pending, REFRESH_TIMEOUT_MS);
 			if (this.disposed) {
 				// Disposed mid-flight: serve the (still-valid) access token to the
 				// callers already parked on this refresh so an in-progress sync
@@ -222,22 +250,7 @@ export class OAuthAuth implements AuthProvider {
 				);
 				return result.access_token;
 			}
-			this.accessToken = result.access_token;
-			this.refreshToken = result.refresh_token;
-			this.expiresAt = Date.now() + result.expires_in * 1000;
-			this.authenticated = true;
-			// Await persistence so callers can't act on the new access token
-			// before the rotated refresh token reaches disk.
-			await this.onTokenRotated?.({
-				refreshToken: result.refresh_token,
-				accessToken: result.access_token,
-				expiresAt: this.expiresAt,
-			});
-			rlog().info(
-				"auth",
-				`OAuth refresh ok — accessTokenLen=${result.access_token.length} expiresInS=${result.expires_in}`,
-			);
-			return this.accessToken;
+			return await this.adopt(result);
 		} catch (err) {
 			if (this.disposed) {
 				// The disposed provider's fate says nothing about the live chain —
@@ -269,8 +282,62 @@ export class OAuthAuth implements AuthProvider {
 					rlog().error("auth", `onAuthInvalidated callback threw: ${errMsg(cbErr)}`);
 				}
 			}
+			// Same token still held and no answer: the server may have rotated it.
+			if (status === undefined && this.refreshToken === presented) {
+				if (err instanceof RequestTimeoutError) this.adoptLate(pending, presented);
+				this.scheduleRetry(run);
+			}
 			throw err;
 		}
+	}
+
+	private async adopt(result: Awaited<ReturnType<RefreshFn>>): Promise<string> {
+		this.accessToken = result.access_token;
+		this.refreshToken = result.refresh_token;
+		this.expiresAt = Date.now() + result.expires_in * 1000;
+		this.authenticated = true;
+		// Await persistence so callers can't act on the new access token
+		// before the rotated refresh token reaches disk.
+		await this.onTokenRotated?.({
+			refreshToken: result.refresh_token,
+			accessToken: result.access_token,
+			expiresAt: this.expiresAt,
+		});
+		rlog().info(
+			"auth",
+			`OAuth refresh ok — accessTokenLen=${result.access_token.length} expiresInS=${result.expires_in}`,
+		);
+		return result.access_token;
+	}
+
+	/** requestUrl cannot be aborted, so a timed-out refresh may still deliver.
+	 *  Its tokens are the live ones unless the chain has moved on since. */
+	private adoptLate(pending: ReturnType<RefreshFn>, presented: string): void {
+		void pending
+			.then(async (result) => {
+				if (this.disposed || this.refreshToken !== presented) return;
+				this.cancelRetry();
+				await this.adopt(result);
+			})
+			.catch((e: unknown) => {
+				rlog().warn("auth", `timed-out OAuth refresh ended in: ${errMsg(e)}`);
+			});
+	}
+
+	private scheduleRetry({ startedAt, attempt }: RetryRun): void {
+		const delay = expBackoff(LOST_RESPONSE_RETRY_MS, attempt, LOST_RESPONSE_WINDOW_MS);
+		if (Date.now() + delay - startedAt > LOST_RESPONSE_WINDOW_MS) return;
+		this.retryTimer = window.setTimeout(() => {
+			this.retryTimer = null;
+			// Failure is already logged by doRefresh and leaves the next try to callers.
+			this.tokenOrRefresh({ startedAt, attempt: attempt + 1 }).catch(() => {});
+		}, delay);
+	}
+
+	private cancelRetry(): void {
+		if (this.retryTimer === null) return;
+		window.clearTimeout(this.retryTimer);
+		this.retryTimer = null;
 	}
 
 	getVaultId(): string | null {
@@ -299,6 +366,7 @@ export class OAuthAuth implements AuthProvider {
 	}
 
 	signOut(): void {
+		this.cancelRetry();
 		this.accessToken = null;
 		this.refreshToken = "";
 		this.expiresAt = 0;
