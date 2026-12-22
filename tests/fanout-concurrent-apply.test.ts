@@ -212,6 +212,13 @@ test("a burst of fan-outs for an unknown note id shares one manifest fetch", asy
 	expect(getManifest.mock.calls.length).toBeLessThanOrEqual(2);
 });
 
+/** The remote text is on disk and its flush is done: only then is a shorter
+ *  disk a user's delete. A fixed wait was too short on a busy runner. */
+async function flushed(disk: Map<string, string>, text: string) {
+	await waitFor(() => disk.get(PATH) === text, "the remote text reached disk");
+	await tick(20);
+}
+
 describe("a disk that lags the doc never deletes remote lines", () => {
 	test("a modify for the older disk fires while the next flush is still writing: nothing deleted", async () => {
 		const { engine, reg, disk, file, push, writesTake } = await device();
@@ -232,13 +239,20 @@ describe("a disk that lags the doc never deletes remote lines", () => {
 		const B1 = `${BASE}B one\n`;
 		const { engine, reg, disk, file, push } = await device();
 		push("B one\n");
-		await tick(80);
+		await flushed(disk, B1);
 		disk.set(PATH, `${B1}user line\n`);
 		engine.handleModify(file);
-		await tick(80);
+		await waitFor(
+			async () => (await reg.projectedText(ID)).includes("user line"),
+			"the added line reached the doc",
+		);
 		disk.set(PATH, B1);
 		engine.handleModify(file);
-		await tick(120);
+		await waitFor(
+			async () => !(await reg.projectedText(ID)).includes("user line"),
+			"the delete reached the doc",
+		);
+		await tick(20); // let any late write land
 
 		expect(await reg.projectedText(ID)).not.toContain("user line");
 		expect(disk.get(PATH)).toBe(B1);
@@ -248,12 +262,16 @@ describe("a disk that lags the doc never deletes remote lines", () => {
 		const B1 = `${BASE}B one\n`;
 		const { engine, reg, disk, file, push } = await device();
 		push("B one\n");
-		await tick(80);
+		await flushed(disk, B1);
 		push("B two\n");
-		await tick(80);
+		await flushed(disk, `${B1}B two\n`);
 		disk.set(PATH, B1);
 		engine.handleModify(file);
-		await tick(120);
+		await waitFor(
+			async () => !(await reg.projectedText(ID)).includes("B two"),
+			"the delete reached the doc",
+		);
+		await tick(20); // let any late write land
 
 		expect(await reg.projectedText(ID)).not.toContain("B two");
 		expect(disk.get(PATH)).toBe(B1);

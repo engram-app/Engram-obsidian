@@ -6,7 +6,7 @@
  * to peers until commit, and that the rename layer removes the window our
  * folder-rename-mint-resurrection bug lives in.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import * as Y from "yjs";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { SyncStore } from "../src/crdt/sync-store";
@@ -657,5 +657,118 @@ describe("a remote re-key of an id reports the move", () => {
 		});
 		pull();
 		expect(moves).toEqual([]);
+	});
+});
+
+// Engram#3216: after folder moves the shared index held two paths for one note,
+// and the server's projection then skipped that note on every pass.
+describe("a note never ends up claimed at two paths (Engram#3216)", () => {
+	/** A session started from data.json, with the room's state landed. */
+	const reloaded = (cache: Record<string, string>, claims: Record<string, string>) => {
+		const { store, map } = store_();
+		for (const [path, id] of Object.entries(claims)) map.set(path, { note_id: id });
+		const ids = new NoteIdMap(store);
+		ids.seed(cache);
+		return { ids, map };
+	};
+	/** Any later create ack for the note publishes what was held for it. */
+	const ack = (ids: NoteIdMap, id: string) => {
+		ids.confirmUpload(id);
+		ids.flushNow();
+	};
+
+	test("renaming a stale cached path moves the claim, never copies it", () => {
+		const { ids, map } = reloaded({ "P/n.md": "n" }, { "Q/n.md": "n" });
+		ids.batch(() => ids.rename("P/n.md", "R/n.md"));
+		ack(ids, "n");
+		expect(map.toJSON()).toEqual({ "R/n.md": { note_id: "n" } });
+	});
+
+	test("a rename made before the room's state lands still removes the old path", () => {
+		const { ids, map } = reloaded({ "A/n.md": "n" }, {});
+		ids.batch(() => ids.rename("A/n.md", "B/n.md"));
+		map.set("A/n.md", { note_id: "n" }); // the room's state lands
+		ack(ids, "n");
+		expect(map.toJSON()).toEqual({ "B/n.md": { note_id: "n" } });
+	});
+
+	test("that late removal spares another note now at the old path", () => {
+		const { ids, map } = reloaded({ "A/n.md": "n" }, {});
+		ids.batch(() => ids.rename("A/n.md", "B/n.md"));
+		map.set("A/n.md", { note_id: "other" });
+		ack(ids, "n");
+		expect(map.toJSON()).toEqual({
+			"A/n.md": { note_id: "other" },
+			"B/n.md": { note_id: "n" },
+		});
+	});
+
+	test("the live claim stays until the claim replacing it is published", () => {
+		const { ids, map } = reloaded({ "P/n.md": "n" }, { "Q/n.md": "n" });
+		ids.batch(() => ids.rename("P/n.md", "R/n.md"));
+		// No ack yet: with neither path claimed, peers lose the note's id.
+		expect(map.toJSON()).toEqual({ "Q/n.md": { note_id: "n" } });
+		ack(ids, "n");
+		expect(map.toJSON()).toEqual({ "R/n.md": { note_id: "n" } });
+	});
+
+	test("the same while a pending folder op holds the new claim", () => {
+		const { ids, map } = reloaded({ "P/n.md": "n" }, { "Q/n.md": "n" });
+		let held = true;
+		ids.setCommitHold((p) => held && /^[PR]\//.test(p));
+		ids.batch(() => ids.rename("P/n.md", "R/n.md"));
+		ack(ids, "n");
+		expect(map.toJSON()).toEqual({ "Q/n.md": { note_id: "n" } });
+		held = false;
+		ids.flushNow();
+		expect(map.toJSON()).toEqual({ "R/n.md": { note_id: "n" } });
+	});
+
+	test("renaming a note already claimed twice clears the duplicate, whichever path moved", () => {
+		for (const moved of ["A/n.md", "Q/n.md"]) {
+			const { ids, map } = reloaded({}, { "A/n.md": "n", "Q/n.md": "n" });
+			ids.batch(() => ids.rename(moved, "B/n.md"));
+			expect(map.toJSON()).toEqual({ "B/n.md": { note_id: "n" } });
+		}
+	});
+
+	test("a folder move scans the index a fixed number of times, not once per note", () => {
+		const scans = (notes: number) => {
+			const claims: Record<string, string> = {};
+			for (let i = 0; i < notes; i++) claims[`P/${i}.md`] = `id${i}`;
+			const { ids, map } = reloaded({}, claims);
+			const scan = spyOn(map, "forEach");
+			ids.batch(() => {
+				for (let i = 0; i < notes; i++) ids.rename(`P/${i}.md`, `R/${i}.md`);
+			});
+			return scan.mock.calls.length;
+		};
+		expect(scans(100)).toBe(scans(2));
+	});
+
+	test("deleting a note whose new claim is held also releases its published one", () => {
+		const { ids, map } = reloaded({}, { "X/n.md": "n" });
+		let held = true;
+		ids.setCommitHold((p) => held && /^[PR]\//.test(p));
+		ids.batch(() => ids.rename("X/n.md", "R/n.md"));
+		ids.release("R/n.md");
+		held = false;
+		ids.flushNow();
+		expect(map.toJSON()).toEqual({});
+		expect(ids.getOrMint("X/n.md")).not.toBe("n");
+	});
+
+	test("that release spares another note staged at the old path", () => {
+		const { ids, map } = reloaded({}, { "X/n.md": "n", "Y/m.md": "m" });
+		let held = true;
+		ids.setCommitHold((p) => held && /^[PR]\//.test(p));
+		ids.batch(() => ids.rename("X/n.md", "R/n.md"));
+		ids.batch(() => {
+			ids.rename("Y/m.md", "X/n.md");
+			ids.release("R/n.md");
+		});
+		held = false;
+		ids.flushNow();
+		expect(map.toJSON()).toEqual({ "X/n.md": { note_id: "m" } });
 	});
 });

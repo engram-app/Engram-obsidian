@@ -30,7 +30,7 @@ folder op moves markers server-side and none of this runs.
 - **Per-descendant events.** Obsidian fires one rename per descendant folder.
   `explicitRenames` claims the old paths the outermost event is moving, so
   inner events skip them. Under a closed gate the events are journaled; the
-  duplicates replay as no-ops (`createFolderNow`/`deleteFolderNow` check the
+  duplicates replay as no-ops (`createFoldersNow`/`deleteFolderNow` check the
   explicit set).
 - **Case-only rename.** The server keys markers by exact name, so `Foo` ->
   `foo` is a create plus a delete. A peer that sees `Foo` dropped while `foo`
@@ -57,7 +57,26 @@ folder op moves markers server-side and none of this runs.
 - **Batch rename leaves wait for a good poll** (`pendingFolderLeaves`,
   `leaveRenamedFolders`): a failed re-poll must not lose the leave.
 
+- **Live creates share one request** (`queuedFolderCreates`, Engram#2161).
+  Obsidian fires one `create` per folder of a copied tree. The first goes at
+  once, the rest wait and go together. A delete or rename reaches a waiting
+  create; a 429 or a gate that closes hands the queue to
+  `failedFolderCreates`, which the next poll sends.
+- **A delete or rename during the request** (`sentFolderCreates`): the path is
+  in no other set then. The old path becomes an owed delete at once
+  (`failedFolderDeletes`), not when the reply lands: the server broadcasts
+  before it answers, so a poll can list the folder first and re-make it on
+  disk. The new path is queued when the create lands. A good poll forgets an
+  owed delete the server does not list, else it would delete a folder made
+  there later on the web, and one runs as soon as the request ends, landed or
+  failed. With folder ops on, the op moves what was already
+  sent.
+
 ## Limits (accepted)
+- A folder deleted or renamed during its create request while offline stays an
+  owed delete until the next good poll. An empty folder made at that path on
+  another device before then loses its marker. A create that times out and is
+  stored only after that poll can come back.
 - `explicitMoves`, `droppedExplicitFolders` and `pendingFolderLeaves` are in
   memory. After a restart the journaled delete runs even if its create has
   not landed yet, and a dropped folder still on disk can be seeded again.
