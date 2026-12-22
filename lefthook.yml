@@ -50,7 +50,7 @@ pre-push:
           exit 0
         fi
 
-        # Fast path: skip `bun test` if no test-affecting files changed vs
+        # Fast path: skip the tests if no test-affecting files changed vs
         # origin/main. Doc-only / YAML-only PRs finish the hook in seconds
         # instead of ~8s of jest warm-up + run. (No version-bump gate: under
         # the release-please channel model, feature branches must NOT bump
@@ -72,5 +72,16 @@ pre-push:
         if [ -z "$AFFECTING" ]; then
           echo "▸ Fast path: no test-affecting files changed vs origin/main — skipping bun test"
         else
-          bun test
+          # Related tests only: the full suite is too heavy for a shared
+          # machine. CI (`build-and-test`) runs all of it on every PR.
+          RELATED="$(echo "$AFFECTING" | bun scripts/related-tests.ts)" || exit 1
+          if [ -z "$RELATED" ]; then
+            echo "▸ No test imports the changed files directly. CI runs the full suite"
+          else
+            CAP=""
+            if systemd-run --user --scope -q true 2>/dev/null; then
+              CAP="systemd-run --user --scope -q -p MemoryMax=4G"
+            fi
+            $CAP nice -n 19 bun test $RELATED
+          fi
         fi
