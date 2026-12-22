@@ -120,6 +120,44 @@ export function applyFrontmatterInto(
 	});
 }
 
+/** Keys whose value is in the doc but which no reader shows: in neither the
+ *  order nor the raws. The shape plugins 1.10.0 to 1.45.0 left behind when they
+ *  dropped a quoted key from the order. */
+export function hiddenKeys(doc: Y.Doc): Set<string> {
+	const shown = new Set(doc.getArray<string>(ORDER_KEY).toArray());
+	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
+	const keys = [...doc.getMap<string>(FRONTMATTER_KEY).keys()];
+	return new Set(keys.filter((k) => !shown.has(k) && !raws.has(k)));
+}
+
+/** Put the doc's hidden `keys` that `raw` (the file) still has back in the
+ *  order, at the file's position. A real remote delete removes the value too,
+ *  so such a key is damage: projecting without it would strip the property
+ *  from a file that has it. A key the file lacks stays hidden. The doc keeps
+ *  its own value; the caller's merge settles a value the file changed. */
+export function adoptHiddenKeys(
+	doc: Y.Doc,
+	raw: string,
+	keys: ReadonlySet<string>,
+	origin: unknown,
+): void {
+	if (keys.size === 0) return;
+	const { fmBlock } = splitFrontmatter(toLf(raw));
+	const parsed = fmBlock === null ? null : parseFrontmatterBlock(fmBlock);
+	if (parsed?.kind !== "ok") return;
+	const hidden = hiddenKeys(doc);
+	const arr = doc.getArray<string>(ORDER_KEY);
+	doc.transact(() => {
+		parsed.order.forEach((key, i) => {
+			if (!keys.has(key) || !hidden.has(key)) return;
+			const order = arr.toArray();
+			const before = parsed.order.slice(0, i).reverse();
+			const prev = before.find((k) => order.includes(k));
+			arr.insert(prev === undefined ? 0 : order.indexOf(prev) + 1, [key]);
+		});
+	}, origin);
+}
+
 /** Ingest a disk-content string into a doc's Y.Text + frontmatter shared types
  *  inside ONE transaction (frontmatter split/parse, then the seed-once +
  *  minimal-diff body gate). ONE transaction so bare ops don't ship a truncated
