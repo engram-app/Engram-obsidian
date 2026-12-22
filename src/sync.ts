@@ -9704,6 +9704,10 @@ export class SyncEngine {
 						// rediscover the cap on its own (prod 2026-10-17 retry storm).
 						if (createReason && LIMIT_REASONS.has(createReason)) {
 							this.notesCapGate?.trip(createReason);
+							// Not under an id from an earlier session: the server may have
+							// deleted that note, and the mark would keep the id
+							// (`resendUnprovenNotes` gives an unmarked note a fresh one).
+							if (this.isUnackedMint(noteId)) this.markQueuedNewFile(pushedPath);
 							report?.({ kind: "refused" });
 							return false;
 						}
