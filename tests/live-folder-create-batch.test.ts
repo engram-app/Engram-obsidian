@@ -426,4 +426,20 @@ describe("live folder creates (Engram#2161)", () => {
 			});
 		}
 	}
+
+	test("a vault switch during the request starts no poll of the new vault", async () => {
+		release = [];
+		const done = create("A");
+		await flush();
+		await engine.handleRename(new TFolder("B", []), "A");
+		(engine as any).vaultGeneration++;
+		(engine as any).sweep("vault");
+		const { api } = engine as any;
+		api.listExplicitFolders.mockClear();
+		release[0]?.();
+		release = null;
+		await done;
+		await flush();
+		expect(api.listExplicitFolders).not.toHaveBeenCalled();
+	});
 });

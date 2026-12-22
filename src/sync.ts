@@ -8455,11 +8455,12 @@ export class SyncEngine {
 		try {
 			return await this.sendFolderCreates(explicit, paths, sent, retryOnPoll);
 		} finally {
-			this.sentFolderCreates.delete(sent);
+			// False after a vault switch or destroy: the next vault is not ours to poll.
+			const live = this.sentFolderCreates.delete(sent);
 			// A folder left while the call ran, so its old path is an owed delete.
 			// A poll settles it now, landed or failed: kept longer, it would
 			// delete a folder made there meanwhile on another device.
-			if ([...sent].some(([p, at]) => p !== at)) void this.folderResync();
+			if (live && [...sent].some(([p, at]) => p !== at)) void this.folderResync();
 		}
 	}
 
