@@ -14,8 +14,10 @@ import * as Y from "yjs";
 import {
 	CONTENT_KEY,
 	frontmatterOf,
+	parseFrontmatterBlock,
 	projectNote,
 	rawFrontmatterOf,
+	splitFrontmatter,
 } from "../src/crdt/frontmatter-codec";
 import {
 	applyFrontmatterInto,
@@ -284,7 +286,7 @@ describe("every parsed key reaches the order, however it is spelled", () => {
 		["escaped quote in the key", "'it''s': 1", "it's"],
 		["quoted hash", "'#x': 1", "#x"],
 		["space before the colon", "k : 1", "k"],
-		["plain decimal the parser renames", "1.0: 1", "1"],
+		["plain decimal keeps its spelling", "1.0: 1", "1.0"],
 	];
 
 	for (const [name, line, key] of spellings) {
@@ -322,7 +324,11 @@ describe("every parsed key reaches the order, however it is spelled", () => {
 		const doc = damaged();
 		seedFrontmatterInto(doc, '---\ntitle: T\n"yes": 1\n---\nbody');
 		const { order, values } = frontmatterOf(doc);
-		expect(projectNote(order, values, "body")).toBe("---\ntitle: T\nyes: 1\n---\nbody");
+		// The canonical render quotes `yes`, the fallback does not: read it back.
+		const { fmBlock, body } = splitFrontmatter(projectNote(order, values, "body"));
+		expect(body).toBe("body");
+		expect(parseFrontmatterBlock(fmBlock ?? "")).toMatchObject({ order, values });
+		expect(order).toEqual(["title", "yes"]);
 	});
 
 	test("a file without the key does not delete the hidden value", () => {

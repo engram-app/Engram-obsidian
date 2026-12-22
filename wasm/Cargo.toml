@@ -14,14 +14,15 @@ crate-type = ["cdylib", "rlib"]
 # reader rules) come from the backend's own crates, never a copy: one
 # definition for the NIF, this plugin and the web app (Rust-first rule).
 # `engram_wasm` is the web app's wasm32 build of engram_core: the f64 size
-# glue, the reader handles and the extern "C" segment ABI (its abi.rs), so
-# this module exports the same segment ABI as the web app's. Pinned to a
-# commit on engram-app/Engram main; bump the rev, rebuild, and re-copy
-# tests/fixtures/segment_v2.json and segment_v3.json from the same rev
-# (lint.yml checks both).
+# glue, the reader handles, the canonical frontmatter block (`fm_emit`, over
+# the serializer the backend NIF and `CrdtText.derive` use) and the extern "C"
+# ABI (its abi.rs), so this module exports the same one as the web app's.
+# Pinned to a commit on engram-app/Engram main; bump the rev, rebuild, re-copy
+# tests/fixtures/segment_v2.json, segment_v3.json and
+# frontmatter_canonical.json from the same rev (lint.yml checks all three).
 # ring and zstd compile C, so a wasm32 build needs the pinned wasi-sdk clang
 # (scripts/build-wasm.sh).
-engram_wasm = { git = "https://github.com/engram-app/Engram", rev = "994490e3d65facda8eeb139e0882a5d168c62ddc" }
+engram_wasm = { git = "https://github.com/engram-app/Engram", rev = "826e80023664640bf4d9350d8de1b9f030e0557f" }
 
 [profile.release]
 opt-level = "s"

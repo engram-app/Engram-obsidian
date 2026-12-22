@@ -56,6 +56,31 @@ export function docHasAnyHistory(doc: Y.Doc, kind: "note" | "canvas"): boolean {
 	);
 }
 
+/** `parsed` with each number or boolean key under the name `doc` uses for it.
+ *  A key the doc does not hold takes its source text (`1.50`), as on the server
+ *  and the web. A key it already holds keeps that name, even the parser's
+ *  (`1.5`) that plugins up to 1.45.0 wrote: renaming it here would make every
+ *  synced note's file and doc disagree, and the merge would then drop the
+ *  property or undo an edit beside it. */
+function inDocNames(doc: Y.Doc, parsed: FrontmatterParse): FrontmatterParse {
+	if (parsed.kind !== "ok" || Object.keys(parsed.spellings).length === 0) return parsed;
+	const map = doc.getMap<string>(FRONTMATTER_KEY);
+	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
+	const holds = (k: string) => map.has(k) || raws.has(k);
+	const nameOf = (k: string) => {
+		const written = parsed.spellings[k];
+		return written === undefined || (holds(k) && !holds(written)) ? k : written;
+	};
+	const values: Record<string, string> = {};
+	for (const [k, v] of Object.entries(parsed.values)) values[nameOf(k)] = v;
+	return { ...parsed, order: parsed.order.map(nameOf), values };
+}
+
+/** A block read for `doc`: every ingest goes through here. */
+function parseForDoc(doc: Y.Doc, fmBlock: string): FrontmatterParse {
+	return inDocNames(doc, parseFrontmatterBlock(fmBlock));
+}
+
 /** Upsert parsed frontmatter into the doc's Y.Map/Y.Array (only changed keys
  *  written, absent keys deleted, order replaced). A locally-parsed good value
  *  supersedes any stale degraded raw span for the same key.
@@ -143,7 +168,7 @@ export function adoptHiddenKeys(
 ): void {
 	if (keys.size === 0) return;
 	const { fmBlock } = splitFrontmatter(toLf(raw));
-	const parsed = fmBlock === null ? null : parseFrontmatterBlock(fmBlock);
+	const parsed = fmBlock === null ? null : parseForDoc(doc, fmBlock);
 	if (parsed?.kind !== "ok") return;
 	const hidden = hiddenKeys(doc);
 	const arr = doc.getArray<string>(ORDER_KEY);
@@ -168,7 +193,7 @@ export function seedContentInto(doc: Y.Doc, text: Y.Text, raw: string, lca: bool
 	const content = toLf(raw);
 	const { fmBlock, body: splitBody } = splitFrontmatter(content);
 	const parsed: FrontmatterParse =
-		fmBlock === null ? { kind: "empty" } : parseFrontmatterBlock(fmBlock);
+		fmBlock === null ? { kind: "empty" } : parseForDoc(doc, fmBlock);
 
 	// Three cases, and the first fix for #483 defect 2 collapsed two of them.
 	//
@@ -234,7 +259,7 @@ function hasFrontmatter(doc: Y.Doc): boolean {
 export function seedFrontmatterInto(doc: Y.Doc, content: string): void {
 	const { fmBlock } = splitFrontmatter(toLf(content));
 	const parsed: FrontmatterParse =
-		fmBlock === null ? { kind: "empty" } : parseFrontmatterBlock(fmBlock);
+		fmBlock === null ? { kind: "empty" } : parseForDoc(doc, fmBlock);
 	if (parsed.kind === "degraded") return;
 	if (parsed.kind === "empty") applyFrontmatterInto(doc, [], {});
 	else applyFrontmatterInto(doc, parsed.order, parsed.values);
@@ -259,7 +284,7 @@ export function liftBodyFence(doc: Y.Doc, origin: unknown): boolean {
 			const body = text.toJSON();
 			const { fmBlock, body: rest } = splitFrontmatter(body);
 			if (fmBlock === null) return;
-			const parsed = parseFrontmatterBlock(fmBlock);
+			const parsed = parseForDoc(doc, fmBlock);
 			if (parsed.kind === "degraded") return;
 			const map = doc.getMap<string>(FRONTMATTER_KEY);
 			const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);

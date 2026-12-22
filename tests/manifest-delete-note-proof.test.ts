@@ -19,6 +19,8 @@ import { NoteProvider } from "../src/crdt/note-provider";
 import { seedContentInto } from "../src/crdt/note-seed";
 import { ProviderRegistry } from "../src/crdt/provider-registry";
 
+import { NotesCapGate } from "../src/crdt-op-dispatch";
+import { destroyRemoteLog, initRemoteLog } from "../src/remote-log";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
 import { waitFor } from "./helpers/wait-for";
@@ -33,7 +35,7 @@ function world() {
 	const tombstones = new Set<string>();
 	/** The op-log's delete rows; a test clears it to model a collected one. */
 	const deletes = new Map<string, { path: string; seq: number }>();
-	const faults = { feed: false, write: false, refused: 0 };
+	const faults = { feed: false, write: false, refused: 0, noteCap: Number.POSITIVE_INFINITY };
 	/** The server's CRDT docs, by note id: they outlive a device's restart. */
 	const serverDocs = new Map<string, Y.Doc>();
 	/** Room replies wait on this; a test swaps it to model a slow socket. */
@@ -263,6 +265,11 @@ function world() {
 				if (tombstones.has(docId)) {
 					throw new Error(
 						`request failed: ${JSON.stringify({ reason: "recently_deleted" })}`,
+					);
+				}
+				if (notes.size >= faults.noteCap) {
+					throw new Error(
+						`request failed: ${JSON.stringify({ reason: "notes_cap_reached" })}`,
 					);
 				}
 				store(path, docId, b64 ? (pending.get("body") ?? "") : "");
@@ -843,5 +850,204 @@ describe("a row whose frame the server dropped, under an id it has deleted", () 
 		const id = s.ids.getOrMint(path);
 		s.engine.clearPushedBaselineForId(id);
 		expect(s.engine.awaitsUpload(path)).toBe(true);
+	});
+});
+
+describe("a note refused at the plan's note cap", () => {
+	const path = "Ideas/Only here.md";
+	const badRow = { hash: 0, unbanked: true };
+	const plan = (tier: string) => ({ tier }) as any;
+
+	/** One note stored, the cap reached, and `path` waiting under `id`: minted
+	 *  this session, or `saved` by an earlier one. */
+	async function refused(rows: Record<string, unknown> = {}, saved = false, real = false) {
+		const w = world();
+		w.write("Stored.md", "stored");
+		w.write(path, "my only copy");
+		const gate = new NotesCapGate(() => Date.now());
+		const wire = (s: ReturnType<typeof w.start>) => {
+			s.engine.setCrdtPorts({ capGate: gate });
+			s.engine.applyPlanState(plan("free"));
+			return s;
+		};
+		w.notes.set("Stored.md", { id: "stored-id", body: "stored", seq: 1 });
+		w.faults.noteCap = 1;
+		const s = wire(
+			w.start(
+				{ "Stored.md": { hash: fnv1a("stored"), version: 1, seq: 1 }, ...rows },
+				{ "Stored.md": "stored-id", ...(saved ? { [path]: "saved-id" } : {}) },
+				0,
+				real,
+			),
+		);
+		const id = saved ? "saved-id" : s.ids.mint(path);
+		return { w, s, gate, wire, id };
+	}
+
+	/** Another device writes a note, so the next manifest is a full one. */
+	const serverMoves = (w: ReturnType<typeof world>) => {
+		w.notes.set("Other.md", { id: "other-id", body: "other", seq: 1 });
+		w.removeOnServer("nothing.md"); // only bumps change_seq
+	};
+
+	const upgrade = async (w: ReturnType<typeof world>, s: ReturnType<typeof w.start>) => {
+		w.faults.noteCap = Number.POSITIVE_INFINITY;
+		s.engine.applyPlanState(plan("starter"));
+		await waitFor(() => w.uploads.includes(path));
+	};
+
+	test("a note_not_found records a note minted here as never sent, not as synced, and leaves a synced note's proof", async () => {
+		const { s, id } = await refused();
+		s.engine.clearPushedBaselineForId(id);
+		s.engine.clearPushedBaselineForId("stored-id");
+		const rows = s.engine.exportSyncState();
+		expect(rows[path]).toEqual({ hash: 0, unbanked: "never_sent" });
+		expect(rows["Stored.md"]).toMatchObject({ hash: 0, unbanked: true, version: 1 });
+	});
+
+	test("stays on disk through the server comparison, then uploads by itself after the upgrade", async () => {
+		const { w, s, gate, id } = await refused();
+		await s.poll();
+		expect(gate.isCapClosed()).toBe(true);
+		s.engine.clearPushedBaselineForId(id);
+		serverMoves(w);
+		await s.poll();
+		expect(w.disk.get(path)?.body).toBe("my only copy");
+		expect(s.engine.capBlocksCreate(path)).toBe(true);
+		expect(w.uploads).toEqual([]);
+
+		await upgrade(w, s);
+		await s.poll();
+		expect(w.trashed).toEqual([]);
+		expect(w.uploads).toEqual([path]);
+		expect(w.notes.get(path)).toMatchObject({ id, body: "my only copy" });
+	});
+
+	test("the same across a restart between the refusal and the upgrade", async () => {
+		const { w, s, wire, id } = await refused();
+		await s.poll();
+		s.engine.clearPushedBaselineForId(id);
+		serverMoves(w);
+		const next = wire(s.restart());
+		await next.poll();
+		await upgrade(w, next);
+		await next.poll();
+		expect(w.trashed).toEqual([]);
+		expect(w.uploads).toEqual([path]);
+		expect(w.notes.get(path)?.body).toBe("my only copy");
+	});
+
+	test("an id from an earlier session: healed on the next poll of an idle server", async () => {
+		const { w, s, id } = await refused({}, true);
+		await s.poll(); // the session's one full proof check is spent
+		s.engine.clearPushedBaselineForId(id);
+		await s.poll();
+		expect(s.engine.capBlocksCreate(path)).toBe(true);
+
+		await upgrade(w, s);
+		await s.poll();
+		expect(w.trashed).toEqual([]);
+		expect(w.uploads).toEqual([path]);
+		expect(w.notes.get(path)?.body).toBe("my only copy");
+	});
+
+	test("a note_not_found landing while a catch-up reads the manifest is healed by the next", async () => {
+		const { w, s, id } = await refused({}, true);
+		await s.poll();
+		const api = (s.engine as any).api;
+		const read = api.getManifest;
+		api.getManifest = async (since?: number) => {
+			api.getManifest = read;
+			const manifest = await read(since);
+			s.engine.clearPushedBaselineForId(id);
+			return manifest;
+		};
+		await s.poll();
+		await s.poll();
+		await upgrade(w, s);
+		expect(w.trashed).toEqual([]);
+		expect(w.uploads).toEqual([path]);
+	});
+
+	for (const restarts of [false, true]) {
+		test(`another device's note takes the path first${restarts ? ", after a restart" : ""}: our text is kept as a copy`, async () => {
+			const { w, s, id } = await refused({}, false, true);
+			await s.poll();
+			s.engine.clearPushedBaselineForId(id);
+			const now = restarts ? s.restart() : s;
+			w.notes.set(path, { id: "theirs-id", body: "theirs\n", seq: w.seq() + 1 });
+			w.removeOnServer("nothing.md"); // only bumps change_seq
+			await now.engine.catchUp();
+			await waitFor(() => w.disk.get(path)?.body === "theirs\n");
+			expect([...w.disk.values()].some((e) => e.body.includes("my only copy"))).toBe(true);
+			expect(w.trashed).toEqual([]);
+		});
+	}
+
+	for (const [why, hinder] of [
+		["the note is open", (e: any, on: boolean) => (e.isViewed = () => on)],
+		["the replay fails", (_e: any, on: boolean, w: any) => (w.faults.feed = on)],
+	] as const) {
+		test(`an id from an earlier session, ${why} at the first try: healed by a later poll of an idle server`, async () => {
+			const { w, s, id } = await refused({}, true);
+			await s.poll();
+			s.engine.clearPushedBaselineForId(id);
+			hinder(s.engine, true, w);
+			await s.engine.catchUp();
+			expect(s.engine.awaitsUpload(path)).toBe(false);
+			hinder(s.engine, false, w);
+			await s.engine.catchUp();
+			expect(s.engine.awaitsUpload(path)).toBe(true);
+		});
+	}
+
+	test("a bad row saved by an older version is no sync evidence: nothing is trashed, and it uploads", async () => {
+		const { w, s } = await refused({ [path]: badRow }, true);
+		serverMoves(w);
+		await s.poll();
+		expect(s.engine.capBlocksCreate(path)).toBe(true); // not read as synced
+		expect(w.disk.get(path)?.body).toBe("my only copy");
+		expect(w.uploads).toEqual([]);
+
+		await upgrade(w, s);
+		await s.poll();
+		expect(w.trashed).toEqual([]);
+		expect(w.uploads).toEqual([path]);
+		expect(w.notes.get(path)?.body).toBe("my only copy");
+	});
+
+	test("a bad saved row, upgraded while the app was closed: uploads on the first pass", async () => {
+		const { w, s } = await refused({ [path]: badRow }, true);
+		w.faults.noteCap = Number.POSITIVE_INFINITY;
+		await s.poll();
+		expect(w.trashed).toEqual([]);
+		expect(w.uploads).toEqual([path]);
+	});
+
+	test("a real delete on another device still applies, and is reported without its path", async () => {
+		const { w, s } = await refused();
+		const lines: string[] = [];
+		const logger = initRemoteLog();
+		logger.configure(
+			async (entries) => {
+				lines.push(...entries.map((e) => e.message));
+			},
+			"1.0.0",
+			"test",
+		);
+		logger.setEnabled(true);
+		await s.poll();
+		s.engine.clearPushedBaselineForId("stored-id");
+		w.removeOnServer("Stored.md");
+		w.deletes.clear(); // tombstone collected: only the comparison can tell
+		await s.poll();
+		await destroyRemoteLog(); // sends what is buffered
+		expect(w.trashed).toEqual(["Stored.md"]);
+		expect(w.disk.has(path)).toBe(true);
+		const report = lines.filter((l) => l.includes("manifest_trash"));
+		expect(report).toHaveLength(1);
+		expect(report[0]).toContain("notes=1");
+		expect(lines.filter((l) => l.includes("note_ids=stored-id"))).toHaveLength(1);
+		expect(lines.join("\n")).not.toContain("Stored");
 	});
 });

@@ -1,15 +1,20 @@
 // Rust core (wasm/), compiled to wasm32 and inlined into main.js gzip-
 // compressed (wasm/inline-wasm.mjs): Obsidian installs only
 // main.js/manifest.json/styles.css, so a sidecar .wasm file would never reach
-// users. Loaded lazily, on the first attachment work that asks for it (not at
-// plugin load): the built-in DecompressionStream unpacks it, then it compiles.
+// users. Loaded lazily, on the first work that asks for it: the CRDT stack
+// awaits it before it starts (main.ts), so every projected note's frontmatter
+// is the backend's canonical block; attachment work asks too. The built-in
+// DecompressionStream unpacks it, then it compiles.
 // Optional by design: until the load resolves, or if it fails (no
 // WebAssembly, no DecompressionStream, as on iOS before 16.4, a CSP without
 // 'wasm-unsafe-eval', a corrupt build), every caller stays on its JS path, and
 // the callers that have no JS path (attachment formats v2 and v3: direct-to-
 // storage transfer, the hash-match digest) use the server route instead.
+// The frontmatter block falls back to the old `yaml` render in that case
+// (frontmatter-codec.ts), which can differ from the server's bytes.
 
 import bundledWasm from "../wasm/engram_core.wasm";
+import { type BlockEmitter, useCanonicalEmitter } from "./crdt/frontmatter-codec";
 import type {
 	Bytes,
 	SegmentCore,
@@ -18,6 +23,7 @@ import type {
 } from "./direct-transfer-core/segments";
 import { errMsg } from "./error-util";
 import { rlog } from "./remote-log";
+import { RequestTimeoutError, withTimeout } from "./with-timeout";
 
 export type { SegmentCore, SegmentLayout, SegmentReader };
 
@@ -62,6 +68,8 @@ interface Exports {
 	rd_body(h: number, i: number, len: number): number;
 	rd_finish(h: number): number;
 	rd_free(h: number): void;
+	// Its canonical frontmatter block (engram_core::frontmatter_emit).
+	fm_emit(len: number): number;
 }
 
 export interface WasmCore {
@@ -72,6 +80,9 @@ export interface WasmCore {
 	/** Attachment content formats v2 and v3 (engram_core), behind the shared
 	 *  direct-transfer core's interface. */
 	segment: SegmentCore;
+	/** The canonical frontmatter block (engram_core::frontmatter_emit, the
+	 *  backend's serializer): same contract as `emitFrontmatter`. */
+	frontmatterBlock: BlockEmitter;
 }
 
 // Must match BUF_LEN in wasm/src/lib.rs. A multiple of 3, so both the hash and
@@ -79,9 +90,24 @@ export interface WasmCore {
 const WIN = 3 * 16 * 1024;
 const HASH_LEN = 32;
 const UPLOAD_ID = 16;
+// A record's kind in `fm_emit`'s input (engram_wasm's FM_* constants).
+const FM_VALUE = 0;
+const FM_RAW = 1;
+const FM_ABSENT = 2;
 
 let core: WasmCore | undefined;
 let loading: Promise<unknown> | undefined;
+/** The load as callers wait for it: never rejects, and bounded. One promise
+ *  per plugin start, so a stuck load costs the deadline once, not once per
+ *  reconnect or attachment. */
+let settled: Promise<void> | undefined;
+/** The deadline passed: frontmatter keeps the JS render until the plugin next
+ *  starts, even if the core lands later. A session never changes formats. */
+let jsRender = false;
+
+/** How long callers wait for the core. The module is inlined, so only a stalled
+ *  decompress or compile takes this long; sync must start regardless. */
+export const WASM_CORE_WAIT_MS = 5_000;
 
 /** The core if it has loaded. The first call starts the lazy load and
  *  answers undefined, so a sync caller (the attachment hash, base64) stays on
@@ -91,22 +117,32 @@ export function wasmCore(): WasmCore | undefined {
 	return core;
 }
 
-/** The lazy load, started once; a failure is logged once and leaves every
- *  caller on its JS path or the server route. */
-function startWasmCore(): Promise<unknown> {
-	loading ??= loadWasmCore().catch((e: unknown) => {
-		rlog().warn("lifecycle", `wasm core unavailable, using JS: ${errMsg(e)}`);
-		throw e;
-	});
-	return loading;
+/** The lazy load, started once. A failure or a passed deadline is logged once
+ *  and leaves every caller on its JS path or the server route. */
+function startWasmCore(): Promise<void> {
+	settled ??= withTimeout(loading ?? loadWasmCore(), WASM_CORE_WAIT_MS).then(
+		() => undefined,
+		(e: unknown) => {
+			if (!(e instanceof RequestTimeoutError)) {
+				rlog().warn("lifecycle", `wasm core unavailable, using JS: ${errMsg(e)}`);
+				return;
+			}
+			jsRender = true;
+			rlog().warn(
+				"lifecycle",
+				`wasm core not ready after ${WASM_CORE_WAIT_MS} ms, using the JS frontmatter render until the next start`,
+			);
+		},
+	);
+	return settled;
 }
 
-/** The core once a load that is under way settles (undefined if it fails or
- *  none was started). For callers with no JS path, so the first sync after
+/** The core once its load settles, or undefined if it failed or is still not
+ *  there at the deadline (a later call sees a core that landed since). For callers with no JS path, so the first sync after
  *  plugin load does not route around a core that is a few ms from ready. */
 export async function whenWasmCore(): Promise<WasmCore | undefined> {
 	if (core) return core;
-	await startWasmCore().catch(() => undefined);
+	await startWasmCore();
 	return core;
 }
 
@@ -114,6 +150,9 @@ export async function whenWasmCore(): Promise<WasmCore | undefined> {
 export function resetWasmCore(): void {
 	core = undefined;
 	loading = undefined;
+	settled = undefined;
+	jsRender = false;
+	useCanonicalEmitter(null);
 }
 
 /** The wasm core is missing (no WebAssembly, a CSP, a failed self-check):
@@ -209,9 +248,46 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 		new Uint8Array(ex.memory.buffer, ptr, chunk.length).set(chunk);
 		return chunk.length;
 	};
-	/** A copy of BODY's first `len` bytes after `v3_frame` or `rd_body`. */
+	/** A copy of BODY's first `len` bytes after `v3_frame`, `rd_body` or `fm_emit`. */
 	const body = (len: number): Bytes =>
 		new Uint8Array(ex.memory.buffer, ex.body_ptr(), len).slice();
+	const utf8In = new TextEncoder();
+	// A leading U+FEFF is the block's text, not an encoding mark.
+	const utf8Out = new TextDecoder("utf-8", { ignoreBOM: true });
+	// One record per key of the order, repeats included (Rust dedupes, so no
+	// rule is copied here): `len | key | kind | len | payload`, u32 BE lengths.
+	const frontmatterBlock: BlockEmitter = (order, values, raws) => {
+		const own = (m: Record<string, string>, k: string) =>
+			// biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn needs lib ES2022, we target ES2021
+			Object.prototype.hasOwnProperty.call(m, k) ? m[k] : undefined;
+		let len = 0;
+		const recs = order.map((k) => {
+			const raw = own(raws, k);
+			const value = own(values, k);
+			const kind = raw !== undefined ? FM_RAW : value !== undefined ? FM_VALUE : FM_ABSENT;
+			const rec = { key: utf8In.encode(k), kind, payload: utf8In.encode(raw ?? value ?? "") };
+			len += 9 + rec.key.length + rec.payload.length;
+			return rec;
+		});
+		const ptr = ex.data_ptr(len);
+		if (ptr === 0) return null;
+		// data_ptr may have grown memory: take the buffer after it.
+		const bytes = new Uint8Array(ex.memory.buffer, ptr, len);
+		const dv = new DataView(ex.memory.buffer, ptr, len);
+		let at = 0;
+		const put = (s: Uint8Array) => {
+			dv.setUint32(at, s.length);
+			bytes.set(s, at + 4);
+			at += 4 + s.length;
+		};
+		for (const { key, kind, payload } of recs) {
+			put(key);
+			bytes[at++] = kind;
+			put(payload);
+		}
+		return utf8Out.decode(body(size(ex.fm_emit(len), "this frontmatter")));
+	};
+
 	const reader = (h: number): SegmentReader | null => {
 		if (h < 0) return null;
 		const count = size(ex.rd_count(h), "this reader");
@@ -301,6 +377,7 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 			return parts.join("");
 		},
 		segment,
+		frontmatterBlock,
 	};
 	// Known answers: "hello" -> "aGVsbG8=", and fnv1a("aGVsbG8="); an empty
 	// file's v2 digest (SHA-256 of a zero u32), a one-segment AAD's final flag
@@ -325,6 +402,12 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 	) {
 		throw new Error("wasm core failed its segment self-check");
 	}
+	// A repeated key written once, as a dash list (a module without the
+	// frontmatter exports fails here, before any note is projected).
+	if (frontmatterBlock(["t", "t"], { t: '["a"]' }, {}) !== "t:\n  - a\n") {
+		throw new Error("wasm core failed its frontmatter self-check");
+	}
 	core = candidate;
+	if (!jsRender) useCanonicalEmitter(frontmatterBlock);
 	return performance.now() - t0;
 }
