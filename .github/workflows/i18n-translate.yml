@@ -47,7 +47,7 @@ jobs:
           # checkout credential would send a second one (GitHub returns 400).
           persist-credentials: false
 
-      # Bun is preinstalled on these runners, same as ci.yml.
+      # Bun is preinstalled on these runners.
       - name: Install deps
         run: bun install --frozen-lockfile
 
