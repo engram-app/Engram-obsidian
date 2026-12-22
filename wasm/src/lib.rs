@@ -7,9 +7,8 @@
 //! Attachment formats v2 and v3 are not defined here: the backend's
 //! `engram_wasm` (a pinned git dependency over its `engram_core`) is linked
 //! in whole and exports their segment ABI (`seg_*`, `v3_*`, `rd_*`), the same
-//! one the web app's module exports. The canonical frontmatter block is not
-//! defined here either: `frontmatter.rs` only unpacks JS's framed input for
-//! `engram_core::frontmatter_emit`, the backend's own serializer.
+//! one the web app's module exports. The canonical frontmatter block is its
+//! `fm_emit` too, over `engram_core::frontmatter_emit`.
 
 // Linked for its `#[no_mangle]` exports only: an extern crate nothing names
 // would otherwise not be linked at all.
@@ -100,8 +99,6 @@ fn quad(v: u32) -> [u8; 4] {
 pub const BUF_LEN: usize = 3 * 16 * 1024;
 /// Output window: the base64 of a full input window.
 pub const OUT_LEN: usize = BUF_LEN / 3 * 4;
-
-pub mod frontmatter;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi;

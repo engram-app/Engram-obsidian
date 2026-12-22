@@ -14,21 +14,15 @@ crate-type = ["cdylib", "rlib"]
 # reader rules) come from the backend's own crates, never a copy: one
 # definition for the NIF, this plugin and the web app (Rust-first rule).
 # `engram_wasm` is the web app's wasm32 build of engram_core: the f64 size
-# glue, the reader handles and the extern "C" segment ABI (its abi.rs), so
-# this module exports the same segment ABI as the web app's. Pinned to a
-# commit on engram-app/Engram main; bump the rev, rebuild, and re-copy
+# glue, the reader handles, the canonical frontmatter block (`fm_emit`, over
+# the serializer the backend NIF and `CrdtText.derive` use) and the extern "C"
+# ABI (its abi.rs), so this module exports the same one as the web app's.
+# Pinned to a commit on engram-app/Engram main; bump the rev, rebuild, re-copy
 # tests/fixtures/segment_v2.json, segment_v3.json and
 # frontmatter_canonical.json from the same rev (lint.yml checks all three).
 # ring and zstd compile C, so a wasm32 build needs the pinned wasi-sdk clang
 # (scripts/build-wasm.sh).
-engram_wasm = { git = "https://github.com/engram-app/Engram", rev = "a52ae80e7921f0b1230ced840c8ae58224762b62" }
-# The canonical frontmatter block (`engram_core::frontmatter_emit`): the one
-# serializer the backend NIF and `CrdtText.derive` use, so the text this
-# plugin projects from a doc is the server's byte for byte. Same git source
-# and rev as `engram_wasm` above, so cargo links ONE engram_core. Renamed
-# because this crate's own lib is also called engram_core. Bump both revs
-# together and re-copy tests/fixtures/frontmatter_canonical.json too.
-shared_core = { package = "engram_core", git = "https://github.com/engram-app/Engram", rev = "a52ae80e7921f0b1230ced840c8ae58224762b62" }
+engram_wasm = { git = "https://github.com/engram-app/Engram", rev = "826e80023664640bf4d9350d8de1b9f030e0557f" }
 
 [profile.release]
 opt-level = "s"

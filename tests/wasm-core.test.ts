@@ -223,7 +223,7 @@ describe("module shape", () => {
 
 	test("exports the canonical frontmatter ABI", () => {
 		const names = new Set(WebAssembly.Module.exports(mod).map((e) => e.name));
-		for (const n of ["fm_in_ptr", "fm_emit", "fm_out_ptr"]) expect(names.has(n)).toBe(true);
+		for (const n of ["data_ptr", "fm_emit", "body_ptr"]) expect(names.has(n)).toBe(true);
 	});
 });
 

@@ -192,12 +192,13 @@ function ensureTrailingNewline(s: string): string {
 }
 
 /** Renders a frontmatter block (no fences) from the doc's key order, each good
- *  key's JSON value and each degraded key's verbatim span. */
+ *  key's JSON value and each degraded key's verbatim span. Null when the input
+ *  is too large for it (8 MiB): the `yaml` render takes that one. */
 export type BlockEmitter = (
 	order: readonly string[],
 	values: Record<string, string>,
 	raws: Record<string, string>,
-) => string;
+) => string | null;
 
 // The canonical block: engram_core::frontmatter_emit, the backend's own
 // serializer, run as wasm (wasm-core.ts registers it once the module loads
@@ -231,7 +232,8 @@ export function emitFrontmatter(
 	values: Record<string, string>,
 	raws: Record<string, string> = {},
 ): string {
-	if (canonicalEmit) return canonicalEmit(order, values, raws);
+	const canonical = canonicalEmit?.(order, values, raws);
+	if (canonical != null) return canonical;
 	const has = (m: Record<string, string>, k: string) =>
 		// biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn needs lib ES2022, we target ES2021
 		Object.prototype.hasOwnProperty.call(m, k);

@@ -68,11 +68,8 @@ interface Exports {
 	rd_body(h: number, i: number, len: number): number;
 	rd_finish(h: number): number;
 	rd_free(h: number): void;
-	// The canonical frontmatter block (wasm/src/frontmatter.rs over
-	// engram_core::frontmatter_emit).
-	fm_in_ptr(len: number): number;
+	// Its canonical frontmatter block (engram_core::frontmatter_emit).
 	fm_emit(len: number): number;
-	fm_out_ptr(): number;
 }
 
 export interface WasmCore {
@@ -93,6 +90,10 @@ export interface WasmCore {
 const WIN = 3 * 16 * 1024;
 const HASH_LEN = 32;
 const UPLOAD_ID = 16;
+// A record's kind in `fm_emit`'s input (engram_wasm's FM_* constants).
+const FM_VALUE = 0;
+const FM_RAW = 1;
+const FM_ABSENT = 2;
 
 let core: WasmCore | undefined;
 let loading: Promise<unknown> | undefined;
@@ -247,46 +248,44 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 		new Uint8Array(ex.memory.buffer, ptr, chunk.length).set(chunk);
 		return chunk.length;
 	};
-	/** A copy of BODY's first `len` bytes after `v3_frame` or `rd_body`. */
+	/** A copy of BODY's first `len` bytes after `v3_frame`, `rd_body` or `fm_emit`. */
 	const body = (len: number): Bytes =>
 		new Uint8Array(ex.memory.buffer, ex.body_ptr(), len).slice();
 	const utf8In = new TextEncoder();
-	const utf8Out = new TextDecoder();
-	// One framed buffer per block (wasm/src/frontmatter.rs): each record is a
-	// kind byte, the key, and for a value or raw span its text, every string
-	// as u32 LE length + UTF-8. The order goes in with its repeats; Rust
-	// dedupes it, so no rule is copied here.
+	// A leading U+FEFF is the block's text, not an encoding mark.
+	const utf8Out = new TextDecoder("utf-8", { ignoreBOM: true });
+	// One record per key of the order, repeats included (Rust dedupes, so no
+	// rule is copied here): `len | key | kind | len | payload`, u32 BE lengths.
 	const frontmatterBlock: BlockEmitter = (order, values, raws) => {
-		const recs: [number, Uint8Array, Uint8Array | null][] = [];
-		for (const k of order) recs.push([0, utf8In.encode(k), null]);
-		for (const [kind, map] of [
-			[1, values],
-			[2, raws],
-		] as const) {
-			for (const k of Object.keys(map)) {
-				recs.push([kind, utf8In.encode(k), utf8In.encode(map[k])]);
-			}
-		}
+		const own = (m: Record<string, string>, k: string) =>
+			// biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn needs lib ES2022, we target ES2021
+			Object.prototype.hasOwnProperty.call(m, k) ? m[k] : undefined;
 		let len = 0;
-		for (const [, k, v] of recs) len += 5 + k.length + (v ? 4 + v.length : 0);
-		const ptr = ex.fm_in_ptr(len);
-		if (ptr === 0) throw new RangeError("frontmatter too large");
-		// fm_in_ptr may have grown memory: take the buffer after it.
+		const recs = order.map((k) => {
+			const raw = own(raws, k);
+			const value = own(values, k);
+			const kind = raw !== undefined ? FM_RAW : value !== undefined ? FM_VALUE : FM_ABSENT;
+			const rec = { key: utf8In.encode(k), kind, payload: utf8In.encode(raw ?? value ?? "") };
+			len += 9 + rec.key.length + rec.payload.length;
+			return rec;
+		});
+		const ptr = ex.data_ptr(len);
+		if (ptr === 0) return null;
+		// data_ptr may have grown memory: take the buffer after it.
 		const bytes = new Uint8Array(ex.memory.buffer, ptr, len);
 		const dv = new DataView(ex.memory.buffer, ptr, len);
 		let at = 0;
 		const put = (s: Uint8Array) => {
-			dv.setUint32(at, s.length, true);
+			dv.setUint32(at, s.length);
 			bytes.set(s, at + 4);
 			at += 4 + s.length;
 		};
-		for (const [kind, k, v] of recs) {
+		for (const { key, kind, payload } of recs) {
+			put(key);
 			bytes[at++] = kind;
-			put(k);
-			if (v) put(v);
+			put(payload);
 		}
-		const n = size(ex.fm_emit(len), "this frontmatter");
-		return utf8Out.decode(new Uint8Array(ex.memory.buffer, ex.fm_out_ptr(), n));
+		return utf8Out.decode(body(size(ex.fm_emit(len), "this frontmatter")));
 	};
 
 	const reader = (h: number): SegmentReader | null => {

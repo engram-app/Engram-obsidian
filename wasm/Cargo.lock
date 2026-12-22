@@ -24,14 +24,13 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "engram-core"
 version = "0.0.0"
 dependencies = [
- "engram_core",
  "engram_wasm",
 ]
 
 [[package]]
 name = "engram_core"
 version = "0.1.0"
-source = "git+https://github.com/engram-app/Engram?rev=a52ae80e7921f0b1230ced840c8ae58224762b62#a52ae80e7921f0b1230ced840c8ae58224762b62"
+source = "git+https://github.com/engram-app/Engram?rev=826e80023664640bf4d9350d8de1b9f030e0557f#826e80023664640bf4d9350d8de1b9f030e0557f"
 dependencies = [
  "getrandom 0.2.17",
  "ring",
@@ -41,7 +40,7 @@ dependencies = [
 [[package]]
 name = "engram_wasm"
 version = "0.0.0"
-source = "git+https://github.com/engram-app/Engram?rev=a52ae80e7921f0b1230ced840c8ae58224762b62#a52ae80e7921f0b1230ced840c8ae58224762b62"
+source = "git+https://github.com/engram-app/Engram?rev=826e80023664640bf4d9350d8de1b9f030e0557f#826e80023664640bf4d9350d8de1b9f030e0557f"
 dependencies = [
  "engram_core",
 ]
