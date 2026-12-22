@@ -6,7 +6,7 @@
  * to peers until commit, and that the rename layer removes the window our
  * folder-rename-mint-resurrection bug lives in.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import * as Y from "yjs";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { SyncStore } from "../src/crdt/sync-store";
@@ -701,5 +701,48 @@ describe("a note never ends up claimed at two paths (Engram#3216)", () => {
 			"A/n.md": { note_id: "other" },
 			"B/n.md": { note_id: "n" },
 		});
+	});
+
+	test("the live claim stays until the claim replacing it is published", () => {
+		const { ids, map } = reloaded({ "P/n.md": "n" }, { "Q/n.md": "n" });
+		ids.batch(() => ids.rename("P/n.md", "R/n.md"));
+		// No ack yet: with neither path claimed, peers lose the note's id.
+		expect(map.toJSON()).toEqual({ "Q/n.md": { note_id: "n" } });
+		ack(ids, "n");
+		expect(map.toJSON()).toEqual({ "R/n.md": { note_id: "n" } });
+	});
+
+	test("the same while a pending folder op holds the new claim", () => {
+		const { ids, map } = reloaded({ "P/n.md": "n" }, { "Q/n.md": "n" });
+		let held = true;
+		ids.setCommitHold((p) => held && /^[PR]\//.test(p));
+		ids.batch(() => ids.rename("P/n.md", "R/n.md"));
+		ack(ids, "n");
+		expect(map.toJSON()).toEqual({ "Q/n.md": { note_id: "n" } });
+		held = false;
+		ids.flushNow();
+		expect(map.toJSON()).toEqual({ "R/n.md": { note_id: "n" } });
+	});
+
+	test("renaming a note already claimed twice clears the duplicate, whichever path moved", () => {
+		for (const moved of ["A/n.md", "Q/n.md"]) {
+			const { ids, map } = reloaded({}, { "A/n.md": "n", "Q/n.md": "n" });
+			ids.batch(() => ids.rename(moved, "B/n.md"));
+			expect(map.toJSON()).toEqual({ "B/n.md": { note_id: "n" } });
+		}
+	});
+
+	test("a folder move scans the index a fixed number of times, not once per note", () => {
+		const scans = (notes: number) => {
+			const claims: Record<string, string> = {};
+			for (let i = 0; i < notes; i++) claims[`P/${i}.md`] = `id${i}`;
+			const { ids, map } = reloaded({}, claims);
+			const scan = spyOn(map, "forEach");
+			ids.batch(() => {
+				for (let i = 0; i < notes; i++) ids.rename(`P/${i}.md`, `R/${i}.md`);
+			});
+			return scan.mock.calls.length;
+		};
+		expect(scans(100)).toBe(scans(2));
 	});
 });

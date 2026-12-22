@@ -82,3 +82,10 @@ test("a known note with no file on disk yet still moves with its folder", () => 
 	const { moveFolder } = setup({}, { "P/undownloaded.md": "u" });
 	expect(moveFolder()).toEqual({ "R/undownloaded.md": "u" });
 });
+
+test("a note moved WITHIN the folder keeps its subfolder when the folder moves", () => {
+	const { ids, moveFolder } = setup({ "P/a.md": "n" }, { "P/a.md": "n" });
+	ids.batch(() => ids.rename("P/a.md", "P/sub/a.md"));
+	expect(moveFolder()).toEqual({ "R/sub/a.md": "n" });
+	expect(ids.pathForId("n")).toBe("R/sub/a.md");
+});
