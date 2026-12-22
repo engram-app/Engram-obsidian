@@ -73,6 +73,13 @@ describe("which name a doc gets", () => {
 		expect(frontmatterOf(doc)).toEqual({ order: ["1.5"], values: { "1.5": '"a"' } });
 	});
 
+	test("a plain key beside a quoted key of its parsed name takes no spelling", () => {
+		// YAML gives both the name `1.5` and keeps the last value, the quoted key's.
+		const doc = new Y.Doc();
+		seedContentInto(doc, doc.getText(CONTENT_KEY), '---\n1.50: a\n"1.5": b\n---\nbody', false);
+		expect(frontmatterOf(doc)).toEqual({ order: ["1.5"], values: { "1.5": '"b"' } });
+	});
+
 	test("a plain and a quoted key of the same text stay two properties", () => {
 		const doc = new Y.Doc();
 		const text = '---\n1.50: a\n"1.50": b\n---\nbody';

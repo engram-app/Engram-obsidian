@@ -157,9 +157,12 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	const order = sourceKeyOrder(keys, map);
 	const values: Record<string, string> = {};
 	for (const k of Object.keys(map)) values[k] = canonicalJson(map[k]);
-	// `1.50` beside a quoted `"1.50"`: two properties, so neither takes the
-	// other's name.
-	for (const k of Object.keys(spellings)) if (order.includes(spellings[k]!)) delete spellings[k];
+	// Two source keys that meet in one name are not renamed: `1.50` beside a
+	// quoted `"1.50"` (the spelling is taken), or beside `"1.5"` (the value kept
+	// for `1.5` is the quoted key's, not `1.50`'s).
+	for (const [k, written] of Object.entries(spellings)) {
+		if (order.includes(written) || keys.indexOf(k) !== keys.lastIndexOf(k)) delete spellings[k];
+	}
 	return { kind: "ok", order, values, spellings };
 }
 
