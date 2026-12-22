@@ -225,3 +225,21 @@ for (const what of ["store", "doc", "all"] as const) {
 		expect(texts(n).filter((t) => t.includes("T2."))).toHaveLength(1);
 	});
 }
+
+test("a cold fold that waits while the server's text lands does not revert it", async () => {
+	const n = await lost("store");
+	const theirs = `REMOTE ${START}`;
+	await n.srvReplace(theirs);
+	n.net.mode = "up";
+	// The server's text takes the note's lane first. The fold has read the file
+	// and waits; the load keeps the edit in a copy and writes over the file.
+	const landing = n.serverSync();
+	await Promise.resolve();
+	await Promise.all([landing, n.coldEdit()]);
+	await settle();
+	expect({ doc: await n.docText(), server: n.serverText() }).toEqual({
+		doc: theirs,
+		server: theirs,
+	});
+	expect(texts(n).sort()).toEqual([theirs, want].sort());
+});

@@ -180,6 +180,14 @@ export async function setup(serverHash?: string, kept?: Kept) {
 		push: () => engine.pushFile(fileFor(PATH)),
 		/** The server sends back ops this device already holds. */
 		selfEcho: (update: Uint8Array) => engine.applyPushedNoteUpdate(ID, update, "h"),
+		/** Another device replaced the whole text while this one was away. */
+		srvReplace: async (text: string) => {
+			const t = server.getText("content");
+			server.transact(() => {
+				t.delete(0, t.length);
+				t.insert(0, text);
+			});
+		},
 		/** Another device types at the top of the note. */
 		remoteEdit: async (s: string) => {
 			const before = Y.encodeStateVector(server);

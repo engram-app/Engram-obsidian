@@ -924,9 +924,11 @@ export class ProviderRegistry {
 		// 40253955588). `diskContent` was read before this resolved: our own flush
 		// may still be writing over it, and the LCA branch would merge that
 		// pre-flush snapshot against a base that already holds the flush, reading
-		// the flushed remote lines as user deletes. Wait out the flush, re-read,
-		// and go again if disk (or a new flush) moved meanwhile, up to 3 times.
-		if (reread && e.pendingFlush) {
+		// the flushed remote lines as user deletes. A flush that finished while
+		// this waited for the doc or the note's lane did the same, so always
+		// re-read (#818): wait out any flush, read, and go again if disk (or a new
+		// flush) moved meanwhile, up to 3 times.
+		if (reread) {
 			for (let attempt = 0; attempt < 3; attempt++) {
 				const flush = e.pendingFlush;
 				if (flush !== null) {
