@@ -50,6 +50,8 @@ export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map
 		ids.set(p, idOf?.get(p) ?? `fm-first-sync-${++seq}`);
 		map.set(p, ids.get(p) as string);
 	}
+	/** Set by `openNote` (./open-editor.ts); nothing is open by default. */
+	const live = { isBound: (_path: string) => false };
 	const at = (p: string) => files.get(p) ?? null;
 	const app = {
 		vault: {
@@ -78,7 +80,7 @@ export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map
 		noteIdMap: map,
 		syncEngine: engine,
 		canSendLive: () => true,
-		isBound: () => false,
+		isBound: (p: string) => live.isBound(p),
 		onBoundUpdate: () => {},
 		sendCrdt: (_id: string, frame: string) => {
 			sent.push(frame);
@@ -88,7 +90,7 @@ export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map
 	const reg = wiring.manager as ProviderRegistry;
 	engine.setCrdtManager(reg);
 	engine.setNoteIdMap(map);
-	engine.setLiveBoundCheck(() => false);
+	engine.setLiveBoundCheck((p: string) => live.isBound(p));
 	engine.setCrdtLiveCheck(() => true);
 	engine.setReady();
 	const copies: string[] = [];
@@ -104,5 +106,5 @@ export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map
 			synced: engine.isUnchangedSynced(path, now) && !engine.needsColdReconcile(path, now),
 		};
 	};
-	return { ids, files, disk, engine, reg, copies, sent, diskSynced };
+	return { ids, files, live, app, map, disk, engine, reg, copies, sent, diskSynced };
 }

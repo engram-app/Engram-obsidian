@@ -8,12 +8,14 @@
  * the other, and no sync looks again), or before it, and then the device's own
  * text was gone from disk, doc and server with no copy.
  */
+
 import { describe, expect, test } from "bun:test";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
 import { fnv1a } from "../src/content-hash";
 import { isUpdateFrame, toB64 } from "../src/crdt/wire";
 import { FM_SHAPES, fmDevice, fmVault } from "./helpers/first-sync-fm";
+import { openEditors } from "./helpers/open-editor";
 
 const API = "# Raced\n\napi-content\n";
 const MINE = "# Raced\n\nplugin-content\n";
@@ -205,6 +207,51 @@ describe("another device's note takes the path just before our upload (review of
 		expect(d.copies).toEqual([MINE]);
 		await d.reg.destroyAll();
 	});
+});
+
+describe("a new note typed in the editor and closed before its upload", () => {
+	const PATH = "Race/Typed.md";
+	let n = 0;
+	/** `at`: when the editor closes, relative to the other device's note landing. */
+	test.each(["before the create", "while the create is answered"])(
+		"closed %s: one copy",
+		async (at) => {
+			const SERVER_ID = `typed-then-closed-${++n}`;
+			const d = fmVault({ [PATH]: "" }, inSession());
+			d.map.delete(PATH); // the editor mints the id
+			const { open, end } = openEditors(d);
+			const pane = open(PATH);
+			await settle();
+			pane.type(0, MINE);
+			pane.save();
+			await settle();
+			const early = at === "before the create";
+			if (early) {
+				pane.close();
+				await settle();
+			}
+			const b64 = toB64(stateOf(API));
+			d.engine.setCrdtPorts({
+				live: () => true,
+				create: async () => ({
+					docId: SERVER_ID,
+					seeded: false,
+					genesisOutcome: "occupied",
+				}),
+				docState: async () => {
+					if (!early) pane.close(); // its last flush meets the server's text
+					return { b64, gen: 0, head: "h1" };
+				},
+			});
+			await d.engine.pushFile(d.files.get(PATH), true);
+			await settle();
+			expect(d.copies).toEqual([MINE]);
+			expect(d.disk.get(PATH)).toBe(API);
+			expect(await d.reg.projectedText(SERVER_ID)).toBe(API);
+			end();
+			await d.reg.destroyAll();
+		},
+	);
 });
 
 describe("first sync of an existing vault, no baselines", () => {

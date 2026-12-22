@@ -3001,6 +3001,13 @@ export class SyncEngine {
 		return (await this.writeCrdtNote(path, content, loadedId)) !== null;
 	}
 
+	/** The last editor of `path` closed: write the doc's text. Not over a file no
+	 *  sync has recorded: Obsidian saved the editor's text there on close, and by
+	 *  the time of the write the doc may hold another device's (#804). */
+	async flushReleased(path: string, content: string): Promise<void> {
+		if (!this.isUnsyncedNewFile(path)) await this.flushFromCrdt(path, content);
+	}
+
 	/** `flushFromCrdt`, returning the text now on disk for the note (null: the
 	 *  gate is shut, the write was refused, or it failed). A caller that
 	 *  branches on what was written must use this, not its own snapshot: the
@@ -6727,7 +6734,11 @@ export class SyncEngine {
 			// is the truthful baseline, not an optimistic one.
 			// Not while the load gate holds the note: the buffer is unsynced input
 			// then, and recording it would hide it from cold-start reconcile.
-			if (file instanceof TFile && !this.awaitsServer(file.path)) {
+			// Nor a note the server never had: another device's note at the path
+			// would replace it as if it had been synced (#804).
+			const id = this.noteIdMap?.get(normalizePath(file.path)) ?? null;
+			const unsent = id !== null && (this.isUnackedMint(id) || this.ownGenesis.has(id));
+			if (file instanceof TFile && !unsent && !this.awaitsServer(file.path)) {
 				void this.recordLiveBoundBaseline(file);
 			}
 			// ...and the FRONTMATTER still has to be ingested. The skip above is
