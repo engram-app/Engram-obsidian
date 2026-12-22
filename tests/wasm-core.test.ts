@@ -141,7 +141,9 @@ describe("a load that does not settle", () => {
 		const slow = slowWasm();
 		const warn = spyOn(rlog(), "warn");
 		try {
-			expect(await whenWasmCore()).toBeUndefined();
+			const waiting = whenWasmCore();
+			await slow.expire();
+			expect(await waiting).toBeUndefined();
 			await expect(segmentCore()).rejects.toBeInstanceOf(SegmentCoreUnavailable);
 			expect(await whenWasmCore()).toBeUndefined();
 			expect(await slow.loads()).toBe(1);
@@ -159,7 +161,9 @@ describe("a load that does not settle", () => {
 	test("one that lands late serves attachments, never the frontmatter render", async () => {
 		const slow = slowWasm();
 		try {
-			expect(await whenWasmCore()).toBeUndefined();
+			const waiting = whenWasmCore();
+			await slow.expire();
+			expect(await waiting).toBeUndefined();
 			slow.release();
 			for (let i = 0; i < 200 && !wasmCore(); i++) await later(10);
 			expect(await segmentCore()).toBeDefined();
@@ -173,7 +177,7 @@ describe("a load that does not settle", () => {
 	});
 
 	test("one that lands before the deadline is used for both", async () => {
-		const slow = slowWasm(5_000);
+		const slow = slowWasm();
 		try {
 			const waiting = whenWasmCore();
 			slow.release();
