@@ -33,7 +33,14 @@ import {
 import { diskOnlyText, merge3, mergeDiskOntoDoc } from "./lca-merge";
 import { toLf } from "./line-endings";
 import { type FrameKind, NoteProvider } from "./note-provider";
-import { docHasAnyHistory, docHasHistory, seedContentInto, seedFrontmatterInto } from "./note-seed";
+import {
+	adoptHiddenKeys,
+	docHasAnyHistory,
+	docHasHistory,
+	hiddenKeys,
+	seedContentInto,
+	seedFrontmatterInto,
+} from "./note-seed";
 import { fromB64, MESSAGE_SYNC } from "./wire";
 
 export type DocKind = "note" | "canvas";
@@ -238,6 +245,12 @@ interface Entry {
 	 *  ingest that differs from the doc is a keep-both, never a merge or a
 	 *  two-way diff: no caller can hand `merge3` a base it cannot vouch for. */
 	mergeBaseInvalid: boolean;
+	/** Keys already hidden (`hiddenKeys`) when the doc loaded (from
+	 *  IndexedDB, or its first server state): damage an
+	 *  old plugin left, as opposed to a delete racing an edit that arrives in
+	 *  this session. A remote flush may adopt only these, once each, so an old
+	 *  device that drops the key again cannot start a loop. */
+	hiddenAtLoad: Set<string>;
 	/** `loadMergeBase` has run (or there is nothing to load). */
 	mergeBaseLoaded: boolean;
 	/** The in-flight write of `mergeBase`; awaited before the store closes. */
@@ -632,6 +645,7 @@ export class ProviderRegistry {
 			mergeBaseCleared: false,
 			mergeBaseInvalid: false,
 			mergeBaseLoaded: false,
+			hiddenAtLoad: new Set(),
 			mergeBaseWrite: null,
 			pendingFlush: null,
 			lifetime: new Lifetime(),
@@ -671,6 +685,10 @@ export class ProviderRegistry {
 				}
 				return;
 			}
+			// A first load can bring a doc that is already damaged. If it is a
+			// delete that raced an edit instead, a file that still has the key
+			// brings it back: once, and nothing is lost.
+			if (firstLoad && kind === "note") entry.hiddenAtLoad = hiddenKeys(doc);
 			// The server sent this, so the merged doc is still all server state
 			// when nothing local was outstanding before it.
 			if (!entry.localSinceAck && entry.lifetime.active) {
@@ -725,6 +743,7 @@ export class ProviderRegistry {
 		entry.ready = persistence.whenSynced.then(async () => {
 			// The generation first: the provider's first frame carries it.
 			await this.loadGeneration(noteId, entry);
+			if (kind === "note") entry.hiddenAtLoad = hiddenKeys(doc);
 			// IndexedDB replay is done: the doc holds the persisted state and the
 			// replay updates were dropped (provider was muted). NOW start broadcasting
 			// local edits, then connect — setConnected sends syncStep1 (the state
@@ -897,6 +916,10 @@ export class ProviderRegistry {
 		// stale buffer delete remote work.
 		const history = hasLca ?? docHasHistory(e.doc, e.kind);
 		const echo = this.takeEditorEcho(e, diskContent);
+		// Before any merge: a hidden key the file still has reads as a remote
+		// delete there, and the write-back would strip it from the file.
+		if (history && e.kind === "note")
+			adoptHiddenKeys(e.doc, diskContent, hiddenKeys(e.doc), DISK);
 		// First launch after upgrade: no base yet, but disk at the baseline is one.
 		if (this.opts.isUnchangedSynced?.(noteId, diskContent))
 			this.seedMergeBase(noteId, diskContent);
@@ -1173,6 +1196,22 @@ export class ProviderRegistry {
 		// By meaning: the doc re-serialises the user's YAML, and the RAW text is
 		// what later disk edits are diffed against.
 		this.setMergeBase(noteId, sameNoteMeaning(this.project(e), text) ? text : null);
+	}
+
+	/** Does the resident doc hold keys that were hidden when it loaded and that
+	 *  no flush has checked against the file yet (`Entry.hiddenAtLoad`)? */
+	hasHiddenAtLoad(noteId: string): boolean {
+		return (this.entries.get(noteId)?.hiddenAtLoad.size ?? 0) > 0;
+	}
+
+	/** Before a flush over `disk`: put back those of them the file still has, so
+	 *  the projection does not strip them from it. Once per load. */
+	adoptHiddenFromDisk(noteId: string, disk: string): void {
+		const e = this.entries.get(noteId);
+		if (!e?.lifetime.active) return;
+		const keys = e.hiddenAtLoad;
+		e.hiddenAtLoad = new Set();
+		adoptHiddenKeys(e.doc, disk, keys, DISK);
 	}
 
 	/** Adopt `disk` as the merge base when the note has never had one (the

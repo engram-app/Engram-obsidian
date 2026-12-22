@@ -2971,9 +2971,17 @@ export class SyncEngine {
 		// user wrote when the meaning is unchanged. Equal by meaning then reads
 		// as "disk already holds it" below, so nothing is written at all.
 		const latest = async (): Promise<string | null> => {
-			const text = await this.currentDocText(normalized);
-			if (text === null || text.trim() === "") return null;
+			let text = await this.currentDocText(normalized);
+			if (text === null) return null;
 			const onDiskNow = this.app.vault.getAbstractFileByPath(normalized);
+			const id = this.noteIdMap?.get(normalized);
+			// Rare (a note an old plugin damaged), so the common path gains no
+			// await and no disk read. The doc is hydrated: it just projected.
+			if (id && onDiskNow instanceof TFile && this.crdt?.hasHiddenAtLoad?.(id)) {
+				this.crdt.adoptHiddenFromDisk(id, await this.app.vault.cachedRead(onDiskNow));
+				text = await this.currentDocText(normalized);
+			}
+			if (text === null || text.trim() === "") return null;
 			return onDiskNow instanceof TFile
 				? flushTarget(text, await this.app.vault.cachedRead(onDiskNow)).onDisk
 				: text;
