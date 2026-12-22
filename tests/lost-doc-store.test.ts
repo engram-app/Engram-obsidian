@@ -165,3 +165,37 @@ for (const route of ["row", "live", "manifest"] as const) {
 		expect(texts(n)).toEqual([]);
 	});
 }
+
+test("the loaded doc is itself unconfirmed and lost a later edit: a remote edit keeps both", async () => {
+	let n: Note = await setup();
+	n.net.mode = "lost";
+	n.append(" T1.");
+	await n.coldEdit();
+	await n.stopSaving("all");
+	n.append(" T2.");
+	await n.coldEdit();
+	n = await n.restart();
+	n.net.mode = "up";
+	await n.remoteEdit("R ");
+	expect(texts(n)).toEqual([`R ${want}`]);
+});
+
+test("a doc ahead of disk with no record of what it took: the typed text is never reverted", async () => {
+	let n: Note = await setup();
+	n.append(" T1.");
+	await n.push();
+	await settle();
+	n.net.mode = "lost";
+	const id = n.map.get(PATH);
+	(await n.registry.getDoc(id)).getText("content").insert(0, "typed ");
+	await settle();
+	await n.registry.entries.get(id).persistence.del("merge-base");
+	n = await n.restart();
+	await load(n);
+	await n.rejoin();
+	await n.coldEdit();
+	await settle();
+	expect(await n.docText()).toBe(`typed ${START} T1.`);
+	expect(n.serverText()).toBe(`typed ${START} T1.`);
+	expect(texts(n)).toContain(`${START} T1.`);
+});
