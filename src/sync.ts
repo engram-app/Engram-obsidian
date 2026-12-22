@@ -7116,7 +7116,16 @@ export class SyncEngine {
 			if (f instanceof TFolder) walk(f);
 		}
 		for (const p of this.syncState.keys()) add(p);
-		for (const p of Object.keys(this.noteIdMap?.toJSON() ?? {})) add(p);
+		// The id map also remembers paths its notes have LEFT (the data.json cache,
+		// kept so a file that has not followed yet can be found). Such a file is on
+		// disk and was added above. With nothing on disk the note lives elsewhere,
+		// and moving it with this folder claimed it at a second path (Engram#3216).
+		const inFolder = (p: string) => p.startsWith(`${from}/`) || p.startsWith(`${to}/`);
+		for (const [p, id] of Object.entries(this.noteIdMap?.toJSON() ?? {})) {
+			if (!inFolder(p)) continue;
+			const at = this.noteIdMap?.pathForId(id) ?? null;
+			if (at === null || inFolder(at)) add(p);
+		}
 		return [...rels].map((rel): [string, string] => [`${from}/${rel}`, `${to}/${rel}`]);
 	}
 

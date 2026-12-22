@@ -659,3 +659,47 @@ describe("a remote re-key of an id reports the move", () => {
 		expect(moves).toEqual([]);
 	});
 });
+
+// Engram#3216: after folder moves the shared index held two paths for one note,
+// and the server's projection then skipped that note on every pass.
+describe("a note never ends up claimed at two paths (Engram#3216)", () => {
+	/** A session started from data.json, with the room's state landed. */
+	const reloaded = (cache: Record<string, string>, claims: Record<string, string>) => {
+		const { store, map } = store_();
+		for (const [path, id] of Object.entries(claims)) map.set(path, { note_id: id });
+		const ids = new NoteIdMap(store);
+		ids.seed(cache);
+		return { ids, map };
+	};
+	/** Any later create ack for the note publishes what was held for it. */
+	const ack = (ids: NoteIdMap, id: string) => {
+		ids.confirmUpload(id);
+		ids.flushNow();
+	};
+
+	test("renaming a stale cached path moves the claim, never copies it", () => {
+		const { ids, map } = reloaded({ "P/n.md": "n" }, { "Q/n.md": "n" });
+		ids.batch(() => ids.rename("P/n.md", "R/n.md"));
+		ack(ids, "n");
+		expect(map.toJSON()).toEqual({ "R/n.md": { note_id: "n" } });
+	});
+
+	test("a rename made before the room's state lands still removes the old path", () => {
+		const { ids, map } = reloaded({ "A/n.md": "n" }, {});
+		ids.batch(() => ids.rename("A/n.md", "B/n.md"));
+		map.set("A/n.md", { note_id: "n" }); // the room's state lands
+		ack(ids, "n");
+		expect(map.toJSON()).toEqual({ "B/n.md": { note_id: "n" } });
+	});
+
+	test("that late removal spares another note now at the old path", () => {
+		const { ids, map } = reloaded({ "A/n.md": "n" }, {});
+		ids.batch(() => ids.rename("A/n.md", "B/n.md"));
+		map.set("A/n.md", { note_id: "other" });
+		ack(ids, "n");
+		expect(map.toJSON()).toEqual({
+			"A/n.md": { note_id: "other" },
+			"B/n.md": { note_id: "n" },
+		});
+	});
+});

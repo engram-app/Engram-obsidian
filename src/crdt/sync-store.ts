@@ -84,6 +84,15 @@ export class SyncStore {
 	 *  resolution only and must never publish a deletion. */
 	private readonly renamedAway = new Set<string>();
 
+	/** note_id -> old paths whose removal must go out WITH its held claim.
+	 *
+	 *  A rename made before the room's state landed has nothing to delete yet,
+	 *  and `commit()` forgot the old path while the claim itself stayed held for
+	 *  its ack. The room then delivered the old entry, and the ack published the
+	 *  new path beside it: two paths for one id. Cleared when the claim is
+	 *  published. */
+	private readonly owedRemovals = new Map<string, Set<string>>();
+
 	/** Claims the shared doc deleted while it still had PENDING structs: the
 	 *  opposite of a hiding layer, it keeps a claim visible.
 	 *
@@ -661,6 +670,16 @@ export class SyncStore {
 			return;
 		}
 
+		// A claim is a MOVE, as in `set()`: an entry for this note at any other
+		// path goes. `oldPath` can be a stale cached path (its note was moved
+		// away, the file here had not followed yet), and staging the new path
+		// beside the live claim published two paths for one id (Engram#3216).
+		const prior = this.pathForId(meta.note_id);
+		if (prior && prior !== from && prior !== newPath) {
+			this.overlay.delete(prior);
+			this.deleteSet.add(prior);
+		}
+
 		// Only a rename we actually hold an entry for removes the old key.
 		this.renamedAway.add(from);
 
@@ -782,6 +801,7 @@ export class SyncStore {
 		this.deleteSet.clear();
 		this.renames.clear();
 		this.renamedAway.clear();
+		this.owedRemovals.clear();
 		this.pendingUpload.clear();
 		this.cache.clear();
 		this.forgotten.clear();
@@ -833,12 +853,27 @@ export class SyncStore {
 			for (const from of this.renamedAway) if (!held(from)) this.map.delete(from);
 			for (const path of this.deleteSet) if (!held(path)) this.map.delete(path);
 			for (const [path, meta] of this.overlay) {
-				if (!keep(path, meta)) this.map.set(path, meta);
+				if (keep(path, meta)) continue;
+				for (const from of this.owedRemovals.get(meta.note_id) ?? []) {
+					// Id-checked: another note may live at the old path by now.
+					if (from !== path && this.map.get(from)?.note_id === meta.note_id) {
+						this.map.delete(from);
+					}
+				}
+				this.map.set(path, meta);
 			}
 		}, origin);
 
+		for (const [from, r] of this.renames) {
+			if (!r.id || !this.pendingUpload.has(r.id) || held(from)) continue;
+			const owed = this.owedRemovals.get(r.id);
+			if (owed) owed.add(from);
+			else this.owedRemovals.set(r.id, new Set([from]));
+		}
 		for (const [path, meta] of this.overlay) {
-			if (!keep(path, meta)) this.overlay.delete(path);
+			if (keep(path, meta)) continue;
+			this.overlay.delete(path);
+			this.owedRemovals.delete(meta.note_id);
 		}
 		for (const path of this.deleteSet) if (!held(path)) this.deleteSet.delete(path);
 		for (const [from, r] of this.renames) {
@@ -872,6 +907,7 @@ export class SyncStore {
 		this.deleteSet.clear();
 		this.renames.clear();
 		this.renamedAway.clear();
+		this.owedRemovals.clear();
 		// Nothing was published, so nothing was displaced.
 		this.evicted.clear();
 		this.reverse = null;
