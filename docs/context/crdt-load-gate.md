@@ -64,9 +64,12 @@ had no history before this update). Wiring passes it to `flushFromCrdt` as
 disk drifted from the recorded baseline it is held input, and the write
 becomes the merge (seeded into the doc so it syncs) or the server text after
 one conflict copy. A failed copy forces the merge in (base known) or leaves
-disk alone (no base): never overwritten. Flushes after the first wait for it
-(`loadFlush`) and project afresh, so a fan-out racing the merge cannot write
-first. `adoptHistoryLessNote` no longer handles drift itself: it applies, and
+disk alone (no base): never overwritten. Every flush waits for the one before
+it (`pendingFlush`) and projects afresh, so a fan-out racing the merge cannot write
+first. A file with no baseline counts as held input only when it was created this
+session and its text really differs (a create race, #804); an older one is a first
+sync or reinstall and takes the server's text with no copy.
+`adoptHistoryLessNote` no longer handles drift itself: it applies, and
 this one choke point resolves.
 
 This is what makes the offline case safe: B opens a discovered note offline

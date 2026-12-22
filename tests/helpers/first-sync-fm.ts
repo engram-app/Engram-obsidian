@@ -31,26 +31,40 @@ let seq = 0;
 /** One note at `FmFirstSync/<name>.md` holding `initial` on disk. */
 export function fmDevice(name: string, initial: string) {
 	const PATH = `FmFirstSync/${name}.md`;
-	const ID = `fm-first-sync-${++seq}`;
-	const disk = new Map<string, string>([[PATH, initial]]);
-	const file = new TFile(PATH);
+	const { ids, files, ...rest } = fmVault({ [PATH]: initial });
+	return { PATH, ID: ids.get(PATH) as string, file: files.get(PATH) as TFile, ...rest };
+}
+
+/** Many notes on one device. `ctime`: when the files were created. */
+export function fmVault(notes: Record<string, string>, ctime?: number) {
+	const disk = new Map<string, string>(Object.entries(notes));
+	const files = new Map<string, TFile>();
+	const ids = new Map<string, string>();
+	const map = new NoteIdMap();
+	for (const p of disk.keys()) {
+		const f = new TFile(p);
+		if (ctime !== undefined) (f as any).stat = { ...(f as any).stat, ctime };
+		files.set(p, f);
+		ids.set(p, `fm-first-sync-${++seq}`);
+		map.set(p, ids.get(p) as string);
+	}
+	const at = (p: string) => files.get(p) ?? null;
 	const app = {
 		vault: {
 			configDir: ".obsidian",
-			getAbstractFileByPath: mock((p: string) => (disk.has(p) ? file : null)),
-			getFileByPath: mock((p: string) => (disk.has(p) ? file : null)),
+			getAbstractFileByPath: mock(at),
+			getFileByPath: mock(at),
 			cachedRead: mock(async (f: TFile) => disk.get(f.path) ?? ""),
 			read: mock(async (f: TFile) => disk.get(f.path) ?? ""),
 			modify: mock(async (f: TFile, text: string) => void disk.set(f.path, text)),
-			getMarkdownFiles: mock(() => [file]),
-			getFiles: mock(() => [file]),
+			getMarkdownFiles: mock(() => [...files.values()]),
+			getFiles: mock(() => [...files.values()]),
 			getName: mock().mockReturnValue("Test Vault"),
 		},
 		fileManager: { trashFile: mock().mockResolvedValue(undefined) },
 		workspace: { getActiveViewOfType: mock().mockReturnValue(null) },
 	} as any;
-	const map = new NoteIdMap();
-	map.set(PATH, ID);
+	const sent: string[] = [];
 	const engine = new SyncEngine(
 		app,
 		{} as unknown as EngramApi,
@@ -64,7 +78,10 @@ export function fmDevice(name: string, initial: string) {
 		canSendLive: () => true,
 		isBound: () => false,
 		onBoundUpdate: () => {},
-		sendCrdt: () => true,
+		sendCrdt: (_id: string, frame: string) => {
+			sent.push(frame);
+			return true;
+		},
 	} as any);
 	const reg = wiring.manager as ProviderRegistry;
 	engine.setCrdtManager(reg);
@@ -78,12 +95,12 @@ export function fmDevice(name: string, initial: string) {
 		return `${p}.copy`;
 	};
 	/** Disk now, and whether the engine's baseline vouches for exactly it. */
-	const diskSynced = () => {
-		const now = disk.get(PATH) as string;
+	const diskSynced = (path = [...disk.keys()][0]) => {
+		const now = disk.get(path) as string;
 		return {
 			now,
-			synced: engine.isUnchangedSynced(PATH, now) && !engine.needsColdReconcile(PATH, now),
+			synced: engine.isUnchangedSynced(path, now) && !engine.needsColdReconcile(path, now),
 		};
 	};
-	return { PATH, ID, disk, file, engine, reg, copies, diskSynced };
+	return { ids, files, disk, engine, reg, copies, sent, diskSynced };
 }

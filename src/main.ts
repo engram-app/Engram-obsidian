@@ -1013,7 +1013,7 @@ export default class EngramSyncPlugin extends Plugin {
 					id: crypto.randomUUID(),
 					kind: op.kind,
 					docId: op.docId,
-					payload: { path: op.path, baseSv: op.baseSv },
+					payload: { path: op.path, baseSv: op.baseSv, newHere: op.newHere },
 					enqueuedAt: Date.now(),
 					attempts: 0,
 					// A docId only means anything inside its vault; stamp the op so a
@@ -1049,6 +1049,7 @@ export default class EngramSyncPlugin extends Plugin {
 			});
 			logDroppedNonVault("the CRDT op queue", saved.crdtOpQueue.length - ops.length);
 			this.crdtOpQueue?.load(ops);
+			this.syncEngine.restoreNewFiles(this.crdtOpQueue?.all() ?? []);
 		}
 		if (saved?.folderOps?.length) this.syncEngine.restoreFolderOps(saved.folderOps);
 		this.refusalAccount = saved?.refusal?.account ?? null;

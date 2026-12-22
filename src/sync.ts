@@ -20,7 +20,12 @@ import type { FoldersBatch, GenesisOutcome } from "./channel";
 import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { sameCanvas } from "./crdt/canvas-codec";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
-import { flushTarget, sameNoteMeaning, splitFrontmatter } from "./crdt/frontmatter-codec";
+import {
+	flushTarget,
+	sameNoteMeaning,
+	sameNoteText,
+	splitFrontmatter,
+} from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
 import type { NoteIdMap } from "./crdt/note-id-map";
 import type { ProviderRegistry } from "./crdt/provider-registry";
@@ -1130,7 +1135,10 @@ export class SyncEngine {
 				? (op) =>
 						enqueue(
 							op.kind === "create"
-								? { ...op, path: this.noteIdMap?.pathForId(op.docId) ?? op.path }
+								? this.stampNewHere({
+										...op,
+										path: this.noteIdMap?.pathForId(op.docId) ?? op.path,
+									})
 								: op,
 						)
 				: null;
@@ -2764,9 +2772,46 @@ export class SyncEngine {
 		if (exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES)) return;
 		// Fail closed: an unknown creation time (stub, adapter without ctime)
 		// grants no base, which is the old two-way diff.
-		const ctime = this.app.vault.getFileByPath?.(normalizePath(path))?.stat?.ctime;
-		if (typeof ctime !== "number" || ctime < this.ownGenesisSince) return;
+		if (!this.createdThisSession(path)) return;
 		this.ownGenesis.set(noteId, content);
+	}
+
+	/** Was `path`'s file created since this session started? False when its
+	 *  creation time is unknown. */
+	private createdThisSession(path: string): boolean {
+		const ctime = this.app.vault.getFileByPath?.(normalizePath(path))?.stat?.ctime;
+		return typeof ctime === "number" && ctime >= this.ownGenesisSince;
+	}
+
+	/** A file written here this session that no sync has recorded: its text
+	 *  exists nowhere else, so another writer's note at the same path must not
+	 *  replace it silently (#804). An older file without a baseline is a first
+	 *  sync, a reinstall or lost plugin data: thousands at once, and the server's
+	 *  text wins there as before. */
+	private isUnsyncedNewFile(path: string): boolean {
+		const normalized = normalizePath(path);
+		// `hash: 0` is a head-only placeholder: no text was ever recorded.
+		if ((this.syncState.get(normalized)?.hash ?? 0) !== 0) return false;
+		return this.createdThisSession(path) || this.restoredNewFiles.has(normalized);
+	}
+
+	/** Paths whose queued create, saved before a restart, was for a new file. */
+	private readonly restoredNewFiles = this.track(["vault", "destroy"], new Set<string>());
+
+	/** Mark a queued create of a new file, so the mark survives a restart. Taken
+	 *  when queued: an interrupted first sync queues creates for old files too. */
+	private stampNewHere(op: CrdtEnqueueOp): CrdtEnqueueOp {
+		return this.isUnsyncedNewFile(op.path) ? { ...op, newHere: true } : op;
+	}
+
+	/** Startup: which files the saved create queue says were new. */
+	restoreNewFiles(ops: ReadonlyArray<{ kind: string; payload: unknown }>): void {
+		for (const op of ops) {
+			const p = op.payload as CrdtOpPayload | null;
+			if (op.kind === "create" && p?.newHere && p.path) {
+				this.restoredNewFiles.add(normalizePath(p.path));
+			}
+		}
 	}
 
 	/** Hashes of the bodies in-flight `flushFromCrdt` calls are writing, per
@@ -3296,6 +3341,7 @@ export class SyncEngine {
 	 *  create whose content happens to hash the same (rename a note away, then
 	 *  make a new one at the old path). */
 	private renamePath(from: string, to: string, origin: "local" | "remote"): void {
+		if (this.restoredNewFiles.delete(from)) this.restoredNewFiles.add(to);
 		const row = this.syncState.get(from);
 		this.syncState.delete(from);
 		this.rowWrittenAt.delete(from);
@@ -3343,6 +3389,7 @@ export class SyncEngine {
 		content: string,
 		opts?: { markCreated?: boolean; mergeBase?: false | "if-doc-holds" },
 	): void {
+		this.heldCopies.delete(normalized);
 		this.patchSyncedRow(
 			normalized,
 			{
@@ -3545,6 +3592,7 @@ export class SyncEngine {
 	 *  autosave). Returns what to write: `server` when disk holds nothing local;
 	 *  the 3-way merge from `provableBase` (also seeded into the doc, so it
 	 *  syncs) when that is clean; else `server` after ONE conflict copy of disk.
+	 *  A new file no sync has recorded counts as local input too.
 	 *  Null when the copy could not be written: the caller must not overwrite. */
 	private async resolveDriftOnLoad(
 		normalized: string,
@@ -3558,10 +3606,13 @@ export class SyncEngine {
 		} catch {
 			return server; // unreadable: nothing to protect that we can see
 		}
-		if (disk === server || !this.needsColdReconcile(normalized, disk)) return server;
+		const raced = this.isUnsyncedNewFile(normalized);
+		if (disk === server || !(raced || this.needsColdReconcile(normalized, disk))) return server;
 		// The codec re-formats a canvas: the same one is not a conflict.
 		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return server;
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return server;
+		// Formatting alone is not worth a copy.
+		if (raced && (disk.trim() === "" || sameNoteText(server, disk))) return server;
 		const base = this.provableBase(normalized, server);
 		this.forgetDiscoveryBase(normalized); // read once: the doc has history now
 		const crdt = this.crdt;
@@ -3589,7 +3640,7 @@ export class SyncEngine {
 			}
 		}
 		try {
-			const copy = await this.writeDriftConflictCopy(normalized, disk);
+			const copy = await this.keepHeldText(normalized, disk);
 			rlog().info(
 				"conflict",
 				`load interlock: held disk edit diverged → keep-both | original=${noteRef(normalized)} copy=${noteRef(copy)}`,
@@ -3611,6 +3662,24 @@ export class SyncEngine {
 			}
 		}
 		return null;
+	}
+
+	/** The copy of each path's held text, until the write replacing that text is
+	 *  recorded: the server's note can arrive twice at once (the feed and the
+	 *  fan-out), and both writers must wait for one copy, not make two. */
+	private readonly heldCopies = this.track(
+		["vault", "destroy"],
+		new Map<string, { hash: number; copy: Promise<string> }>(),
+	);
+
+	private keepHeldText(normalized: string, disk: string): Promise<string> {
+		const hash = fnv1a(disk);
+		const running = this.heldCopies.get(normalized);
+		if (running?.hash === hash) return running.copy;
+		const copy = this.writeDriftConflictCopy(normalized, disk);
+		this.heldCopies.set(normalized, { hash, copy });
+		void copy.catch(() => this.heldCopies.delete(normalized)); // the next write retries
+		return copy;
 	}
 
 	/** The text a local edit on a history-less note was made FROM, given the
@@ -14727,7 +14796,11 @@ export class SyncEngine {
 							// ("true when a file was actually created/modified") — the
 							// same reason flushFromCrdt itself stopped returning true
 							// for a gate-blocked no-op.
-							if (!(await this.flushFromCrdt(normalized, content))) return false;
+							// A new file no sync has recorded goes through the first-load
+							// interlock, so its text is kept in a copy (#804).
+							const held = this.isUnsyncedNewFile(normalized) ? "" : undefined;
+							if (!(await this.flushFromCrdt(normalized, content, held)))
+								return false;
 							this.stampSyncedRow(normalized, {
 								hash: fnv1a(content),
 								version: change.version,

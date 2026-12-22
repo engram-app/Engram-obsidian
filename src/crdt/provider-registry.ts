@@ -14,6 +14,7 @@ import * as decoding from "lib0/decoding";
 import { IndexeddbPersistence } from "y-indexeddb";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
+import { RequestTimeoutError, withTimeout } from "../api";
 import { fnv1a } from "../content-hash";
 import { ECHO_COOLDOWN_MS } from "../echo-window";
 import { errMsg } from "../error-util";
@@ -50,6 +51,8 @@ export type DocKind = "note" | "canvas";
  *  origin on readSyncMessage; a raw applyRemoteUpdate (vault-channel fan-out)
  *  uses this shared marker so the same listener fires. */
 const REMOTE = Symbol("remote");
+/** How long one disk write may hold up a note's later writes and edits. */
+const FLUSH_LIMIT_MS = 30_000;
 /** Origin of a disk ingest's seed: a local change, but not an editor's, so
  *  it never arms the editor-echo window (`localHead`). */
 const DISK = Symbol("disk");
@@ -283,6 +286,11 @@ interface Entry {
 	/** In-flight disk-flush from the last remote merge; applyRemoteUpdate awaits
 	 *  it so a write failure can leave crdtHead unadvanced (#235). */
 	pendingFlush: Promise<void> | null;
+	/** The first server state is not on disk yet: the next flush must still
+	 *  resolve local input held there. */
+	firstLoadOpen: boolean;
+	/** The hung-write warning was logged for this note. */
+	flushHungLogged: boolean;
 	/** Ownership window for this doc. Ended the instant removeDoc/destroy begins
 	 *  (before doc.destroy()), so an in-flight operation that captured this entry
 	 *  across an await is ABANDONED rather than resuming onto a dead doc
@@ -301,9 +309,6 @@ interface Entry {
 	/** Bindings waiting for `openLoadGate` (an empty server state). Fired and
 	 *  cleared when the gate opens; dropped with the entry. */
 	gateWaiters: Set<() => void>;
-	/** The in-flight first-load flush; later flushes queue behind it. Cleared
-	 *  when it settles. */
-	loadFlush?: Promise<void> | null;
 }
 
 /** Ship the room-open counts every this many opens (and on teardown). */
@@ -311,6 +316,8 @@ const ROOM_OPEN_REPORT_EVERY = 50;
 
 export interface ProviderRegistryOpts {
 	dbPrefix?: string;
+	/** Tests only: a shorter `FLUSH_LIMIT_MS`. */
+	flushLimitMs?: number;
 	/** Transport: base64 frame → wire for `noteId`. False when the socket isn't
 	 *  joined (provider buffers + flushes on rejoin). Read the CURRENT socket at
 	 *  call time so a reconnect is transparent. `kind` separates peer-vouched
@@ -648,6 +655,8 @@ export class ProviderRegistry {
 			hiddenAtLoad: new Set(),
 			mergeBaseWrite: null,
 			pendingFlush: null,
+			firstLoadOpen: false,
+			flushHungLogged: false,
 			lifetime: new Lifetime(),
 			hadHistory: false,
 			gateWaiters: new Set(),
@@ -697,48 +706,8 @@ export class ProviderRegistry {
 				this.markAckedDirty(noteId, entry);
 			}
 			entry.remoteSeq += 1;
-			const write = () => {
-				const projected = this.project(entry);
-				// Compare the BLOCK against what the last flush projected, not against
-				// the editor. The editor is the wrong oracle: in Live Preview the CM
-				// document is body-only, so it never carries a fence, and comparing
-				// against it reported "frontmatter differs" for EVERY note that has
-				// any — turning the bound-path nudge into a direct write under a live
-				// editor on Obsidian's default mode.
-				const fmBlock = splitFrontmatter(projected).fmBlock;
-				const fmChanged = fmBlock !== entry.lastFlushedFm;
-				entry.lastFlushedFm = fmBlock;
-				return this.opts.onFlushToDisk(noteId, projected, fmChanged, firstLoad);
-			};
-			// While the first-load flush resolves held disk input, later flushes
-			// wait for it (and project afresh): writing first would put server text
-			// over the very input the interlock is reading.
-			const prior = entry.loadFlush;
-			const flush = Promise.resolve(
-				prior ? prior.catch(() => undefined).then(write) : write(),
-			).then((ok) => {
-				if (ok === false) throw new Error(`flushFromCrdt write failure for ${noteId}`);
-			});
-			if (firstLoad) {
-				entry.loadFlush = flush;
-				void flush
-					.catch(() => undefined)
-					.finally(() => {
-						if (entry.loadFlush === flush) entry.loadFlush = null;
-					});
-			}
-			entry.pendingFlush = flush;
-			// Clear pendingFlush once it SETTLES (success or failure) so it only ever
-			// reflects an in-flight flush. The room path (readSyncMessage) has no
-			// applyRemoteUpdate caller to consume it, so without this a single
-			// rejected room-path flush would stay pending forever and poison every
-			// later applyLocalEdit's stale-snapshot guard (test_83 poison case).
-			// Guarded by identity so a newer flush (or applyRemoteUpdate's null) wins.
-			void flush
-				.catch(() => undefined)
-				.finally(() => {
-					if (entry.pendingFlush === flush) entry.pendingFlush = null;
-				});
+			if (firstLoad) entry.firstLoadOpen = true;
+			this.queueFlush(noteId, entry);
 		});
 		entry.ready = persistence.whenSynced.then(async () => {
 			// The generation first: the provider's first frame carries it.
@@ -755,6 +724,75 @@ export class ProviderRegistry {
 		});
 		this.entries.set(noteId, entry);
 		return entry;
+	}
+
+	/** Write the doc to disk after a remote merge: one flush at a time, in order,
+	 *  each projecting afresh, so the text the doc held last is the one disk
+	 *  holds last (#804). A failed flush never blocks the next.
+	 *
+	 *  A disk call that never settles counts as failed after `FLUSH_LIMIT_MS`.
+	 *  If it lands after all, it may have put an older text over a newer one, so
+	 *  the doc is flushed once more behind it. */
+	private queueFlush(noteId: string, entry: Entry): void {
+		const write = async (): Promise<void> => {
+			if (!entry.lifetime.active) return; // deleted while it waited its turn
+			const projected = this.project(entry);
+			// Compare the BLOCK against what the last flush projected, not against
+			// the editor. The editor is the wrong oracle: in Live Preview the CM
+			// document is body-only, so it never carries a fence, and comparing
+			// against it reported "frontmatter differs" for EVERY note that has
+			// any, turning the bound-path nudge into a direct write under a live
+			// editor on Obsidian's default mode.
+			const fmBlock = splitFrontmatter(projected).fmBlock;
+			const fmChanged = fmBlock !== entry.lastFlushedFm;
+			entry.lastFlushedFm = fmBlock;
+			// Still open when the first load's own flush failed or hung: disk may
+			// hold the input it was resolving, so this one resolves it too.
+			const firstLoad = entry.firstLoadOpen;
+			const ok = await this.opts.onFlushToDisk(noteId, projected, fmChanged, firstLoad);
+			if (ok === false) throw new Error(`flushFromCrdt write failure for ${noteId}`);
+			entry.firstLoadOpen = false;
+		};
+		const limited = async (): Promise<void> => {
+			const writing = write();
+			let settled = false;
+			const done = writing
+				.catch(() => undefined)
+				.then(() => {
+					settled = true;
+				});
+			try {
+				await withTimeout(writing, this.opts.flushLimitMs ?? FLUSH_LIMIT_MS);
+			} catch (err) {
+				if (!settled && err instanceof RequestTimeoutError) {
+					if (!entry.flushHungLogged) {
+						entry.flushHungLogged = true;
+						rlog().warn(
+							"crdt",
+							`disk write for ${noteId} still running at its limit; later writes go on`,
+						);
+					}
+					void done.then(() => {
+						if (entry.lifetime.active) this.queueFlush(noteId, entry);
+					});
+				}
+				throw err;
+			}
+		};
+		const prior = entry.pendingFlush;
+		const flush = prior ? prior.catch(() => undefined).then(limited) : limited();
+		entry.pendingFlush = flush;
+		// Clear pendingFlush once it SETTLES (success or failure) so it only ever
+		// reflects an in-flight flush. The room path (readSyncMessage) has no
+		// applyRemoteUpdate caller to consume it, so without this a single
+		// rejected room-path flush would stay pending forever and poison every
+		// later applyLocalEdit's stale-snapshot guard (test_83 poison case).
+		// Guarded by identity so a newer flush wins.
+		void flush
+			.catch(() => undefined)
+			.finally(() => {
+				if (entry.pendingFlush === flush) entry.pendingFlush = null;
+			});
 	}
 
 	/** Sync handle for the live-editor ViewPlugin: the resident Y.Text now (empty
@@ -1316,10 +1354,10 @@ export class ProviderRegistry {
 		// everything the sync machinery applies uses the provider as origin.)
 		Y.applyUpdate(e.doc, update, e.provider);
 		const flush = e.pendingFlush;
-		if (flush) {
-			e.pendingFlush = null;
-			await flush;
-		}
+		// Left set until it settles (the listener clears it, also on failure): a
+		// local edit arriving meanwhile must wait for it, or the write lands over
+		// the text the doc just took (#804).
+		if (flush) await flush;
 		return true;
 	}
 

@@ -272,3 +272,9 @@ export function flushTarget(
 export function sameNoteMeaning(a: string, b: string): boolean {
 	return keepDiskFrontmatter(a, b) === toLf(b);
 }
+
+/** `sameNoteMeaning`, also ignoring line endings on both sides and blank
+ *  space at the end: nothing a reader would call a different text. */
+export function sameNoteText(a: string, b: string): boolean {
+	return sameNoteMeaning(`${toLf(a).trimEnd()}\n`, `${toLf(b).trimEnd()}\n`);
+}
