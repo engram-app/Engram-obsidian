@@ -25,9 +25,15 @@ permissions:
 
 jobs:
   build-and-test:
-    runs-on: [self-hosted, linux, x64, isolated]
+    # GitHub-hosted (free: public repo). On our pool it took 105-119 s on the
+    # fast hosts and 464-745 s on fastraid-*, whichever was idle (2026-12-22).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2  # what our runners have
 
       - run: bun install --frozen-lockfile
 
