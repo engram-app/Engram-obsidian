@@ -303,7 +303,7 @@ describe("the app closes before the copy is written", () => {
 		const id = d.ids.get(P) as string;
 		d.engine.writeDriftConflictCopy = () => new Promise(() => {}); // cut off here
 		void d.engine.applyPushedNoteUpdate(id, stateOf(API), "h", 0);
-		await settle(80);
+		for (let i = 0; i < 100 && !d.engine.heldCopies.has(P); i++) await settle(20); // being copied
 		const saved = JSON.stringify(d.engine.exportSyncState());
 		const next = fmVault({ [P]: MINE }, LONG_AGO, d.ids);
 		next.engine.importSyncState(JSON.parse(saved));

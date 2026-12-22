@@ -6,7 +6,7 @@
  * server's edit, and deleted it. While a convergence is staged the disk is
  * known-stale, so the push must wait for the commit and then re-read disk.
  */
-import { expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import "fake-indexeddb/auto";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
@@ -27,6 +27,8 @@ const SERVER_EDIT = "server edit\n";
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let landWrite: () => void = () => {};
+// Left open, the write fails at its 30 s limit, in whichever test runs then.
+afterEach(() => landWrite());
 
 async function device(time?: ManualTimeProvider) {
 	const written = new Promise<void>((r) => {
