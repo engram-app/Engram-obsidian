@@ -140,21 +140,33 @@ jobs:
           cargo test --locked
 
       - name: Committed wasm/engram_core.wasm matches a fresh build
+        id: fresh
         # The artifact is committed so bun-only builders (backend e2e, release)
         # need no Rust; this keeps it honest. Byte-identical across checkout
         # paths with the pinned toolchain and wasi-sdk (no debug info; source
         # paths remapped by scripts/build-wasm.sh).
         run: ./scripts/build-wasm.sh && git diff --exit-code -- wasm/engram_core.wasm
 
+      - name: Upload the fresh build when the committed one is stale
+        # So a machine that cannot run the wasm build can commit CI's bytes.
+        if: failure() && steps.fresh.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: engram_core.wasm
+          path: wasm/engram_core.wasm
+          retention-days: 3
+
       # tests/fixtures/segment_v2.json and segment_v3.json are engram_core's
-      # golden sets for attachment formats v2 and v3, copied from the SAME
+      # golden sets for attachment formats v2 and v3, and
+      # frontmatter_canonical.json the canonical frontmatter block's, copied
+      # from the SAME
       # Engram commit the wasm crate pins (wasm/Cargo.toml `engram_wasm` rev),
       # so the TS tests run the vectors that pinned code was tested against.
       # Unlike the fence table these do not follow main: the code is pinned,
       # so the vectors are too. A newer format on main is only a warning, so
       # a backend change cannot turn every plugin PR red; bump the rev to
       # take it.
-      - name: segment fixtures match the pinned engram_core
+      - name: engram_core fixtures match the pinned rev
         run: |
           set -euo pipefail
           rev=$(sed -n 's/^engram_wasm = .*git = "https:\/\/github.com\/engram-app\/Engram".*rev = "\([0-9a-f]\{40\}\)".*/\1/p' wasm/Cargo.toml)
@@ -164,7 +176,7 @@ jobs:
               "https://raw.githubusercontent.com/engram-app/Engram/$1/native/engram_core/fixtures/$2")
             [ "$code" = "200" ] || { echo "::error::fetching $2 at $1 returned HTTP $code"; exit 1; }
           }
-          for f in segment_v2.json segment_v3.json; do
+          for f in segment_v2.json segment_v3.json frontmatter_canonical.json; do
             fetch "$rev" "$f" "$RUNNER_TEMP/pinned-$f"
             if ! cmp -s "$RUNNER_TEMP/pinned-$f" "tests/fixtures/$f"; then
               echo "::error::tests/fixtures/$f differs from engram-app/Engram@$rev. Re-copy it from that rev."

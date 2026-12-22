@@ -17,11 +17,18 @@ crate-type = ["cdylib", "rlib"]
 # glue, the reader handles and the extern "C" segment ABI (its abi.rs), so
 # this module exports the same segment ABI as the web app's. Pinned to a
 # commit on engram-app/Engram main; bump the rev, rebuild, and re-copy
-# tests/fixtures/segment_v2.json and segment_v3.json from the same rev
-# (lint.yml checks both).
+# tests/fixtures/segment_v2.json, segment_v3.json and
+# frontmatter_canonical.json from the same rev (lint.yml checks all three).
 # ring and zstd compile C, so a wasm32 build needs the pinned wasi-sdk clang
 # (scripts/build-wasm.sh).
-engram_wasm = { git = "https://github.com/engram-app/Engram", rev = "994490e3d65facda8eeb139e0882a5d168c62ddc" }
+engram_wasm = { git = "https://github.com/engram-app/Engram", rev = "a52ae80e7921f0b1230ced840c8ae58224762b62" }
+# The canonical frontmatter block (`engram_core::frontmatter_emit`): the one
+# serializer the backend NIF and `CrdtText.derive` use, so the text this
+# plugin projects from a doc is the server's byte for byte. Same git source
+# and rev as `engram_wasm` above, so cargo links ONE engram_core. Renamed
+# because this crate's own lib is also called engram_core. Bump both revs
+# together and re-copy tests/fixtures/frontmatter_canonical.json too.
+shared_core = { package = "engram_core", git = "https://github.com/engram-app/Engram", rev = "a52ae80e7921f0b1230ced840c8ae58224762b62" }
 
 [profile.release]
 opt-level = "s"

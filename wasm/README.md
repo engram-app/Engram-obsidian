@@ -4,7 +4,8 @@ Pure-Rust core compiled to `wasm32-unknown-unknown` and inlined into `main.js`.
 Today: the attachment sync hash (`fnv1a_base64`), base64 encode, and
 attachment content formats v2 and v3 (segment AAD, layout and part-size rule,
 the plaintext digest, v3's per-segment zstd codec, ratio cap, segment index
-and reader rules), which come from the backend's own crates.
+and reader rules), and the canonical frontmatter block
+(`engram_core::frontmatter_emit`), which come from the backend's own crates.
 
 ## Layout
 
@@ -19,6 +20,12 @@ and reader rules), which come from the backend's own crates.
   glue is copied here: the NIF, this plugin and the web app run the same
   source. AES-GCM itself runs in WebCrypto (hardware AES on every target),
   see `src/direct-transfer-core/segments.ts`.
+- `shared_core` (the same pinned `engram_core`, renamed because this crate's
+  lib is also called engram_core): `src/frontmatter.rs` unpacks one framed
+  buffer (key order with repeats, values as JSON, degraded raw spans) for
+  `frontmatter_emit::emit`, the serializer the backend NIF and
+  `CrdtText.derive` use. Exports `fm_in_ptr`, `fm_emit`, `fm_out_ptr`;
+  `emitFrontmatter` (src/crdt/frontmatter-codec.ts) routes through it.
 - `src/wasm_abi.rs`: this crate's own exports. A plain `extern "C"` ABI (no
   wasm-bindgen, so no JS glue): JS copies input into a fixed 48 KiB window
   (`buf_ptr`) and gets a number back; base64 lands in a 64 KiB output window
@@ -41,8 +48,8 @@ release (`scripts/wasi-sdk-env.sh`, the same version and sha256 as the
 backend's wasm guard), fetched once into `~/.cache`. Only `ring`'s SHA-256 is
 reached, and the linked module imports nothing from its host. To take a new
 `engram_core`: bump `rev` in `Cargo.toml`, rebuild, and copy
-`native/engram_core/fixtures/segment_v2.json` and `segment_v3.json` from that
-same commit into `tests/fixtures/`; the `wasm core` lint job fails on a
+`native/engram_core/fixtures/segment_v2.json`, `segment_v3.json` and
+`frontmatter_canonical.json` from that same commit into `tests/fixtures/`; the `wasm core` lint job fails on a
 fixture that does not match the pinned rev and warns when main has moved past
 it.
 
@@ -62,15 +69,17 @@ pinning to stay reproducible.
 ## Runtime
 
 main.js carries the module gzip-compressed (`wasm/inline-wasm.mjs`, shared by
-esbuild, bun's tests and plain Node). `src/wasm-core.ts` loads it lazily, on
-the first attachment work that asks for it rather than at plugin load: the
+esbuild, bun's tests and plain Node). `src/wasm-core.ts` loads it lazily: the
+CRDT stack awaits it before it starts (main.ts), and attachment work asks too. The
 built-in DecompressionStream unpacks it, it instantiates asynchronously
 (Chromium refuses sync compiles over 4 KB on the main thread), runs a
 known-answer self-check, and only then switches callers over. If WebAssembly
 or DecompressionStream is missing (iOS before 16.4), a CSP blocks it, or the
 self-check fails, it logs once and every caller stays on JS; the
 attachment format callers have no JS copy by design, so they take the server
-routes (upload, `?raw=1` download) and the hash-match check is skipped.
+routes (upload, `?raw=1` download) and the hash-match check is skipped. The
+frontmatter block falls back to the `yaml` package's render, which can quote
+differently from the server.
 
 ## Plan
 
