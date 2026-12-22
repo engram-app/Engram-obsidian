@@ -12,13 +12,20 @@ import {
 	TFolder,
 	type WorkspaceLeaf,
 } from "obsidian";
-import { arrayBufferToBase64, base64ToArrayBuffer, type EngramApi, MAX_BATCH_FOLDERS } from "./api";
+import {
+	arrayBufferToBase64,
+	base64ToArrayBuffer,
+	type EngramApi,
+	MAX_BATCH_FOLDERS,
+	withTimeout,
+} from "./api";
 import { plaintextDigestHex } from "./attachment-transfer";
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
 import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { sameCanvas } from "./crdt/canvas-codec";
+import { DISK_LIMIT_MS } from "./crdt/disk-limit";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import {
 	flushTarget,
@@ -3015,8 +3022,28 @@ export class SyncEngine {
 	 *  no history (discovery) still writes the caller's text: the row body is
 	 *  all there is. */
 	async flushFromCrdt(path: string, content: string, loadedId?: string): Promise<boolean> {
-		return (await this.writeCrdtNote(path, content, loadedId)) !== null;
+		if (loadedId === undefined) return (await this.writeCrdtNote(path, content)) !== null;
+		// The pull and the create's answer can both write a first load. One at a
+		// time: the second must see what the first left and recorded (#804).
+		const normalized = normalizePath(path);
+		const before = this.fileLoads.get(normalized);
+		const load = (async () => {
+			if (before) await withTimeout(before, DISK_LIMIT_MS).catch(() => {});
+			return (await this.writeCrdtNote(path, content, loadedId)) !== null;
+		})();
+		this.fileLoads.set(normalized, load);
+		try {
+			return await load;
+		} finally {
+			if (this.fileLoads.get(normalized) === load) this.fileLoads.delete(normalized);
+		}
 	}
+
+	/** First loads being written now, per path: the last in line. */
+	private readonly fileLoads = this.track(
+		["vault", "destroy"],
+		new Map<string, Promise<boolean>>(),
+	);
 
 	/** The last editor of `path` closed: write the doc's text. Not over a file no
 	 *  sync has recorded: Obsidian saved the editor's text there on close, and by
@@ -3124,9 +3151,9 @@ export class SyncEngine {
 				return this.leaveToTyping(normalized, loadedId, resolved.base);
 			verbatim = resolved.text !== content;
 			content = resolved.text;
-			if (resolved.handled !== null || this.isUnsyncedNewFile(normalized)) {
-				still = resolved.disk;
-			}
+			// Also with nothing held: another write of this load may have just
+			// recorded the note, and the user typed since the check (#804).
+			still = resolved.disk;
 		}
 		const ask = verbatim ? undefined : latest;
 		if (ask) content = (await ask()) ?? content;

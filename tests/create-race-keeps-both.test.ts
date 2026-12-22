@@ -254,6 +254,47 @@ describe("a new note typed in the editor and closed before its upload", () => {
 	);
 });
 
+describe("the pull and the create's answer both write the first load", () => {
+	const P = "Race/Twice.md";
+	const LINE = "typed right after\n";
+	/** On a slow disk: the second write starts `gap` ms after the first, and the
+	 *  user types `ms` after the first one is recorded. */
+	async function round(gap: number, ms: number) {
+		const d = fmVault({ [P]: MINE }, inSession());
+		const id = d.ids.get(P) as string;
+		const { modify, process } = d.app.vault;
+		d.app.vault.cachedRead = async (f: { path: string }) => {
+			const text = d.disk.get(f.path) ?? "";
+			await settle(10);
+			return text;
+		};
+		d.app.vault.modify = (f: unknown, t: string) => settle(10).then(() => modify(f, t));
+		if (process)
+			d.app.vault.process = (f: unknown, fn: unknown) =>
+				settle(10).then(() => process(f, fn));
+		const record = d.engine.recordCrdtBaseline.bind(d.engine);
+		let typed = false;
+		d.engine.recordCrdtBaseline = (...args: any[]) => {
+			record(...args);
+			if (typed) return;
+			typed = true;
+			setTimeout(() => d.disk.set(P, `${d.disk.get(P)}${LINE}`), ms);
+		};
+		const one = d.engine.flushFromCrdt(P, API, ""); // the pull knows no id yet
+		await settle(gap);
+		await Promise.all([one, d.engine.applyPushedNoteUpdate(id, stateOf(API), "h1", 0)]);
+		await settle(120);
+		return { gap, ms, typed, stays: d.disk.get(P)?.includes(LINE), copies: d.copies };
+	}
+	test("a line typed right after the first write stays, one copy", async () => {
+		const gaps = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50];
+		const out = await Promise.all(
+			gaps.flatMap((gap) => [0, 4, 8, 12, 16, 20].map((ms) => round(gap, ms))),
+		);
+		expect(out.filter((r) => !r.typed || !r.stays || r.copies.join() !== MINE)).toEqual([]);
+	});
+});
+
 describe("the app closes before the copy is written", () => {
 	const P = "Race/Cut.md";
 	/** The next session, over the saved rows and docs. */

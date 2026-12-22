@@ -22,6 +22,7 @@ import { Lifetime } from "../lifetime";
 import { rlog } from "../remote-log";
 import { projectCanvas, seedCanvasInto } from "./canvas-codec";
 import { isDestroyedError, NoteDestroyedError } from "./destroyed-error";
+import { DISK_LIMIT_MS } from "./disk-limit";
 import {
 	CONTENT_KEY,
 	frontmatterOf,
@@ -51,8 +52,6 @@ export type DocKind = "note" | "canvas";
  *  origin on readSyncMessage; a raw applyRemoteUpdate (vault-channel fan-out)
  *  uses this shared marker so the same listener fires. */
 const REMOTE = Symbol("remote");
-/** How long one disk write may hold up a note's later writes and edits. */
-const FLUSH_LIMIT_MS = 30_000;
 /** Origin of a disk ingest's seed: a local change, but not an editor's, so
  *  it never arms the editor-echo window (`localHead`). */
 const DISK = Symbol("disk");
@@ -318,7 +317,7 @@ const ROOM_OPEN_REPORT_EVERY = 50;
 
 export interface ProviderRegistryOpts {
 	dbPrefix?: string;
-	/** Tests only: a shorter `FLUSH_LIMIT_MS`. */
+	/** Tests only: a shorter `DISK_LIMIT_MS`. */
 	flushLimitMs?: number;
 	/** Transport: base64 frame → wire for `noteId`. False when the socket isn't
 	 *  joined (provider buffers + flushes on rejoin). Read the CURRENT socket at
@@ -736,7 +735,7 @@ export class ProviderRegistry {
 	 *  each projecting afresh, so the text the doc held last is the one disk
 	 *  holds last (#804). A failed flush never blocks the next.
 	 *
-	 *  A disk call that never settles counts as failed after `FLUSH_LIMIT_MS`.
+	 *  A disk call that never settles counts as failed after `DISK_LIMIT_MS`.
 	 *  If it lands after all, it may have put an older text over a newer one, so
 	 *  the doc is flushed once more behind it. */
 	private queueFlush(noteId: string, entry: Entry): void {
@@ -771,7 +770,7 @@ export class ProviderRegistry {
 					settled = true;
 				});
 			try {
-				await withTimeout(writing, this.opts.flushLimitMs ?? FLUSH_LIMIT_MS);
+				await withTimeout(writing, this.opts.flushLimitMs ?? DISK_LIMIT_MS);
 			} catch (err) {
 				if (!settled && err instanceof RequestTimeoutError) {
 					if (!entry.flushHungLogged) {

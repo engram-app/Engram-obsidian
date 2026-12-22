@@ -72,7 +72,9 @@ sync or reinstall and takes the server's text with no copy.
 Under an id this device minted, the server's text is our own create coming back:
 what we sent is the base, so typing during the create merges and needs no copy.
 A create sent after the server announced its note goes out under that note's id
-and proves nothing. Text that lands while the interlock works gets another round
+and proves nothing. The pull and the create's answer can both write a first load:
+one at a time (`fileLoads`), so the second sees what the first left and recorded.
+Text that lands while the interlock works gets another round
 (at most 5) and goes into the same copy, and the write itself only replaces the
 text the interlock saw.
 Until that is settled the row says `unbanked: "undecided"`: no disk text is
