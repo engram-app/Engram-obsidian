@@ -697,3 +697,122 @@ describe("when a kept note is uploaded", () => {
 		expect(w.trashed).toEqual([]);
 	});
 });
+
+describe("two devices each kept their own note at the path", () => {
+	for (const path of ["Projects/Plan.md", "Boards/Map.canvas"]) {
+		const text = (id: string) =>
+			path.endsWith("canvas") ? CANVAS.replaceAll('"x"', `"${id}"`) : `${id}\n`;
+		/** Kept by this device, its upload still to come. */
+		const kept = async (body = text("mine")) => {
+			const w = world();
+			w.write(path, body);
+			const row = { hash: bytesHash(body), serverHash: "h" };
+			const s = w.start({ [path]: row }, {}, 0, true);
+			await s.engine.catchUp();
+			expect(w.uploads).toEqual([]);
+			return { w, s };
+		};
+		const theirs = (w: ReturnType<typeof world>, body = text("theirs")) =>
+			w.notes.set(path, { id: "id-other", body, seq: w.seq() + 1 });
+		const holding = (w: ReturnType<typeof world>, id: string) =>
+			[...w.disk].filter(([, e]) => e.body.includes(id)).map(([p]) => p);
+
+		for (const restarted of [false, true]) {
+			const when = restarted ? ", after a restart" : "";
+			test(`${path}: the other device's upload lands first${when}, ours is not lost`, async () => {
+				const { w, s: first } = await kept();
+				const s = restarted ? first.restart() : first;
+				theirs(w);
+				await s.engine.catchUp();
+				await waitFor(() => holding(w, "theirs").includes(path), "their note");
+				await settle();
+				expect(holding(w, "theirs")).toEqual([path]);
+				expect(holding(w, "mine").length).toBe(1);
+			});
+		}
+
+		test(`${path}: the other device's upload is the same text, so no copy is made`, async () => {
+			const { w, s } = await kept();
+			theirs(w, text("mine"));
+			await s.engine.catchUp();
+			const recorded = () => s.engine.exportSyncState()[path]?.hash !== 0;
+			await waitFor(recorded, "their note recorded");
+			await s.poll();
+			await settle();
+			expect([...w.disk.keys()]).toEqual([path]);
+			const row = s.engine.exportSyncState()[path];
+			expect(row?.hash).toBe(fnv1a(w.disk.get(path)?.body ?? ""));
+			expect(row?.unbanked).toBeUndefined();
+		});
+
+		test(`${path}: held at the note cap, uploaded once when it lifts`, async () => {
+			const { w, s } = await kept();
+			let open = false;
+			const gate = { isClosed: () => !open, isCapClosed: () => !open };
+			(s.engine as any).notesCapGate = { ...gate, namedWaitMs: () => null, createAcked() {} };
+			expect(s.engine.capBlocksCreate(path)).toBe(true);
+			await s.poll();
+			await s.poll();
+			expect(w.uploads).toEqual([]);
+
+			open = true;
+			await s.poll();
+			await s.poll();
+			expect(w.uploads).toEqual([path]);
+			expect(s.engine.exportSyncState()[path]?.unbanked).toBeUndefined();
+		});
+
+		test(`${path}: waiting through later passes and a restart, uploaded once under one id`, async () => {
+			const { w, s } = await kept();
+			s.ids.getOrMint(path);
+			const id = s.ids.get(path);
+			w.removeOnServer("elsewhere.md"); // the manifest moves on
+			const again = s.restart();
+			await again.engine.catchUp();
+			expect(again.ids.get(path)).toBe(id);
+			await again.poll();
+			await again.poll();
+			expect(w.uploads).toEqual([path]);
+			expect(w.trashed).toEqual([]);
+		});
+
+		test(`${path}: deleting ours before it uploads does not delete theirs`, async () => {
+			const { w, s } = await kept();
+			s.ids.getOrMint(path);
+			theirs(w);
+			const sent: unknown[] = [];
+			s.engine.setCrdtEnqueue((op) => void sent.push(op));
+			const file = w.disk.get(path)?.file;
+			if (!file) throw new Error("note missing");
+			w.disk.delete(path);
+			await s.engine.handleDelete(file);
+			expect(sent).toEqual([]);
+		});
+
+		test(`${path}: another device deleting its note there leaves ours readable`, async () => {
+			const { w, s } = await kept();
+			s.ids.getOrMint(path);
+			w.deletes.set("id-other", { path, seq: w.seq() + 1 });
+			await s.engine.catchUp();
+			await settle();
+			expect(holding(w, "mine").length).toBe(1);
+		});
+
+		test(`${path}: renamed before it uploads, it goes up once at the new path`, async () => {
+			const { w, s } = await kept();
+			const to = path.replace("/", "/Renamed ");
+			const old = w.disk.get(path);
+			if (!old) throw new Error("note missing");
+			w.disk.delete(path);
+			w.write(to, old.body);
+			const file = w.disk.get(to)?.file;
+			if (!file) throw new Error("note missing");
+			await s.engine.handleRename(file, path);
+			await s.poll();
+			await s.poll();
+			expect(w.uploads).toEqual([to]);
+			expect(w.trashed).toEqual([]);
+			expect([...w.disk.keys()]).toEqual([to]);
+		});
+	}
+});
