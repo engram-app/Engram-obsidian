@@ -13,6 +13,54 @@ export interface FileMeta {
 	hash?: string;
 }
 
+/** note_id -> the paths naming it. */
+class PathsById {
+	private readonly byId = new Map<string, string[]>();
+
+	get(id: string): readonly string[] {
+		return this.byId.get(id) ?? [];
+	}
+
+	add(id: string, path: string): void {
+		const at = this.byId.get(id);
+		if (!at) this.byId.set(id, [path]);
+		else if (!at.includes(path)) at.push(path);
+	}
+
+	remove(id: string, path: string): void {
+		const left = this.get(id).filter((p) => p !== path);
+		if (left.length > 0) this.byId.set(id, left);
+		else this.byId.delete(id);
+	}
+
+	clear(): void {
+		this.byId.clear();
+	}
+}
+
+/** Staged claims by path, also indexed by id, so asking where a note is staged
+ *  does not scan them (a folder move stages one per descendant). */
+class StagedClaims extends Map<string, FileMeta> {
+	readonly byId = new PathsById();
+
+	override set(path: string, meta: FileMeta): this {
+		this.delete(path);
+		this.byId.add(meta.note_id, path);
+		return super.set(path, meta);
+	}
+
+	override delete(path: string): boolean {
+		const held = this.get(path);
+		if (held) this.byId.remove(held.note_id, path);
+		return super.delete(path);
+	}
+
+	override clear(): void {
+		this.byId.clear();
+		super.clear();
+	}
+}
+
 /** Layered view over the shared `filemeta_v0` map.
  *
  * `NoteIdMap` is a plain `Map<path, id>` plus a reverse index. That cannot
@@ -43,7 +91,7 @@ export interface FileMeta {
  * the rename is promoted. There is nothing to re-mint.
  */
 export class SyncStore {
-	private readonly overlay = new Map<string, FileMeta>();
+	private readonly overlay = new StagedClaims();
 	private readonly deleteSet = new Set<string>();
 	/** old path -> where it went, and WHICH entry moved.
 	 *
@@ -84,6 +132,22 @@ export class SyncStore {
 	 *  resolution only and must never publish a deletion. */
 	private readonly renamedAway = new Set<string>();
 
+	/** note_id -> every COMMITTED path naming it. Built on first use, then kept
+	 *  current from the map's own events, so publishing a claim can drop the
+	 *  note's other entries without scanning the vault. */
+	private committed: PathsById | null = null;
+
+	private committedPaths(id: string): readonly string[] {
+		if (!this.committed) {
+			const index = new PathsById();
+			this.map.forEach((meta, path) => {
+				index.add(meta.note_id, path);
+			});
+			this.committed = index;
+		}
+		return this.committed.get(id);
+	}
+
 	/** Claims the shared doc deleted while it still had PENDING structs: the
 	 *  opposite of a hiding layer, it keeps a claim visible.
 	 *
@@ -106,8 +170,7 @@ export class SyncStore {
 	 *  so `reconcileNoteIdMapFromManifest`, whose whole purpose is repairing a
 	 *  cross-wire, unclaimed one of the two notes it was fixing. */
 	private stagedHolds(id: string): boolean {
-		for (const meta of this.overlay.values()) if (meta.note_id === id) return true;
-		return false;
+		return this.overlay.byId.get(id).length > 0;
 	}
 
 	/** id -> path, over committed + overlay. Rebuilt on demand rather than
@@ -168,6 +231,10 @@ export class SyncStore {
 			for (const [key, change] of event.changes.keys) {
 				this.forgotten.delete(key);
 				this.parked.delete(key);
+				const was = (change.oldValue as FileMeta | undefined)?.note_id;
+				if (was) this.committed?.remove(was, key);
+				const now = this.map.get(key)?.note_id;
+				if (now) this.committed?.add(now, key);
 				if (pending && change.action === "delete" && change.oldValue) {
 					this.parked.set(key, change.oldValue as FileMeta);
 				}
@@ -608,6 +675,17 @@ export class SyncStore {
 	/** Stage a delete AND publish it. For a note the user actually deleted. */
 	delete(path: string): void {
 		const resolved = this.resolvePath(path);
+		// The NOTE is gone, not just this path: `commit()` may have kept its old
+		// claim published while the new one was held. The id never comes from the
+		// data.json cache: a stale one could unclaim a live note.
+		const id = (this.overlay.get(resolved) ?? this.map.get(resolved))?.note_id;
+		if (id) {
+			for (const at of this.overlay.byId.get(id)) this.overlay.delete(at);
+			// Another note may be staged at one of them by now.
+			for (const at of this.committedPaths(id)) {
+				if (!this.overlay.has(at)) this.deleteSet.add(at);
+			}
+		}
 		this.deleteSet.add(resolved);
 		this.overlay.delete(resolved);
 		this.reverse = null;
@@ -659,6 +737,13 @@ export class SyncStore {
 			this.deleteSet.delete(newPath);
 			this.reverse = null;
 			return;
+		}
+
+		// A claim is a MOVE: this note is staged at one path only. Its COMMITTED
+		// entries elsewhere (`oldPath` can be a stale cached path) go when this
+		// claim is published, see `commit()`. Not before: the claim may be held.
+		for (const path of this.overlay.byId.get(meta.note_id)) {
+			if (path !== newPath) this.overlay.delete(path);
 		}
 
 		// Only a rename we actually hold an entry for removes the old key.
@@ -813,6 +898,12 @@ export class SyncStore {
 	 *  deleted and re-added (delete then create, same tick) ends up present.
 	 *  `pendingUpload` deliberately survives — see `confirmUpload`.
 	 *
+	 *  A CLAIM IS A MOVE: publishing one drops every other committed entry for
+	 *  its note in the same transaction, the server's rule (`Identity.mutate`).
+	 *  Decided here and not when staged, because the room can deliver an entry
+	 *  while the claim is held; two entries for one id made the server's
+	 *  projection skip the note on every pass (Engram#3216).
+	 *
 	 *  CLAIM AFTER ACK: an overlay entry whose id is still `pendingUpload` is
 	 *  NOT promoted. It stays staged (reads, `getOrMint`, `entries()` and so
 	 *  data.json still see it) and is published by the first commit after
@@ -828,12 +919,28 @@ export class SyncStore {
 		const held = this.holdsCommit ?? (() => false);
 		const keep = (path: string, meta: FileMeta) =>
 			this.pendingUpload.has(meta.note_id) || held(path);
+		// A note whose new claim is held keeps its published one until then:
+		// removing it now unclaimed the note on every device, for good if the
+		// ack never came.
+		const remove = (path: string) => {
+			if (held(path)) return;
+			const meta = this.map.get(path);
+			if (meta && this.overlay.byId.get(meta.note_id).some((at) => keep(at, meta))) return;
+			this.map.delete(path);
+		};
 
 		this.map.doc?.transact(() => {
-			for (const from of this.renamedAway) if (!held(from)) this.map.delete(from);
-			for (const path of this.deleteSet) if (!held(path)) this.map.delete(path);
+			for (const from of this.renamedAway) remove(from);
+			for (const path of this.deleteSet) remove(path);
 			for (const [path, meta] of this.overlay) {
-				if (!keep(path, meta)) this.map.set(path, meta);
+				if (keep(path, meta)) continue;
+				for (const other of this.committedPaths(meta.note_id)) {
+					// Id-checked: another note may live there by now.
+					if (other !== path && this.map.get(other)?.note_id === meta.note_id) {
+						this.map.delete(other);
+					}
+				}
+				this.map.set(path, meta);
 			}
 		}, origin);
 
