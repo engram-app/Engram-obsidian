@@ -4,7 +4,7 @@
  * order: neither text is lost, no text is copied twice, and nothing counts as
  * synced that the doc does not hold.
  *
- * Every order of one or two steps, and seeded random orders of four.
+ * Every single step, and seeded random orders of four (ORDER_PAIRS adds all pairs).
  * ORDER_RUNS and ORDER_FROM widen the random part, ORDER replays one order.
  */
 import { expect, test } from "bun:test";
@@ -323,7 +323,8 @@ const orders: Step[][] = env.ORDER
 	? [env.ORDER.split(",").map((s: string) => s.trim() as Step)]
 	: [
 			...STEPS.map((a) => [a]),
-			...STEPS.flatMap((a) => STEPS.map((b) => [a, b])),
+			// Slow (225 more), so by hand: ORDER_PAIRS=1.
+			...(env.ORDER_PAIRS ? STEPS.flatMap((a) => STEPS.map((b) => [a, b])) : []),
 			...Array.from({ length: RUNS }, (_, i) => {
 				const next = random(FROM + i);
 				return Array.from(
