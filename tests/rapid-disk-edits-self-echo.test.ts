@@ -10,13 +10,15 @@
  * or skipped as an echo), the next edit meets the stale base. Three writers
  * then make a copy; there is one test for each.
  */
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import "fake-indexeddb/auto";
+import * as decoding from "lib0/decoding";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
 import type { EngramApi } from "../src/api";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import type { ProviderRegistry } from "../src/crdt/provider-registry";
+import { fromB64 } from "../src/crdt/wire";
 import { createCrdtWiring } from "../src/crdt/wiring";
 import { fnv1a, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
@@ -24,6 +26,7 @@ import { DEFAULT_SETTINGS } from "../src/types";
 const PATH = "ticks.md";
 const START = "ticks start";
 let runs = 0;
+const settle = () => new Promise((r) => setTimeout(r, 50));
 let reg: ProviderRegistry | null = null;
 
 afterEach(async () => {
@@ -31,9 +34,30 @@ afterEach(async () => {
 	reg = null;
 });
 
-async function setup(serverHash?: string) {
-	const ID = `id-self-echo-${++runs}`;
-	const disk = new Map<string, string>([[PATH, START]]);
+/** The Yjs update inside a sync frame. */
+function updateOf(b64: string): Uint8Array {
+	const dec = decoding.createDecoder(fromB64(b64));
+	decoding.readVarUint(dec); // message kind
+	decoding.readVarUint(dec); // sync step
+	return decoding.readVarUint8Array(dec);
+}
+
+/** What outlives an app restart: disk, IndexedDB, the resend marks, sync state. */
+interface Kept {
+	ID: string;
+	disk: Map<string, string>;
+	server: Y.Doc;
+	marks: Map<string, unknown>;
+	syncState: any;
+}
+
+async function setup(serverHash?: string, kept?: Kept) {
+	const ID = kept?.ID ?? `id-self-echo-${++runs}`;
+	const disk = kept?.disk ?? new Map<string, string>([[PATH, START]]);
+	const marks = kept?.marks ?? new Map<string, unknown>();
+	/** The live socket: `up` delivers, `refused` is a topic that is not joined,
+	 *  `lost` takes the frame and the server never applies it. */
+	const net = { mode: "up" as "up" | "refused" | "lost" };
 	const files = new Map<string, TFile>();
 	const fileFor = (p: string) => {
 		const f = files.get(p) ?? new TFile(p);
@@ -66,6 +90,7 @@ async function setup(serverHash?: string) {
 		workspace: { getActiveViewOfType: () => null },
 	} as any;
 
+	const server = kept?.server ?? new Y.Doc();
 	const map = new NoteIdMap();
 	const engine = new SyncEngine(
 		app,
@@ -79,20 +104,43 @@ async function setup(serverHash?: string) {
 		syncEngine: engine,
 		canSendLive: () => true,
 		isBound: () => false,
-		sendCrdt: () => true,
+		resendStore: {
+			load: (key: string) => marks.get(key),
+			save: (key: string, value: unknown) => void marks.set(key, value),
+		},
+		sendCrdt: (_id: string, b64: string) => {
+			if (net.mode === "refused") return false;
+			const dec = decoding.createDecoder(fromB64(b64));
+			decoding.readVarUint(dec);
+			if (net.mode === "up" && decoding.readVarUint(dec) === 2) {
+				Y.applyUpdate(server, updateOf(b64));
+			}
+			return true;
+		},
 	} as any);
 	reg = wiring.manager as ProviderRegistry;
 	engine.setCrdtManager(reg);
 	engine.setNoteIdMap(map);
 	engine.setLiveBoundCheck(() => false);
-	engine.setCrdtLiveCheck(() => true);
+	engine.setCrdtLiveCheck(() => net.mode !== "refused");
+	engine.setCrdtEnrollment(wiring.enrollment);
+	engine.setCrdtPorts({
+		docUpdate: async (_id: string, b64: string) => {
+			if (net.mode !== "up") throw new Error("not joined");
+			Y.applyUpdate(server, updateOf(b64));
+			return { head: "h" };
+		},
+	} as any);
 	engine.setReady();
 	map.set(PATH, ID);
-	engine.importSyncState({ [PATH]: { hash: fnv1a(START), crdtHead: "h", serverHash } } as any);
-
-	const server = new Y.Doc();
-	server.getText("content").insert(0, START);
-	await reg.applyRemoteUpdate(ID, Y.encodeStateAsUpdate(server));
+	engine.importSyncState(
+		kept?.syncState ?? { [PATH]: { hash: fnv1a(START), crdtHead: "h", serverHash } },
+	);
+	reg.setConnected(true);
+	if (!kept) {
+		server.getText("content").insert(0, START);
+		await reg.applyRemoteUpdate(ID, Y.encodeStateAsUpdate(server));
+	}
 	const registry = reg;
 	return {
 		disk,
@@ -118,6 +166,32 @@ async function setup(serverHash?: string) {
 		push: () => engine.pushFile(fileFor(PATH)),
 		/** The server sends back ops this device already holds. */
 		selfEcho: (update: Uint8Array) => engine.applyPushedNoteUpdate(ID, update, "h"),
+		net,
+		serverText: () => server.getText("content").toString(),
+		/** An edit made while the app was closed, found at startup. */
+		coldEdit: () =>
+			engine.foldColdEdit(
+				fileFor(PATH),
+				ID,
+				disk.get(PATH) ?? "",
+				async () => disk.get(PATH) ?? "",
+			),
+		/** The crdt topic joined again. */
+		rejoin: async () => {
+			net.mode = "up";
+			registry.setConnected(false);
+			engine.reopenRoomsOnRejoin([]);
+			registry.setConnected(true);
+			await engine.flushQueue();
+			await settle();
+		},
+		sweep: () => engine.selfHealSweep(),
+		/** Quit now, start again with what survives. */
+		restart: async () => {
+			const syncState = structuredClone(engine.exportSyncState());
+			await registry.destroyAll();
+			return setup(undefined, { ID, disk, server, marks, syncState });
+		},
 		docState: () => registry.encodeStateAsUpdate(ID),
 		docText: () => registry.projectedText(ID),
 		copies: () => [...disk.keys()].filter((p) => p.includes("(conflict")),
@@ -195,4 +269,76 @@ test("control: the same edits with T2's push in between stay clean", async () =>
 	await n.push();
 
 	expect({ copies: n.copies(), disk: n.disk.get(PATH) }).toEqual({ copies: [], disk: all });
+});
+
+test("an edit made while the app was closed is a merge base too", async () => {
+	const n = await setup();
+	n.append(" T1.");
+	await n.coldEdit();
+	n.append(" T2.");
+	await n.push();
+	expect({ copies: n.copies(), disk: n.disk.get(PATH), server: n.serverText() }).toEqual({
+		copies: [],
+		disk: `${START} T1. T2.`,
+		server: `${START} T1. T2.`,
+	});
+});
+
+// The capture records the baseline, so the edit's own push skips as an echo.
+// Nothing but the capture's delivery carries it from there.
+describe("a captured edit reaches the server although its push skips", () => {
+	const want = `${START} T1. T2.`;
+
+	/** T1 synced, then T2 captured by T1's echo with the socket in `mode`. */
+	async function captured(mode: "up" | "refused" | "lost") {
+		const n = await setup();
+		n.append(" T1.");
+		await n.push();
+		const echoOfT1 = await n.docState();
+		expect(n.serverText()).toBe(`${START} T1.`);
+		n.net.mode = mode;
+		n.append(" T2.");
+		await n.selfEcho(echoOfT1);
+		expect(await n.push()).toBe(false); // the echo skip
+		return n;
+	}
+
+	test("channel up", async () => {
+		const n = await captured("up");
+		expect(n.serverText()).toBe(want);
+	});
+
+	test("channel down: delivered after the reconnect", async () => {
+		const n = await captured("refused");
+		expect(n.serverText()).toBe(`${START} T1.`);
+		await n.rejoin();
+		expect(n.serverText()).toBe(want);
+	});
+
+	test("the server drops the frame, the socket stays up: the periodic sweep re-sends", async () => {
+		const n = await captured("lost");
+		expect(n.serverText()).toBe(`${START} T1.`);
+		n.net.mode = "up";
+		await n.sweep();
+		expect(n.serverText()).toBe(want);
+	});
+
+	test("the server drops the frame, then the socket rejoins", async () => {
+		const n = await captured("lost");
+		await n.rejoin();
+		expect(n.serverText()).toBe(want);
+	});
+
+	for (const mode of ["refused", "lost"] as const) {
+		test(`the app restarts before the ack (frame ${mode})`, async () => {
+			const n = await (await captured(mode)).restart();
+			expect(n.serverText()).toBe(`${START} T1.`);
+			await n.rejoin();
+			expect({ server: n.serverText(), disk: n.disk.get(PATH), copies: n.copies() }).toEqual({
+				server: want,
+				disk: want,
+				copies: [],
+			});
+		});
+	}
 });

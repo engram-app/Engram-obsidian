@@ -3433,6 +3433,60 @@ export class SyncEngine {
 		}
 	}
 
+	/** Fold a disk edit into the note's doc and record what the doc took as the
+	 *  baseline. Every disk ingest of a server-known note goes through here: a
+	 *  fold that records nothing leaves the merge base behind the doc, and the
+	 *  next edit then clashes with this one and lands in a "(conflict)" copy
+	 *  (#817).
+	 *
+	 *  The baseline makes the edit's own push skip as an echo, so delivery is
+	 *  the doc's: a frame the socket refuses is queued
+	 *  (`recordUndeliveredCrdtEdit`), and one it took but the server never acked
+	 *  is re-sent on the next join (`resendUnacked`, persisted). A note the
+	 *  server does not hold yet records nothing: its create carries the edit,
+	 *  and a baseline would skip that push. */
+	private async foldDiskEdit(
+		file: TFile,
+		noteId: string,
+		disk: string,
+		reread?: () => Promise<string>,
+	): Promise<string | null> {
+		if (!this.crdt) return null;
+		const consumed = await this.crdt.applyLocalEdit(noteId, disk, undefined, reread);
+		if (consumed !== null && this.hasServerNote(noteId)) {
+			this.recordCrdtBaseline(normalizePath(file.path), consumed);
+		}
+		return consumed;
+	}
+
+	/** `foldDiskEdit` outside a push. While the crdt topic is down the fold's
+	 *  live send is dropped, and the edit's push echo-skips, so queue the note:
+	 *  the next flush ships the merged doc. */
+	private async foldAndQueue(
+		file: TFile,
+		noteId: string,
+		disk: string,
+		reread: () => Promise<string>,
+	): Promise<string | null> {
+		const consumed = await this.foldDiskEdit(file, noteId, disk, reread);
+		if (!(this.crdtLive?.() ?? true)) {
+			await this.enqueueCrdtEdit(file, noteId);
+			void this.flushQueue();
+		}
+		return consumed;
+	}
+
+	/** An edit made while the app was closed, found at startup. In the note's
+	 *  lane, so it never interleaves with a fan-out or a push. */
+	foldColdEdit(
+		file: TFile,
+		noteId: string,
+		disk: string,
+		reread: () => Promise<string>,
+	): Promise<string | null> {
+		return this.serial.run(noteId, () => this.foldAndQueue(file, noteId, disk, reread));
+	}
+
 	/** Capture an un-pushed on-disk edit into the Y.Doc BEFORE a fanned-out or
 	 *  cold-received remote update flushes to disk, so CRDT MERGES the local
 	 *  drift instead of the remote projection overwriting it (BUG 2: a
@@ -3472,22 +3526,7 @@ export class SyncEngine {
 			// Live reread: `disk` is a frozen snapshot and the manager's entry
 			// await can span a concurrent remote merge — same stale-snapshot
 			// revert class as pushFile/test_83 (review sync.ts:153 altitude).
-			await this.crdt.applyLocalEdit(noteId, disk, undefined, () =>
-				this.app.vault.cachedRead(file),
-			);
-			// The seeded drift ships live via manager.onUpdate -> sendCrdt ONLY
-			// when the crdt topic is joined. In the reconnect window where the sync
-			// topic delivered THIS fan-out but the crdt topic has not re-joined yet
-			// (`!crdtLive()`), that update is dropped — and once the caller's
-			// flushFromCrdt advances the baseline to the merged disk content, the
-			// debounced pushFile echo-skips, stranding the drift until the note's
-			// next edit. Durably queue it (noteId-keyed, dedup) so the next flush
-			// ships the merged Y.Doc state regardless. Mirrors pushFile's own
-			// channel-down handling; `file` is a TFile past the guard above.
-			if (!(this.crdtLive?.() ?? true)) {
-				await this.enqueueCrdtEdit(file, noteId);
-				void this.flushQueue();
-			}
+			await this.foldAndQueue(file, noteId, disk, () => this.app.vault.cachedRead(file));
 		} catch (e) {
 			rlog().warn(
 				"crdt",
@@ -9040,7 +9079,6 @@ export class SyncEngine {
 				if (this.crdt && noteId && !mintedNow && this.hasServerNote(noteId)) {
 					// In the note's lane, so this fold never interleaves with a
 					// fan-out's capture and flush for the same note.
-					const crdt = this.crdt;
 					const consumed = await this.serial.run(noteId, () =>
 						routeModify(
 							{
@@ -9051,27 +9089,20 @@ export class SyncEngine {
 								// frozen closure would defeat that guard (e2e test_83).
 								readContent: () => this.app.vault.cachedRead(file),
 							},
-							crdt,
+							{
+								applyLocalEdit: (id, content, _hasLca, reread) =>
+									this.foldDiskEdit(file, id, content, reread),
+							},
 							MAX_CRDT_NOTE_BYTES,
 						),
 					);
 					if (consumed !== null) {
-						// Record the transmitted content's hash as the echo-hash baseline
-						// (final review IMPORTANT-4). Without this, the hoisted echo-hash
-						// gate above keeps comparing against the last-FLUSHED baseline
-						// (discovery/pull) instead of the last-TRANSMITTED content: an
-						// edit followed by an undo back to that stale baseline hash-
-						// matches and is echo-skipped, so the revert never reaches the
-						// Y.Doc. Merges onto the entry as read at stamp time so
-						// version/serverHash survive — including ones a concurrent
-						// converged stamp wrote during the awaited routeModify (the old
-						// pre-await `existing` spread silently dropped those). Hash what
-						// the manager actually CONSUMED, not this function's pre-guard
-						// disk read — with a live reread those differ whenever a remote
-						// merge landed mid-guard, and stamping the stale hash would
-						// echo-skip a later revert back to that exact content (review
-						// sync.ts:2113).
-						this.recordCrdtBaseline(normalizePath(file.path), consumed);
+						// `foldDiskEdit` recorded what the doc CONSUMED as the echo baseline
+						// (final review IMPORTANT-4). Against the last-FLUSHED baseline an
+						// edit followed by an undo back to it would hash-match and echo-skip,
+						// so the revert would never reach the Y.Doc. Consumed, not this
+						// function's earlier disk read: with a live reread they differ
+						// whenever a remote merge landed mid-guard (review sync.ts:2113).
 						// Register the doc with the server even when applyLocalEdit produced
 						// NO Yjs update — a brand-new EMPTY note seeds "" into Y.Text, which
 						// is a no-op, so nothing is transmitted and the note would never reach

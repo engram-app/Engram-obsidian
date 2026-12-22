@@ -48,3 +48,9 @@ The first tests spied on calls and stayed green with the guards removed. They pr
 - dropping the `syncState.has` gate: "first-sync discovery with no syncState row"
 
 Rule: for any echo or guard fix, mutate the guard away and confirm a test goes red before calling it covered.
+
+## A fold must record its baseline (#817)
+
+Every disk edit folded into the doc goes through `foldDiskEdit`, which records what the doc took as the baseline and merge base. Before #817 the drift capture (`captureDiskDriftBeforeRemote`) and the cold-start reconcile dropped that value. When the server's echo of our own edit arrived after the next disk edit, the capture took that edit, the echo changed nothing, and no flush recorded it. If the edit's own push was then held behind a staged convergence or skipped, the base stayed one edit behind the doc, and the following edit looked like a clash: a `(conflict <stamp>)` copy with one writer, and the edit missing from the note.
+
+Recording makes the edit's push skip as an echo, so the doc's own delivery must carry it: refused frames are queued, unacked ones are re-sent. `tests/rapid-disk-edits-self-echo.test.ts` covers channel up, down, frame dropped and app restart.

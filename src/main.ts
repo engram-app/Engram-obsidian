@@ -1469,7 +1469,13 @@ export default class EngramSyncPlugin extends Plugin {
 									reread: () => this.app.vault.cachedRead(file),
 								},
 								{
-									applyLocalEdit: crdt.applyLocalEdit.bind(crdt),
+									applyLocalEdit: (id, content, _hasLca, reread) =>
+										this.syncEngine.foldColdEdit(
+											file,
+											id,
+											content,
+											reread ?? (() => this.app.vault.cachedRead(file)),
+										),
 									getText: crdt.getText.bind(crdt),
 									projectedText: crdt.projectedText.bind(crdt),
 									// STEP1 only for a live-bound (open) note. A drifted-but-idle
