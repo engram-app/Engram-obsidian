@@ -332,6 +332,30 @@ describe("the app closes before the copy is written", () => {
 	});
 });
 
+test("the copy fails: later edits of the undecided file do not delete the server's text", async () => {
+	const PATH = "Race/Undecided.md";
+	const d = fmVault({ [PATH]: MINE }, inSession());
+	const ID = d.ids.get(PATH) as string;
+	const keep = d.engine.writeDriftConflictCopy;
+	d.engine.writeDriftConflictCopy = async () => {
+		throw new Error("disk full");
+	};
+	await d.engine.applyPushedNoteUpdate(ID, stateOf(API), "h", 0).catch(() => {});
+	await settle();
+	d.engine.writeDriftConflictCopy = keep;
+	expect(d.engine.isLoadUndecided(ID)).toBe(true);
+	d.engine.setCrdtHead(PATH, "h"); // the server's record is known: edits may go out
+	for (const line of ["one\n", "two\n"]) {
+		d.disk.set(PATH, `${d.disk.get(PATH)}${line}`);
+		await d.engine.pushFile(d.files.get(PATH), true);
+		await settle();
+	}
+	expect(await d.reg.projectedText(ID)).toContain("api-content");
+	const mine = [d.disk.get(PATH), ...d.copies].join("");
+	for (const text of ["plugin-content", "one", "two"]) expect(mine).toContain(text);
+	await d.reg.destroyAll();
+});
+
 describe("first sync of an existing vault, no baselines", () => {
 	const N = 1000;
 	async function firstSync(
