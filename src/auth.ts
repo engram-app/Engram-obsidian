@@ -1,4 +1,5 @@
 import { arrayBufferToBase64 } from "./base64";
+import { fnv1a } from "./content-hash";
 import { errMsg, NotAuthenticatedError, statusOf } from "./error-util";
 import { rlog } from "./remote-log";
 /**
@@ -84,6 +85,20 @@ export function newRefreshToken(): string {
 		.replace(/\//g, "_")
 		.replace(/=+$/, "");
 	return `engram_rt_${body}`;
+}
+
+/** The saved form of a pending token: the token plus a fingerprint of the
+ *  refresh token it replaces. The server refuses a pair from two logins, which
+ *  is a sign-out, and saved state can hold one: 1.46.0 leaves the field alone
+ *  when it relinks, and a synced or half-written store mixes old and new. */
+export function bindPending(next: string, refreshToken: string): string {
+	return `${next}.${fnv1a(refreshToken).toString(16)}`;
+}
+
+/** The pending token in `saved`, or null when it is not for `refreshToken`. */
+export function pendingFor(saved: string | undefined, refreshToken = ""): string | null {
+	const next = saved?.split(".")[0];
+	return next && saved === bindPending(next, refreshToken) ? next : null;
 }
 
 /** The token state persisted after each refresh so a reload can restore it. */
@@ -193,6 +208,10 @@ export class OAuthAuth implements AuthProvider {
 		this.disposed = true;
 	}
 
+	isDisposed(): boolean {
+		return this.disposed;
+	}
+
 	/** Wait for any in-flight refresh to finish (success or failure) WITHOUT
 	 *  starting one. A swap site that intends to KEEP this chain (backend-mode
 	 *  switch stashes it for switch-back) must settle before capturing
@@ -238,8 +257,7 @@ export class OAuthAuth implements AuthProvider {
 	 *  before it is sent. A failed save is retried on the next attempt and never
 	 *  blocks this one: it costs the recovery, not the refresh. */
 	private async nextRefreshToken(store: PendingRefreshStore): Promise<string> {
-		// Equal means a crash hit between the two writes of the last rotation.
-		if (!this.pendingNext || this.pendingNext === this.refreshToken) {
+		if (!this.pendingNext) {
 			this.pendingNext = newRefreshToken();
 			this.pendingSaved = false;
 		}

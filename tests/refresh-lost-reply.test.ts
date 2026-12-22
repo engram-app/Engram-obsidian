@@ -11,10 +11,17 @@
  */
 import { beforeEach, describe, expect, type Mock, mock, spyOn, test } from "bun:test";
 import { requestUrl } from "obsidian";
-import { type AuthProvider, newRefreshToken, OAuthAuth } from "../src/auth";
+import {
+	type AuthProvider,
+	bindPending,
+	newRefreshToken,
+	OAuthAuth,
+	pendingFor,
+} from "../src/auth";
+import { applyApiUrlChange, pluginSwitchTarget } from "../src/auth-state";
 import EngramSyncPlugin from "../src/main";
 import { rlog } from "../src/remote-log";
-import { loadSecrets, type SecretStore } from "../src/secret-store";
+import { loadSecrets, type SecretStore, settingsForDisk } from "../src/secret-store";
 import { DEFAULT_SETTINGS, type EngramSyncSettings } from "../src/types";
 
 const TOKEN_SHAPE = /^engram_rt_[A-Za-z0-9_-]{43}$/;
@@ -79,6 +86,8 @@ interface Harness {
 	authProvider: AuthProvider | null;
 	saveSettings: Mock<() => Promise<void>>;
 	createAuthProvider(): AuthProvider | null;
+	discardVaultScopedState(vaultId: string | null): Promise<void>;
+	clearAuthAndPromptRelink(reason: string, notify: boolean): Promise<void>;
 	savePluginData(): Promise<void>;
 	saveOAuthTokens(rt: string, vaultId: string, email: string): Promise<void>;
 	clearOAuthTokens(): Promise<void>;
@@ -94,6 +103,7 @@ function start(disk: Disk, store: SecretStore | null, over?: Partial<EngramSyncS
 		JSON.stringify({ ...DEFAULT_SETTINGS, ...raw }),
 	) as EngramSyncSettings;
 	loadSecrets(settings, raw as Record<string, unknown>, store);
+	if (over) disk.files.set(DATA, JSON.stringify({ settings: settingsForDisk(settings, store) }));
 	const plugin = Object.assign(Object.create(EngramSyncPlugin.prototype), {
 		settings,
 		secretStore: store,
@@ -132,6 +142,9 @@ const signedIn: Partial<EngramSyncSettings> = {
 	userEmail: "u@example.com",
 };
 
+/** The next token `s` would resend with its refresh token. */
+const pending = (s?: EngramSyncSettings) => pendingFor(s?.pendingRefreshToken, s?.refreshToken);
+
 const refresh = (p: Harness) => (p.authProvider as OAuthAuth).getToken();
 const refreshFails = (p: Harness) => expect(refresh(p)).rejects.toThrow();
 
@@ -160,7 +173,7 @@ for (const [name, makeStore] of [
 			});
 			await refresh(start(disk, store, {}));
 			expect(sent()[0].next_refresh_token).toMatch(TOKEN_SHAPE);
-			expect(reloaded?.pendingRefreshToken).toBe(sent()[0].next_refresh_token as string);
+			expect(pending(reloaded)).toBe(sent()[0].next_refresh_token as string);
 			expect(reloaded?.refreshToken).toBe("engram_rt_old");
 		});
 
@@ -239,7 +252,7 @@ for (const [name, makeStore] of [
 				request.mockImplementation(lost);
 				const p = start(disk, store, {});
 				await refreshFails(p);
-				expect(p.settings.pendingRefreshToken).toMatch(TOKEN_SHAPE);
+				expect(pending(p.settings)).toMatch(TOKEN_SHAPE);
 				await act(p);
 				expect(p.settings.pendingRefreshToken).toBeUndefined();
 				expect(start(disk, store).settings.pendingRefreshToken || "").toBe("");
@@ -290,7 +303,7 @@ describe("saving the next token", () => {
 		disk.failWrites = false;
 		await refreshFails(p);
 		expect(sent()[1]).toEqual(sent()[0]);
-		expect(disk.settings().pendingRefreshToken).toBe(sent()[0].next_refresh_token);
+		expect(pending(start(disk, null).settings)).toBe(sent()[0].next_refresh_token as string);
 	});
 
 	test("an already saved pending token is not written again", async () => {
@@ -301,6 +314,41 @@ describe("saving the next token", () => {
 		const writes = disk.writes;
 		await refreshFails(p);
 		expect(disk.writes).toBe(writes);
+	});
+
+	test("with a keychain the whole data.json is not written for it", async () => {
+		const disk = new Disk();
+		const store = new MemStore();
+		request.mockImplementation(lost);
+		await refreshFails(start(disk, store, {}));
+		expect(disk.writes).toBe(0);
+		expect(pending(start(disk, store).settings)).toBe(sent()[0].next_refresh_token as string);
+	});
+
+	test("a keychain that refuses the write falls back to data.json", async () => {
+		const disk = new Disk();
+		const store = new MemStore();
+		store.setSecret = () => {
+			throw new Error("locked");
+		};
+		request.mockImplementation(lost);
+		await refreshFails(start(disk, store, {}));
+		await refreshFails(start(disk, store));
+		expect(sent()[1]).toEqual(sent()[0]);
+	});
+
+	test("a pending token left by another login is not sent", async () => {
+		// 1.46.0 does not know the field: a relink there leaves it behind. The
+		// server refuses a pair from two logins, which would be a sign-out.
+		const stale = newRefreshToken();
+		for (const store of [null, new MemStore()]) {
+			request.mockReset();
+			request.mockImplementation(accepts);
+			const pendingRefreshToken = bindPending(stale, "engram_rt_before_downgrade");
+			await refresh(start(new Disk(), store, { pendingRefreshToken }));
+			expect(sent()[0].next_refresh_token).toMatch(TOKEN_SHAPE);
+			expect(sent()[0].next_refresh_token).not.toBe(stale);
+		}
 	});
 
 	test("a pending token equal to the refresh token is replaced", async () => {
@@ -354,6 +402,46 @@ describe("a provider being replaced", () => {
 		expect(rotated).not.toHaveBeenCalled();
 		expect(auth.getRefreshToken()).toBe("rt");
 	});
+
+	for (const [name, act, kept] of [
+		[
+			"relink",
+			(p) => p.saveOAuthTokens("engram_rt_relinked", "v2", "u@example.com"),
+			"engram_rt_relinked",
+		],
+		["disconnect", (p) => p.clearAuthAndPromptRelink("test", false), ""],
+		["backend switch", (p) => p.switchBackendMode("selfhost"), ""],
+		[
+			"server change",
+			(p) =>
+				applyApiUrlChange(
+					pluginSwitchTarget(p as unknown as Parameters<typeof pluginSwitchTarget>[0]),
+					"https://self.example",
+					() => p.savePluginData(),
+				),
+			"",
+		],
+	] as [string, (p: Harness) => Promise<unknown>, string][]) {
+		test(`${name}: the old provider is retired before the vault reset is awaited`, async () => {
+			// An answer that lands during that await used to write the old login's
+			// tokens over the new one, and a new refresh went to the new server.
+			request.mockImplementation(accepts);
+			const p = start(new Disk(), null, {});
+			const old = p.authProvider as OAuthAuth;
+			const reset = p.discardVaultScopedState;
+			let refused = false;
+			p.discardVaultScopedState = async (id) => {
+				await old.getToken().catch(() => {
+					refused = true;
+				});
+				await reset.call(p, id);
+			};
+			await act(p);
+			expect(refused).toBe(true);
+			expect(sent()).toHaveLength(0);
+			expect(p.settings.refreshToken || "").toBe(kept);
+		});
+	}
 
 	test("the old provider cannot put its pending token next to a new login", async () => {
 		// saveOAuthTokens writes the new login, then awaits before it swaps the

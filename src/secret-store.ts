@@ -152,6 +152,20 @@ export function settingsForDisk(
 	return out;
 }
 
+/** Save the active backend's pending token, and the refresh token it belongs
+ *  to, in the store alone. False when that is not possible and data.json has to
+ *  be written: no store, or it refused. */
+export function storePendingRefresh(
+	settings: EngramSyncSettings,
+	store: SecretStore | null,
+): boolean {
+	const mode = settings.backendMode;
+	if (!store || !mode) return false;
+	return (["refreshToken", "pendingRefreshToken"] as const).every((f) =>
+		trySet(store, secretId(mode, f), settings[f] ?? ""),
+	);
+}
+
 /** True when this device keeps a login in plaintext data.json because the
  *  running Obsidian has no SecretStorage (before 1.11.4). data.json sits inside
  *  the vault folder, so vault backups, git and file-sync tools copy it. */

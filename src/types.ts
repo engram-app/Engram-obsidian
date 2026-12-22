@@ -72,7 +72,8 @@ export interface EngramSyncSettings {
 	clientId: string;
 	/** OAuth refresh token (device flow). When set, OAuth takes precedence over apiKey. */
 	refreshToken?: string;
-	/** The refresh token this device chose to replace `refreshToken`, saved
+	/** The refresh token this device chose to replace `refreshToken`, tied to it
+	 *  by `bindPending` (read it with `pendingFor`, never directly), saved
 	 *  before the server is asked. Set only while no definite answer has come:
 	 *  a lost reply is recovered by sending the same pair again. */
 	pendingRefreshToken?: string;

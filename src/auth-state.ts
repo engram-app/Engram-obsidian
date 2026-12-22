@@ -314,6 +314,10 @@ export async function applyApiUrlChange(
 	if (!isSaveableUrl(newUrl)) return { cleared: false, rejected: true };
 	const cleared = isBackendChange(target.settings.apiUrl, newUrl);
 	if (cleared) {
+		// Retired first: a refresh answered during the await below would write the
+		// old server's token back, and the new server would then be sent it.
+		target.api.setAuthProvider(null);
+		target.resetAuthProvider();
 		// Mutate in place — withClearedAuth is the single source of truth for
 		// which fields are backend-scoped, so any future addition stays one-place.
 		Object.assign(target.settings, withClearedAuth(target.settings));
@@ -321,8 +325,6 @@ export async function applyApiUrlChange(
 		// so the persisted data.json reflects the wiped map rather than the old
 		// backend's.
 		await target.discardVaultScopedState(target.settings.vaultId ?? null);
-		target.api.setAuthProvider(null);
-		target.resetAuthProvider();
 		target.noteStream?.disconnect();
 	}
 	target.settings.apiUrl = newUrl;
