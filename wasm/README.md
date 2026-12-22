@@ -20,12 +20,9 @@ and reader rules), and the canonical frontmatter block
   glue is copied here: the NIF, this plugin and the web app run the same
   source. AES-GCM itself runs in WebCrypto (hardware AES on every target),
   see `src/direct-transfer-core/segments.ts`.
-- `shared_core` (the same pinned `engram_core`, renamed because this crate's
-  lib is also called engram_core): `src/frontmatter.rs` unpacks one framed
-  buffer (key order with repeats, values as JSON, degraded raw spans) for
-  `frontmatter_emit::emit`, the serializer the backend NIF and
-  `CrdtText.derive` use. Exports `fm_in_ptr`, `fm_emit`, `fm_out_ptr`;
-  `emitFrontmatter` (src/crdt/frontmatter-codec.ts) routes through it.
+  Its `fm_emit` is the canonical frontmatter block, over the serializer the
+  backend NIF and `CrdtText.derive` use; `emitFrontmatter`
+  (src/crdt/frontmatter-codec.ts) routes through it.
 - `src/wasm_abi.rs`: this crate's own exports. A plain `extern "C"` ABI (no
   wasm-bindgen, so no JS glue): JS copies input into a fixed 48 KiB window
   (`buf_ptr`) and gets a number back; base64 lands in a 64 KiB output window
@@ -59,7 +56,7 @@ Rust: the backend e2e suite (builds the plugin from source), `pr-build.yml` and
 and wasm32), `cargo test`, then rebuilds and fails if the committed bytes
 differ. The build is byte-reproducible across machines: no debug info, and
 `--remap-path-prefix` rewrites the checkout and cargo-home paths that panic
-locations in std-linked code would otherwise carry. The module is ~558 KB
+locations in std-linked code would otherwise carry. The module is ~560 KB
 (~64 KB before format v3 linked zstd's encoder and decoder) and imports
 nothing from its host; `tests/wasm-core.test.ts` checks both the empty import
 list and the exports.
