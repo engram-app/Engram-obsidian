@@ -144,8 +144,10 @@ import { attachmentCapabilityGained, type PlanState, samePlanState } from "./pla
 import { formatBytes } from "./plan-usage";
 import { PreviewUnavailableError } from "./preview-error";
 import { rlog } from "./remote-log";
+import { ReplacedNotes } from "./replaced-notes";
 import { Semaphore } from "./semaphore";
 import { createCoalescedRunner } from "./single-flight";
+import { stampedCopyName, stampedCopyPath } from "./stamped-copy";
 import {
 	createFolderRenameReporter,
 	joinReporter,
@@ -556,6 +558,10 @@ const HELD_TEXT_ROUNDS = 5;
  *  that rewrites every new file would get one more on every try. */
 const MAX_COPIES_PER_TEXT = 2;
 const DEGRADED_NOTICE_DURATION_MS = 10_000;
+/** A sync writes files in bursts: this long without one ends the run. */
+const REPLACED_NOTICE_DEBOUNCE_MS = 3_000;
+/** Long enough to read where the old versions are. */
+const REPLACED_NOTICE_DURATION_MS = 30_000;
 
 // Re-exported so existing importers keep working; the implementation moved to
 // content-hash.ts to stop a hash-only consumer pulling this module in.
@@ -3922,6 +3928,18 @@ export class SyncEngine {
 				}
 			}
 		}
+		// An older file no sync has recorded: save its text before it goes, and
+		// replace only the text that was saved.
+		const old = still ?? onDisk;
+		if (
+			old !== null &&
+			!resolved?.handled &&
+			!(file instanceof TFile && this.syncState.get(this.rowPathOf(file, loadId))?.hash) &&
+			this.isUnrecordedText(normalized, old, content)
+		) {
+			if (!(await this.saveReplaced(normalized, old))) return null;
+			still = old;
+		}
 		this.markRecentlyFlushed(normalized);
 		// Every text this write may put on disk is registered as in flight just
 		// before its disk call (#578): the create race's fallback writes a
@@ -3954,6 +3972,7 @@ export class SyncEngine {
 			}
 			if (wrote === null || wrote === undefined) return wrote;
 			const written = wrote.disk;
+			this.replaced.done(normalized);
 			// CRDT delivery IS a sync: record the last-synced baseline so the REST
 			// reconcile path treats this note as server-known. Without it a
 			// CRDT-delivered note has syncedHash=none, and a legitimate server
@@ -4902,10 +4921,70 @@ export class SyncEngine {
 		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return false;
 		const unsent = own !== undefined ? disk !== own : this.isUnsyncedNewFile(normalized);
 		if (!unsent) return this.needsColdReconcile(normalized, disk);
+		return this.reallyDiffers(normalized, disk, server);
+	}
+
+	/** Not our own write that is not recorded yet, and not formatting alone. */
+	private reallyDiffers(normalized: string, disk: string, server: string): boolean {
 		return (
 			!this.flushingHash.get(normalized)?.has(fnv1a(disk)) &&
 			disk.trim() !== "" &&
-			!sameNoteText(server, disk)
+			!sameNoteText(server, disk) &&
+			!(this.isCanvasPath(normalized) && sameCanvas(disk, server))
+		);
+	}
+
+	private readonly replaced: ReplacedNotes;
+
+	/** Is `disk` an older text no sync has recorded, that `server` would replace?
+	 *  One made here lately has its own rule (`holdsLocalText`). */
+	private isUnrecordedText(normalized: string, disk: string, server: string): boolean {
+		const row = this.syncState.get(normalized);
+		if (row?.hash || row?.unbanked || this.isUnsyncedNewFile(normalized)) return false;
+		return this.reallyDiffers(normalized, disk, server);
+	}
+
+	/** Save an older text in the folder for replaced notes. False: it could not
+	 *  be written, so the file must stay; the next sync tries again. */
+	private async saveReplaced(normalized: string, disk: string): Promise<boolean> {
+		try {
+			await this.replaced.save(normalized, disk);
+		} catch (e) {
+			rlog().error(
+				"conflict",
+				`older text of ${noteRef(normalized)} could not be saved, file left alone: ${errMsg(e, normalized)}`,
+			);
+			return false;
+		}
+		if (this.replacedNoticeTimer !== null) this.time.clearTimeout(this.replacedNoticeTimer);
+		this.replacedNoticeTimer = this.time.setTimeout(
+			() => this.flushReplacedNotice(),
+			REPLACED_NOTICE_DEBOUNCE_MS,
+		);
+		return true;
+	}
+
+	private replacedNoticeTimer: number | null = null;
+
+	/** One notice and one log line per sync run, once it is quiet. */
+	private flushReplacedNotice(): void {
+		this.replacedNoticeTimer = null;
+		if (this.pulling) {
+			this.replacedNoticeTimer = this.time.setTimeout(
+				() => this.flushReplacedNotice(),
+				REPLACED_NOTICE_DEBOUNCE_MS,
+			);
+			return;
+		}
+		const { count, folder } = this.replaced.take();
+		if (count === 0) return;
+		rlog().info("conflict", `Older texts replaced by the server's and saved: ${count}`);
+		new Notice(
+			t(
+				'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.',
+				{ count, folder },
+			),
+			REPLACED_NOTICE_DURATION_MS,
 		);
 	}
 
@@ -5012,7 +5091,7 @@ export class SyncEngine {
 	 *  session (killed before the file itself was written) or for an earlier text.
 	 *  Looked for, not remembered: a row is saved later than the copy. */
 	private async savedCopy(normalized: string, text: string): Promise<string | null> {
-		const { prefix } = conflictCopyName(normalized, "");
+		const { prefix } = stampedCopyName(normalized, "conflict", "");
 		for (const f of this.app.vault.getFileByPath(normalized)?.parent?.children ?? []) {
 			if (!(f instanceof TFile) || !f.path.startsWith(prefix)) continue;
 			if (await this.copyHolds(f.path, text, true).catch(() => false)) return f.path;
@@ -5046,7 +5125,11 @@ export class SyncEngine {
 		if (!file) return null;
 		try {
 			const disk = await this.app.vault.cachedRead(file);
-			return this.needsColdReconcile(normalized, disk) ? null : disk;
+			if (this.needsColdReconcile(normalized, disk)) return null;
+			// The editor is about to show the server's text instead.
+			if (this.isUnrecordedText(normalized, disk, server))
+				return (await this.saveReplaced(normalized, disk)) ? disk : null;
+			return disk;
 		} catch {
 			return null;
 		}
@@ -5368,9 +5451,10 @@ export class SyncEngine {
 		// identical path, and createFileWithFolders degrades that collision to an
 		// in-place modify — silently clobbering the first preserved copy.
 		let at = Date.now();
-		const taken = () => this.app.vault.getAbstractFileByPath(conflictCopyPath(normalized, at));
+		const taken = () =>
+			this.app.vault.getAbstractFileByPath(stampedCopyPath(normalized, "conflict", at));
 		for (let tries = 0; tries < 1_000 && taken(); tries++) at++;
-		const conflictPath = conflictCopyPath(normalized, at);
+		const conflictPath = stampedCopyPath(normalized, "conflict", at);
 		if ((await this.createFileWithFolders(conflictPath, localDisk)) === null)
 			throw new Error("the conflict copy could not be written");
 		return conflictPath;
@@ -5551,6 +5635,7 @@ export class SyncEngine {
 		 *  instead of sleeping through it. */
 		private time: TimeProvider = new DefaultTimeProvider(),
 	) {
+		this.replaced = new ReplacedNotes(app.vault);
 		this.queue.setActiveVault(() => this.settings.vaultId ?? undefined);
 		this.identityMoves = new KeyedSerial(this.time, STREAM_EVENT_STALL_MS, () =>
 			rlog().warn("pull", `Identity move still running after ${STREAM_EVENT_STALL_MS}ms`),
@@ -9473,7 +9558,7 @@ export class SyncEngine {
 		}
 		for (const [o, n] of clashes) {
 			if (!this.app.vault.getFileByPath?.(o)) continue;
-			const copy = conflictCopyPath(n);
+			const copy = stampedCopyPath(n, "conflict");
 			if (await this.renameFollowingIdentity(o, copy)) done.push([o, copy]);
 		}
 		this.rekeyMoved(done, false);
@@ -9811,7 +9896,7 @@ export class SyncEngine {
 				return done();
 			}
 		}
-		const copy = conflictCopyPath(to);
+		const copy = stampedCopyPath(to, "conflict");
 		if (await this.renameFollowingIdentity(from, at ? copy : to)) return done();
 		rec.tries++;
 		const capped =
@@ -17171,9 +17256,15 @@ export class SyncEngine {
 			// Apply remote change (no conflict, or keep-remote chosen)
 			devLog().log("pull", `applyChange OVERWRITE: ${change.path} (len=${content.length})`);
 			if (
+				this.isUnrecordedText(normalized, localContent, content) &&
+				!(await this.saveReplaced(normalized, localContent))
+			)
+				return false;
+			if (
 				(await this.replaceKeepingEdits(existing, content, { read: localContent })) === null
 			)
 				return false;
+			this.replaced.done(normalized);
 			this.stampSyncedRow(normalized, {
 				hash: fnv1a(content),
 				version: change.version,
@@ -20928,6 +21019,8 @@ export class SyncEngine {
 		}
 		if (this.degradedNoticeTimer) this.time.clearTimeout(this.degradedNoticeTimer);
 		this.degradedNoticeTimer = null;
+		if (this.replacedNoticeTimer !== null) this.time.clearTimeout(this.replacedNoticeTimer);
+		this.replacedNoticeTimer = null;
 		this.stopHealthCheck();
 		if (this.queueRetryTimer !== null) this.time.clearTimeout(this.queueRetryTimer);
 		this.queueRetryTimer = null;
@@ -20935,43 +21028,6 @@ export class SyncEngine {
 		this.queue.destroy();
 	}
 }
-
-/** A dated `<name> (conflict <stamp>).<ext>` path beside `normalized`.
- *  Millisecond-precision stamp (not date-only): two copies of the SAME note
- *  within one day would otherwise collide, and a collision degrades to an
- *  in-place modify that silently clobbers the first copy. Keeps the file's own
- *  extension, whatever it is: a canvas copy stays a canvas, and an
- *  attachment copy stays an image (a `.md` suffix made Obsidian read the
- *  only copy of the bytes as a note). A name with no extension gets `.md`. A
- *  long name is cut to fit a file system's limit, or no copy could be made. */
-function conflictCopyPath(normalized: string, at = Date.now()): string {
-	const { prefix, suffix } = conflictCopyName(
-		normalized,
-		new Date(at).toISOString().replace(/[:.]/g, "-"),
-	);
-	return prefix + suffix;
-}
-
-const CONFLICT_STAMP_LENGTH = "2026-01-01T00-00-00-000Z".length;
-
-/** A copy's path in two parts; every copy of one file shares the first. */
-function conflictCopyName(normalized: string, stamp: string): { prefix: string; suffix: string } {
-	const dot = normalized.lastIndexOf(".");
-	const hasExt = dot > normalized.lastIndexOf("/") + 1;
-	const base = hasExt ? normalized.slice(0, dot) : normalized;
-	const suffix = `${stamp}).${hasExt ? normalized.slice(dot + 1) : "md"}`;
-	const slash = base.lastIndexOf("/") + 1;
-	const mark = " (conflict ";
-	const taken = utf8Bytes(mark + suffix) + CONFLICT_STAMP_LENGTH - stamp.length;
-	let name = [...base.slice(slash)];
-	while (name.length > 0 && utf8Bytes(name.join("")) > MAX_FILE_NAME_BYTES - taken)
-		name = name.slice(0, -1);
-	return { prefix: `${base.slice(0, slash)}${name.join("").trimEnd()}${mark}`, suffix };
-}
-
-/** What common file systems allow for one name. */
-const MAX_FILE_NAME_BYTES = 255;
-const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
 
 /** A path compared without case or Unicode-normalization differences. */
 function foldPath(path: string): string {

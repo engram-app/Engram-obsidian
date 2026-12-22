@@ -92,6 +92,10 @@ const enPlurals: Dict = {
 	"Engram: {count} notes have frontmatter problems. Open Sync Center to fix.": {
 		one: "Engram: {count} note has frontmatter problems. Open Sync Center to fix.",
 	},
+	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+		{
+			one: 'Engram: the server had a newer version of {count} note. Your old version is in "{folder}". You can delete that folder.',
+		},
 	// English does not inflect these, but most locales do (ru: "1 повторяется",
 	// "5 повторяются"), so they are plurals: the translator gets every form.
 	"{count} missing on server": { one: "{count} missing on server" },
