@@ -3386,9 +3386,11 @@ export class SyncEngine {
 	 *  Never touches crdtHead/version — only the claim about what was delivered.
 	 *
 	 *  A note this session minted and never got acked (its create was refused
-	 *  at the plan's note cap, say) keeps having NO row: there is no claim to
-	 *  walk back, and a row reads as "synced", which let the note past the cap
-	 *  hold and hid it from the sweep that uploads it once the cap lifts.
+	 *  at the plan's note cap, say) and that has no row gets a "never_sent" one
+	 *  (`awaitsUpload`), not a plain one: a plain row reads as "synced", which
+	 *  let the note past the cap hold and hid it from the sweep that uploads it
+	 *  once the cap lifts. Not NO row either: the row is what makes another
+	 *  device's note landing at the path copy this text before replacing it.
 	 *
 	 *  An id from an earlier session may be one the server deleted, so its note
 	 *  does get a row: the next catch-up (made a full one by `proofChecked`,
@@ -3397,8 +3399,9 @@ export class SyncEngine {
 		const path = this.noteIdMap?.pathForId(docId);
 		if (!path) return;
 		const np = normalizePath(path);
-		if (!this.syncState.has(np) && this.isUnackedMint(docId)) return;
-		const unbanked = this.awaitsUpload(np) ? "never_sent" : true;
+		const neverSent =
+			this.awaitsUpload(np) || (!this.syncState.has(np) && this.isUnackedMint(docId));
+		const unbanked = neverSent ? "never_sent" : true;
 		this.patchSyncedRow(np, { hash: 0, unbanked });
 		if (unbanked === true && this.isUnprovenNote(np)) this.proofChecked = false;
 	}
@@ -4444,7 +4447,8 @@ export class SyncEngine {
 	 *  Persisted under `manifestSeq`; wiped with the per-vault state. */
 	private manifestSeq = 0;
 	/** A full manifest already settled every row without proof (`catchUp`). Unset
-	 *  when a dropped frame leaves a new one (`clearPushedBaselineForId`). */
+	 *  when a dropped frame leaves a new one (`clearPushedBaselineForId`), and
+	 *  when a pass could not settle them all (note open, replay failed). */
 	private proofChecked = false;
 
 	/** Cursor value of the last validator rewind — bounds the validator to ONE
@@ -10959,14 +10963,10 @@ export class SyncEngine {
 			// Set before the fetch: a row left unproven while it is in flight is
 			// newer than this manifest, and its unset must survive for the next.
 			this.proofChecked = true;
-			let manifest: ManifestResponse | null = null;
-			try {
-				manifest = await this.api.getManifest(
-					this.manifestSeq > 0 && !proofDue ? this.manifestSeq : undefined,
-				);
-			} finally {
-				if (!manifest) this.proofChecked = false;
-			}
+			const manifest = await this.api.getManifest(
+				this.manifestSeq > 0 && !proofDue ? this.manifestSeq : undefined,
+			);
+			if (!manifest) this.proofChecked = false;
 			if (switched()) {
 				rlog().warn("pull", "catch-up dropped: the vault changed mid-fetch");
 				return { files: 0, failed: 0, deletes: 0 };
@@ -11015,6 +11015,9 @@ export class SyncEngine {
 				replayed && !switched()
 					? this.resendUnprovenNotes(unproven, replay.serverIds)
 					: unproven.length;
+			// The watermark may already equal the server's, so holding it back is
+			// not enough to get the next pass a full manifest.
+			if (waiting > 0) this.proofChecked = false;
 			const poked = await this.healDivergedLiveBoundNotes(manifest);
 			try {
 				await this.syncExplicitFolders();
@@ -11042,6 +11045,7 @@ export class SyncEngine {
 			}
 			return { files, failed, deletes };
 		} catch (e) {
+			this.proofChecked = false; // the manifest, if any, settled nothing for sure
 			rlog().error(
 				"pull",
 				`Catch-up failed: ${errMsg(e)}`,

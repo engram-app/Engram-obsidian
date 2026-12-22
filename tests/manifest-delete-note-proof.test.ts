@@ -860,7 +860,7 @@ describe("a note refused at the plan's note cap", () => {
 
 	/** One note stored, the cap reached, and `path` waiting under `id`: minted
 	 *  this session, or `saved` by an earlier one. */
-	async function refused(rows: Record<string, unknown> = {}, saved = false) {
+	async function refused(rows: Record<string, unknown> = {}, saved = false, real = false) {
 		const w = world();
 		w.write("Stored.md", "stored");
 		w.write(path, "my only copy");
@@ -876,6 +876,8 @@ describe("a note refused at the plan's note cap", () => {
 			w.start(
 				{ "Stored.md": { hash: fnv1a("stored"), version: 1, seq: 1 }, ...rows },
 				{ "Stored.md": "stored-id", ...(saved ? { [path]: "saved-id" } : {}) },
+				0,
+				real,
 			),
 		);
 		const id = saved ? "saved-id" : s.ids.mint(path);
@@ -894,12 +896,12 @@ describe("a note refused at the plan's note cap", () => {
 		await waitFor(() => w.uploads.includes(path));
 	};
 
-	test("a note_not_found records no row for a note minted here, and leaves a synced note's proof", async () => {
+	test("a note_not_found records a note minted here as never sent, not as synced, and leaves a synced note's proof", async () => {
 		const { s, id } = await refused();
 		s.engine.clearPushedBaselineForId(id);
 		s.engine.clearPushedBaselineForId("stored-id");
 		const rows = s.engine.exportSyncState();
-		expect(rows[path]).toBeUndefined();
+		expect(rows[path]).toEqual({ hash: 0, unbanked: "never_sent" });
 		expect(rows["Stored.md"]).toMatchObject({ hash: 0, unbanked: true, version: 1 });
 	});
 
@@ -966,6 +968,38 @@ describe("a note refused at the plan's note cap", () => {
 		expect(w.trashed).toEqual([]);
 		expect(w.uploads).toEqual([path]);
 	});
+
+	for (const restarts of [false, true]) {
+		test(`another device's note takes the path first${restarts ? ", after a restart" : ""}: our text is kept as a copy`, async () => {
+			const { w, s, id } = await refused({}, false, true);
+			await s.poll();
+			s.engine.clearPushedBaselineForId(id);
+			const now = restarts ? s.restart() : s;
+			w.notes.set(path, { id: "theirs-id", body: "theirs\n", seq: w.seq() + 1 });
+			w.removeOnServer("nothing.md"); // only bumps change_seq
+			await now.engine.catchUp();
+			await waitFor(() => w.disk.get(path)?.body === "theirs\n");
+			expect([...w.disk.values()].some((e) => e.body.includes("my only copy"))).toBe(true);
+			expect(w.trashed).toEqual([]);
+		});
+	}
+
+	for (const [why, hinder] of [
+		["the note is open", (e: any, on: boolean) => (e.isViewed = () => on)],
+		["the replay fails", (_e: any, on: boolean, w: any) => (w.faults.feed = on)],
+	] as const) {
+		test(`an id from an earlier session, ${why} at the first try: healed by a later poll of an idle server`, async () => {
+			const { w, s, id } = await refused({}, true);
+			await s.poll();
+			s.engine.clearPushedBaselineForId(id);
+			hinder(s.engine, true, w);
+			await s.engine.catchUp();
+			expect(s.engine.awaitsUpload(path)).toBe(false);
+			hinder(s.engine, false, w);
+			await s.engine.catchUp();
+			expect(s.engine.awaitsUpload(path)).toBe(true);
+		});
+	}
 
 	test("a bad row saved by an older version is no sync evidence: nothing is trashed, and it uploads", async () => {
 		const { w, s } = await refused({ [path]: badRow }, true);
