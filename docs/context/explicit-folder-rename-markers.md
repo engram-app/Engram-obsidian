@@ -30,7 +30,7 @@ folder op moves markers server-side and none of this runs.
 - **Per-descendant events.** Obsidian fires one rename per descendant folder.
   `explicitRenames` claims the old paths the outermost event is moving, so
   inner events skip them. Under a closed gate the events are journaled; the
-  duplicates replay as no-ops (`createFolderNow`/`deleteFolderNow` check the
+  duplicates replay as no-ops (`createFoldersNow`/`deleteFolderNow` check the
   explicit set).
 - **Case-only rename.** The server keys markers by exact name, so `Foo` ->
   `foo` is a create plus a delete. A peer that sees `Foo` dropped while `foo`
@@ -56,6 +56,11 @@ folder op moves markers server-side and none of this runs.
   running poll predates the write (`pruneFolderWrites`).
 - **Batch rename leaves wait for a good poll** (`pendingFolderLeaves`,
   `leaveRenamedFolders`): a failed re-poll must not lose the leave.
+
+- **Live creates share one request** (`queuedFolderCreates`, Engram#2161).
+  Obsidian fires one `create` per folder of a copied tree. The first goes at
+  once, the rest wait and go together. A delete or rename reaches a waiting
+  create; a 429 hands the queue to `failedFolderCreates`.
 
 ## Limits (accepted)
 - `explicitMoves`, `droppedExplicitFolders` and `pendingFolderLeaves` are in

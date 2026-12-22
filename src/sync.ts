@@ -683,6 +683,17 @@ export type GateEvent =
 	| { op: "delete" | "folder-create" | "folder-delete" | "push"; path: string }
 	| { op: "rename"; oldPath: string; path: string };
 
+/** Re-key every path in `set` at or under folder `from` to the same place
+ *  under `to`. */
+function rekeyUnder(set: Set<string>, from: string, to: string): void {
+	if (!from || !to || from === to) return;
+	for (const p of [...set]) {
+		if (p !== from && !p.startsWith(`${from}/`)) continue;
+		set.delete(p);
+		set.add(to + p.slice(from.length));
+	}
+}
+
 const GATE_OPS = new Set(["delete", "folder-create", "folder-delete", "push", "rename"]);
 
 /** data.json is user-editable: accept only well-formed journal entries. */
@@ -4246,6 +4257,7 @@ export class SyncEngine {
 			this.gateJournal.clear();
 			rlog().info("vault", `Gate journal replay: ${events.length} events`);
 			const moved = new Set<string>();
+			const creates: string[] = [];
 			for (const [i, ev] of events.entries()) {
 				if (epoch !== this.gateEpoch) return;
 				// The gate closed mid-drain (sign-out, account swap): a closed gate
@@ -4263,7 +4275,11 @@ export class SyncEngine {
 					} else if (ev.op === "push") {
 						moved.add(ev.path);
 					} else if (ev.op === "folder-create") {
-						await this.createFolderNow(ev.path);
+						// A run of creates goes as one batch, at its last event.
+						creates.push(ev.path);
+						if (events[i + 1]?.op !== "folder-create") {
+							await this.createFoldersNow(creates.splice(0));
+						}
 					} else {
 						await this.deleteFolderNow(ev.path);
 					}
@@ -7020,6 +7036,7 @@ export class SyncEngine {
 		this.serverTombstones.delete(normalizePath(oldPath));
 		this.serverTombstones.delete(normalizePath(file.path));
 		this.forgetStuckMove(oldPath);
+		if (file instanceof TFolder) this.renameQueuedFolderCreates(oldPath, file.path);
 		if (!this.folderOps.enabled()) return this.handleRenameNow(file, oldPath);
 		this.renameBatch.push({ file, oldPath });
 		this.renameBatchFlush ??= Promise.resolve().then(() => this.flushRenameBatch());
@@ -8310,11 +8327,43 @@ export class SyncEngine {
 			this.kickGateReplay();
 			return;
 		}
-		await this.createFolderNow(folder.path);
+		this.queuedFolderCreates.add(cleanFolderPath(folder.path));
+		await this.sendQueuedFolderCreates();
 	}
 
-	private async createFolderNow(rawPath: string): Promise<void> {
-		await this.createFoldersNow([rawPath]);
+	/** Live creates not sent yet (cleaned paths). Obsidian fires one `create`
+	 *  per folder of a copied tree, and a request each emptied a web node's DB
+	 *  pool (Engram#2161). Cleared when sent, on a local delete, on a rename
+	 *  (re-keyed), on a 429 (`failedFolderCreates` owns them then) and on
+	 *  vault switch. */
+	private queuedFolderCreates = this.track(["destroy", "vault"], new Set<string>());
+
+	/** Send the queued live creates, one request in flight at a time: a lone
+	 *  create goes at once, and what arrives meanwhile shares the next batch.
+	 *  Taken one batch at a time, so a delete or rename still reaches the rest. */
+	private sendQueuedFolderCreates = createCoalescedRunner(async () => {
+		const queue = this.queuedFolderCreates;
+		while (queue.size > 0) {
+			const batch = [...queue].slice(0, MAX_BATCH_FOLDERS);
+			for (const p of batch) queue.delete(p);
+			const { limited } = await this.createFoldersNow(batch);
+			if (!limited) continue;
+			// The next explicit-list poll resends them, batched.
+			for (const p of queue) this.failedFolderCreates.add(p);
+			queue.clear();
+		}
+	});
+
+	/** A create of `path` the server does not have yet: waiting to be sent, or
+	 *  failed and owed to the next poll. */
+	private owesFolderCreate(path: string): boolean {
+		return this.queuedFolderCreates.has(path) || this.failedFolderCreates.has(path);
+	}
+
+	/** A local folder rename: waiting creates at or under `oldRaw` move along,
+	 *  else the old path is created on the server after the folder left it. */
+	private renameQueuedFolderCreates(oldRaw: string, newRaw: string): void {
+		rekeyUnder(this.queuedFolderCreates, cleanFolderPath(oldRaw), cleanFolderPath(newRaw));
 	}
 
 	/** Create explicit markers on the server and track the ones that landed
@@ -8477,12 +8526,7 @@ export class SyncEngine {
 		if (!from || !to || from === to) return;
 		const under = `${from}/`;
 		const moved = (p: string) => to + p.slice(from.length);
-		for (const p of [...this.failedFolderCreates]) {
-			if (p === from || p.startsWith(under)) {
-				this.failedFolderCreates.delete(p);
-				this.failedFolderCreates.add(moved(p));
-			}
-		}
+		rekeyUnder(this.failedFolderCreates, from, to);
 		for (const [old, to2] of this.explicitMoves) {
 			if (to2 === from || to2.startsWith(under)) this.explicitMoves.set(old, moved(to2));
 		}
@@ -8536,6 +8580,7 @@ export class SyncEngine {
 		const key = cleanFolderPath(path);
 		if (this.suppressDeletes) return;
 		this.failedFolderCreates.delete(key);
+		this.queuedFolderCreates.delete(key);
 		if (!this.explicitFolders) return;
 		if (!this.explicitFolders.has(path)) return;
 		// A renamed marker whose new marker is not on the server yet: keep the
@@ -8598,6 +8643,7 @@ export class SyncEngine {
 			if (this.shouldIgnore(path)) continue;
 			if (this.explicitFolders.has(path)) continue; // already tracked
 			if (this.droppedExplicitFolders.has(path)) continue; // the server just dropped it
+			if (this.queuedFolderCreates.has(path)) continue; // about to be sent
 			if (this.subtreeHasSyncableFile(f)) continue; // appears via its notes
 			paths.push(path);
 		}
@@ -16014,7 +16060,7 @@ export class SyncEngine {
 
 			// A folder made offline whose server create is still owed is the
 			// user's, like an explicit one.
-			if (this.failedFolderCreates.has(folder)) break;
+			if (this.owesFolderCreate(folder)) break;
 
 			await this.trashInVault(existing);
 			this.movedAwayFolders.delete(folder);
