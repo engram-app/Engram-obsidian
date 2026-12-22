@@ -6863,6 +6863,9 @@ export class SyncEngine {
 				);
 				return;
 			}
+			// `pushFile` skips a path whose push is still running, and that push may
+			// have read the file before this edit: come back when it is done.
+			if (this.pushing.has(file.path)) return this.handleModify(file);
 			// pushFile rethrows a real read error; nothing awaits this timer.
 			this.pushFile(file).catch((e) => {
 				devLog().log(
