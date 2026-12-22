@@ -1323,6 +1323,16 @@ export class ProviderRegistry {
 		return true;
 	}
 
+	/** Resolves once no disk flush is in flight for the note, landed or not. The
+	 *  room path fires `onSynced` while its flush is still writing. */
+	async flushSettled(noteId: string): Promise<void> {
+		for (let f = this.entries.get(noteId)?.pendingFlush; f; ) {
+			await f.catch(() => undefined);
+			const next = this.entries.get(noteId)?.pendingFlush;
+			f = next === f ? null : next;
+		}
+	}
+
 	// --- Yjs encoding helpers (handshake / genesis) -----------------------------
 
 	async encodeStateVector(noteId: string): Promise<Uint8Array> {

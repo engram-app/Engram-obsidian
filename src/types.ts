@@ -497,6 +497,10 @@ export interface FileSyncState {
 	 *  or below this mark is history, not divergence — backfilling it reverts
 	 *  newer live-applied content). Never advances the global replay cursor. */
 	seq?: number;
+	/** The server listed this path as a note, under this device's id for it,
+	 *  while disk held the text the row records. Says only that the server had
+	 *  the note (see SyncEngine.hasServerNoteProof), nothing about content. */
+	serverNote?: true;
 	/** Set by a LOCAL rename until its relocating `crdt_create` is acked: the
 	 *  server still holds the note at the old path (see SyncEngine.renamePath). */
 	relocating?: true;

@@ -84,7 +84,7 @@ function engineFor(doc: Y.Doc, live: boolean) {
 
 function manifest(head: string): ManifestResponse {
 	return {
-		notes: [{ id: "id-a", path: "a.md", content_hash: "srv-hash", crdt_head: head }],
+		notes: [{ id: "id-a", path: "a.md", content_hash: "srv-hash", crdt_head: head, seq: 9 }],
 	} as unknown as ManifestResponse;
 }
 
@@ -119,7 +119,7 @@ describe("fan-out head is never stored unless the doc provably has it", () => {
 		const poked = await (e as any).healDivergedLiveBoundNotes(manifest(SERVER_HEAD_WITH_B));
 
 		expect(poked).toBe(1);
-		expect(converge).toHaveBeenCalledWith("id-a", "a.md", "srv-hash", null);
+		expect(converge).toHaveBeenCalledWith("id-a", "a.md", "srv-hash", null, undefined, 9);
 	});
 
 	test("open note: a delta that pends on missing deps does not record the server head", async () => {
@@ -157,7 +157,7 @@ describe("fan-out head is never stored unless the doc provably has it", () => {
 		const poked = await (e as any).healDivergedLiveBoundNotes(manifest(SERVER_HEAD_WITH_B));
 
 		expect(poked).toBe(1);
-		expect(converge).toHaveBeenCalledWith("id-a", "a.md", "srv-hash", null);
+		expect(converge).toHaveBeenCalledWith("id-a", "a.md", "srv-hash", null, undefined, 9);
 		// Server-known stays server-known, and the create placeholder keeps its meaning.
 		expect((e as any).getCrdtHead("a.md")).not.toBeUndefined();
 		expect((e as any).getCrdtHead("b.md")).toBe(CRDT_HEAD_CREATED);

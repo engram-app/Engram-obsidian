@@ -10,13 +10,18 @@
 import { describe, expect, mock, test } from "bun:test";
 import "fake-indexeddb/auto";
 import { TFile } from "obsidian";
+import * as Y from "yjs";
 import type { EngramApi } from "../src/api";
 import { fnv1a, fnv1aBase64 } from "../src/content-hash";
+import { seedCanvasInto } from "../src/crdt/canvas-codec";
 import { NoteIdMap } from "../src/crdt/note-id-map";
-import type { ProviderRegistry } from "../src/crdt/provider-registry";
+import { NoteProvider } from "../src/crdt/note-provider";
+import { seedContentInto } from "../src/crdt/note-seed";
+import { ProviderRegistry } from "../src/crdt/provider-registry";
 
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { waitFor } from "./helpers/wait-for";
 
 const LONG_AGO = 1000;
 
@@ -26,6 +31,9 @@ function world() {
 	const notes = new Map<string, { id: string; body: string; seq: number }>();
 	const attachments = new Set<string>();
 	const tombstones = new Set<string>();
+	/** The op-log's delete rows; a test clears it to model a collected one. */
+	const deletes = new Map<string, { path: string; seq: number }>();
+	const faults = { feed: false, write: false, refused: 0 };
 	const trashed: string[] = [];
 	const uploads: string[] = [];
 	let seq = 10;
@@ -41,10 +49,41 @@ function world() {
 	};
 	const removeOnServer = (path: string) => {
 		const note = notes.get(path);
-		if (note) tombstones.add(note.id);
+		seq++;
+		if (note) {
+			tombstones.add(note.id);
+			deletes.set(note.id, { path, seq });
+		}
 		notes.delete(path);
 		attachments.delete(path);
-		seq++;
+	};
+	const renameOnServer = (from: string, to: string) => {
+		const note = notes.get(from);
+		if (!note) throw new Error(`no note at ${from}`);
+		notes.delete(from);
+		notes.set(to, { ...note, seq: ++seq });
+	};
+	/** `crdt_catchup_since`: the live rows and tombstones past the cursor. */
+	const feed = async (since: number) => {
+		if (faults.feed) throw new Error("socket dropped");
+		const base = { type: "note" as const, title: "", folder: "", tags: [], mtime: 1 };
+		const changes = [
+			...[...notes].map(([path, n]) => ({
+				...base,
+				id: n.id,
+				path,
+				content: path.endsWith("canvas") ? "" : n.body, // vestigial for a canvas
+				content_hash: `h${n.seq}`,
+				version: 1,
+				seq: n.seq,
+				deleted: false,
+			})),
+			...[...deletes].map(([id, d]) => ({ ...base, id, ...d, version: 1, deleted: true })),
+		]
+			.map((c) => ({ ...c, updated_at: new Date(c.seq * 1000).toISOString() }))
+			.filter((c) => c.seq > since)
+			.sort((a, b) => a.seq - b.seq);
+		return { changes, has_more: false, next_seq: seq } as any;
 	};
 
 	const app = {
@@ -55,8 +94,25 @@ function world() {
 			getAbstractFileByPath: (p: string) => disk.get(p)?.file ?? null,
 			getFileByPath: (p: string) => disk.get(p)?.file ?? null,
 			cachedRead: async (f: TFile) => disk.get(f.path)?.body ?? "",
+			getFolderByPath: () => null,
 			readBinary: async (f: TFile) => new TextEncoder().encode(disk.get(f.path)?.body).buffer,
 			getAllLoadedFiles: () => [],
+			createFolder: async () => {},
+			create: async (p: string, body: string) => {
+				await new Promise((done) => setTimeout(done, 5));
+				if (faults.write) {
+					faults.refused++;
+					throw new Error("disk full");
+				}
+				write(p, body, Date.now());
+				return disk.get(p)?.file;
+			},
+			modify: async (f: TFile, body: string) => write(f.path, body, Date.now()),
+			rename: async (f: TFile, to: string) => {
+				const at = disk.get(f.path);
+				disk.delete(f.path);
+				write(to, at?.body ?? "");
+			},
 		},
 		fileManager: {
 			trashFile: async (f: TFile) => {
@@ -64,25 +120,28 @@ function world() {
 				disk.delete(f.path);
 			},
 		},
-		workspace: { getActiveViewOfType: () => null },
+		workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [] },
 	} as any;
 
 	const api = {
 		ping: async () => ({ ok: true }),
 		health: async () => true,
 		getRateLimit: async () => 0,
-		getManifest: async () => ({
-			notes: [...notes].map(([path, n]) => ({
-				path,
-				id: n.id,
-				seq: n.seq,
-				content_hash: `h${n.seq}`,
-			})),
-			attachments: [...attachments].map((path) => ({ path, content_hash: "h" })),
-			total_notes: notes.size,
-			total_attachments: attachments.size,
-			change_seq: seq,
-		}),
+		getManifest: async (since?: number) => {
+			if (since === seq) return { unchanged: true, change_seq: seq };
+			return {
+				notes: [...notes].map(([path, n]) => ({
+					path,
+					id: n.id,
+					seq: n.seq,
+					content_hash: `h${n.seq}`,
+				})),
+				attachments: [...attachments].map((path) => ({ path, content_hash: "h" })),
+				total_notes: notes.size,
+				total_attachments: attachments.size,
+				change_seq: seq,
+			};
+		},
 		pushAttachment: async (path: string) => {
 			uploads.push(path);
 			attachments.add(path);
@@ -94,7 +153,53 @@ function world() {
 		},
 	} as unknown as EngramApi;
 
-	const start = (rows: Record<string, unknown>, idJson: Record<string, string>) => {
+	const dbPrefix = `proof-${crypto.randomUUID()}`;
+	/** The device's REAL registry, handshaking with a server doc per note. */
+	const connectRegistry = (engine: SyncEngine, ids: NoteIdMap) => {
+		const rooms = new Map<string, NoteProvider>();
+		const registry: ProviderRegistry = new ProviderRegistry({
+			dbPrefix,
+			docKind: (id) => (ids.pathForId(id)?.endsWith("canvas") ? "canvas" : "note"),
+			send: (id, frame) => {
+				const note = [...notes].find(([, n]) => n.id === id);
+				if (!note) return true;
+				let room = rooms.get(id);
+				if (!room) {
+					const doc = new Y.Doc();
+					if (note[0].endsWith("canvas")) seedCanvasInto(doc, note[1].body);
+					else seedContentInto(doc, doc.getText("content"), note[1].body, false);
+					room = new NoteProvider(doc, {
+						send: (reply) => {
+							queueMicrotask(() => void registry.receive(id, reply));
+							return true;
+						},
+					});
+					rooms.set(id, room);
+					room.connect();
+				}
+				room.receive(frame);
+				return true;
+			},
+			onFlushToDisk: async (id, body) => {
+				const path = ids.pathForId(id);
+				return path ? await engine.flushFromCrdt(path, body) : false;
+			},
+			onSynced: (id) => void engine.commitCrdtConvergence(id),
+		});
+		registry.setConnected(true);
+		engine.setCrdtManager(registry);
+		engine.setCrdtEnrollment({
+			enroll: (id) => registry.enroll(id),
+			reset: (id) => registry.reset(id),
+		});
+	};
+
+	const start = (
+		rows: Record<string, unknown>,
+		idJson: Record<string, string>,
+		cursor = 0,
+		real = false,
+	) => {
 		const engine = new SyncEngine(
 			app,
 			api,
@@ -122,8 +227,11 @@ function world() {
 		} as unknown as ProviderRegistry);
 		engine.setNoteIdMap(ids);
 		engine.setCrdtEnrollment({ enroll: () => {}, reset: () => {} });
+		if (real) connectRegistry(engine, ids);
+		engine.setCatchupSeq(cursor);
 		engine.setCrdtPorts({
 			live: () => true,
+			catchupSince: feed,
 			create: async (docId, path, b64) => {
 				// The server refuses a create under an id it just deleted, and the
 				// plugin answers that by trashing the file.
@@ -154,10 +262,25 @@ function world() {
 				start(
 					JSON.parse(JSON.stringify(engine.exportSyncState())),
 					JSON.parse(JSON.stringify(ids.toJSON())),
+					engine.getCatchupSeq(),
+					real,
 				),
 		};
 	};
-	return { disk, notes, attachments, trashed, uploads, write, removeOnServer, start };
+	return {
+		disk,
+		notes,
+		attachments,
+		deletes,
+		faults,
+		trashed,
+		uploads,
+		write,
+		removeOnServer,
+		renameOnServer,
+		start,
+		seq: () => seq,
+	};
 }
 
 const bytesHash = (body: string) => fnv1aBase64(new TextEncoder().encode(body).buffer);
@@ -220,6 +343,7 @@ describe("a note only an attachment row vouches for", () => {
 		w.write(path, "body");
 		w.notes.set(path, { id: "dead-id", body: "", seq: 1 });
 		w.removeOnServer(path);
+		w.deletes.clear();
 
 		await w.start({ [path]: { hash: 7 } }, { [path]: "dead-id" }).poll();
 		expect(w.trashed).toEqual([]);
@@ -252,6 +376,7 @@ describe("a genuine delete on another device", () => {
 
 		const s = first.restart();
 		for (const p of paths) w.removeOnServer(p);
+		w.deletes.clear(); // collected: only the manifest can tell
 		await s.poll();
 		await s.poll();
 
@@ -294,5 +419,198 @@ describe("a genuine delete on another device", () => {
 		await s.restart().poll();
 		expect(w.trashed).toEqual(["pics/a.png"]);
 		expect(w.uploads).toEqual([]);
+	});
+});
+
+const CANVAS = '{"nodes":[{"id":"n","type":"text","text":"x"}],"edges":[]}';
+const settle = () => new Promise((done) => setTimeout(done, 60));
+
+/** The replay leg: a real registry, the op-log feed, and a real restart. */
+describe("a note the server has, on a device whose row is hash-only", () => {
+	for (const [path, moved, body] of [
+		["Notes/a.md", "Notes/b.md", "body"],
+		["Boards/a.canvas", "Boards/b.canvas", CANVAS],
+	] as const) {
+		const synced = () => {
+			const w = world();
+			w.write(path, body);
+			w.notes.set(path, { id: "id-1", body, seq: 9 });
+			const s = w.start({ [path]: { hash: fnv1a(body) } }, { [path]: "id-1" }, 9, true);
+			return { w, s: s.restart() };
+		};
+
+		test(`${path}, renamed elsewhere: one file, one note, same id`, async () => {
+			const { w, s } = synced();
+			w.renameOnServer(path, moved);
+			await s.poll();
+			await settle();
+			await s.poll();
+
+			expect([...w.disk.keys()]).toEqual([moved]);
+			expect([...w.notes.values()].map((n) => n.id)).toEqual(["id-1"]);
+			expect(s.ids.get(moved)).toBe("id-1");
+			expect(s.ids.pathForId("id-1")).toBe(moved);
+			expect(w.uploads).toEqual([]);
+			expect(w.trashed).toEqual([]);
+		});
+
+		test(`${path}, deleted elsewhere, tombstone replayed: trashed, not uploaded`, async () => {
+			const { w, s } = synced();
+			w.removeOnServer(path);
+			await s.poll();
+			await s.poll();
+			expect(w.trashed).toEqual([path]);
+			expect(w.uploads).toEqual([]);
+		});
+
+		test(`${path}: a manifest listing it is recorded as proof, so a later delete applies`, async () => {
+			const { w, s } = synced();
+			await s.poll();
+			w.removeOnServer(path);
+			w.deletes.clear();
+			await s.restart().poll();
+			expect(w.trashed).toEqual([path]);
+			expect(w.uploads).toEqual([]);
+		});
+
+		test(`${path}: the proof comes even when the saved manifest mark is current`, async () => {
+			const { w, s } = synced();
+			s.engine.setManifestSeq(w.seq());
+			await s.poll();
+			expect(s.engine.exportSyncState()[path]?.serverNote).toBe(true);
+		});
+
+		for (const [name, change, files] of [
+			["renamed", (w: ReturnType<typeof world>) => w.renameOnServer(path, moved), [moved]],
+			["deleted", (w: ReturnType<typeof world>) => w.removeOnServer(path), []],
+		] as const) {
+			test(`${path}, first synced here, then ${name} elsewhere after a restart`, async () => {
+				const w = world();
+				w.notes.set(path, { id: "id-1", body, seq: 9 });
+				const s = w.start({}, {}, 0, true);
+				await s.poll();
+				await waitFor(() => (s.engine as any).hasServerNoteProof(path), "first sync");
+				expect([...w.disk.keys()]).toEqual([path]);
+
+				change(w);
+				const again = s.restart();
+				await again.poll();
+				await settle();
+				await again.poll();
+				expect([...w.disk.keys()]).toEqual([...files]);
+				expect(w.uploads).toEqual([]);
+				expect(w.notes.size).toBe(files.length);
+			});
+		}
+	}
+
+	for (const row of [{}, { version: 1 }]) {
+		test(`renamed elsewhere, with no replay to say so yet: left alone ${JSON.stringify(row)}`, async () => {
+			const w = world();
+			w.write("a.md", "x");
+			w.notes.set("b.md", { id: "id-1", body: "x", seq: 9 });
+			const s = w.start({ "a.md": { hash: fnv1a("x"), ...row } }, { "a.md": "id-1" }, 9);
+			const unproven: string[] = [];
+			const manifest = await (s.engine as any).api.getManifest();
+			await (s.engine as any).reconcileFromManifest(manifest, undefined, undefined, unproven);
+			expect(unproven).toEqual([]);
+			expect(w.trashed).toEqual([]);
+			expect(s.ids.get("a.md")).toBe("id-1");
+		});
+	}
+
+	test("a note the replay saw after the manifest was read is not re-uploaded", async () => {
+		const w = world();
+		w.write("a.md", "x");
+		w.notes.set("a.md", { id: "id-1", body: "x", seq: 9 });
+		const s = w.start({ "a.md": { hash: 7 } }, { "a.md": "id-1" }, 9);
+		const sent = (s.engine as any).resendUnprovenNotes(["a.md"], new Set(["id-1"]));
+		expect(sent).toBe(0);
+		expect(s.ids.get("a.md")).toBe("id-1");
+		expect(s.engine.exportSyncState()["a.md"]).toBeDefined();
+	});
+
+	test("another device's note at the path is no proof for an attachment's row", async () => {
+		const w = world();
+		w.write("a.md", "mine");
+		w.notes.set("a.md", { id: "id-1", body: "theirs", seq: 9 });
+		const s = w.start({ "a.md": { hash: bytesHash("mine") } }, { "a.md": "id-1" }, 9);
+		await s.poll();
+		expect(s.engine.exportSyncState()["a.md"]?.serverNote).toBeUndefined();
+	});
+});
+
+describe("a canvas received through catch-up", () => {
+	const path = "Boards/a.canvas";
+
+	test("records version, seq and server hash once it is on disk", async () => {
+		const w = world();
+		w.notes.set(path, { id: "id-1", body: CANVAS, seq: 9 });
+		const s = w.start({}, {}, 0, true);
+		await s.poll();
+		await waitFor(() => s.engine.exportSyncState()[path]?.seq !== undefined, "canvas recorded");
+		expect(JSON.parse(w.disk.get(path)?.body ?? "null")).toEqual(JSON.parse(CANVAS));
+		expect(s.engine.exportSyncState()[path]).toMatchObject({
+			version: 1,
+			seq: 9,
+			serverHash: "h9",
+		});
+	});
+
+	test("records nothing when the write failed", async () => {
+		const w = world();
+		w.faults.write = true;
+		w.notes.set(path, { id: "id-1", body: CANVAS, seq: 9 });
+		const s = w.start({}, {}, 0, true);
+		await s.poll();
+		await waitFor(() => w.faults.refused > 0, "the write was tried");
+		await settle();
+		expect(w.disk.has(path)).toBe(false);
+		expect(s.engine.exportSyncState()[path]?.seq).toBeUndefined();
+	});
+});
+
+describe("when a kept note is uploaded", () => {
+	const path = "Projects/Plan.md";
+	const kept = (ids: Record<string, string>) => {
+		const w = world();
+		w.write(path, "body");
+		return { w, s: w.start({ [path]: { hash: 7 } }, ids) };
+	};
+
+	test("not before the replay has finished", async () => {
+		const { w, s } = kept({});
+		w.faults.feed = true;
+		await s.engine.catchUp();
+		await s.engine.selfHealSweep();
+		expect(w.uploads).toEqual([]);
+		expect(w.trashed).toEqual([]);
+
+		w.faults.feed = false;
+		await s.poll();
+		expect(w.uploads).toEqual([path]);
+	});
+
+	test("an open note keeps its id, and uploads once closed", async () => {
+		const { w, s } = kept({ [path]: "old-id" });
+		let open = true;
+		s.engine.setCrdtPorts({ liveBound: () => open });
+		await s.poll();
+		expect(s.ids.get(path)).toBe("old-id");
+		expect(w.uploads).toEqual([]);
+
+		open = false;
+		await s.poll();
+		expect(w.uploads).toEqual([path]);
+		expect(s.ids.get(path)).not.toBe("old-id");
+	});
+
+	test("a create still in the queue keeps its id and is left to the queue", async () => {
+		const { w, s } = kept({ [path]: "queued-id" });
+		s.engine.setCrdtHasPendingOp((id) => id === "queued-id");
+		await s.poll();
+		expect(s.ids.get(path)).toBe("queued-id");
+		expect(w.uploads).toEqual([]);
+		expect(w.trashed).toEqual([]);
 	});
 });
