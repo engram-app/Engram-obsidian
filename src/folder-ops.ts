@@ -67,6 +67,7 @@ import {
 	OP_TTL_MS,
 	RateLimitPause,
 } from "./crdt-op-queue";
+import { movedPath } from "./folder-path";
 
 /** The folder holding `path` ("" at the vault root). */
 export function parentFolder(path: string): string {
@@ -229,7 +230,7 @@ export type FolderOpsDeps = {
 /** Where `op` moves `path`: the same relative path under `op.to` for a path
  *  strictly under `op.from`, else null. The one remap rule for a folder op. */
 export function movedBy(op: Pick<FolderOp, "from" | "to">, path: string): string | null {
-	return path.startsWith(`${op.from}/`) ? op.to + path.slice(op.from.length) : null;
+	return path === op.from ? null : movedPath(path, op.from, op.to);
 }
 
 export class FolderOps {
