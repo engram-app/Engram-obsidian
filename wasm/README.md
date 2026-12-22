@@ -79,7 +79,10 @@ self-check fails, it logs once and every caller stays on JS; the
 attachment format callers have no JS copy by design, so they take the server
 routes (upload, `?raw=1` download) and the hash-match check is skipped. The
 frontmatter block falls back to the `yaml` package's render, which can quote
-differently from the server.
+differently from the server. A load that has not settled after 5 s
+(`WASM_CORE_WAIT_MS`) is logged once and treated the same, so sync always
+starts. If the core lands later, attachments use it, but frontmatter keeps the
+JS render until the plugin next starts: a session never changes formats.
 
 ## Plan
 

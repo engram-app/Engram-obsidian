@@ -22,8 +22,10 @@
  * loosening it for production callers.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { emitFrontmatter } from "../src/crdt/frontmatter-codec";
 import EngramSyncPlugin from "../src/main";
-import { loadWasmCore } from "../src/wasm-core";
+import { loadWasmCore, wasmCore } from "../src/wasm-core";
+import { slowWasm } from "./helpers/slow-wasm";
 
 // connectChannel waits for a cold wasm core before it wires the CRDT stack.
 beforeAll(() => loadWasmCore());
@@ -428,6 +430,52 @@ describe("index room connect/disconnect wiring", () => {
 		fakeThis.noteStream?.onCrdtJoined?.();
 
 		expect(connected).toBe(1);
+	});
+});
+
+describe("connectChannel and a wasm core that does not settle", () => {
+	const joined = async (f: ReturnType<typeof makeFakeThis>, ms: number) => {
+		for (let t = 0; t < ms && !f.noteStream?.onCrdtJoined; t += 5)
+			await new Promise((r) => setTimeout(r, 5));
+		return Boolean(f.noteStream?.onCrdtJoined);
+	};
+	const connect = () => {
+		const f = makeFakeThis(
+			() => Promise.resolve(),
+			() => Promise.resolve(0),
+		);
+		runConnectChannel(f);
+		return f;
+	};
+
+	test("sync starts at the deadline, and a reconnect does not wait again", async () => {
+		const slow = slowWasm(100);
+		try {
+			const first = connect();
+			expect(await joined(first, 40)).toBe(false);
+			expect(await joined(first, 3_000)).toBe(true);
+			expect(await joined(connect(), 60)).toBe(true);
+			expect(await slow.loads()).toBe(1);
+		} finally {
+			slow.restore();
+			await loadWasmCore();
+		}
+	});
+
+	test("a core that lands late does not change the render on a reconnect", async () => {
+		const slow = slowWasm();
+		try {
+			expect(await joined(connect(), 3_000)).toBe(true);
+			slow.release();
+			for (let i = 0; i < 200 && !wasmCore(); i++)
+				await new Promise((r) => setTimeout(r, 10));
+			expect(wasmCore()).toBeDefined();
+			expect(await joined(connect(), 3_000)).toBe(true);
+			expect(emitFrontmatter(["yes"], { yes: "1" })).toBe("yes: 1\n");
+		} finally {
+			slow.restore();
+			await loadWasmCore();
+		}
 	});
 });
 

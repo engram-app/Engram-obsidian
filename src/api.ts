@@ -48,10 +48,13 @@ import {
 } from "./upgrade-required";
 import { isNewerVersion } from "./version-compare";
 import { whenWasmCore } from "./wasm-core";
+import { RequestTimeoutError, withTimeout } from "./with-timeout";
 
 // Moved to base64.ts (the transfer code needs them without this module);
 // re-exported so existing importers are unaffected.
 export { arrayBufferToBase64, arrayBufferToBase64Js, base64ToArrayBuffer } from "./base64";
+// Moved to with-timeout.ts for the same reason (wasm-core.ts needs it).
+export { RequestTimeoutError, withTimeout } from "./with-timeout";
 
 /** Slugs must match the backend's Engram.Feedback; it 422s anything else. */
 export type FeedbackCategory = "bug" | "idea" | "confusing" | "love";
@@ -73,23 +76,6 @@ export interface PingResult {
 	retryAfterMs?: number;
 }
 
-/** A request exceeded its deadline. requestUrl() cannot be aborted, so the
- *  underlying request is ABANDONED, not cancelled — a late server-side apply
- *  is possible and handled by the normal echo/conflict machinery. Carries no
- *  `status`, so existing callers classify it like connection loss (issue #244:
- *  a wedged half-open request hung forever, pinning `pulling` and stalling
- *  sync in both directions until plugin reload). */
-export class RequestTimeoutError extends Error {
-	constructor(ms: number) {
-		super(`Request timed out after ${ms}ms`);
-		this.name = "RequestTimeoutError";
-	}
-}
-
-/** Deadline-bound a promise. Exported for the direct `requestUrl` call sites
- *  outside EngramApi (token refresh, device flow, update check,
- *  probeHealth) — anything unbounded there can wedge its caller forever;
- *  the token-refresh case stalls EVERY request behind getToken(). */
 /** `POST /folders` reply. `folders`: root-first ancestor chain with server
  *  ids, present only on a folder-ops server (Engram#2523 S4). */
 export type CreateFolderResponse = {
@@ -109,22 +95,6 @@ export const MAX_BATCH_FOLDERS = 500;
 /** `POST /attachments/hash-match` takes at most this many pairs per call
  *  (the server's `Engram.Batch.batch_request_max/0`). */
 export const ATTACHMENT_HASH_MATCH_MAX = 500;
-
-export async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-	let timer: number | undefined;
-	const deadline = new Promise<never>((_, reject) => {
-		timer = window.setTimeout(() => reject(new RequestTimeoutError(ms)), ms);
-	});
-	try {
-		// race (not re-wrap) so a requestUrl rejection propagates UNCHANGED —
-		// callers classify on its `.status` (402 limit parse, 401 token retry).
-		// A loser's late rejection can never surface as unhandled: race itself
-		// attaches a reaction to every contender.
-		return await Promise.race([p, deadline]);
-	} finally {
-		window.clearTimeout(timer);
-	}
-}
 
 export class EngramApi {
 	/** Deadline for note/metadata requests. Instance fields (not consts) so

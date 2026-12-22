@@ -3183,8 +3183,8 @@ export default class EngramSyncPlugin extends Plugin {
 					}
 					// The CRDT stack projects every note's frontmatter through the wasm
 					// core's canonical serializer (the backend's, byte for byte), so it
-					// starts only once the core has loaded or failed (then the codec
-					// falls back to its JS render). Settles in milliseconds. The socket
+					// starts only once the core has loaded, failed or passed its deadline
+					// (then the codec keeps its JS render). Usually milliseconds. The socket
 					// connects after the handlers below are set, so no join is missed.
 					if (!this.crdtWiring && !wasmCore()) {
 						await whenWasmCore();

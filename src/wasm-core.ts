@@ -23,6 +23,7 @@ import type {
 } from "./direct-transfer-core/segments";
 import { errMsg } from "./error-util";
 import { rlog } from "./remote-log";
+import { RequestTimeoutError, withTimeout } from "./with-timeout";
 
 export type { SegmentCore, SegmentLayout, SegmentReader };
 
@@ -95,6 +96,17 @@ const UPLOAD_ID = 16;
 
 let core: WasmCore | undefined;
 let loading: Promise<unknown> | undefined;
+/** The load as callers wait for it: never rejects, and bounded. One promise
+ *  per plugin start, so a stuck load costs the deadline once, not once per
+ *  reconnect or attachment. */
+let settled: Promise<void> | undefined;
+/** The deadline passed: frontmatter keeps the JS render until the plugin next
+ *  starts, even if the core lands later. A session never changes formats. */
+let jsRender = false;
+
+/** How long callers wait for the core. The module is inlined, so only a stalled
+ *  decompress or compile takes this long; sync must start regardless. */
+export const WASM_CORE_WAIT_MS = 5_000;
 
 /** The core if it has loaded. The first call starts the lazy load and
  *  answers undefined, so a sync caller (the attachment hash, base64) stays on
@@ -104,22 +116,32 @@ export function wasmCore(): WasmCore | undefined {
 	return core;
 }
 
-/** The lazy load, started once; a failure is logged once and leaves every
- *  caller on its JS path or the server route. */
-function startWasmCore(): Promise<unknown> {
-	loading ??= loadWasmCore().catch((e: unknown) => {
-		rlog().warn("lifecycle", `wasm core unavailable, using JS: ${errMsg(e)}`);
-		throw e;
-	});
-	return loading;
+/** The lazy load, started once. A failure or a passed deadline is logged once
+ *  and leaves every caller on its JS path or the server route. */
+function startWasmCore(): Promise<void> {
+	settled ??= withTimeout(loading ?? loadWasmCore(), WASM_CORE_WAIT_MS).then(
+		() => undefined,
+		(e: unknown) => {
+			if (!(e instanceof RequestTimeoutError)) {
+				rlog().warn("lifecycle", `wasm core unavailable, using JS: ${errMsg(e)}`);
+				return;
+			}
+			jsRender = true;
+			rlog().warn(
+				"lifecycle",
+				`wasm core not ready after ${WASM_CORE_WAIT_MS} ms, using the JS frontmatter render until the next start`,
+			);
+		},
+	);
+	return settled;
 }
 
-/** The core once a load that is under way settles (undefined if it fails or
- *  none was started). For callers with no JS path, so the first sync after
+/** The core once its load settles, or undefined if it failed or is still not
+ *  there at the deadline (a later call sees a core that landed since). For callers with no JS path, so the first sync after
  *  plugin load does not route around a core that is a few ms from ready. */
 export async function whenWasmCore(): Promise<WasmCore | undefined> {
 	if (core) return core;
-	await startWasmCore().catch(() => undefined);
+	await startWasmCore();
 	return core;
 }
 
@@ -127,6 +149,8 @@ export async function whenWasmCore(): Promise<WasmCore | undefined> {
 export function resetWasmCore(): void {
 	core = undefined;
 	loading = undefined;
+	settled = undefined;
+	jsRender = false;
 	useCanonicalEmitter(null);
 }
 
@@ -385,6 +409,6 @@ async function instantiate(bytes: Uint8Array): Promise<number> {
 		throw new Error("wasm core failed its frontmatter self-check");
 	}
 	core = candidate;
-	useCanonicalEmitter(frontmatterBlock);
+	if (!jsRender) useCanonicalEmitter(frontmatterBlock);
 	return performance.now() - t0;
 }

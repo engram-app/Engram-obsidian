@@ -3,15 +3,19 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { arrayBufferToBase64, arrayBufferToBase64Js } from "../src/api";
 import { fnv1a, fnv1aBase64, fnv1aBase64Js } from "../src/content-hash";
+import { emitFrontmatter } from "../src/crdt/frontmatter-codec";
+import { rlog } from "../src/remote-log";
 import {
 	loadWasmCore,
 	resetWasmCore,
 	SegmentCoreUnavailable,
 	segmentCore,
+	WASM_CORE_WAIT_MS,
 	wasmCore,
 	whenWasmCore,
 } from "../src/wasm-core";
 import bundledWasm from "../wasm/engram_core.wasm";
+import { slowWasm } from "./helpers/slow-wasm";
 
 // Every implementation of the attachment hash and of base64 encode must agree
 // byte for byte with an independent oracle (node's Buffer): a hash that drifts
@@ -123,6 +127,60 @@ describe("lazy load", () => {
 		} finally {
 			globalThis.DecompressionStream = saved;
 			resetWasmCore();
+			await loadWasmCore();
+		}
+	});
+});
+
+describe("a load that does not settle", () => {
+	const quoted = () => emitFrontmatter(["yes"], { yes: "1" });
+	const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+	test("callers go on without the core at the deadline, logged once", async () => {
+		expect(WASM_CORE_WAIT_MS).toBe(5_000);
+		const slow = slowWasm();
+		const warn = spyOn(rlog(), "warn");
+		try {
+			expect(await whenWasmCore()).toBeUndefined();
+			await expect(segmentCore()).rejects.toBeInstanceOf(SegmentCoreUnavailable);
+			expect(await whenWasmCore()).toBeUndefined();
+			expect(await slow.loads()).toBe(1);
+			const lines = warn.mock.calls.filter((c) => String(c[1]).includes("wasm core"));
+			expect(lines.length).toBe(1);
+			expect(String(lines[0]![1])).toContain("not ready after 5000 ms");
+			expect(quoted()).toBe("yes: 1\n");
+		} finally {
+			warn.mockRestore();
+			slow.restore();
+			await loadWasmCore();
+		}
+	});
+
+	test("one that lands late serves attachments, never the frontmatter render", async () => {
+		const slow = slowWasm();
+		try {
+			expect(await whenWasmCore()).toBeUndefined();
+			slow.release();
+			for (let i = 0; i < 200 && !wasmCore(); i++) await later(10);
+			expect(await segmentCore()).toBeDefined();
+			expect(quoted()).toBe("yes: 1\n");
+		} finally {
+			slow.restore();
+			await loadWasmCore();
+		}
+		// The next start (a fresh load) uses the canonical render again.
+		expect(quoted()).toBe("'yes': 1\n");
+	});
+
+	test("one that lands before the deadline is used for both", async () => {
+		const slow = slowWasm(5_000);
+		try {
+			const waiting = whenWasmCore();
+			slow.release();
+			expect(await waiting).toBeDefined();
+			expect(quoted()).toBe("'yes': 1\n");
+		} finally {
+			slow.restore();
 			await loadWasmCore();
 		}
 	});
