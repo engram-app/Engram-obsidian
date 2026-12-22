@@ -18,6 +18,7 @@ type WiringSyncEngine = Pick<
 	| "flushStrandedNote"
 	| "isUnchangedSynced"
 	| "keepConflictCopy"
+	| "setConfirmed"
 	| "writeNoteIfDiskStill"
 	| "materializeEmptyDiscovered"
 	| "reconcileNoteIdMapFromManifest"
@@ -47,8 +48,9 @@ export interface CrdtWiringDeps {
 	noteIdMap: NoteIdMap;
 	syncEngine: WiringSyncEngine;
 	/** Outbound transport for CRDT frames (the note WS channel's `sendCrdt`).
-	 *  Return value (P1: a delivered/dropped boolean) is ignored by the codec. */
-	sendCrdt: (docId: string, frame: string, gen: number) => unknown;
+	 *  Returns whether the socket took the frame; `onStored` runs when the
+	 *  server replies that it stored it. */
+	sendCrdt: (docId: string, frame: string, gen: number, onStored: () => void) => unknown;
 	/** `crdt_rebase` over the current socket (`NoteChannel.crdtRebase`). Absent:
 	 *  lineage recovery cannot run (tests that do not exercise it). */
 	crdtRebase?: (
@@ -342,7 +344,8 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 				? syncEngine.keepConflictCopy(path, diskText, "disk edit overlaps the doc")
 				: false;
 		},
-		send: (docId, frame, kind, gen) => {
+		onConfirmed: (noteId, confirmed) => syncEngine.setConfirmed(noteId, confirmed),
+		send: (docId, frame, kind, gen, onStored) => {
 			// Create-before-edit: hold OPS until the note's server row exists. Never
 			// hold a "handshake" frame (syncStep1, or the syncStep2 written in reply
 			// to one) — see FrameKind in note-provider.ts. Holding the pull made
@@ -360,7 +363,7 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			}
 			// sendCrdt's return is P1's delivered/dropped signal (unknown-typed on the
 			// dep); false === the socket refused the frame.
-			const ok = deps.sendCrdt(docId, frame, gen) !== false;
+			const ok = deps.sendCrdt(docId, frame, gen, onStored) !== false;
 			if (!ok && kind === "op") syncEngine.recordUndeliveredCrdtEdit(docId);
 			return ok;
 		},

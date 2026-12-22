@@ -510,6 +510,13 @@ export interface FileSyncState {
 	 *  (`resendUnprovenNotes`, SyncEngine.awaitsUpload). Cleared by the next
 	 *  recorded hash (`patchSyncedRow`, or a whole-row stamp). */
 	unbanked?: true | "never_sent";
+	/** This note holds local text the server has not confirmed. `hash` says only
+	 *  what the note's doc took from disk, never that the server has it. Written
+	 *  with the row, so a crash cannot keep one without the other. Cleared only
+	 *  by a server confirmation (see SyncEngine.setConfirmed), never by a send or
+	 *  a skipped push. Absent on rows of older versions: confirmed, unless the
+	 *  registry's resend list has the note. */
+	unconfirmed?: true;
 }
 
 /** A single entry in the sync log ring buffer. */

@@ -566,7 +566,8 @@ export class Replica {
 		const wiring = createCrdtWiring({
 			noteIdMap,
 			syncEngine: engine,
-			sendCrdt: (docId, frame) => channel.sendCrdt(docId, frame),
+			sendCrdt: (docId, frame, gen, onStored) =>
+				channel.sendCrdt(docId, frame, gen, onStored),
 			isBound: (path) => boundPaths.has(normalizePath(path)), // main.ts:1912
 			onBoundUpdate: (path) => boundFlush(path), // main.ts:1916
 			canSendLive: (noteId) => engine.hasServerNote(noteId), // main.ts:1890

@@ -318,6 +318,9 @@ export class NoteChannel {
 			timer: number;
 		}
 	>();
+	/** `sendCrdt` frames the server has not answered, by ref. Dropped with the
+	 *  socket: a frame with no reply was not confirmed. */
+	private readonly awaitingStored = new Map<string, () => void>();
 	private readonly joinRef = "1";
 	private readonly userJoinRef = "2";
 	private readonly crdtJoinRef = "3";
@@ -654,7 +657,7 @@ export class NoteChannel {
 	 *  Returns false without sending until the crdt: join is server-acked —
 	 *  a frame with a stale/absent join_ref is silently dropped server-side
 	 *  (the plugin #179 failure shape), so refusing locally is the honest signal. */
-	sendCrdt(docId: string, b64: string, gen = 0): boolean {
+	sendCrdt(docId: string, b64: string, gen = 0, onStored?: () => void): boolean {
 		const t = this.crdtTopic;
 		if (!t || !this.crdtJoined) {
 			// The frame is HELD, not lost: the edit stays in the Y.Doc and the durable
@@ -684,9 +687,11 @@ export class NoteChannel {
 		// boolean, so
 		// returning true here dropped a note-content op with nothing left to
 		// re-offer it. Fixing only the index path left the larger caller broken.
+		const ref = String(++this.ref);
+		if (onStored) this.awaitingStored.set(ref, onStored);
 		return this.send([
 			this.crdtJoinRef,
-			String(++this.ref),
+			ref,
 			t,
 			"crdt_msg",
 			{ doc_id: docId, b64, gen, ...this.editTimes(docId, b64) },
@@ -1106,7 +1111,8 @@ export class NoteChannel {
 	 *  before the bump must abandon the open when it resumes (see disconnect). */
 	private connectEpoch = 0;
 
-	/** Reject + clear every in-flight sendRequest reply slot. Shared by
+	/** Reject + clear every in-flight sendRequest reply slot, and drop the edit
+	 *  frames still waiting for theirs. Shared by
 	 *  disconnect() and the socket onclose handler. */
 	private rejectPendingReplies(reason: string): void {
 		for (const [, p] of this.pendingReplies) {
@@ -1114,6 +1120,7 @@ export class NoteChannel {
 			p.reject(new Error(reason));
 		}
 		this.pendingReplies.clear();
+		this.awaitingStored.clear();
 	}
 
 	/** Replace-never-stack: arm the reconnect timer, clearing any pending one
@@ -1531,6 +1538,7 @@ export class NoteChannel {
 					`phx_error on ${topic} — dropping ${this.inFlightIndexFrames.size} in-flight index frame(s)`,
 				);
 				this.inFlightIndexFrames.clear();
+				this.awaitingStored.clear();
 			}
 			// Resetting crdtJoined is the load-bearing half. This client has NO
 			// per-topic rejoin, so after a channel crash the socket stays OPEN
@@ -1556,6 +1564,17 @@ export class NoteChannel {
 					if (status === "ok") pending.resolve(response);
 					else pending.reject(new Error(`request failed: ${JSON.stringify(response)}`));
 					return;
+				}
+
+				// An edit frame's own reply. The server says ok only once the edit is
+				// stored. A refusal goes on to the shared handling below.
+				const onStored = this.awaitingStored.get(ref);
+				if (onStored) {
+					this.awaitingStored.delete(ref);
+					if ((payload as { status?: string })?.status === "ok") {
+						onStored();
+						return;
+					}
 				}
 
 				// An index frame's own reply, handled before the join-error cascade
@@ -1958,6 +1977,7 @@ export class NoteChannel {
 				// the legacy pushNote path takes over.
 				this.crdtJoined = false;
 				this.inFlightIndexFrames.clear();
+				this.awaitingStored.clear();
 			}
 			this.onStatusChange?.(value);
 		}

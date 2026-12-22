@@ -185,6 +185,36 @@ describe("NoteChannel.sendCrdt", () => {
 		channel.disconnect();
 	});
 
+	test("runs onStored only on the server's ok to that frame", async () => {
+		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
+		await channel.connect();
+		simulateOpen(lastWsInstance);
+		ackCrdtJoin();
+		const stored: string[] = [];
+		const send = (name: string): string => {
+			channel.sendCrdt(name, "dGVzdA==", 0, () => stored.push(name));
+			return (JSON.parse(lastWsInstance.sent.at(-1) as string) as string[])[1] as string;
+		};
+		const reply = (ref: string, status: string, response = {}) =>
+			simulateMessage(lastWsInstance, [
+				"3",
+				ref,
+				"crdt:u1:v1",
+				"phx_reply",
+				{ status, response },
+			]);
+		const [a, b, c] = [send("a"), send("b"), send("c")];
+		expect(stored).toEqual([]);
+		reply(b, "ok");
+		reply(b, "ok"); // a repeated reply counts once
+		reply(a, "error", { reason: "rate_limited" });
+		reply(a, "ok");
+		expect(stored).toEqual(["b"]);
+		channel.disconnect();
+		reply(c, "ok"); // the socket that carried it is gone
+		expect(stored).toEqual(["b"]);
+	});
+
 	test("emits (returns true) a crdt_msg event with doc_id and b64 after the crdt: join is acked", async () => {
 		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
 		await channel.connect();

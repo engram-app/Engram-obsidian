@@ -3238,8 +3238,8 @@ export default class EngramSyncPlugin extends Plugin {
 							// `?? false`: a null socket (mid-reconnect) must read as REFUSED so
 							// the edit is recorded in the durable queue and delivered on
 							// rejoin — never silently dropped as if sent.
-							sendCrdt: (docId, frame, gen) =>
-								this.noteStream?.sendCrdt(docId, frame, gen) ?? false,
+							sendCrdt: (docId, frame, gen, onStored) =>
+								this.noteStream?.sendCrdt(docId, frame, gen, onStored) ?? false,
 							// Lineage recovery's rebase (a write): same vault guard as
 							// docUpdate, read off the CURRENT socket.
 							crdtRebase: (docId, gen, b64) => {

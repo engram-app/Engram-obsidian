@@ -1,0 +1,336 @@
+/**
+ * Engram-obsidian#818: a remote delete must keep a copy of local text the
+ * server never confirmed, by every route that removes the file, and must not
+ * leave a copy of text it did confirm.
+ */
+import { expect, test } from "bun:test";
+import { fnv1a } from "../src/sync";
+import { PATH, START, settle, setup } from "./helpers/one-note-two-devices";
+
+const want = `${START} T1. T2.`;
+async function folded(by: "capture" | "startup", mode: "up" | "refused" | "lost") {
+	const n = await setup();
+	n.append(" T1.");
+	await n.push();
+	const echo = await n.docState();
+	n.net.mode = mode;
+	n.append(" T2.");
+	if (by === "capture") await n.selfEcho(echo);
+	else await n.coldEdit();
+	return n;
+}
+const kept = (n: any) => n.copies().map((p: string) => n.disk.get(p));
+
+for (const route of ["row", "live"] as const) {
+	for (const by of ["capture", "startup"] as const) {
+		test(`A ${by} fold, frame LOST, no push, ${route} delete`, async () => {
+			const n = await folded(by, "lost");
+			await n.remoteDelete(route);
+			expect(kept(n)).toEqual([want]);
+		});
+		test(`B ${by} fold, frame LOST, push skipped, ${route} delete`, async () => {
+			const n = await folded(by, "lost");
+			await n.push();
+			await n.remoteDelete(route);
+			expect(kept(n)).toEqual([want]);
+		});
+		test(`C ${by} fold, frame LOST, restart, ${route} delete`, async () => {
+			let n = await folded(by, "lost");
+			n = await n.restart();
+			await n.remoteDelete(route);
+			expect(kept(n)).toEqual([want]);
+		});
+		test(`D ${by} fold, frame LOST, restart, cold pass, ${route} delete`, async () => {
+			let n = await folded(by, "lost");
+			n = await n.restart();
+			if ((n.engine as any).needsColdReconcile(PATH, n.disk.get(PATH))) await n.coldEdit();
+			await n.remoteDelete(route);
+			expect(kept(n)).toEqual([want]);
+		});
+	}
+	test(`E ordinary push, frame LOST, ${route} delete`, async () => {
+		const n = await folded("startup", "up");
+		await n.push();
+		n.net.mode = "lost";
+		n.append(" T3.");
+		await n.push();
+		await n.remoteDelete(route);
+		expect(kept(n)).toEqual([`${want} T3.`]);
+	});
+	test(`F refused, push skipped, local rename, ${route} delete at new path`, async () => {
+		const n = await folded("startup", "refused");
+		await n.push();
+		const f = n.files.get(PATH)!;
+		n.disk.set("moved.md", n.disk.get(PATH)!);
+		n.disk.delete(PATH);
+		(f as any).path = "moved.md";
+		n.files.delete(PATH);
+		n.files.set("moved.md", f);
+		await (n.engine as any).handleRename(f, PATH);
+		await settle();
+		const base = { path: "moved.md", seq: 9 };
+		if (route === "row")
+			await n.engine.applyChange({
+				...base,
+				note_id: "x",
+				title: "",
+				folder: "",
+				tags: [],
+				mtime: 0,
+				updated_at: "",
+				deleted: true,
+			} as any);
+		else
+			await n.engine.handleStreamEvent({
+				...base,
+				event_type: "delete",
+				kind: "note",
+				id: n.map.get("moved.md"),
+			} as any);
+		expect(kept(n)).toEqual([want]);
+	});
+	test(`G control unedited note after restart, ${route} delete: no copy`, async () => {
+		let n = await setup();
+		n = await n.restart();
+		await n.remoteDelete(route);
+		expect(n.disk.has(PATH)).toBe(false);
+		expect(kept(n)).toEqual([]);
+	});
+	test(`H control delivered after rejoin, ${route} delete: no copy`, async () => {
+		const n = await folded("startup", "refused");
+		await n.push();
+		await n.rejoin();
+		await n.remoteDelete(route);
+		expect(kept(n)).toEqual([]);
+	});
+}
+
+for (const step of ["none", "undelivered-unfolded", "refused", "lost"] as const) {
+	test(`M manifest pass (poll/startup), edit ${step}`, async () => {
+		const n = await setup();
+		n.append(" T1.");
+		await n.push();
+		if (step !== "none") {
+			n.net.mode = step === "lost" ? "lost" : "refused";
+			n.append(" T2.");
+			if (step !== "undelivered-unfolded") await n.coldEdit();
+		}
+		(n.engine as any).seedEmptyFolders = async () => {};
+		await (n.engine as any).reconcileFromManifest({ notes: [], attachments: [], folders: [] });
+		expect(n.disk.has(PATH)).toBe(false);
+		expect(kept(n)).toEqual(step === "none" ? [] : [want]);
+	});
+}
+
+for (const mode of ["refused", "lost"] as const) {
+	test(`R remote rename of an undelivered fold, ${mode}`, async () => {
+		const n = await folded("startup", mode);
+		await n.push();
+		n.map.set("moved.md", n.map.get(PATH) as string);
+		await n.engine.handleStreamEvent({
+			event_type: "upsert",
+			kind: "note",
+			path: "moved.md",
+			id: n.map.get("moved.md"),
+			content: `${START} T1.`,
+			content_hash: "h5",
+			seq: 10,
+			version: 3,
+		} as any);
+		await settle();
+		expect([...n.disk.values()].some((t) => t.includes("T2."))).toBe(true);
+	});
+	test(`S remote overwrite row on an undelivered fold, ${mode}`, async () => {
+		const n = await folded("startup", mode);
+		await n.push();
+		await n.row(`REMOTE ${START} T1.`, "h5", 5);
+		await settle();
+		expect([...n.disk.values()].some((t) => t.includes("T2."))).toBe(true);
+	});
+}
+
+for (const route of ["row", "live"] as const) {
+	test(`D2 startup fold LOST, restart, cold pass, rejoin whose re-send is refused, ${route} delete`, async () => {
+		let n = await folded("startup", "lost");
+		n = await n.restart();
+		n.net.mode = "lost";
+		if ((n.engine as any).needsColdReconcile(PATH, n.disk.get(PATH))) await n.coldEdit();
+		n.registry.setConnected(false);
+		n.engine.reopenRoomsOnRejoin([]);
+		n.registry.setConnected(true);
+		await settle();
+		await n.remoteDelete(route);
+		expect(kept(n)).toEqual([want]);
+	});
+	test(`P push held by staged convergence then delete, ${route}`, async () => {
+		const n = await folded("startup", "refused");
+		await n.push();
+		n.net.mode = "up";
+		await n.engine.flushQueue();
+		await settle();
+		const delivered = n.serverText() === want;
+		await n.remoteDelete(route);
+		expect(kept(n)).toEqual(delivered ? [] : [want]);
+	});
+}
+
+for (const route of ["row", "live"] as const) {
+	test(`N1 startup fold, server answers note_not_found, push, ${route} delete`, async () => {
+		const n = await folded("startup", "lost");
+		n.engine.clearPushedBaselineForId(n.map.get(PATH) as string);
+		await n.remoteDelete(route);
+		expect(kept(n)).toEqual([want]);
+	});
+	test(`N2 startup fold, note_not_found, restart, cold pass, ${route} delete`, async () => {
+		let n = await folded("startup", "lost");
+		n.engine.clearPushedBaselineForId(n.map.get(PATH) as string);
+		n = await n.restart();
+		if ((n.engine as any).needsColdReconcile(PATH, n.disk.get(PATH))) await n.coldEdit();
+		await n.remoteDelete(route);
+		expect(kept(n)).toEqual([want]);
+	});
+}
+
+for (const mode of ["refused", "lost"] as const) {
+	const newRow = {
+		path: PATH,
+		content: "NEW NOTE",
+		content_hash: "h7",
+		version: 1,
+		seq: 12,
+		title: "",
+		folder: "",
+		tags: [],
+		kind: "note",
+		op: "upsert",
+	};
+	const NEW = "0190aaaa-0000-7000-8000-000000000001";
+	test(`T1 delete then recreate at the same path, ${mode}`, async () => {
+		const n = await folded("startup", mode);
+		await n.remoteDelete("live");
+		await n.engine.handleStreamEvent({ ...newRow, event_type: "upsert", id: NEW } as any);
+		await settle();
+		expect(kept(n)).toEqual([want]); // the harness has no op feed, so the new note itself is not asserted
+	});
+	test(`T2 recreate arrives without the delete, ${mode}`, async () => {
+		const n = await folded("startup", mode);
+		await n.engine.handleStreamEvent({ ...newRow, event_type: "upsert", id: NEW } as any);
+		await settle();
+		expect([...n.disk.values()].some((t) => t.includes("T2."))).toBe(true);
+	});
+}
+
+const row = (n: any, path = PATH) => n.engine.exportSyncState()[path];
+const manifestDelete = async (n: any) => {
+	n.engine.seedEmptyFolders = async () => {};
+	await n.engine.reconcileFromManifest({ notes: [], attachments: [], folders: [] });
+};
+
+for (const by of ["capture", "startup"] as const) {
+	test(`${by} fold, frame lost, restart, manifest delete: the edit is kept`, async () => {
+		const n = await (await folded(by, "lost")).restart();
+		await manifestDelete(n);
+		expect(n.disk.has(PATH)).toBe(false);
+		expect(kept(n)).toEqual([want]);
+	});
+}
+
+test("the row alone protects the edit when the resend list is lost", async () => {
+	const first = await folded("startup", "lost");
+	const saved = row(first);
+	expect(saved.unconfirmed).toBe(true);
+	const n = await first.restart({ forgetMarks: true });
+	await manifestDelete(n);
+	expect(kept(n)).toEqual([want]);
+});
+
+test("a marked row whose resend entry was lost is sent again on rejoin", async () => {
+	const n = await (await folded("startup", "lost")).restart({ forgetMarks: true });
+	await n.rejoin();
+	expect(n.serverText()).toBe(want);
+	expect(row(n).unconfirmed).toBeUndefined();
+});
+
+for (const route of ["row", "live", "manifest"] as const) {
+	test(`confirmed edit, then ${route} delete: no copy, also after a restart`, async () => {
+		for (const restart of [false, true]) {
+			let n = await folded("startup", "up");
+			await settle();
+			expect(row(n).unconfirmed).toBeUndefined();
+			if (restart) n = await n.restart();
+			if (route === "manifest") await manifestDelete(n);
+			else await n.remoteDelete(route);
+			expect(n.disk.has(PATH)).toBe(false);
+			expect(n.copies()).toEqual([]);
+		}
+	});
+}
+
+test("the server storing a later edit does not confirm an earlier lost one", async () => {
+	const n = await folded("startup", "lost");
+	n.net.mode = "up";
+	n.append(" T3.");
+	await n.push();
+	await settle();
+	expect(row(n).unconfirmed).toBe(true);
+	await n.remoteDelete("live");
+	expect(kept(n)).toEqual([`${want} T3.`]);
+});
+
+test("a skipped push, a server row and a new note id leave the mark on", async () => {
+	const n = await folded("startup", "lost");
+	expect(await n.push()).toBe(false);
+	expect(row(n).unconfirmed).toBe(true);
+	(n.engine as any).stampSyncedRow(PATH, { hash: 1, version: 7 });
+	expect(row(n)).toEqual({ hash: 1, version: 7, unconfirmed: true });
+	n.map.set(PATH, "another-id");
+	(n.engine as any).patchSyncedRow(PATH, { seq: 3 });
+	expect(row(n).unconfirmed).toBe(true);
+});
+
+test("the mark moves with a rename, onto a row already there too", async () => {
+	const n = await folded("startup", "lost");
+	const e = n.engine as any;
+	e.renamePath(PATH, "a.md", "local");
+	expect(row(n, "a.md").unconfirmed).toBe(true);
+	e.stampSyncedRow("b.md", { hash: 5 });
+	e.renamePath("a.md", "b.md", "remote");
+	expect(row(n, "b.md").unconfirmed).toBe(true);
+});
+
+test("upgrade: 10,000 rows without the field, all deleted by the server: no copies", async () => {
+	const n = await setup();
+	const rows: Record<string, any> = {};
+	for (let i = 0; i < 10_000; i++) {
+		const path = `old/${i}.md`;
+		n.disk.set(path, `body ${i}`);
+		n.map.set(path, `old-id-${i}`);
+		rows[path] = { hash: fnv1a(`body ${i}`), crdtHead: "h", version: 1, seq: i + 1 };
+	}
+	n.engine.importSyncState(rows);
+	const marked = Object.values(n.engine.exportSyncState()).filter((r) => r.unconfirmed);
+	expect(marked).toEqual([]);
+	await manifestDelete(n);
+	expect([...n.disk.keys()]).toEqual([]);
+}, 60_000);
+
+test("upgrade: a note the old version knew was unacked keeps its copy", async () => {
+	const n = await (await folded("startup", "lost")).restart({ dropField: true });
+	expect(row(n).unconfirmed).toBe(true); // taken from the resend list at load
+	await n.remoteDelete("row");
+	expect(kept(n)).toEqual([want]);
+});
+
+test("a crash before the save loses mark and baseline together: the edit is kept", async () => {
+	const n = await setup();
+	n.append(" T1.");
+	await n.push();
+	await settle();
+	const savedState = structuredClone(n.engine.exportSyncState());
+	n.net.mode = "lost";
+	n.append(" T2.");
+	await n.coldEdit();
+	const after = await n.restart({ forgetMarks: true, savedState });
+	await manifestDelete(after);
+	expect(kept(after)).toEqual([want]);
+});

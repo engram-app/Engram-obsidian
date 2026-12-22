@@ -55,4 +55,15 @@ Every disk edit folded into the doc goes through `foldDiskEdit`, which records w
 
 Recording makes the edit's push skip as an echo, so the doc's own delivery must carry it: refused frames are queued, unacked ones are re-sent. `tests/rapid-disk-edits-self-echo.test.ts` covers channel up, down, frame dropped and app restart.
 
-A recorded baseline also makes the note read as "in sync" to a remote delete, which would trash the edit with no copy if the server never got it (an edit made while the app was closed, on a note another device deleted). `holdsUndeliveredFold` covers that window: a fold whose push has not run, or one still in the durable queue, keeps its conflict copy.
+## The baseline does not say the server has the text (#818)
+
+Two facts, never one:
+
+- **baseline and merge base** (`hash`): what the note's doc took from disk. Every fold sets it.
+- **`unconfirmed`** on the same sync row: the note holds local text the server has not confirmed. Any local doc change sets it. Only `ProviderRegistry.settleAck` clears it: a full-state ack, a handshake proving coverage, or the server's `ok` to every live edit frame since the last confirmed state (`opStored`). A send, a skipped push, a row rewrite and a restart do not.
+
+`keepUnconfirmedText` is the one question before the server's word removes a note's file: live delete, catch-up delete, the manifest delete pass, a rename's old copy, the orphan sweep, a refused create. A new path that trashes a note must call it.
+
+The mark is written with the row, so it costs no extra `data.json` save, and a crash loses mark and baseline together: disk then differs from the old baseline and the copy is kept. A memory-only version of this mark was tried first and lost edits across a restart. The registry's resend list is stored apart from the row and can be lost on its own, so marked rows are added to it on rejoin.
+
+Test doubles for `sendCrdt` must call `onStored` when their "server" keeps the frame. Without it every edit stays unconfirmed. Tests: `tests/unconfirmed-edit-remote-delete.test.ts`.

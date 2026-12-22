@@ -277,6 +277,14 @@ interface Entry {
 	 *  hydration and on each ack. While true a remote merge does not advance
 	 *  the receipt, because the doc holds work the server may lack. */
 	localSinceAck: boolean;
+	/** Local changes since the server last confirmed the whole doc, and how many
+	 *  of their live frames it replied it stored. Equal: the server has them all
+	 *  (`opStored`). A lost frame, or work from before this load (counted as one
+	 *  change with no frame), keeps them apart until a full-state ack. */
+	opsSinceConfirm: number;
+	opsStored: number;
+	/** Bumped on each confirmation, so a late reply cannot count twice. */
+	confirmEra: number;
 	/** The delete set of the peer's last syncStep2, held until its syncStep1
 	 *  arrives so the pair can prove coverage (`ackIfPeerCovers`). */
 	peerDeletes?: DeleteRanges;
@@ -316,7 +324,18 @@ export interface ProviderRegistryOpts {
 	 *  call time so a reconnect is transparent. `kind` separates peer-vouched
 	 *  `"handshake"` traffic from an originated `"op"` so the create-ack gate
 	 *  holds ops only. */
-	send: (noteId: string, frame: string, kind: FrameKind, gen: number) => boolean;
+	/** `onStored` must be called when the server replies that it STORED this
+	 *  frame, and never on a mere send. */
+	send: (
+		noteId: string,
+		frame: string,
+		kind: FrameKind,
+		gen: number,
+		onStored: () => void,
+	) => boolean;
+	/** The server confirmed everything this doc holds (true), or a local edit
+	 *  went past that (false). Fired on each such event, not only on a change. */
+	onConfirmed?: (noteId: string, confirmed: boolean) => void;
 	/** Server bytes of ANOTHER generation reached this note (dropped). Newer:
 	 *  this doc is an old lineage. Older: a late frame, or a server restored
 	 *  from before a compaction. `LineageRecovery` tells which and recovers. */
@@ -611,7 +630,10 @@ export class ProviderRegistry {
 			// exercised only the duplicate, so #1130 could regress green).
 			// The frame is this doc's bytes, so it carries this doc's generation.
 			send: (frame, kind) => {
-				return this.opts.send(noteId, frame, kind, entry.gen);
+				const era = entry.confirmEra;
+				return this.opts.send(noteId, frame, kind, entry.gen, () => {
+					if (kind === "op") this.opStored(noteId, entry, era);
+				});
 			},
 
 			onSynced: () => {
@@ -652,6 +674,9 @@ export class ProviderRegistry {
 			hadHistory: false,
 			gateWaiters: new Set(),
 			localSinceAck: true,
+			opsSinceConfirm: 1,
+			opsStored: 0,
+			confirmEra: 0,
 			ackedIsDoc: false,
 			ackedDirty: false,
 			ackedTimer: null,
@@ -680,7 +705,9 @@ export class ProviderRegistry {
 				entry.localSinceAck = true;
 				// Not the IndexedDB replay: loadAcked decides that one against the mark.
 				if (origin !== persistence) {
+					entry.opsSinceConfirm += 1;
 					this.trackResend(noteId, true);
+					this.opts.onConfirmed?.(noteId, false);
 					if (origin !== DISK) entry.localDirty = true;
 				}
 				return;
@@ -1386,8 +1413,39 @@ export class ProviderRegistry {
 		e.ackedIsDoc = false;
 		this.markAckedDirty(noteId, e);
 		// An edit (or a merge) may have landed between the receipt and the ack.
-		e.localSinceAck = !eqBytes(snapshotOf(e.doc), receipt);
-		this.trackResend(noteId, e.localSinceAck);
+		this.settleAck(noteId, e, eqBytes(snapshotOf(e.doc), receipt));
+	}
+
+	/** The one place that decides "the server holds this whole doc" (or not),
+	 *  after an ack or the stored mark was compared with it. */
+	private settleAck(noteId: string, e: Entry, covered: boolean): void {
+		e.localSinceAck = !covered;
+		this.trackResend(noteId, !covered);
+		if (!covered) return;
+		e.opsSinceConfirm = 0;
+		e.opsStored = 0;
+		e.confirmEra += 1;
+		this.opts.onConfirmed?.(noteId, true);
+	}
+
+	/** The server stored one live edit frame. Once it stored every local change
+	 *  since the last confirmed state, it holds the whole doc: what else the doc
+	 *  has came from the server. */
+	private opStored(noteId: string, e: Entry, era: number): void {
+		if (!e.lifetime.active || e.confirmEra !== era) return;
+		e.opsStored += 1;
+		if (e.opsStored !== e.opsSinceConfirm) return;
+		e.ackedIsDoc = true;
+		e.deliveredReceipt = undefined;
+		this.markAckedDirty(noteId, e);
+		this.settleAck(noteId, e, true);
+	}
+
+	/** Does the server hold everything this note's doc does? Undefined when
+	 *  nothing says either way (a doc not loaded, or one with no stored mark). */
+	confirmed(noteId: string): boolean | undefined {
+		if (this.resendIds.has(noteId)) return false;
+		return this.entries.get(noteId)?.localSinceAck === false ? true : undefined;
 	}
 
 	/** The acked mark as a snapshot, or undefined when none is known. */
@@ -1471,11 +1529,9 @@ export class ProviderRegistry {
 		if (stored instanceof ArrayBuffer) {
 			const acked = new Uint8Array(stored);
 			e.deliveredReceipt = acked;
-			e.localSinceAck = !eqBytes(snapshotOf(e.doc), acked);
-			this.trackResend(noteId, e.localSinceAck);
+			this.settleAck(noteId, e, eqBytes(snapshotOf(e.doc), acked));
 		} else if (isEmptyDoc(e.doc)) {
-			e.localSinceAck = false;
-			this.trackResend(noteId, false);
+			this.settleAck(noteId, e, true);
 		}
 	}
 
@@ -1511,7 +1567,10 @@ export class ProviderRegistry {
 		e.deliveredReceipt = undefined;
 		e.ackedIsDoc = false;
 		e.localSinceAck = true;
+		// Whatever was stored may be gone: only a full-state ack settles it now.
+		e.opsSinceConfirm += 1;
 		this.trackResend(noteId, true);
+		this.opts.onConfirmed?.(noteId, false);
 		// The safety-direction write goes out now, not on the debounce.
 		e.ackedDirty = true;
 		void this.persistAcked(noteId, e);
