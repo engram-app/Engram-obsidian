@@ -301,12 +301,14 @@ test("the mark moves with a rename, onto a row already there too", async () => {
 test("upgrade: 10,000 rows without the field, all deleted by the server: no copies", async () => {
 	const n = await setup();
 	const rows: Record<string, any> = {};
-	for (let i = 0; i < 10_000; i++) {
-		const path = `old/${i}.md`;
-		n.disk.set(path, `body ${i}`);
-		n.map.set(path, `old-id-${i}`);
-		rows[path] = { hash: fnv1a(`body ${i}`), crdtHead: "h", version: 1, seq: i + 1 };
-	}
+	n.map.batch(() => {
+		for (let i = 0; i < 10_000; i++) {
+			const path = `old/${i}.md`;
+			n.disk.set(path, `body ${i}`);
+			n.map.set(path, `old-id-${i}`);
+			rows[path] = { hash: fnv1a(`body ${i}`), crdtHead: "h", version: 1, seq: i + 1 };
+		}
+	});
 	n.engine.importSyncState(rows);
 	const marked = Object.values(n.engine.exportSyncState()).filter((r) => r.unconfirmed);
 	expect(marked).toEqual([]);

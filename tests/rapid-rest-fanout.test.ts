@@ -26,6 +26,7 @@ import { toB64 } from "../src/crdt/wire";
 import { createCrdtWiring } from "../src/crdt/wiring";
 import { fnv1a, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { settle as settleRounds } from "./helpers/one-note-two-devices";
 
 const PATH = "E2E/Rapid.md";
 const body = (i: number) => `# Rapid Edit\nVersion ${i} of 5`;
@@ -33,7 +34,7 @@ const SEEDS = 30;
 const MAX_TURNS = 32;
 
 let runs = 0;
-const settle = () => new Promise((r) => setTimeout(r, 150));
+const settle = () => settleRounds(150);
 const turns = async (n: number) => {
 	for (let i = 0; i < n; i++) await Promise.resolve();
 };

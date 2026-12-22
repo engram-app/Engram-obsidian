@@ -16,7 +16,11 @@ import { DEFAULT_SETTINGS } from "../../src/types";
 export const PATH = "ticks.md";
 export const START = "ticks start";
 let runs = 0;
-export const settle = () => new Promise((r) => setTimeout(r, 50));
+/** Let background work finish. Counts event-loop rounds, not time: on a busy
+ *  machine the rounds slow down with the work they wait for. */
+export const settle = async (rounds = 50) => {
+	for (let i = 0; i < rounds; i++) await new Promise((r) => setTimeout(r, 1));
+};
 let reg: ProviderRegistry | null = null;
 
 afterEach(async () => {

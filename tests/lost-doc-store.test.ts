@@ -121,12 +121,14 @@ test("typed past the last save, then a restart: the doc is ahead, not lost", asy
 test("10,000 notes lose their store at once: no copies, no overwrite, only marked docs load", async () => {
 	const first: Note = await lost("store");
 	const rows: Record<string, any> = first.engine.exportSyncState();
-	for (let i = 0; i < 10_000; i++) {
-		const path = `old/${i}.md`;
-		first.disk.set(path, `body ${i}`);
-		first.map.set(path, `old-id-${i}`);
-		rows[path] = { hash: fnv1a(`body ${i}`), crdtHead: "h", version: 1, seq: i + 1 };
-	}
+	first.map.batch(() => {
+		for (let i = 0; i < 10_000; i++) {
+			const path = `old/${i}.md`;
+			first.disk.set(path, `body ${i}`);
+			first.map.set(path, `old-id-${i}`);
+			rows[path] = { hash: fnv1a(`body ${i}`), crdtHead: "h", version: 1, seq: i + 1 };
+		}
+	});
 	first.engine.importSyncState(rows);
 	const loads: string[] = [];
 	const reg = first.registry;
