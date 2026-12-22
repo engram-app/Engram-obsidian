@@ -320,7 +320,7 @@ export class NoteChannel {
 	>();
 	/** `sendCrdt` frames the server has not answered, by ref. Dropped with the
 	 *  socket: a frame with no reply was not confirmed. */
-	private readonly awaitingStored = new Map<string, () => void>();
+	private readonly awaitingStored = new Map<string, { stored: () => void }>();
 	private readonly joinRef = "1";
 	private readonly userJoinRef = "2";
 	private readonly crdtJoinRef = "3";
@@ -688,7 +688,7 @@ export class NoteChannel {
 		// returning true here dropped a note-content op with nothing left to
 		// re-offer it. Fixing only the index path left the larger caller broken.
 		const ref = String(++this.ref);
-		if (onStored) this.awaitingStored.set(ref, onStored);
+		if (onStored) this.awaitingStored.set(ref, { stored: onStored });
 		return this.send([
 			this.crdtJoinRef,
 			ref,
@@ -1568,11 +1568,11 @@ export class NoteChannel {
 
 				// An edit frame's own reply. The server says ok only once the edit is
 				// stored. A refusal goes on to the shared handling below.
-				const onStored = this.awaitingStored.get(ref);
-				if (onStored) {
+				const waiting = this.awaitingStored.get(ref);
+				if (waiting) {
 					this.awaitingStored.delete(ref);
 					if ((payload as { status?: string })?.status === "ok") {
-						onStored();
+						waiting.stored();
 						return;
 					}
 				}
