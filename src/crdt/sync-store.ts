@@ -675,6 +675,17 @@ export class SyncStore {
 	/** Stage a delete AND publish it. For a note the user actually deleted. */
 	delete(path: string): void {
 		const resolved = this.resolvePath(path);
+		// The NOTE is gone, not just this path: `commit()` may have kept its old
+		// claim published while the new one was held. The id never comes from the
+		// data.json cache: a stale one could unclaim a live note.
+		const id = (this.overlay.get(resolved) ?? this.map.get(resolved))?.note_id;
+		if (id) {
+			for (const at of this.overlay.byId.get(id)) this.overlay.delete(at);
+			// Another note may be staged at one of them by now.
+			for (const at of this.committedPaths(id)) {
+				if (!this.overlay.has(at)) this.deleteSet.add(at);
+			}
+		}
 		this.deleteSet.add(resolved);
 		this.overlay.delete(resolved);
 		this.reverse = null;

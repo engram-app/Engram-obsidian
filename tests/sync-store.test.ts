@@ -745,4 +745,30 @@ describe("a note never ends up claimed at two paths (Engram#3216)", () => {
 		};
 		expect(scans(100)).toBe(scans(2));
 	});
+
+	test("deleting a note whose new claim is held also releases its published one", () => {
+		const { ids, map } = reloaded({}, { "X/n.md": "n" });
+		let held = true;
+		ids.setCommitHold((p) => held && /^[PR]\//.test(p));
+		ids.batch(() => ids.rename("X/n.md", "R/n.md"));
+		ids.release("R/n.md");
+		held = false;
+		ids.flushNow();
+		expect(map.toJSON()).toEqual({});
+		expect(ids.getOrMint("X/n.md")).not.toBe("n");
+	});
+
+	test("that release spares another note staged at the old path", () => {
+		const { ids, map } = reloaded({}, { "X/n.md": "n", "Y/m.md": "m" });
+		let held = true;
+		ids.setCommitHold((p) => held && /^[PR]\//.test(p));
+		ids.batch(() => ids.rename("X/n.md", "R/n.md"));
+		ids.batch(() => {
+			ids.rename("Y/m.md", "X/n.md");
+			ids.release("R/n.md");
+		});
+		held = false;
+		ids.flushNow();
+		expect(map.toJSON()).toEqual({ "X/n.md": { note_id: "m" } });
+	});
 });
