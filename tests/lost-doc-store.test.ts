@@ -199,3 +199,27 @@ test("a doc ahead of disk with no record of what it took: the typed text is neve
 	expect(n.serverText()).toBe(`typed ${START} T1.`);
 	expect(texts(n)).toContain(`${START} T1.`);
 });
+
+for (const what of ["store", "doc", "all"] as const) {
+	test(`${what} lost, the server's newer row is served again and again: one copy at most`, async () => {
+		const n = await lost(what);
+		n.net.mode = "refused"; // the room that would settle it is not up yet
+		const theirs = `REMOTE ${START} T1.`;
+		for (let pass = 1; pass <= 4; pass++) {
+			await n.row(theirs, "h7", 7);
+			await load(n);
+			await n.sweep();
+			await settle();
+		}
+		expect(n.copies().length).toBeLessThanOrEqual(1);
+		expect(texts(n).some((t) => t.includes("T2."))).toBe(true);
+		n.net.mode = "up";
+		await n.remoteEdit("REMOTE ");
+		await n.serverSync();
+		await n.rejoin();
+		expect(n.disk.get(PATH)).toContain("REMOTE ");
+		expect(n.serverText()).toBe(n.disk.get(PATH));
+		expect(n.copies().length).toBeLessThanOrEqual(1);
+		expect(texts(n).filter((t) => t.includes("T2."))).toHaveLength(1);
+	});
+}

@@ -2927,6 +2927,16 @@ export class SyncEngine {
 		return marked ? { ...row, unconfirmed: true } : row;
 	}
 
+	/** `text`, the file's whole text, was just saved as a conflict copy, so the
+	 *  server's text may now replace it with nothing more to keep. */
+	private recordKeptInCopy(path: string, text: string): void {
+		this.recordCrdtBaseline(path, text, { mergeBase: false });
+		const row = this.syncState.get(path);
+		const noteId = this.noteIdMap?.get(path);
+		// The doc's own unsent work is a different text, and stays marked.
+		if (row && !(noteId && this.crdt?.confirmed?.(noteId) === false)) delete row.unconfirmed;
+	}
+
 	/** After a row write: a mark the server already answered for can go. */
 	private settleIfConfirmed(path: string): void {
 		const noteId = this.noteIdMap?.get(path);
@@ -14745,8 +14755,9 @@ export class SyncEngine {
 							}
 							// The copy holds the whole text now, so the load that follows
 							// may replace it on disk without copying it again.
-							if (this.awaitsUpload(normalized)) {
-								this.recordCrdtBaseline(normalized, localNow, { mergeBase: false });
+							// Without a baseline every replay of the row would copy it again.
+							if (this.syncState.get(normalized)?.unbanked) {
+								this.recordKeptInCopy(normalized, localNow);
 							}
 							new Notice(
 								t(
