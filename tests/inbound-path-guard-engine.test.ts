@@ -36,21 +36,28 @@ function makeEngine(configDir = ".obsidian") {
 		cachedRead: mock().mockResolvedValue(""),
 		getName: () => "Test Vault",
 	};
+	const trashFile = mock().mockResolvedValue(undefined);
 	const app = {
 		vault,
-		fileManager: { trashFile: mock().mockResolvedValue(undefined) },
+		fileManager: { trashFile },
 		workspace: { getActiveViewOfType: mock().mockReturnValue(null) },
 	} as any;
-	const api = { ping: mock().mockResolvedValue({ ok: true }) } as unknown as EngramApi;
+	const api = {
+		ping: mock().mockResolvedValue({ ok: true }),
+		getAttachment: mock().mockResolvedValue({ bytes: BYTES }),
+		canMatchAttachmentDigests: mock().mockResolvedValue(true),
+		matchAttachmentDigests: mock().mockResolvedValue(new Map()),
+	};
 	const engine = new SyncEngine(
 		app,
-		api,
+		api as unknown as EngramApi,
 		{ ...DEFAULT_SETTINGS },
 		mock().mockResolvedValue(undefined),
 	);
 	engine.setReady();
-	engine.setNoteIdMap(new NoteIdMap());
-	return { engine, vault };
+	const ids = new NoteIdMap();
+	engine.setNoteIdMap(ids);
+	return { engine, vault, files, trashFile, ids, api };
 }
 
 async function pullAttachment(engine: SyncEngine, path: string) {
@@ -94,6 +101,71 @@ describe("inbound attachment paths", () => {
 		expect(await pullAttachment(engine, "assets/img.png")).toBe(true);
 		expect(await pullAttachment(engine, "assets/Photo.JPG")).toBe(true);
 		expect(vault.createBinary).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("an attachment row at a note path", () => {
+	for (const path of ["Projects/Plan.md", "Projects/Plan.MD", "Boards/Map.canvas"]) {
+		test(`never overwrites or trashes the note at ${path}`, async () => {
+			const { engine, vault, files, trashFile } = makeEngine();
+			files.set(path, new TFile(path, 1, 99));
+
+			expect(await pullAttachment(engine, path)).toBe(false);
+			expect(await engine.applyAttachmentChange({ path, deleted: true } as any)).toBe(false);
+
+			expect(vault.modifyBinary).not.toHaveBeenCalled();
+			expect(trashFile).not.toHaveBeenCalled();
+			expect(files.has(path)).toBe(true);
+		});
+
+		for (const [name, event] of [
+			["delete", { event_type: "delete" }],
+			["upsert", { event_type: "upsert", content_hash: "h" }],
+			["blob_missing", { event_type: "upsert", content_hash: "h", blob_missing: true }],
+		] as const) {
+			test(`a live attachment ${name} leaves the note at ${path} alone`, async () => {
+				const { engine, vault, files, trashFile, ids } = makeEngine();
+				files.set(path, new TFile(path, 1, 99));
+				ids.set(path, "note-1");
+
+				await engine.handleStreamEvent({ ...event, kind: "attachment", path } as any);
+
+				expect(trashFile).not.toHaveBeenCalled();
+				expect(vault.modifyBinary).not.toHaveBeenCalled();
+				expect(ids.get(path)).toBe("note-1");
+				expect(engine.issues.get(path)).toBeUndefined();
+			});
+		}
+
+		test(`never creates ${path}`, async () => {
+			const { engine, vault } = makeEngine();
+			expect(await pullAttachment(engine, path)).toBe(false);
+			expect(vault.createBinary).not.toHaveBeenCalled();
+		});
+	}
+
+	test("a stored blob_missing issue on a note is dropped, with no download", async () => {
+		const { engine, api, files } = makeEngine();
+		const path = "Projects/Plan.md";
+		files.set(path, new TFile(path, 1, 99));
+		engine.issues.record({ path, category: "blob_missing", rowHash: "h" } as any);
+
+		await (engine as any).drainPendingBlobHeals();
+
+		expect(engine.issues.get(path)).toBeUndefined();
+		expect(api.getAttachment).not.toHaveBeenCalled();
+	});
+
+	test("a note's bytes are never offered as a match for an attachment row", async () => {
+		const { engine, api, files } = makeEngine();
+		const row = { type: "attachment", content_hash: "h", size_bytes: BYTES.byteLength };
+		const paths = ["Projects/Plan.md", "pics/a.png"];
+		for (const p of paths) files.set(p, new TFile(p, 1, BYTES.byteLength));
+
+		await (engine as any).proveIdenticalAttachments(paths.map((path) => ({ ...row, path })));
+
+		const asked = api.matchAttachmentDigests.mock.calls.flatMap(([rows]: any) => rows);
+		expect(asked.map((r: any) => r.path)).toEqual(["pics/a.png"]);
 	});
 });
 

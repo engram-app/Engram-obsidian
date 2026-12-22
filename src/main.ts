@@ -1454,6 +1454,8 @@ export default class EngramSyncPlugin extends Plugin {
 						.then((diskContent) => {
 							// Cheap drift gate BEFORE opening any Y.Doc.
 							if (!this.syncEngine.needsColdReconcile(file.path, diskContent)) return;
+							// Never uploaded: the sweep creates it, like a fresh note.
+							if (this.syncEngine.awaitsUpload(file.path)) return;
 							return reconcileColdStart(
 								{
 									path: file.path,

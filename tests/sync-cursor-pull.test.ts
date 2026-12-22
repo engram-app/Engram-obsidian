@@ -240,7 +240,7 @@ describe("SyncEngine reconcileFromManifest", () => {
 		getManifest.mockResolvedValueOnce(emptyManifest());
 		const gone = fakeFile("gone.md");
 		const { engine, pushFileSpy } = createEngine([gone]);
-		engine.importSyncState({ "gone.md": { hash: 123 } });
+		engine.importSyncState({ "gone.md": { hash: 123, version: 1 } });
 
 		await (engine as any).reconcileFromManifest();
 
@@ -285,7 +285,7 @@ describe("SyncEngine reconcileFromManifest", () => {
 		trashFile.mockReset().mockRejectedValueOnce(new Error("file locked"));
 		const gone = fakeFile("gone.md");
 		const { engine, pushFileSpy } = createEngine([gone]);
-		engine.importSyncState({ "gone.md": { hash: 123 } });
+		engine.importSyncState({ "gone.md": { hash: 123, version: 1 } });
 
 		// Must not throw.
 		await (engine as any).reconcileFromManifest();

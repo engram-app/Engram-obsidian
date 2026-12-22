@@ -164,6 +164,13 @@ function orderedElements(map: Y.Map<CanvasElement>, order: Y.Array<string>): Can
 	return out;
 }
 
+/** Do two canvas files hold the same canvas, whatever their formatting? False
+ *  when either is not a mergeable canvas. */
+export function sameCanvas(a: string, b: string): boolean {
+	const [pa, pb] = [parseCanvas(a), parseCanvas(b)];
+	return pa !== null && pb !== null && jsonEqual(pa, pb);
+}
+
 /** Read helpers (parallel to frontmatterOf) — used by the manager + tests. */
 export function nodesOf(doc: Y.Doc): CanvasElement[] {
 	return orderedElements(doc.getMap(NODES_KEY), doc.getArray<string>(NODES_ORDER_KEY));

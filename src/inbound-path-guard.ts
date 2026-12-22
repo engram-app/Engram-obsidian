@@ -11,7 +11,7 @@
  *
  * Pure string logic with no Obsidian imports, so tests and every layer share it.
  */
-import { BINARY_EXTENSIONS, TEXT_EXTENSIONS } from "./file-kind";
+import { BINARY_EXTENSIONS, isNotePath, TEXT_EXTENSIONS } from "./file-kind";
 import { isVaultPath } from "./vault-path";
 
 /** Folders that sync never writes into, in folded form. The vault's own
@@ -162,6 +162,15 @@ export function inboundFileProblem(path: string, configDir?: string): string | n
 	const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 	if (!TEXT_EXTENSIONS.has(ext) && !BINARY_EXTENSIONS.has(ext)) return "file type not synced";
 	return null;
+}
+
+/** `inboundFileProblem` for an attachment row: also refuses a note's path. A
+ *  note there belongs to the note sync, so attachment bytes would overwrite it
+ *  and an attachment delete would trash it. */
+export function inboundAttachmentProblem(path: string, configDir?: string): string | null {
+	const problem = inboundFileProblem(path, configDir);
+	if (problem) return problem;
+	return isNotePath(path) ? "attachment at a note path" : null;
 }
 
 /** Thrown by the disk-write backstops when a refused path reaches them. */

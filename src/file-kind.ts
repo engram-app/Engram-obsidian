@@ -48,3 +48,8 @@ export const BINARY_EXTENSIONS: ReadonlySet<string> = new Set([
 
 /** Text extensions that sync as notes. Canvas files are text (JSON). */
 export const TEXT_EXTENSIONS: ReadonlySet<string> = new Set(["md", "canvas"]);
+
+/** A path that belongs to the note sync, in any letter case. */
+export function isNotePath(path: string): boolean {
+	return TEXT_EXTENSIONS.has(path.slice(path.lastIndexOf(".") + 1).toLowerCase());
+}
