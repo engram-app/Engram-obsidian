@@ -158,10 +158,12 @@ test("newRefreshToken has the server's shape and never repeats", () => {
 	expect(new Set(tokens).size).toBe(200);
 });
 
-for (const [name, makeStore] of [
+const STORES: [string, () => MemStore | null][] = [
 	["keychain", () => new MemStore()],
 	["no keychain (data.json)", () => null],
-] as [string, () => MemStore | null][]) {
+];
+
+for (const [name, makeStore] of STORES) {
 	describe(`lost reply, ${name}`, () => {
 		test("the next token is on disk before the request leaves", async () => {
 			const disk = new Disk();
@@ -288,6 +290,126 @@ for (const [name, makeStore] of [
 			expect(self.next_refresh_token).not.toBe(cloud.next_refresh_token);
 			expect(selfAgain).toEqual(self);
 			expect(cloudAgain).toEqual(cloud);
+		});
+	});
+}
+
+/** Server 0.123.0 (`DeviceFlow.classify_refresh`): ignores `next_refresh_token`
+ *  and mints its own token. A replaced token still works for 30 s while its
+ *  family is live; after that it is read as theft and ends the family. */
+class OldServer {
+	now = 0;
+	loseReplies = false;
+	private minted = 0;
+	private rows = new Map<string, { family: string; replacedAt: number | null }>();
+
+	link(token: string, family: string) {
+		this.rows.set(token, { family, replacedAt: null });
+	}
+	private live(family: string) {
+		return [...this.rows.values()].some((r) => r.family === family && r.replacedAt === null);
+	}
+	reply = async (opts: { body: string }) => {
+		const row = this.rows.get((JSON.parse(opts.body) as Pair).refresh_token);
+		const inLeeway = row?.replacedAt == null || this.now - row.replacedAt <= 30;
+		if (!row || !this.live(row.family) || !inLeeway) {
+			for (const r of this.rows.values())
+				if (r.family === row?.family) r.replacedAt ??= this.now;
+			return { status: 401, json: { error: "invalid or expired refresh token" } };
+		}
+		row.replacedAt ??= this.now;
+		const token = `engram_rt_server_${++this.minted}`;
+		this.link(token, row.family);
+		if (this.loseReplies) throw new Error("net::ERR_NETWORK_CHANGED");
+		return answer(token);
+	};
+}
+
+for (const [name, makeStore] of STORES) {
+	describe(`server 0.123.0, ${name}`, () => {
+		function linked() {
+			const disk = new Disk();
+			const store = makeStore();
+			const server = new OldServer();
+			server.link("engram_rt_old", "first");
+			request.mockImplementation(server.reply);
+			return { disk, store, server, p: start(disk, store, {}) };
+		}
+		const expire = (p: Harness) => (p.authProvider as OAuthAuth).invalidateAccessToken();
+		const stored = (store: MemStore | null) =>
+			[...(store?.map ?? [])].filter(([id, v]) => id.includes("pending") && v);
+
+		test("several refreshes in a row each adopt the server's token and leave nothing pending", async () => {
+			const { disk, store, server, p: first } = linked();
+			let p = first;
+			for (let i = 1; i <= 5; i++) {
+				server.now += 900;
+				// Restarted halfway: the saved state must carry on the same way.
+				if (i === 4) p = start(disk, store);
+				expire(p);
+				expect(await refresh(p)).toBe("jwt");
+				const saved = start(disk, store).settings;
+				expect(saved.refreshToken).toBe(`engram_rt_server_${i}`);
+				expect(saved.pendingRefreshToken || "").toBe("");
+				expect(stored(store)).toEqual([]);
+			}
+			expect(sent().map((s) => s.refresh_token)).toEqual([
+				"engram_rt_old",
+				...[1, 2, 3, 4].map((i) => `engram_rt_server_${i}`),
+			]);
+			// Never a token chosen for an earlier refresh.
+			expect(new Set(sent().map((s) => s.next_refresh_token)).size).toBe(5);
+		});
+
+		test("a lost reply retried within 30 s keeps the login", async () => {
+			const { server, p } = linked();
+			server.loseReplies = true;
+			await refreshFails(p);
+			server.loseReplies = false;
+			server.now += 30;
+			expect(await refresh(p)).toBe("jwt");
+			expect(p.settings.refreshToken).toBe("engram_rt_server_2");
+			expect(p.settings.pendingRefreshToken).toBeUndefined();
+		});
+
+		test("a lost reply retried after 30 s: one 401, one sign-out, a clean next login", async () => {
+			const { disk, store, server, p } = linked();
+			const signOut = spyOn(p, "clearAuthAndPromptRelink");
+			const old = p.authProvider as OAuthAuth;
+			server.loseReplies = true;
+			await refreshFails(p);
+			server.loseReplies = false;
+			server.now += 31;
+			// Several callers wait on the one refresh, as after a wake-up.
+			const parked = await Promise.allSettled([
+				old.getToken(),
+				old.getToken(),
+				old.getToken(),
+			]);
+			expect(parked.map((r) => r.status)).toEqual(["rejected", "rejected", "rejected"]);
+			await Bun.sleep(0);
+			expect(sent()).toHaveLength(2);
+			expect(signOut).toHaveBeenCalledTimes(1);
+
+			// Nothing sends again: not the old provider, not a restart.
+			for (let i = 0; i < 3; i++) await expect(old.getToken()).rejects.toThrow();
+			expect(p.authProvider).toBeNull();
+			const restarted = start(disk, store);
+			expect(restarted.authProvider).toBeNull();
+			expect(sent()).toHaveLength(2);
+			expect(signOut).toHaveBeenCalledTimes(1);
+			expect(restarted.settings.pendingRefreshToken || "").toBe("");
+			expect(stored(store)).toEqual([]);
+
+			// The next login starts a chain of its own.
+			const lostNext = sent()[1].next_refresh_token;
+			server.link("engram_rt_relinked", "second");
+			await restarted.saveOAuthTokens("engram_rt_relinked", "v1", "u@example.com");
+			expect(await refresh(restarted)).toBe("jwt");
+			expect(sent()).toHaveLength(3);
+			expect(sent()[2].refresh_token).toBe("engram_rt_relinked");
+			expect(sent()[2].next_refresh_token).not.toBe(lostNext);
+			expect(start(disk, store).settings.refreshToken).toBe("engram_rt_server_2");
 		});
 	});
 }
