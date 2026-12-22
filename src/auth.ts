@@ -101,6 +101,31 @@ export function pendingFor(saved: string | undefined, refreshToken = ""): string
 	return next && saved === bindPending(next, refreshToken) ? next : null;
 }
 
+/** The account an access token was minted for: its `user_id`, which never
+ *  changes. The refresh reply names no account outside this token, and the
+ *  email in it is no identity, because the user can change it. Null when it
+ *  cannot be read. Not verified: only the server can check the signature. */
+export function accountOf(accessToken: string | null): string | null {
+	try {
+		const payload = accessToken?.split(".")[1] ?? "";
+		const claims = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as {
+			user_id?: unknown;
+		} | null;
+		return typeof claims?.user_id === "string" && claims.user_id ? claims.user_id : null;
+	} catch {
+		return null;
+	}
+}
+
+/** A refresh was answered with the tokens of an account that is not signed in
+ *  here. A sign-in problem to the user, so the UI words it as one. */
+export class WrongAccountError extends NotAuthenticatedError {
+	constructor() {
+		super("Refresh refused: the reply belongs to another account");
+		this.name = "WrongAccountError";
+	}
+}
+
 /** The token state persisted after each refresh so a reload can restore it. */
 export interface PersistedTokens {
 	refreshToken: string;
@@ -175,6 +200,13 @@ export class OAuthAuth implements AuthProvider {
 	private readonly pendingStore?: PendingRefreshStore;
 	private pendingNext: string | null;
 	private pendingSaved: boolean;
+	// Who is signed in, from the last access token of this login. Null until one
+	// was seen: then the first reply is trusted, because nothing contradicts it.
+	private account: string | null;
+	// Set once a reply named another account. The same request would get the
+	// same answer, so nothing is sent again until a restart or a new sign-in.
+	private wrongAccount: WrongAccountError | null = null;
+	private readonly onWrongAccount?: () => void;
 
 	/** Buffer in ms — refresh if token expires within this window. */
 	private static EXPIRY_BUFFER_MS = 60_000;
@@ -189,6 +221,7 @@ export class OAuthAuth implements AuthProvider {
 		initialExpiresAt = 0,
 		onAuthInvalidated?: () => void | Promise<void>,
 		pendingStore?: PendingRefreshStore,
+		onWrongAccount?: () => void,
 	) {
 		this.refreshToken = refreshToken;
 		this.vaultId = vaultId;
@@ -201,6 +234,8 @@ export class OAuthAuth implements AuthProvider {
 		this.pendingStore = pendingStore;
 		this.pendingNext = pendingStore?.initial ?? null;
 		this.pendingSaved = this.pendingNext !== null;
+		this.account = accountOf(initialAccessToken);
+		this.onWrongAccount = onWrongAccount;
 	}
 
 	/** Retire this provider: no further network calls, rotations, or callbacks. */
@@ -234,6 +269,7 @@ export class OAuthAuth implements AuthProvider {
 		if (this.accessToken && this.expiresAt > Date.now() + OAuthAuth.EXPIRY_BUFFER_MS) {
 			return this.accessToken;
 		}
+		if (this.wrongAccount) throw this.wrongAccount;
 
 		// Deduplicate concurrent refresh calls — all callers share one in-flight request
 		if (this.inflightRefresh) {
@@ -291,6 +327,9 @@ export class OAuthAuth implements AuthProvider {
 				request = this.refreshFn(this.refreshToken);
 			}
 			const result = await request;
+			// Before the dispose check: parked callers must not get it either.
+			const account = accountOf(result.access_token);
+			if (this.account && account && account !== this.account) throw new WrongAccountError();
 			if (this.disposed) {
 				// Disposed mid-flight: serve the (still-valid) access token to the
 				// callers already parked on this refresh so an in-progress sync
@@ -304,6 +343,7 @@ export class OAuthAuth implements AuthProvider {
 				return result.access_token;
 			}
 			this.accessToken = result.access_token;
+			this.account = account ?? this.account;
 			// Always the reply's: an older server ignores the token we chose.
 			this.refreshToken = result.refresh_token;
 			this.pendingNext = null;
@@ -331,6 +371,14 @@ export class OAuthAuth implements AuthProvider {
 			this.authenticated = false;
 			this.accessToken = null;
 			this.expiresAt = 0;
+			if (err instanceof WrongAccountError) {
+				// The login stays as it is, pending token included, so a restart
+				// asks the same question again.
+				this.wrongAccount = err;
+				rlog().error("auth", err.message);
+				this.onWrongAccount?.();
+				throw err;
+			}
 			const status = statusOf(err);
 			const definitive = status === 400 || status === 401 || status === 403 || status === 404;
 			rlog().error(
@@ -390,5 +438,6 @@ export class OAuthAuth implements AuthProvider {
 		this.authenticated = false;
 		this.vaultId = null;
 		this.userEmail = null;
+		this.account = null;
 	}
 }

@@ -2299,6 +2299,18 @@ export default class EngramSyncPlugin extends Plugin {
 		void this.clearAuthAndPromptRelink("server rejected refresh token", true);
 	}
 
+	/** Fired once by OAuthAuth when a refresh was answered with another account's
+	 *  tokens. Nothing was saved and nobody is signed out: only the user can tell
+	 *  which account belongs here. Stays until dismissed, because sync is off. */
+	private handleWrongAccount(): void {
+		new Notice(
+			t(
+				"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.",
+			),
+			0,
+		);
+	}
+
 	/**
 	 * Rework #6: file-open keeps the instant local bind (unchanged, always
 	 * synchronous), then fires the mid-session divergence heal for the opened
@@ -2415,6 +2427,7 @@ export default class EngramSyncPlugin extends Plugin {
 						await this.savePluginData(this.syncEngine.getLastSync());
 					},
 				},
+				() => this.handleWrongAccount(),
 			);
 		}
 

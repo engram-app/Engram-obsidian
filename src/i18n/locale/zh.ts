@@ -212,6 +212,8 @@ const zh: Dict = {
 	"Engram: syncing ({count})": "Engram：同步中 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: 服务器已重新接受此设备。同步正在恢复。",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram：服务器返回了另一个账户的响应，因此同步已暂停。您的登录信息已保留。要解决此问题，请在 Engram 设置中退出并重新登录。",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: 服务器发送的登录链接不是 https，因此未打开。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":

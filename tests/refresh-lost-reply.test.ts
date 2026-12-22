@@ -19,6 +19,7 @@ import {
 	pendingFor,
 } from "../src/auth";
 import { applyApiUrlChange, pluginSwitchTarget } from "../src/auth-state";
+import { NotAuthenticatedError } from "../src/error-util";
 import EngramSyncPlugin from "../src/main";
 import { rlog } from "../src/remote-log";
 import { loadSecrets, type SecretStore, settingsForDisk } from "../src/secret-store";
@@ -88,6 +89,7 @@ interface Harness {
 	createAuthProvider(): AuthProvider | null;
 	discardVaultScopedState(vaultId: string | null): Promise<void>;
 	clearAuthAndPromptRelink(reason: string, notify: boolean): Promise<void>;
+	handleWrongAccount(): void;
 	savePluginData(): Promise<void>;
 	saveOAuthTokens(rt: string, vaultId: string, email: string): Promise<void>;
 	clearOAuthTokens(): Promise<void>;
@@ -596,6 +598,118 @@ describe("a provider being replaced", () => {
 		p.settings.refreshToken = "engram_rt_relinked";
 		await refreshFails(p);
 		expect(p.settings.pendingRefreshToken).toBeUndefined();
+	});
+});
+
+/** An access token as the server mints it; only the payload is read here. */
+const jwtOf = (claims: Record<string, unknown>) => {
+	const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+	return `${part({ alg: "HS256", typ: "JWT" })}.${part(claims)}.signature`;
+};
+const ALICE = { user_id: "0199a000-0000-7000-8000-00000000000a", email: "u@example.com" };
+const MALLORY = { user_id: "0199a000-0000-7000-8000-00000000000b", email: "m@example.com" };
+
+describe("a refresh reply for another account", () => {
+	const replies = (access_token: string) => async () => ({
+		status: 200,
+		json: { access_token, refresh_token: "engram_rt_theirs", expires_in: 900 },
+	});
+	/** Signed in, with the last access token expired but still on disk. */
+	const cached = (access: string): Partial<EngramSyncSettings> => ({
+		accessToken: access,
+		accessTokenExpiresAt: 1,
+		accessTokenVaultId: "v1",
+	});
+
+	for (const [name, makeStore] of STORES) {
+		test(`is not adopted or saved, and is asked for once per start, ${name}`, async () => {
+			const disk = new Disk();
+			const store = makeStore();
+			const p = start(disk, store, cached(jwtOf(ALICE)));
+			const wrongAccount = spyOn(p, "handleWrongAccount");
+			const signOut = spyOn(p, "clearAuthAndPromptRelink");
+			request.mockImplementation(replies(jwtOf(MALLORY)));
+
+			const parked = await Promise.allSettled([refresh(p), refresh(p)]);
+			expect(parked.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+			for (let i = 0; i < 3; i++) await refreshFails(p);
+			await expect(refresh(p)).rejects.toBeInstanceOf(NotAuthenticatedError);
+			expect(sent()).toHaveLength(1);
+			expect(wrongAccount).toHaveBeenCalledTimes(1);
+			expect(signOut).not.toHaveBeenCalled();
+
+			// The login is what it was, in memory and on disk.
+			for (const s of [p.settings, start(disk, store).settings]) {
+				expect(s.refreshToken).toBe("engram_rt_old");
+				expect(s.accessToken).toBe(jwtOf(ALICE));
+				expect(s.userEmail).toBe("u@example.com");
+				expect(s.vaultId).toBe("v1");
+			}
+
+			// A restart sends the same pair again, and takes the right answer.
+			const again = start(disk, store);
+			request.mockImplementation(replies(jwtOf(ALICE)));
+			expect(await refresh(again)).toBe(jwtOf(ALICE));
+			expect(sent()).toHaveLength(2);
+			expect(sent()[1]).toEqual(sent()[0]);
+		});
+	}
+
+	test("is refused after an earlier refresh named the account", async () => {
+		const p = start(new Disk(), null, {});
+		request.mockImplementation(replies(jwtOf(ALICE)));
+		await refresh(p);
+		(p.authProvider as OAuthAuth).invalidateAccessToken();
+		request.mockImplementation(replies(jwtOf(MALLORY)));
+		await refreshFails(p);
+		expect(p.settings.accessToken).toBe(jwtOf(ALICE));
+	});
+
+	test("is not handed to callers of a provider being replaced", async () => {
+		const p = start(new Disk(), null, cached(jwtOf(ALICE)));
+		const wrongAccount = spyOn(p, "handleWrongAccount");
+		const reply = Promise.withResolvers<unknown>();
+		request.mockImplementation(() => reply.promise);
+		const parked = refresh(p);
+		await Bun.sleep(0);
+		(p.authProvider as OAuthAuth).dispose();
+		reply.resolve(await replies(jwtOf(MALLORY))());
+		await expect(parked).rejects.toThrow();
+		expect(wrongAccount).not.toHaveBeenCalled();
+	});
+
+	// Nothing here may cost a healthy user their sync.
+	for (const [name, settings, reply] of [
+		["the email changed", cached(jwtOf(ALICE)), { ...ALICE, email: "new@example.com" }],
+		["the email's case changed", cached(jwtOf(ALICE)), { ...ALICE, email: "U@Example.COM" }],
+		["no stored email", { ...cached(jwtOf(ALICE)), userEmail: undefined }, ALICE],
+		["the reply names no account", cached(jwtOf(ALICE)), { email: "u@example.com" }],
+		["the reply's id is not a string", cached(jwtOf(ALICE)), { user_id: 7 }],
+		["the reply is no JWT", cached(jwtOf(ALICE)), "opaque"],
+		["the stored token is no JWT", cached("opaque"), ALICE],
+		["no stored access token", {}, ALICE],
+		// Left by another login: it says nothing about this one.
+		[
+			"a stored token bound to another vault",
+			{ ...cached(jwtOf(MALLORY)), accessTokenVaultId: "v0" },
+			ALICE,
+		],
+	] as [string, Partial<EngramSyncSettings>, Record<string, unknown> | string][]) {
+		test(`accepted: ${name}`, async () => {
+			const access = typeof reply === "string" ? reply : jwtOf(reply);
+			const p = start(new Disk(), null, settings);
+			request.mockImplementation(replies(access));
+			expect(await refresh(p)).toBe(access);
+			expect(p.settings.refreshToken).toBe("engram_rt_theirs");
+			expect(p.settings.accessToken).toBe(access);
+		});
+	}
+
+	test("a new sign-in to another account is accepted", async () => {
+		const p = start(new Disk(), null, cached(jwtOf(ALICE)));
+		await p.saveOAuthTokens("engram_rt_relinked", "v2", "m@example.com");
+		request.mockImplementation(replies(jwtOf(MALLORY)));
+		expect(await refresh(p)).toBe(jwtOf(MALLORY));
 	});
 });
 
