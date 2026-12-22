@@ -284,7 +284,7 @@ describe("every parsed key reaches the order, however it is spelled", () => {
 		["escaped quote in the key", "'it''s': 1", "it's"],
 		["quoted hash", "'#x': 1", "#x"],
 		["space before the colon", "k : 1", "k"],
-		["plain decimal the parser renames", "1.0: 1", "1"],
+		["plain decimal keeps its spelling", "1.0: 1", "1.0"],
 	];
 
 	for (const [name, line, key] of spellings) {

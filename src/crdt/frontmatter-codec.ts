@@ -116,7 +116,15 @@ function sortDeep(v: unknown): unknown {
  *              what the doc already has; the user is mid-edit and the block
  *              will parse again in a moment. */
 export type FrontmatterParse =
-	| { kind: "ok"; order: string[]; values: Record<string, string> }
+	| {
+			kind: "ok";
+			order: string[];
+			values: Record<string, string>;
+			/** A plain number or boolean key's source text (`1.50`), by the name
+			 *  the parser gave it (`1.5`), where they differ. The server and the
+			 *  web keep the source text; see `inDocNames` (note-seed.ts). */
+			spellings: Record<string, string>;
+	  }
 	| { kind: "empty" }
 	| { kind: "degraded" };
 
@@ -124,15 +132,20 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	if (fmBlock.trim() === "") return { kind: "empty" };
 	let doc: unknown;
 	let keys: string[];
+	const spellings: Record<string, string> = {};
 	try {
 		const parsed = parseDocument(fmBlock);
 		if (parsed.errors.length > 0) return { kind: "degraded" };
 		doc = parsed.toJS();
-		keys = isMap(parsed.contents)
-			? parsed.contents.items.map(({ key }) =>
-					isScalar<string | number | boolean | null>(key) ? String(key.value ?? "") : "",
-				)
-			: [];
+		keys = [];
+		for (const { key } of isMap(parsed.contents) ? parsed.contents.items : []) {
+			const known = isScalar<string | number | boolean | null>(key) ? key : null;
+			const name = String(known?.value ?? "");
+			keys.push(name);
+			if (known && typeof known.value !== "string" && known.value !== null) {
+				if (known.source && known.source !== name) spellings[name] = known.source;
+			}
+		}
 	} catch {
 		return { kind: "degraded" };
 	}
@@ -144,7 +157,10 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	const order = sourceKeyOrder(keys, map);
 	const values: Record<string, string> = {};
 	for (const k of Object.keys(map)) values[k] = canonicalJson(map[k]);
-	return { kind: "ok", order, values };
+	// `1.50` beside a quoted `"1.50"`: two properties, so neither takes the
+	// other's name.
+	for (const k of Object.keys(spellings)) if (order.includes(spellings[k]!)) delete spellings[k];
+	return { kind: "ok", order, values, spellings };
 }
 
 /** Back-compat shape for callers that only need "did it give me a mapping".
@@ -249,9 +265,17 @@ function sameFrontmatterMeaning(a: string | null, b: string | null): boolean {
 	const pb = b === null ? ({ kind: "empty" } as const) : parseFrontmatterBlock(b);
 	if (pa.kind === "empty" || pb.kind === "empty") return pa.kind === pb.kind;
 	if (pa.kind !== "ok" || pb.kind !== "ok") return false;
+	// A number key has two names (`spellings`), and a doc may hold either: the
+	// file's `1.50` is the doc's `1.5` (an old plugin wrote it) or `1.50`.
 	return (
-		canonicalJson(pa.order) === canonicalJson(pb.order) &&
-		canonicalJson(pa.values) === canonicalJson(pb.values)
+		pa.order.length === pb.order.length &&
+		pa.order.every((a, i) => {
+			const b = pb.order[i]!;
+			const as = pa.spellings[a] ?? a;
+			const bs = pb.spellings[b] ?? b;
+			const sameKey = a === b || as === bs || a === bs || as === b;
+			return sameKey && pa.values[a] === pb.values[b];
+		})
 	);
 }
 
