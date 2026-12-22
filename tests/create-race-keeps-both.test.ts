@@ -13,8 +13,10 @@ import { describe, expect, test } from "bun:test";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
 import { fnv1a } from "../src/content-hash";
+import { sameCanvas, seedCanvasInto } from "../src/crdt/canvas-codec";
 import { seedContentInto } from "../src/crdt/note-seed";
 import { isUpdateFrame, toB64 } from "../src/crdt/wire";
+import { MAX_CRDT_NOTE_BYTES } from "../src/sync";
 import { FM_SHAPES, fmDevice, fmVault } from "./helpers/first-sync-fm";
 import { openEditors } from "./helpers/open-editor";
 
@@ -320,7 +322,7 @@ describe("the app closes before the copy is written", () => {
 			await settle();
 			pane.save();
 			await settle();
-			await d.engine.settleLeftLoad(P, d.id); // cold start gets to it late
+			await d.engine.settleUndecided(d.id); // cold start gets to it late
 			await settle();
 			expect(d.copies).toEqual([typed + MINE]);
 			expect([pane.text(), d.disk.get(P)]).toEqual([API, API]);
@@ -334,6 +336,113 @@ describe("the app closes before the copy is written", () => {
 		const d = await nextStart();
 		d.engine.crdt.hasUndeliveredOps = () => false;
 		expect(await d.engine.shouldKeepDriftCopy(P, MINE, d.id)).toBe(true);
+	});
+	test.each([["the event"], ["the feed"]])(
+		"deleted by another device (%s): not before its text is copied",
+		async (how) => {
+			const d = await nextStart();
+			const gone = {
+				id: d.id,
+				path: P,
+				content: "",
+				content_hash: null,
+				seq: 5,
+				version: 5,
+				deleted: true,
+			};
+			const remove = () =>
+				how === "the feed"
+					? d.engine.applyChange(gone)
+					: d.engine.applyStreamEvent({ ...gone, event_type: "delete", kind: "note" });
+			const keep = d.engine.writeDriftConflictCopy;
+			d.engine.writeDriftConflictCopy = async () => {
+				throw new Error("disk full");
+			};
+			await remove();
+			await settle();
+			expect(d.app.fileManager.trashFile).not.toHaveBeenCalled();
+			expect(d.engine.issues.get(P)?.category).toBe("copy_failed");
+			d.engine.writeDriftConflictCopy = keep;
+			await remove();
+			await settle();
+			expect(d.app.fileManager.trashFile).toHaveBeenCalledTimes(1);
+			expect(d.copies).toEqual([MINE]);
+		},
+	);
+	test.each([[0], [5], [20]])("opened %d ms into the cold start: one copy", async (gap) => {
+		const d = await nextStart();
+		const keep = d.engine.writeDriftConflictCopy;
+		d.engine.writeDriftConflictCopy = async (p: string, text: string) => {
+			await settle(15);
+			return keep(p, text);
+		};
+		const { open, end } = openEditors(d);
+		const cold = d.engine.settleUndecided(d.id);
+		await settle(gap);
+		const pane = open(P);
+		await cold;
+		await settle(80);
+		expect(d.copies).toEqual([MINE]);
+		expect([pane.text(), d.disk.get(P)]).toEqual([API, API]);
+		pane.close();
+		end();
+	});
+	/** Undecided, and the server's text is not on this device yet. */
+	function notLoaded(mine = MINE) {
+		const d = fmVault({ [P]: mine }, LONG_AGO);
+		d.engine.syncState.set(P, { hash: 0, unbanked: "undecided" });
+		return { ...d, id: d.ids.get(P) as string };
+	}
+	test("opened before the server's text is here: live as soon as it is", async () => {
+		const d = notLoaded();
+		const { open, end } = openEditors(d);
+		const pane = open(P);
+		await settle();
+		expect(pane.isLive()).toBe(false);
+		await d.engine.applyPushedNoteUpdate(d.id, stateOf(API), "h", 0);
+		await settle();
+		expect([pane.isLive(), pane.text(), d.disk.get(P)]).toEqual([true, API, API]);
+		expect(d.copies).toEqual([MINE]);
+		pane.close();
+		end();
+	});
+	test("the other device emptied the note: one copy, and it is settled", async () => {
+		const d = notLoaded();
+		const doc = new Y.Doc();
+		doc.getText("content").insert(0, API);
+		doc.getText("content").delete(0, API.length);
+		await d.engine.applyPushedNoteUpdate(d.id, Y.encodeStateAsUpdate(doc), "h", 0);
+		await settle();
+		await d.engine.settleUndecided(d.id);
+		expect(d.engine.isLoadUndecided(d.id)).toBe(false);
+		expect(d.copies).toEqual([MINE]);
+		expect(d.disk.get(P)).toBe("");
+	});
+	test("a file over the note size limit is copied before it is replaced", async () => {
+		const big = "x".repeat(MAX_CRDT_NOTE_BYTES + 1);
+		const d = notLoaded(big);
+		await d.engine.applyPushedNoteUpdate(d.id, stateOf(API), "h", 0);
+		await settle();
+		await d.engine.settleUndecided(d.id);
+		const kept = d.disk.get(P) === big || d.copies.includes(big);
+		expect(kept).toBe(true);
+	});
+	test("another app changes the file between the copy and the write: its text is copied too", async () => {
+		const d = await nextStart();
+		const keep = d.engine.writeDriftConflictCopy;
+		let copied = false;
+		d.engine.writeDriftConflictCopy = (p: string, text: string) => {
+			copied = true;
+			return keep(p, text);
+		};
+		d.app.vault.process = async (f: any, fn: (now: string) => string) => {
+			if (copied) d.disk.set(P, "# Other app\n");
+			copied = false;
+			d.disk.set(f.path, fn(d.disk.get(f.path) as string));
+		};
+		expect(await d.engine.settleUndecided(d.id)).toBe(true);
+		expect(d.disk.get(P)).toBe(API);
+		expect(d.copies).toEqual([MINE, "# Other app\n"]);
 	});
 	test("six catch-up rows with nothing new: one copy", async () => {
 		const d = await nextStart();
@@ -350,16 +459,24 @@ describe("the app closes before the copy is written", () => {
 		d.engine.writeDriftConflictCopy = async () => {
 			throw new Error("disk full");
 		};
-		await d.engine.settleLeftLoad(P, d.id);
+		await d.engine.settleUndecided(d.id);
 		await d.engine.pushFile(d.files.get(P), true);
 		await settle();
 		expect(d.engine.issues.get(P)?.category).toBe("copy_failed");
 		expect(d.disk.get(P)).toBe(MINE);
 		d.engine.writeDriftConflictCopy = keep;
-		await d.engine.settleLeftLoad(P, d.id);
+		await d.engine.settleUndecided(d.id);
 		await settle();
 		expect(d.copies).toEqual([MINE]);
 		expect(d.engine.issues.get(P)).toBeUndefined();
+	});
+	test("an ending longer than a whole name does not hang", async () => {
+		const made: string[] = [];
+		const d = fmVault({ [P]: MINE });
+		delete d.engine.writeDriftConflictCopy;
+		d.engine.createFileWithFolders = async (p: string) => void made.push(p);
+		await d.engine.writeDriftConflictCopy(`Dir/a.${"x".repeat(230)}`, MINE);
+		expect(made).toHaveLength(1);
 	});
 	test("a name too long for the conflict suffix is cut to fit", async () => {
 		const made: string[] = [];
@@ -375,7 +492,7 @@ describe("the app closes before the copy is written", () => {
 		}
 	});
 	test.each([
-		["cold start", (d: any) => d.engine.settleLeftLoad(P, d.id)],
+		["cold start", (d: any) => d.engine.settleUndecided(d.id)],
 		[
 			"the next write",
 			async (d: any) => d.engine.flushFromCrdt(P, await d.reg.projectedText(d.id)),
@@ -383,7 +500,7 @@ describe("the app closes before the copy is written", () => {
 		[
 			"a push first",
 			(d: any) =>
-				d.engine.pushFile(d.files.get(P)).then(() => d.engine.settleLeftLoad(P, d.id)),
+				d.engine.pushFile(d.files.get(P)).then(() => d.engine.settleUndecided(d.id)),
 		],
 	])("%s keeps both texts, one copy", async (_name, act) => {
 		const d = await nextStart();
@@ -476,6 +593,38 @@ describe("first sync of an existing vault, no baselines", () => {
 		expect(d.copies).toEqual([]);
 		expect(d.disk.get("Old/n7.md")).toBe("# new 7\n");
 	}, 60_000);
+});
+
+describe("a canvas made on two devices", () => {
+	const C = "Race/Board.canvas";
+	const card = (id: string) =>
+		`${JSON.stringify({ nodes: [{ id, type: "text", text: id, x: 0, y: 0, width: 9, height: 9 }], edges: [] })}\n`;
+	const canvasState = (json: string) => {
+		const doc = new Y.Doc();
+		seedCanvasInto(doc, json);
+		return Y.encodeStateAsUpdate(doc);
+	};
+	async function arrives(json: string) {
+		const d = fmVault({ [C]: card("mine") }, inSession());
+		const id = d.ids.get(C) as string;
+		await d.engine.applyPushedNoteUpdate(id, canvasState(json), "h", 0).catch(() => {});
+		await settle();
+		return { ...d, id };
+	}
+	test("other cards there: the same way as a note, one copy", async () => {
+		const d = await arrives(card("theirs"));
+		expect(sameCanvas(d.disk.get(C) as string, card("theirs"))).toBe(true);
+		expect(d.copies).toEqual([card("mine")]);
+		expect(d.engine.isLoadUndecided(d.id)).toBe(false);
+	});
+	test("an empty canvas is never the server's text: the file stays", async () => {
+		const d = await arrives('{"nodes":[],"edges":[]}');
+		expect(d.disk.get(C)).toBe(card("mine"));
+		d.engine.syncState.set(C, { hash: 0, unbanked: "undecided" });
+		expect(await d.engine.settleUndecided(d.id)).toBe(false);
+		expect(d.disk.get(C)).toBe(card("mine"));
+		expect(d.engine.isLoadUndecided(d.id)).toBe(true);
+	});
 });
 
 describe("remote writes to one note", () => {
@@ -902,7 +1051,7 @@ describe("review of the first version", () => {
 	/** A note left open with properties that are not valid YAML yet, then the
 	 *  app is killed. The autosave recorded the file; the doc never took the
 	 *  block. `remote`: another device added a line meanwhile. */
-	async function killedWhileTyping(name: string, remote: string | null) {
+	async function killedWhileTyping(name: string, remote: string | null, locked = false) {
 		const d = fmDevice(name, "---\ntitle: a\n---\nbody\n");
 		const server = new Y.Doc();
 		seedContentInto(server, server.getText("content"), "---\ntitle: a\n---\nbody\n", false);
@@ -937,11 +1086,25 @@ describe("review of the first version", () => {
 		next.engine.readServerDocState = async () => ({ b64, gen: 0, head: "h2" });
 		next.engine.crdt.hasUndeliveredOps = () => false;
 		const row = { path: d.PATH, version: 2, seq: 2 };
-		await next.engine.convergeColdNoteRoomFree(d.ID, d.PATH, row, "x", "server-hash");
+		if (locked) {
+			next.engine.app.vault.modify = async () => {
+				throw new Error("EBUSY");
+			};
+			next.engine.socketConverge = () => {};
+		}
+		for (let pass = 0; pass < (locked ? 4 : 1); pass++)
+			await next.engine.convergeColdNoteRoomFree(d.ID, d.PATH, row, "x", "server-hash");
 		await settle();
 		expect(await next.reg.projectedText(d.ID)).toContain("more");
 		return { ...next, left, now: next.disk.get(d.PATH) as string };
 	}
+
+	test("the file is locked: catch-up makes one copy, not one per pass", async () => {
+		const d = await killedWhileTyping("InvalidLocked", "theirs\n", true);
+		expect(d.now).toBe(d.left);
+		expect(d.copies).toEqual([d.left]);
+		await d.reg.destroyAll();
+	});
 
 	test("killed with invalid properties, no other edit: the file stays as it is", async () => {
 		const d = await killedWhileTyping("InvalidOwn", null);

@@ -509,8 +509,9 @@ export interface FileSyncState {
 	 *  `"never_sent"`: a kept note queued for its first upload
 	 *  (`resendUnprovenNotes`, SyncEngine.awaitsUpload). `"undecided"`: the
 	 *  doc holds the server's first text and the file this device's own, not
-	 *  settled yet (SyncEngine.isLoadUndecided). Cleared by the next
-	 *  recorded hash (`patchSyncedRow`, or a whole-row stamp). */
+	 *  settled yet. Only `SyncEngine.settleUndecided` clears that one; the
+	 *  others end with the next recorded hash (`patchSyncedRow`, or a
+	 *  whole-row stamp). */
 	unbanked?: true | "never_sent" | "undecided";
 }
 

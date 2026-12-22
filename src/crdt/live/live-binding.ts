@@ -36,6 +36,7 @@ import { editorInfoField } from "obsidian";
 import type * as Y from "yjs";
 import { noteRef } from "../../note-ref";
 import { rlog } from "../../remote-log";
+import type { UndecidedEditor } from "../../sync";
 import { isDestroyedError } from "../destroyed-error";
 import { merge3 } from "../lca-merge";
 import { hasCr, lfEditsToRaw, toLf } from "../line-endings";
@@ -125,9 +126,11 @@ export interface LiveBindingCoordinator {
 	enroll(noteId: string): void;
 	/** The load gate holds this doc (`ProviderRegistry.awaitsServerState`). */
 	awaitsServer(noteId: string): boolean;
-	/** An earlier session left this note's first load unsettled
-	 *  (`SyncEngine.isLoadUndecided`): the editor and the doc hold two texts. */
+	/** This note's first load is not settled (`SyncEngine.isLoadUndecided`): the
+	 *  editor and the doc hold two texts. */
 	isLoadUndecided?(noteId: string): boolean;
+	/** `SyncEngine.openUndecided`: `editor.show` binds it once both are stored. */
+	openUndecided?(noteId: string, editor: UndecidedEditor): () => void;
 	/** Run `cb` once if the load gate opens on an empty server state
 	 *  (`ProviderRegistry.onLoadGateOpen`); returns the unsubscribe. */
 	onLoadGateOpen(noteId: string, cb: () => void): () => void;
@@ -194,6 +197,8 @@ export class LiveBindingValue implements PluginValue {
 	private deferObserver: ((event: Y.YTextEvent, tr: Y.Transaction) => void) | null = null;
 	/** Unsubscribe from the load gate's empty-server opening (gated defer). */
 	private gateOpenUnsub: (() => void) | null = null;
+	/** Withdraws this editor from an undecided note (`waitUndecided`). */
+	private undecidedUnsub: (() => void) | null = null;
 	/** Periodic drift-check timer (self-heal backstop); null when not scheduled. */
 	private driftTimer: number | null = null;
 	/** The bound doc may hold a CR (see the header): paint and forward through
@@ -384,10 +389,21 @@ export class LiveBindingValue implements PluginValue {
 	private onReady(noteId: string, text: Y.Text): void {
 		// A newer attach (file switch / adopt) or destroy superseded this.
 		if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
-		// Two texts nobody has merged yet: keep both, never just adopt the doc's.
-		if (text.length > 0 && this.boundCoordinator?.isLoadUndecided?.(noteId))
-			this.resolveLoaded(text);
+		if (this.boundCoordinator?.isLoadUndecided?.(noteId)) this.waitUndecided(noteId, text);
 		else this.reconcileAndGoLive(text);
+	}
+
+	/** Not live until the engine has stored both texts, however long that takes. */
+	private waitUndecided(noteId: string, text: Y.Text): void {
+		const read = () =>
+			this.destroyed || this.ytext !== text ? null : this.editor.state.doc.toString();
+		const show = (now: string) => {
+			this.undecidedUnsub = null;
+			this.paintEditor(textDiffToChangeSpec(this.editor.state.doc.toString(), now), 0);
+			this.goLive(text);
+		};
+		this.undecidedUnsub =
+			this.boundCoordinator?.openUndecided?.(noteId, { read, show }) ?? null;
 	}
 
 	/** Initial reconcile then activate. Delegates the decision to decideReconcile
@@ -673,6 +689,8 @@ export class LiveBindingValue implements PluginValue {
 		if (this.deferObserver && this.ytext) this.ytext.unobserve(this.deferObserver);
 		this.gateOpenUnsub?.();
 		this.gateOpenUnsub = null;
+		this.undecidedUnsub?.();
+		this.undecidedUnsub = null;
 		this.observer = null;
 		this.deferObserver = null;
 		// Release against the coordinator we BOUND to, not the current module one:

@@ -4,6 +4,7 @@ import type * as Y from "yjs";
 import { devLog } from "../../dev-log";
 import { errMsg } from "../../error-util";
 import { isMarkdownPath } from "../../file-kind";
+import type { UndecidedEditor } from "../../sync";
 import { isVaultPath } from "../../vault-path";
 import { isDestroyedError } from "../destroyed-error";
 import { CONTENT_KEY } from "../frontmatter-codec";
@@ -87,7 +88,9 @@ export interface CrdtLiveViewsDeps {
 	/** Optional: surface a last-release flush/projection failure (the doc is left
 	 *  resident in that case) instead of dropping the rejection on the floor. */
 	onReleaseError?: (path: string, err: unknown) => void;
+	/** `SyncEngine.isLoadUndecided` and `openUndecided`. */
 	isLoadUndecided?(noteId: string): boolean;
+	openUndecided?(noteId: string, editor: UndecidedEditor): () => void;
 	/** `SyncEngine.loadMergeBase`: the base for the load gate's reconcile. */
 	loadMergeBase?(path: string, server: string): Promise<string | null>;
 	/** `SyncEngine.keepConflictCopy`: the load gate's keep-both. */
@@ -156,6 +159,10 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 
 	isLoadUndecided(noteId: string): boolean {
 		return this.deps.isLoadUndecided?.(noteId) ?? false;
+	}
+
+	openUndecided(noteId: string, editor: UndecidedEditor): () => void {
+		return this.deps.openUndecided?.(noteId, editor) ?? (() => {});
 	}
 
 	onLoadGateOpen(noteId: string, cb: () => void): () => void {

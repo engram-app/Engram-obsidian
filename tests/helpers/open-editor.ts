@@ -29,6 +29,7 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 			d.engine.loadMergeBase(p, server, id, opened),
 		openLoads: d.engine,
 		isLoadUndecided: (id: string) => d.engine.isLoadUndecided(id),
+		openUndecided: (id: string, e: any) => d.engine.openUndecided(id, e),
 		keepConflictCopy: (p: string, text: string) => d.engine.keepConflictCopy(p, text),
 		restoreLocalText: (p, text) => d.engine.restoreLocalText(p, text),
 	} as any);
@@ -122,7 +123,15 @@ function pane(d: Vault, path: string, onSave: () => void, onClose: () => void) {
 			if (dirty) return;
 			const now = d.disk.get(path) as string;
 			if (now === ed.text) return;
-			change([{ from: 0, to: ed.text.length, insert: now }], undefined, false);
+			// Only what differs. A whole-text replace of a note with properties is
+			// taken back by the binding's drift check, settled or not.
+			let from = 0;
+			while (from < now.length && now[from] === ed.text[from]) from++;
+			let tail = 0;
+			const room = Math.min(now.length, ed.text.length) - from;
+			while (tail < room && now.at(-1 - tail) === ed.text.at(-1 - tail)) tail++;
+			const insert = now.slice(from, now.length - tail);
+			change([{ from, to: ed.text.length - tail, insert }], undefined, false);
 		},
 		poke: () => update([], ed.text),
 		close() {

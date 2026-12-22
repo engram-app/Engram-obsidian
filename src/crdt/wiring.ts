@@ -36,7 +36,7 @@ type WiringSyncEngine = Pick<
 	| "adoptResetLineage"
 	| "readLineageAdoptState"
 > &
-	Partial<Pick<SyncEngine, "isLoadUndecided">>;
+	Partial<Pick<SyncEngine, "isLoadUndecided" | "settleUndecided">>;
 
 /** How often the structural invariants are swept. Cheap (set arithmetic over
  *  in-memory state), so this is about log volume, not CPU. */
@@ -386,6 +386,8 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			// editor: in Live Preview the CM document is body-only, so it carries
 			// no fence and every note WITH frontmatter looked changed — turning the
 			// nudge into a direct write under a live editor on the default mode.
+			if (syncEngine.isLoadUndecided?.(noteId))
+				return (await syncEngine.settleUndecided?.(noteId)) === false ? false : undefined;
 			if (deps.isBound(path) && !fmChanged) {
 				deps.onBoundUpdate?.(path);
 				return undefined;
