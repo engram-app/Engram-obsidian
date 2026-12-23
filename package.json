@@ -28,7 +28,7 @@
   "author": "",
   "license": "MIT",
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.10",
     "@codemirror/commands": "6.11.2",
     "@eslint/js": "^10.0.1",
     "@eslint/json": "^2.1.2",
