@@ -3496,15 +3496,23 @@ export class SyncEngine {
 	 *  it. Never throws. The caller has already established !isLiveBound. */
 	private async captureDiskDriftBeforeRemote(path: string, noteId: string): Promise<boolean> {
 		if (!this.crdt) return true;
-		const normalized = normalizePath(path);
-		const file = this.app.vault.getAbstractFileByPath(normalized);
+		const file = this.app.vault.getAbstractFileByPath(normalizePath(path));
 		if (!(file instanceof TFile)) return true;
+		// The path the baseline is under: a rename during the read moves it.
+		const at = () => normalizePath(this.noteIdMap?.pathForId(noteId) ?? path);
 		let disk: string;
+		let baseline: number | undefined;
 		try {
-			disk = await this.app.vault.cachedRead(file);
+			// Again when a write landed during the read: older text against the
+			// newer baseline reads as the user deleting what that write brought.
+			do {
+				baseline = this.syncState.get(at())?.hash;
+				disk = await this.app.vault.cachedRead(file);
+			} while (this.syncState.get(at())?.hash !== baseline);
 		} catch {
 			return true; // unreadable — let the remote apply proceed rather than block sync
 		}
+		const normalized = at();
 		if (!this.needsColdReconcile(normalized, disk)) return true; // in-sync / no baseline
 		// A conflict copy already holds exactly this text.
 		if (this.copiedDisk.get(noteId) === fnv1a(disk)) return true;
@@ -3522,7 +3530,13 @@ export class SyncEngine {
 			// base, as after a push. Left on the old one, the next edit reads as
 			// a clash with this one (a false conflict copy), and an undo back to
 			// the old text as no edit at all.
-			if (taken !== null) this.recordCrdtBaseline(normalizePath(file.path), taken);
+			// Not on a row cleared to be sent again (`clearPushedBaselineForId`):
+			// that stays cleared until a push or a write proves the text synced.
+			if (taken !== null) {
+				if (this.syncState.get(normalized)?.unbanked)
+					this.crdt.setMergeBase?.(noteId, taken);
+				else this.recordCrdtBaseline(normalizePath(file.path), taken);
+			}
 			// The seeded drift ships live via manager.onUpdate -> sendCrdt ONLY
 			// when the crdt topic is joined. In the reconnect window where the sync
 			// topic delivered THIS fan-out but the crdt topic has not re-joined yet

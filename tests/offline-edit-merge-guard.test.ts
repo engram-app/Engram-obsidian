@@ -221,3 +221,104 @@ test("a note deleted while its edit is taken in leaves no copy", async () => {
 
 	expect([...d.disk.keys()]).toEqual([]);
 });
+
+/** `fn` runs while the check reads the file. */
+function duringRead(d: Device, fn: () => void) {
+	const vault = d.engine.app.vault;
+	const read = vault.cachedRead;
+	vault.cachedRead = async (f: unknown) => {
+		vault.cachedRead = read;
+		fn();
+		await tick(5);
+		return read(f);
+	};
+}
+
+function framesOf(d: Device): string[] {
+	const frames: string[] = [];
+	d.server.on("update", (u: Uint8Array) => frames.push(d.updateFrame(u)));
+	return frames;
+}
+
+test("a file read that never returns does not stop the note's later room frames", async () => {
+	const d = await device();
+	const frames = framesOf(d);
+	for (const w of ["one ", "two ", "three "]) d.server.getText("content").insert(0, w);
+	d.disk.set(PATH, BASE + OFF);
+	const vault = d.engine.app.vault;
+	const read = vault.cachedRead;
+	let answer = (_: string) => {};
+	vault.cachedRead = () => {
+		vault.cachedRead = read;
+		return new Promise<string>((r) => {
+			answer = r;
+		});
+	};
+	// The lane's 30 s stall limit, without the wait.
+	const stall: (() => void)[] = [];
+	const { time } = d.engine;
+	const set = time.setTimeout.bind(time);
+	time.setTimeout = (fn: () => void, ms: number) =>
+		ms === 30_000 ? stall.push(fn) : set(fn, ms);
+	const merged = frames.slice(0, 2).map((f) => d.reg.receive(d.id, f, 0));
+	await tick(20);
+	expect(d.disk.get(PATH)).toBe(BASE + OFF);
+	stall[0]?.();
+	merged.push(d.reg.receive(d.id, frames[2] as string, 0));
+	await Promise.all(merged); // the stalled turn's frames too, in order
+	await tick(40);
+	expect(d.disk.get(PATH)).toBe(d.text() + OFF);
+
+	answer(BASE + OFF); // the hung read ends after all
+	await tick(40);
+	expect(await d.reg.projectedText(d.id)).toBe(d.text() + OFF);
+	expect(d.disk.get(PATH)).toBe(d.text() + OFF);
+	expect(copies(d)).toEqual([]);
+});
+
+test("a deleted note keeps no room frame waiting on a hung read", async () => {
+	const d = await device();
+	const frames = framesOf(d);
+	d.remote();
+	d.engine.app.vault.cachedRead = () => new Promise(() => {});
+	const dropped = d.reg.receive(d.id, frames[0] as string, 0).then(
+		() => "merged",
+		() => "dropped",
+	);
+	await tick(5);
+	await d.reg.removeDoc(d.id, 9, PATH);
+
+	expect(await Promise.race([dropped, tick(50)])).toBe("dropped");
+});
+
+test("a row cleared to be sent again stays cleared after an update that cannot integrate", async () => {
+	const d = await device();
+	d.connect(true);
+	d.engine.clearPushedBaselineForId(d.id);
+	await applyGapped(d);
+
+	expect(d.engine.syncState.get(PATH).unbanked).toBe(true);
+});
+
+test("an unsent edit survives a rename while the file is read", async () => {
+	const d = await device();
+	d.connect(true);
+	const frames = framesOf(d);
+	d.disk.set(PATH, BASE + OFF);
+	d.remote();
+	const vault = d.engine.app.vault;
+	duringRead(d, () => {
+		const file = vault.getAbstractFileByPath(PATH);
+		d.disk.set("n.md", d.disk.get(PATH) as string);
+		d.disk.delete(PATH);
+		file.path = "n.md";
+		const find = vault.getAbstractFileByPath;
+		vault.getAbstractFileByPath = vault.getFileByPath = (p: string) =>
+			p === "n.md" ? file : find(p);
+		void d.engine.handleRename(file, PATH).catch(() => {});
+	});
+	await d.reg.receive(d.id, frames[0] as string, 0);
+	await tick(60);
+
+	expect(await d.reg.projectedText(d.id)).toBe(REMOTE + BASE + OFF);
+});

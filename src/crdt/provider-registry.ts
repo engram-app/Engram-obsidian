@@ -437,6 +437,10 @@ export class ProviderRegistry {
 	/** Room frames waiting for their note's lane, oldest first. The first turn
 	 *  takes them all, so a burst costs one look at the file, not one each. */
 	private readonly inbox = new Map<string, InboundFrame[]>();
+	/** The frames of the turn now looking at the file. A turn whose file read
+	 *  hangs is passed by the lane (its stall limit); the next one takes these
+	 *  over, ahead of its own, and the hung one finds them gone. */
+	private readonly merging = new Map<string, InboundFrame[]>();
 	private readonly entries = new Map<string, Entry>();
 	/** Tombstones for notes torn down via removeDoc (delete). A late fan-out
 	 *  update or a stray edit for a deleted note must NOT re-materialize + re-flush
@@ -1642,16 +1646,19 @@ export class ProviderRegistry {
 				waiting.push(item);
 				return;
 			}
-			const batch = [item];
-			this.inbox.set(noteId, batch);
-			void guard.inLane(noteId, () => this.drainInbox(noteId, batch));
+			this.inbox.set(noteId, [item]);
+			void guard.inLane(noteId, () => this.drainInbox(noteId));
 		});
 	}
 
 	/** Merge every room frame waiting for the note, in order, behind one
 	 *  `keepDiskEdit`. Never throws: each frame settles its own `receive`. */
-	private async drainInbox(noteId: string, batch: InboundFrame[]): Promise<void> {
-		if (this.inbox.get(noteId) !== batch) return; // dropped by a teardown
+	private async drainInbox(noteId: string): Promise<void> {
+		const waiting = this.inbox.get(noteId);
+		if (!waiting) return; // dropped by a teardown
+		this.inbox.delete(noteId);
+		const batch = [...(this.merging.get(noteId) ?? []), ...waiting];
+		this.merging.set(noteId, batch);
 		let e: Entry | null = null;
 		let refused: unknown = null;
 		try {
@@ -1663,8 +1670,8 @@ export class ProviderRegistry {
 			refused = err;
 		}
 		// No await from here on: nothing moves between the check and the merge.
-		if (this.inbox.get(noteId) !== batch) return;
-		this.inbox.delete(noteId);
+		if (this.merging.get(noteId) !== batch) return; // taken over, or dropped
+		this.merging.delete(noteId);
 		for (const f of batch) {
 			// Refused bytes must not land, but a syncStep1 is still answered: it
 			// writes nothing here, and its reply uploads this device's work.
@@ -1678,6 +1685,14 @@ export class ProviderRegistry {
 			} catch (err) {
 				f.reject(err);
 			}
+		}
+	}
+
+	/** Give up a note's held frames: its doc is going away for good. */
+	private dropFrames(noteId: string): void {
+		for (const held of [this.merging, this.inbox]) {
+			for (const f of held.get(noteId) ?? []) f.reject(new NoteDestroyedError(noteId));
+			held.delete(noteId);
 		}
 	}
 
@@ -2160,6 +2175,7 @@ export class ProviderRegistry {
 		this.removed.add(noteId); // tombstone: block any resurrection of a deleted note
 		this.removedAtSeq.set(noteId, Math.max(deleteSeq, this.removedAtSeq.get(noteId) ?? 0));
 		if (path !== undefined) this.removedAtPath.set(noteId, path);
+		this.dropFrames(noteId);
 		await this.destroy(noteId, true);
 	}
 
@@ -2199,9 +2215,8 @@ export class ProviderRegistry {
 	async destroyAll(): Promise<void> {
 		this.epoch += 1;
 		// Frames queued for the old stack must not reach a doc opened after it.
-		for (const [noteId, batch] of this.inbox)
-			for (const f of batch) f.reject(new NoteDestroyedError(noteId));
-		this.inbox.clear();
+		for (const noteId of [...this.merging.keys(), ...this.inbox.keys()])
+			this.dropFrames(noteId);
 		this.flushRoomOpenCounts();
 		this.flushResendIds();
 		for (const noteId of [...this.entries.keys()]) await this.destroy(noteId, false);
