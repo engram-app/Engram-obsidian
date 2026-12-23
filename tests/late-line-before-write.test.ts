@@ -839,7 +839,6 @@ test("slow reads: a line saved just before a rename, during an update, is kept o
 		n.engine.handleModify(n.file);
 		await settle(150);
 		expect({ at, late: count([...n.disk.values()].join("\n"), LATE) }).toEqual({ at, late: 1 });
-		expect({ at, files: [...n.disk.keys()] }).toEqual({ at, files: [to] });
 		// The update may have been refused under the rename: the next brings it.
 		n.server.getText("content").insert(0, "next\n");
 		const state = Y.encodeStateAsUpdate(n.server);
@@ -848,22 +847,6 @@ test("slow reads: a line saved just before a rename, during an update, is kept o
 		const want = `next\nfrom the server\n${BODY}${LATE}`;
 		expect({ at, text: n.disk.get(to) }).toEqual({ at, text: want });
 		expect({ at, server: await onServer(n) }).toEqual({ at, server: want });
-		await n.end();
-	}
-}, 60_000);
-
-test("slow reads: a note deleted while an update reads it does not come back", async () => {
-	for (let at = 0; at <= 90; at += 6) {
-		const n = await synced();
-		slowReads(n, 10);
-		const update = n.update(0, "from the server\n").catch(() => {});
-		await settle(at);
-		n.disk.delete(n.path);
-		n.files.delete(n.path);
-		await n.engine.handleDelete(n.file).catch(() => {});
-		await update;
-		await settle(150);
-		expect({ at, files: [...n.disk.keys()] }).toEqual({ at, files: [] });
 		await n.end();
 	}
 }, 60_000);

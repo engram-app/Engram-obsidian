@@ -3382,17 +3382,12 @@ export class SyncEngine {
 		if (loadedId === undefined && loadId && this.isLoadUndecided(loadId)) loadedId = loadId;
 		if (loadedId !== undefined && content.trim() !== "" && this.isUnsyncedNewFile(normalized))
 			this.patchSyncedRow(normalized, { hash: 0, unbanked: "undecided" });
-		const had =
-			tried.seen !== undefined ||
-			this.app.vault.getAbstractFileByPath(normalized) instanceof TFile;
 		// A first load's text is the registry's projection of that load: the
 		// interlock below resolves held input against exactly that.
 		if (loadedId === undefined) content = (await latest()) ?? content;
 		const file = this.app.vault.getAbstractFileByPath(normalized);
-		// Gone since the last look: deleted or renamed, never made anew here. A
-		// file our own pending folder move took along is looked up again.
-		if (had && !(file instanceof TFile))
-			return this.inboundLandingPath(path) === normalized ? null : undefined;
+		// Gone since the last try: deleted or renamed, never made anew here.
+		if (tried.seen !== undefined && !(file instanceof TFile)) return null;
 		// Idempotency: skip the write when the file already holds exactly this
 		// content. An identical re-push re-flushes the same CRDT body; rewriting it
 		// needlessly bumps mtime and emits a modify echo, which reads as a spurious
