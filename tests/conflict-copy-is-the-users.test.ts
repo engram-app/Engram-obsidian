@@ -163,6 +163,25 @@ describe("a new note whose file is locked after its copy was made", () => {
 		await d.reg.destroyAll();
 	});
 
+	test("the copy cannot be read for now: no other copy, and the note waits", async () => {
+		const d = await locked();
+		d.unlock();
+		const read = d.app.vault.read;
+		d.app.vault.read = async (f: { path: string }) => {
+			if (f.path !== P) throw new Error("EIO");
+			return read(f);
+		};
+		for (let i = 0; i < 3; i++) expect(await d.engine.settleUndecided(d.id)).toBe(false);
+		expect(d.copies).toEqual([MINE]);
+		expect(d.disk.get(P)).toBe(MINE);
+		expect(d.engine.issues.get(P)?.category).toBe("copy_failed");
+		d.app.vault.read = read;
+		expect(await d.engine.settleUndecided(d.id)).toBe(true);
+		expect(d.copies).toEqual([MINE]);
+		expect(d.disk.get(P)).toBe(API);
+		await d.reg.destroyAll();
+	});
+
 	test("two copies made in the same millisecond are two files", async () => {
 		const d = fmVault({ [P]: MINE });
 		const now = spyOn(Date, "now").mockReturnValue(Date.now());

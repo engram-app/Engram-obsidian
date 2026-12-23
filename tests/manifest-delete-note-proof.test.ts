@@ -109,6 +109,7 @@ function world() {
 			getAbstractFileByPath: (p: string) => disk.get(p)?.file ?? null,
 			getFileByPath: (p: string) => disk.get(p)?.file ?? null,
 			cachedRead: async (f: TFile) => disk.get(f.path)?.body ?? "",
+			read: async (f: TFile) => disk.get(f.path)?.body ?? "",
 			getFolderByPath: () => null,
 			readBinary: async (f: TFile) => new TextEncoder().encode(disk.get(f.path)?.body).buffer,
 			getAllLoadedFiles: () => [],

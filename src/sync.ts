@@ -3879,7 +3879,7 @@ export class SyncEngine {
 		const kept = this.copiedDisk.get(noteId);
 		if (
 			kept?.hash === fnv1a(disk) &&
-			(await this.copyHolds(kept.path, disk)) &&
+			(await this.copyHolds(kept.path, disk).catch(() => false)) &&
 			(await this.app.vault.cachedRead(file).catch(() => null)) === disk
 		)
 			return true;
@@ -4184,22 +4184,27 @@ export class SyncEngine {
 		})();
 		const held = { text: disk, copy };
 		this.heldCopies.set(normalized, held);
-		// The next write retries.
+		// The next write retries, from the copy there was: forgotten, a copy that
+		// cannot be read for now would get another one beside it each time.
 		void copy.catch(() => {
-			if (this.heldCopies.get(normalized) === held) this.heldCopies.delete(normalized);
+			if (this.heldCopies.get(normalized) !== held) return;
+			if (before) this.heldCopies.set(normalized, before);
+			else this.heldCopies.delete(normalized);
 		});
 		return copy;
 	}
 
 	/** Is `text` in the file at `path` now? A copy is an ordinary file the user
-	 *  can edit, rename or delete, so what we once wrote there proves nothing. */
+	 *  can edit, rename or delete, so what we once wrote there proves nothing.
+	 *  Throws when the file is there and cannot be read: that is no answer. */
 	private async copyHolds(path: string, text: string): Promise<boolean> {
 		const file = this.app.vault.getFileByPath(path);
 		if (!file) return false;
 		try {
 			return (await this.app.vault.read(file)) === text;
-		} catch {
-			return false; // deleted meanwhile, or unreadable: not proven
+		} catch (e) {
+			if (this.app.vault.getFileByPath(path)) throw e;
+			return false; // deleted meanwhile
 		}
 	}
 
@@ -4209,7 +4214,7 @@ export class SyncEngine {
 		const held = this.heldCopies.get(normalized);
 		if (!held || (held.text !== disk && !holdsAllOf(toLf(held.text), toLf(disk)))) return false;
 		const path = await held.copy.catch(() => null);
-		return path !== null && this.copyHolds(path, held.text);
+		return path !== null && this.copyHolds(path, held.text).catch(() => false);
 	}
 
 	/** A copy of exactly this text that lies beside the file, made in an earlier
@@ -4219,7 +4224,7 @@ export class SyncEngine {
 		const { prefix } = conflictCopyName(normalized, "");
 		for (const f of this.app.vault.getFileByPath(normalized)?.parent?.children ?? []) {
 			if (!(f instanceof TFile) || !f.path.startsWith(prefix)) continue;
-			if (await this.copyHolds(f.path, text)) return f.path;
+			if (await this.copyHolds(f.path, text).catch(() => false)) return f.path;
 		}
 		return null;
 	}
