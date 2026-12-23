@@ -31,7 +31,7 @@ type WiringSyncEngine = Pick<
 	| "commitCrdtConvergence"
 	| "recordUndeliveredCrdtEdit"
 	| "loadServerState"
-	| "captureLineageDrift"
+	| "captureDiskDrift"
 	| "prepareLineageReset"
 	| "adoptResetLineage"
 	| "readLineageAdoptState"
@@ -438,7 +438,10 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		recovery = new LineageRecovery({
 			registry,
 			rebase,
-			captureDrift: (noteId) => syncEngine.captureLineageDrift(noteId),
+			captureDrift: async (noteId) => {
+				if (!(await syncEngine.captureDiskDrift(noteId)))
+					throw new Error("disk holds an edit kept nowhere");
+			},
 			readAdoptState: (noteId, gen) => syncEngine.readLineageAdoptState(noteId, gen),
 			keepConflictCopy: async (noteId, text) => {
 				const path = noteIdMap.pathForId(noteId);

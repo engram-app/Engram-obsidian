@@ -459,6 +459,13 @@ describe("privacy — no content retention for export", () => {
 		const crdtRebaseWireStatement =
 			/^asynccrdtRebase\(docId:string,gen:number,b64:string\):Promise<CrdtRebaseReply>\{return\(awaitthis\.sendRequest\("",\{doc_id:docId,gen,b64\},30000,\)\)asCrdtRebaseReply;$/;
 
+		// Not a wire send: a room frame held in the registry (`inbox`, then
+		// `merging`) until its note's turn merges it. Memory only and private;
+		// the turn, the next one if a file read hangs, a delete of the note and
+		// a teardown empty both, and nothing logs or exports them. Pinned to its
+		// file as well as its exact text, so the same shape elsewhere is caught.
+		const inboxStatement = /^constitem=\{frame:frameB64,gen,resolve,reject\};$/;
+
 		const findings: Finding[] = [];
 		for (const f of sources) {
 			const stripped = stripCommentsAndStrings(f.text);
@@ -481,7 +488,11 @@ describe("privacy — no content retention for export", () => {
 						!indexWireStatement.test(statement) &&
 						!crdtCreateWireStatement.test(statement) &&
 						!crdtDocUpdateWireStatement.test(statement) &&
-						!crdtRebaseWireStatement.test(statement)
+						!crdtRebaseWireStatement.test(statement) &&
+						!(
+							f.rel === "src/crdt/provider-registry.ts" &&
+							inboxStatement.test(statement)
+						)
 					) {
 						findings.push({
 							file: f.rel,
