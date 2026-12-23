@@ -7,17 +7,21 @@
  * either order; the row used to turn the edit into a copy, once per row.
  *
  * More runs: `RUNS=500 FROM=1 bun test tests/two-devices-one-note-random.test.ts`,
- * with `SLOW=20` for file reads of 20 ms.
+ * with `SLOW=20` for file reads of 20 ms, `COLD=1` for docs that are only on disk
+ * at the start, as after Obsidian opened.
  */
 import { expect, test } from "bun:test";
 import { merge3 } from "../src/crdt/lca-merge";
 import { device, PATH, tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
 
 const LINES = ["# Title", "first line", "second line", "third line"];
 const BASE = `${LINES.join("\n")}\n`;
 const RUNS = Number(process.env.RUNS ?? 25);
 const FROM = Number(process.env.FROM ?? 1);
 const readMs = Number(process.env.SLOW ?? 0);
+
+const cold = process.env.COLD === "1";
 
 type Device = Awaited<ReturnType<typeof device>>;
 
@@ -41,6 +45,7 @@ async function scenario(seed: number) {
 	const a = await device(BASE, { discovered: r() < 0.3, readMs });
 	const b = await device(BASE, { discovered: r() < 0.3, readMs, peer: a });
 	const devices = [a, b];
+	if (cold) for (const d of devices) await d.reg.destroyAll();
 	const up = new Map(devices.map((d) => [d, true]));
 	const log: string[] = [];
 	const words: string[] = [];
@@ -176,11 +181,12 @@ async function moves(seed: number) {
 	const [mine, theirs] = [edited("A"), edited("B")];
 	const a = await device(text, { readMs });
 	const b = await device(text, { readMs, peer: a });
+	if (seed % 2 === 0) for (const d of [a, b]) await d.reg.destroyAll(); // docs only on disk
 	a.connect(false);
 	b.connect(true);
 	a.disk.set(PATH, mine);
 	await b.save(PATH, theirs);
-	await tick(20 + readMs * 5);
+	await waitFor(() => a.text() === theirs, "sent by the other device");
 	a.server.on("update", (u: Uint8Array) => void b.engine.applyPushedNoteUpdate(b.id, u, "h"));
 	await a.row(a.text(), "s2", 2);
 	a.connect(true);

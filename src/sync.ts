@@ -3212,6 +3212,7 @@ export class SyncEngine {
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return false;
 		if (!this.needsColdReconcile(normalized, disk)) return false;
 		if (this.isUnsyncedNewFile(normalized)) return true; // the server never had this text
+		if (noteId && this.editAwaitsServer(noteId)) return true; // the doc never had it
 		if (!noteId || typeof this.crdt?.hasUndeliveredOps !== "function") return true;
 		if (!this.crdt.hasUndeliveredOps(noteId)) return false;
 		// Project FIRST: it awaits hydration (and the persisted ack load). An
@@ -13043,8 +13044,7 @@ export class SyncEngine {
 	}
 
 	/** Free the doc a waiting edit was merged into, once the file has it too. */
-	private async freeMergedDoc(noteId: string): Promise<void> {
-		await this.crdt?.flushSettled?.(noteId);
+	private freeMergedDoc(noteId: string): void {
 		const path = this.noteIdMap?.pathForId(noteId);
 		if (path && !this.isLiveBound(normalizePath(path))) this.crdt?.freeStored?.(noteId);
 	}
@@ -13149,7 +13149,6 @@ export class SyncEngine {
 		this.crdtRehandshakeAttempts.delete(noteId);
 		const path = this.noteIdMap?.pathForId(noteId);
 		this.rearmHeldPush(noteId);
-		if (staged.edit) void this.freeMergedDoc(noteId);
 		if (!path) {
 			// Id unmapped since staging (deleted) — nothing to record, and a
 			// deleted note must not keep holding a room.
@@ -13163,9 +13162,9 @@ export class SyncEngine {
 				this.releaseAfterHandshake(noteId, path);
 				return;
 			}
-			if (staged.edit && !(await this.editLanded(path, noteId))) {
+			if (staged.edit && !(await this.editLanded(path, noteId, staged.content))) {
 				rlog().warn("crdt", `edit still only on disk, nothing recorded: ${noteRef(path)}`);
-				this.releaseAfterHandshake(noteId, path);
+				this.releaseAfterHandshake(noteId, path, true);
 				return;
 			}
 			if (!(await this.settleUndecided(noteId))) {
@@ -13208,7 +13207,7 @@ export class SyncEngine {
 				`socket converge: commit failed for ${noteRef(path)} note_id=${noteId}: ${errMsg(e, path)}`,
 			);
 		}
-		this.releaseAfterHandshake(noteId, path);
+		this.releaseAfterHandshake(noteId, path, staged.edit);
 	}
 
 	/** Whether disk holds the canvas its doc converged to. */
@@ -13221,10 +13220,17 @@ export class SyncEngine {
 	}
 
 	/** Whether the edit that waited in the file is in the doc or in a copy now. */
-	private async editLanded(path: string, noteId: string): Promise<boolean> {
+	private async editLanded(
+		path: string,
+		noteId: string,
+		/** The server's text: a file that holds exactly that has nothing to keep. */
+		server: string | null,
+	): Promise<boolean> {
 		await this.crdt?.flushSettled?.(noteId);
 		const file = this.app.vault.getFileByPath(path);
-		return !file || !this.needsColdReconcile(path, await this.app.vault.cachedRead(file));
+		if (!file) return true;
+		const disk = await this.app.vault.cachedRead(file);
+		return disk === server || !this.needsColdReconcile(path, disk);
 	}
 
 	/** Drop a note's hold timer without re-running the push. True if one was set. */
@@ -13248,11 +13254,17 @@ export class SyncEngine {
 	 *  (#658: answering it on a closed room re-started the room). Skipped when
 	 *  the room changed hands meanwhile: a slot that timed out already released,
 	 *  and a new heal's room is that heal's to close. */
-	private releaseAfterHandshake(noteId: string, path: string | null): void {
+	private releaseAfterHandshake(
+		noteId: string,
+		path: string | null,
+		/** A waiting edit was merged: free its doc too, which the release leaves. */
+		merged = false,
+	): void {
 		const slot = this.idleHealSlots.get(noteId);
 		if (slot) slot.converged = true;
 		const release = () => {
 			if (this.idleHealSlots.get(noteId) === slot) this.releaseHealRoom(noteId, path);
+			if (merged) this.freeMergedDoc(noteId);
 		};
 		if (this.crdtEnrollment?.afterPeerStep1)
 			this.crdtEnrollment.afterPeerStep1(noteId, release);

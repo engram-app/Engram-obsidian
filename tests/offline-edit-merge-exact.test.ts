@@ -26,7 +26,7 @@ async function rowFirst(base: string, mine: string, theirs: string) {
 	a.server.on("update", (u: Uint8Array) => void b.engine.applyPushedNoteUpdate(b.id, u, "h"));
 	a.disk.set(PATH, mine);
 	await b.save(PATH, theirs);
-	await tick(40);
+	await waitFor(() => a.text() === theirs, "sent by the other device");
 	await a.row(a.text(), "s2", 2);
 	const early = copies(a);
 	a.connect(true);
@@ -252,6 +252,24 @@ test("no copy possible either: the edit stays in the file and is not sent", asyn
 	expect(await d.reg.projectedText(d.id)).toBe(BASE);
 });
 
+test("deleted on the other device while the edit waits, its doc not loaded: a copy", async () => {
+	const d = await waiting();
+	await d.reg.destroyAll();
+	await d.engine.applySyncChange({
+		type: "note",
+		id: d.id,
+		path: PATH,
+		content: "",
+		content_hash: "s3",
+		version: 3,
+		seq: 3,
+		deleted: true,
+	});
+	await tick(40);
+	expect(d.disk.has(PATH)).toBe(false);
+	expect(copies(d)).toEqual([BASE + OFF]);
+});
+
 test("the server has nothing new after all: the waiting edit is still sent", async () => {
 	const d = await device();
 	d.connect(true);
@@ -288,6 +306,18 @@ test("the edit is merged off one read of the server's state, and the doc is free
 	expect(reads).toEqual([d.id]);
 	expect(d.reg.enrolled.size).toBe(0);
 	expect(copies(d)).toEqual([]);
+});
+
+test("merged through a room, with slow file reads: recorded and freed after the write", async () => {
+	const d = await device(BASE, { readMs: 15 });
+	d.connect(true);
+	d.disk.set(PATH, BASE + OFF);
+	d.remote();
+	await d.row(REMOTE + BASE, "s2", 2);
+	await waitFor(() => d.disk.get(PATH) === REMOTE + BASE + OFF, "written");
+	await waitFor(() => d.engine.syncState.get(PATH).serverHash === "s2", "recorded");
+	await waitFor(() => !d.reg.hasDoc(d.id), "freed");
+	expect(d.text()).toBe(REMOTE + BASE + OFF);
 });
 
 test("offline again before the merged edit is sent: the freed doc still has it to send", async () => {
@@ -337,9 +367,14 @@ test("a doc is not freed while its text is being written, nor in an open room", 
 
 test("a note open in an editor keeps its doc after the merge", async () => {
 	const d = await waiting();
+	d.reg.reset(d.id); // no open room
+	await d.reg.getText(d.id);
 	d.engine.setLiveBoundCheck(() => true);
-	await d.engine.freeMergedDoc(d.id);
+	d.engine.freeMergedDoc(d.id);
 	expect(d.reg.hasDoc(d.id)).toBe(true);
+	d.engine.setLiveBoundCheck(() => false);
+	d.engine.freeMergedDoc(d.id);
+	expect(d.reg.hasDoc(d.id)).toBe(false);
 });
 
 test("a doc loaded only for its merge base is freed, unless someone else asked for it", async () => {
