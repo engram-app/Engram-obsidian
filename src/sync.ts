@@ -19,6 +19,7 @@ import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
 import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { sameCanvas } from "./crdt/canvas-codec";
+import { isDestroyedError } from "./crdt/destroyed-error";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import { flushTarget, sameNoteMeaning, splitFrontmatter } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
@@ -1126,7 +1127,14 @@ export class SyncEngine {
 	 *  keys present in the patch are assigned, so each lifecycle stage names
 	 *  exactly what it wires (or clears, via explicit null). */
 	setCrdtPorts(ports: CrdtPorts): void {
-		if ("manager" in ports) this.crdt = ports.manager ?? null;
+		if ("manager" in ports) {
+			this.crdt = ports.manager ?? null;
+			// Optional call: partial test doubles.
+			this.crdt?.setMergeGuard?.({
+				keepDiskEdit: (noteId) => this.captureDiskDrift(noteId),
+				inLane: (noteId, fn) => this.serial.run(noteId, fn),
+			});
+		}
 		if ("deviceId" in ports) this.deviceId = ports.deviceId ?? null;
 		if ("noteIdMap" in ports) {
 			this.noteIdMap = ports.noteIdMap ?? null;
@@ -1868,6 +1876,9 @@ export class SyncEngine {
 				content: string | null;
 				version?: number;
 				seq?: number;
+				/** Hash of the disk text a conflict copy already holds: this
+				 *  convergence may replace exactly that text. */
+				copiedHash?: number;
 				/** `time.now()` at staging, so a stage that never commits stops holding pushes. */
 				at: number;
 			}
@@ -2862,8 +2873,11 @@ export class SyncEngine {
 		if (!this.crdt) return false;
 		// captureDiskDriftBeforeRemote's precondition: a history-less doc would
 		// mint a second lineage (#234).
-		if (await this.crdt.hasHistory(noteId)) {
-			await this.captureDiskDriftBeforeRemote(path, noteId);
+		if (
+			(await this.crdt.hasHistory(noteId)) &&
+			!(await this.captureDiskDriftBeforeRemote(path, noteId))
+		) {
+			return false;
 		}
 		return this.flushFromCrdt(path, await this.crdt.projectedText(noteId));
 	}
@@ -3456,8 +3470,8 @@ export class SyncEngine {
 	 *  minimal diff), mirroring reconcileColdStart; oversized notes are left to
 	 *  the legacy path (never seeded — 8 MB WS frame limit).
 	 *
-	 *  PRECONDITION (history-FULL docs only): the callers
-	 *  (`applyPushedNoteUpdate`/`coldReceive`) invoke this ONLY when the note's
+	 *  PRECONDITION (history-FULL docs only): the callers (`captureDiskDrift`,
+	 *  `flushStrandedNote`) invoke this ONLY when the note's
 	 *  Y.Doc already carries the baseline lineage (`crdt.hasHistory` true). A
 	 *  history-LESS doc is routed to `adoptHistoryLessNote` instead — seeding disk
 	 *  into an empty doc here would mint a FRESH lineage that unions with the
@@ -3465,26 +3479,32 @@ export class SyncEngine {
 	 *  seed is a clean minimal diff onto the existing baseline, so the subsequent
 	 *  `applyRemoteUpdate` CRDT-merges both edits without doubling.
 	 *
-	 *  Best-effort: never throws into the apply path. The caller has already
-	 *  established !isLiveBound. */
-	private async captureDiskDriftBeforeRemote(path: string, noteId: string): Promise<void> {
-		if (!this.crdt) return;
+	 *  A drift the doc cannot take (over the size limit, a failed or declined
+	 *  ingest) is kept as a conflict copy. False when that failed too: disk
+	 *  holds text that is kept nowhere else, so the caller must not write over
+	 *  it. Never throws. The caller has already established !isLiveBound. */
+	private async captureDiskDriftBeforeRemote(path: string, noteId: string): Promise<boolean> {
+		if (!this.crdt) return true;
 		const normalized = normalizePath(path);
 		const file = this.app.vault.getAbstractFileByPath(normalized);
-		if (!(file instanceof TFile)) return;
+		if (!(file instanceof TFile)) return true;
 		let disk: string;
 		try {
 			disk = await this.app.vault.cachedRead(file);
 		} catch {
-			return; // unreadable — let the remote apply proceed rather than block sync
+			return true; // unreadable — let the remote apply proceed rather than block sync
 		}
-		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return;
-		if (!this.needsColdReconcile(normalized, disk)) return; // in-sync / no baseline
+		if (!this.needsColdReconcile(normalized, disk)) return true; // in-sync / no baseline
+		// Catch-up already kept exactly this text as a conflict copy.
+		if (this.pendingConvergence.get(noteId)?.copiedHash === fnv1a(disk)) return true;
+		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES))
+			return this.keepConflictCopy(normalized, disk, "disk edit over the size limit");
+		let taken: string | null = null;
 		try {
 			// Live reread: `disk` is a frozen snapshot and the manager's entry
 			// await can span a concurrent remote merge — same stale-snapshot
 			// revert class as pushFile/test_83 (review sync.ts:153 altitude).
-			await this.crdt.applyLocalEdit(noteId, disk, undefined, () =>
+			taken = await this.crdt.applyLocalEdit(noteId, disk, undefined, () =>
 				this.app.vault.cachedRead(file),
 			);
 			// The seeded drift ships live via manager.onUpdate -> sendCrdt ONLY
@@ -3496,16 +3516,19 @@ export class SyncEngine {
 			// next edit. Durably queue it (noteId-keyed, dedup) so the next flush
 			// ships the merged Y.Doc state regardless. Mirrors pushFile's own
 			// channel-down handling; `file` is a TFile past the guard above.
-			if (!(this.crdtLive?.() ?? true)) {
+			if (taken !== null && !(this.crdtLive?.() ?? true)) {
 				await this.enqueueCrdtEdit(file, noteId);
 				void this.flushQueue();
 			}
 		} catch (e) {
+			if (isDestroyedError(e)) return true; // deleted meanwhile: nothing to write over
 			rlog().warn(
 				"crdt",
 				`captureDiskDriftBeforeRemote: seed failed for ${noteRef(path)}: ${errMsg(e, path)}`,
 			);
 		}
+		if (taken !== null) return true;
+		return this.keepConflictCopy(normalized, disk, "the note's doc could not take a disk edit");
 	}
 
 	/** Converge a not-live-bound CRDT note whose local Y.Doc has NO history yet
@@ -5184,16 +5207,19 @@ export class SyncEngine {
 
 	// --- Lineage recovery hooks (src/crdt/lineage-recovery.ts) -----------------
 
-	/** Recovery step 1: put an un-pushed disk edit into the old-lineage doc
-	 *  through the existing drift ingest, so `crdt_rebase` carries it. Not for
-	 *  an open note (the editor already forwards every keystroke) nor a doc
-	 *  with no history (the ingest's precondition). */
-	async captureLineageDrift(noteId: string): Promise<void> {
+	/** Put an un-pushed disk edit into the note's doc before server state
+	 *  replaces the file: `captureDiskDriftBeforeRemote` by note id. The
+	 *  registry asks this before EVERY remote merge (`MergeGuard`: a
+	 *  fan-out, a room frame, a room-free state read), and lineage recovery
+	 *  before its rebase. Not for an open note (the editor already forwards
+	 *  every keystroke) nor a doc with no history (the ingest's precondition;
+	 *  `resolveDriftOnLoad` owns that first load). False: do not write. */
+	async captureDiskDrift(noteId: string): Promise<boolean> {
 		const path = this.noteIdMap?.pathForId(noteId);
-		if (!path || !this.crdt || this.isLiveBound(normalizePath(path))) return;
+		if (!path || !this.crdt || this.isLiveBound(normalizePath(path))) return true;
 		if (typeof this.crdt.hasHistory === "function" && !(await this.crdt.hasHistory(noteId)))
-			return;
-		await this.captureDiskDriftBeforeRemote(path, noteId);
+			return true;
+		return this.captureDiskDriftBeforeRemote(path, noteId);
 	}
 
 	/** Just before the old doc is dropped: the server now holds `text` (the
@@ -6090,8 +6116,9 @@ export class SyncEngine {
 		content: string | null,
 		version?: number,
 		seq?: number,
+		copiedHash?: number,
 	): void {
-		this.stageConvergence(noteId, path, serverHash, content, version, seq);
+		this.stageConvergence(noteId, path, serverHash, content, version, seq, copiedHash);
 		this.socketConverge(path, noteId);
 	}
 
@@ -6108,6 +6135,7 @@ export class SyncEngine {
 		content: string | null,
 		version?: number,
 		seq?: number,
+		copiedHash?: number,
 	): void {
 		this.pendingConvergence.set(noteId, {
 			path,
@@ -6115,6 +6143,7 @@ export class SyncEngine {
 			content,
 			version,
 			seq,
+			copiedHash,
 			at: this.time.now(),
 		});
 	}
@@ -11671,9 +11700,8 @@ export class SyncEngine {
 					? await this.crdt.hasHistory(noteId)
 					: true;
 			if (historyFull) {
-				// Merge any un-pushed disk drift into the Y.Doc first, so this remote
-				// apply merges with it instead of overwriting it (BUG 2).
-				await this.captureDiskDriftBeforeRemote(path, noteId);
+				// The registry merges un-pushed disk drift first (BUG 2), see
+				// `captureDiskDrift`.
 				await this.crdt.applyRemoteUpdate(noteId, update, gen);
 				// Gap heal: if the applied delta references state this device missed
 				// while offline (another device edited the note while this one was off
@@ -14799,6 +14827,7 @@ export class SyncEngine {
 									content,
 									change.version,
 									change.seq,
+									fnv1a(localNow),
 								);
 							}
 							// Diverged: a converge was FIRED that will rewrite this file —
