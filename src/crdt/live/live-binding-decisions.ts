@@ -12,6 +12,8 @@ import { type CmChangeSpec, textDiffToChangeSpec } from "./cm-yjs-bridge";
 export interface EditorOwnerInfo {
 	file?: { path?: string } | null;
 	editor?: { cm?: unknown };
+	/** `TextFileView.data`: the loaded text, null until the file is loaded. */
+	data?: string | null;
 }
 
 /** The markdown path `view` is the note editor FOR, or null when it must not bind.
