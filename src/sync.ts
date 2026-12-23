@@ -1582,10 +1582,11 @@ export class SyncEngine {
 			if (this.noteIdMap?.get(p)) continue; // locally claimed again
 			const file = this.app.vault.getFileByPath(p);
 			if (!file) continue;
-			if (!(await this.keepUnsyncedText(p, file))) continue;
+			const text = await this.keepUnsyncedText(p, file, switched);
+			if (text === null) continue;
+			await this.trashKeeping(file, text, p, switched);
 			if (switched()) return;
 			this.dropPath(p);
-			await this.trashRemotelyDeleted(file);
 			rlog().info("pull", `Orphan sweep: trashed renamed-away duplicate ${p}`);
 		}
 	}
@@ -1593,20 +1594,31 @@ export class SyncEngine {
 	/** Before `file` at `path` is trashed: keep its text as a conflict copy
 	 *  unless this device already synced that text there. A CRDT note's recorded
 	 *  hash need not be the text on disk, so this can copy a synced note; it
-	 *  never loses an edit. False when the text could not be kept. */
-	private async keepUnsyncedText(path: string, file: TFile): Promise<boolean> {
+	 *  never loses an edit. Returns the text that is safe (for `trashKeeping`),
+	 *  or null when it could not be kept or the vault switched. */
+	private async keepUnsyncedText(
+		path: string,
+		file: TFile,
+		switched: () => boolean,
+	): Promise<string | null> {
 		let disk: string;
 		try {
 			disk = await this.app.vault.cachedRead(file);
 		} catch (e) {
 			rlog().warn("pull", `Kept ${noteRef(path)}, it cannot be read: ${errMsg(e, path)}`);
-			return false;
+			return null;
 		}
+		// The switch cleared the synced rows, so any text would read as unsynced
+		// and its copy would be uploaded to the new vault.
+		if (switched()) return null;
 		const synced =
 			disk === "" ||
 			this.baseStore?.get(path)?.content === disk ||
 			this.syncState.get(path)?.hash === fnv1a(disk);
-		return synced || this.keepConflictCopy(path, disk, "renamed-away file has unsynced text");
+		const kept =
+			synced ||
+			(await this.keepConflictCopy(path, disk, "renamed-away file has unsynced text"));
+		return kept ? disk : null;
 	}
 
 	async reconcileNoteIdMapFromManifest(): Promise<number> {
@@ -8156,12 +8168,20 @@ export class SyncEngine {
 		return false;
 	}
 
-	/** Trash the old copy of a stuck move, unless it changed since `text` was
+	/** Trash the old copy of a moved note, unless it changed since `text` was
 	 *  read (an edit typed into it meanwhile): then that edit is kept as a
-	 *  conflict copy beside `to` first. */
-	private async trashKeeping(file: TFile, text: string, to: string): Promise<void> {
+	 *  conflict copy beside `to` first. Does nothing more once `switched` (the
+	 *  caller's vault fence) says the vault changed. */
+	private async trashKeeping(
+		file: TFile,
+		text: string,
+		to: string,
+		switched: () => boolean = () => false,
+	): Promise<void> {
 		const now = await this.app.vault.read(file);
+		if (switched()) return;
 		if (now !== text) await this.writeDriftConflictCopy(to, now);
+		if (switched()) return;
 		const from = file.path;
 		await this.trashRemotelyDeleted(file);
 		await this.removeEmptyFolders(from);
