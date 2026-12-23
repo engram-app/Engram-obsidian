@@ -112,7 +112,7 @@ async function setup(
 	engine = new SyncEngine(
 		app,
 		api as unknown as EngramApi,
-		{ ...DEFAULT_SETTINGS, vaultId: "v1", debounceMs: 1 },
+		{ ...DEFAULT_SETTINGS, vaultId: "v1", debounceMs: 0 },
 		mock().mockResolvedValue(undefined),
 		time,
 	);

@@ -35,6 +35,8 @@ Other file types are ignored automatically. The plugin never touches your `.obsi
 
 You can also tell the plugin to skip specific files or folders: either with a pattern list in **Settings → Advanced**, or by clicking *Ignore this file* in the Sync Center.
 
+Folders that tools create, such as `node_modules` or a Rust `target` folder, are not uploaded. **Settings → Advanced** lists each one with the reason and a *Sync anyway* button. Anything in them that already synced keeps syncing. Folders that hold only unsupported file types are not uploaded either, so they do not show in the web app.
+
 ## Handling conflicts
 
 Notes sync as live collaborative documents, so edits made in two places merge automatically as they arrive; most of the time you will never notice. If a file changed on disk while the plugin could not see it (an external editor, or while Obsidian was closed) and that change can't be merged safely, the plugin keeps both: your local version is saved beside the note as `your-note (conflict 2026-06-18).md` (the date it was created) and the note itself converges to the server's version, so nothing is ever lost.

@@ -111,6 +111,7 @@ import {
 } from "./issue-store";
 import { KeyedSerial } from "./keyed-serial";
 import { LimitExceededError } from "./limit-error";
+import { folderContents, type MachineFolder, machineFolderOf } from "./machine-folders";
 import { isTextAttachment } from "./mime";
 import { noteRef } from "./note-ref";
 import {
@@ -735,11 +736,10 @@ type Sweepable = { clear(): void };
  */
 type SweepEvent = "vault" | "destroy";
 
-const pushEvents = (paths: Iterable<string>): GateEvent[] =>
-	[...paths].map((path) => ({ op: "push", path }));
-
 export type GateEvent =
-	| { op: "delete" | "folder-create" | "folder-delete" | "push"; path: string }
+	| { op: "delete" | "folder-delete" | "push"; path: string }
+	/** `moved`: the new place of a marker the server has at another path. */
+	| { op: "folder-create"; path: string; moved?: boolean }
 	| { op: "rename"; oldPath: string; path: string };
 
 /** Re-key every path in `set` at or under folder `from` to the same place
@@ -878,6 +878,7 @@ export class SyncEngine {
 	private pendingDegraded = this.track(["destroy"], new Set<string>());
 	private degradedNoticeTimer: number | null = null;
 	private ignorePatterns: string[] = [];
+	private syncAnywayFolders: string[] = [];
 	private pushing = this.track(["destroy"], new Set<string>());
 	/** Per-path echo-suppression markers (#358). Replaces three parallel
 	 *  path-keyed TTL maps — `recentlyPushed`, `remotelyDeleted`,
@@ -5069,13 +5070,14 @@ export class SyncEngine {
 			rlog().info("vault", `Gate journal replay: ${events.length} events`);
 			const moved = new Set<string>();
 			const creates: string[] = [];
+			const markerMoves = new Set<string>();
 			for (const [i, ev] of events.entries()) {
 				if (epoch !== this.gateEpoch) return;
 				// The gate closed mid-drain (sign-out, account swap): a closed gate
 				// sends nothing. Put the rest back, ahead of anything newer, along
 				// with the pushes owed for renames already applied locally.
 				if (this.syncBlocked) {
-					this.requeueGateEvents([...events.slice(i), ...pushEvents(moved)]);
+					this.requeueGateEvents([...events.slice(i), ...this.pushEvents(moved)]);
 					return;
 				}
 				try {
@@ -5084,12 +5086,18 @@ export class SyncEngine {
 					} else if (ev.op === "rename") {
 						if (await this.renameSyncedPath(ev.oldPath, ev.path)) moved.add(ev.path);
 					} else if (ev.op === "push") {
+						this.owedUploads.add(normalizePath(ev.path));
 						moved.add(ev.path);
 					} else if (ev.op === "folder-create") {
 						// A run of creates goes as one batch, at its last event.
 						creates.push(ev.path);
+						if (ev.moved) markerMoves.add(ev.path);
 						if (events[i + 1]?.op !== "folder-create") {
-							await this.createFoldersNow(creates.splice(0));
+							const run = creates.splice(0);
+							const uploadable = new Set(this.uploadableFolders(run));
+							await this.createFoldersNow(
+								run.filter((p) => markerMoves.has(p) || uploadable.has(p)),
+							);
 						}
 					} else {
 						await this.deleteFolderNow(ev.path);
@@ -5107,11 +5115,11 @@ export class SyncEngine {
 			for (const [i, path] of pushes.entries()) {
 				if (epoch !== this.gateEpoch) return;
 				if (this.syncBlocked) {
-					this.requeueGateEvents(pushEvents(pushes.slice(i)));
+					this.requeueGateEvents(this.pushEvents(pushes.slice(i)));
 					return;
 				}
 				const file = this.app.vault.getAbstractFileByPath(path);
-				if (!file || !this.isSyncable(file) || this.shouldIgnore(path)) continue;
+				if (!file || !this.isSyncable(file) || this.skipsUpload(path)) continue;
 				this.gateModified.delete(path); // pushed here; no second push via modify
 				try {
 					await this.pushFileBulk(file);
@@ -5120,6 +5128,14 @@ export class SyncEngine {
 				}
 			}
 		}
+	}
+
+	/** Journal events for uploads still owed, so none for a skipped file: a
+	 *  replayed `push` always uploads. */
+	private pushEvents(paths: Iterable<string>): GateEvent[] {
+		return [...paths]
+			.filter((path) => !this.skipsUpload(path))
+			.map((path) => ({ op: "push", path }));
 	}
 
 	/** Put `front` back at the head of the journal, ahead of newer events. */
@@ -5322,7 +5338,7 @@ export class SyncEngine {
 				.getFiles()
 				.filter(
 					(f: TFile) =>
-						this.isSyncable(f) && !this.isBinaryFile(f) && !this.shouldIgnore(f.path),
+						this.isSyncable(f) && !this.isBinaryFile(f) && !this.skipsUpload(f.path),
 				)
 				.flatMap((f: TFile) => {
 					const ctime = fileTimes(f).ctime;
@@ -5875,10 +5891,58 @@ export class SyncEngine {
 		// Every settings save lands here; only a real change moves the revision.
 		if (next.join("\n") !== this.ignorePatterns.join("\n")) this.ignorePatternsRevision++;
 		this.ignorePatterns = next;
+		const allowed = (this.settings.syncAnywayFolders ?? []).map(cleanFolderPath);
+		if (allowed.join("\n") !== this.syncAnywayFolders.join("\n")) this.ignorePatternsRevision++;
+		this.syncAnywayFolders = allowed;
 	}
 
 	shouldIgnore(path: string): boolean {
 		return this.isBuiltinIgnored(path) || this.isUserIgnored(path);
+	}
+
+	/** The machine-made folder `path` is or is in (machine-folders.ts). */
+	machineFolder(path: string): MachineFolder | null {
+		return machineFolderOf(
+			path,
+			(p) => this.app.vault.getAbstractFileByPath(p) instanceof TFile,
+			this.syncAnywayFolders,
+		);
+	}
+
+	/** A local file this device does not upload: ignored, or in a machine-made
+	 *  folder and never synced. A synced one keeps syncing, so a folder that
+	 *  turns machine-made later (a `Cargo.toml` appears next to `target`) never
+	 *  reads as a delete. Only for deciding uploads and "local only" lists;
+	 *  inbound rows and deletes ask `shouldIgnore`. */
+	skipsUpload(path: string): boolean {
+		if (this.shouldIgnore(path)) return true;
+		const p = normalizePath(path);
+		return this.machineFolder(p) !== null && !this.isTracked(p) && !this.owedUploads.has(p);
+	}
+
+	/** Paths a synced file was renamed to. An attachment move can fall back to
+	 *  delete plus upload, and in a machine-made folder a skipped upload would
+	 *  leave only the delete. Harmless once the path is tracked, so kept until a
+	 *  vault switch. */
+	private owedUploads = this.track(["vault", "destroy"], new Set<string>());
+
+	/** Those of `paths` that may become explicit folders on the server: not
+	 *  ignored, not machine-made, and not holding only files that do not sync
+	 *  (an unlisted dependency tree looks like that). `emptyOnly` also leaves
+	 *  out folders the server learns of through their notes. */
+	private uploadableFolders(
+		paths: Iterable<string>,
+		emptyOnly = false,
+		folderAt: (path: string) => unknown = (p) => this.app.vault.getAbstractFileByPath(p),
+	): string[] {
+		const contents = folderContents((f) => this.isSyncable(f) && !this.skipsUpload(f.path));
+		return [...paths].filter((p) => {
+			if (this.shouldIgnore(p) || this.machineFolder(p)) return false;
+			const folder = folderAt(p);
+			if (!(folder instanceof TFolder)) return true;
+			const holds = contents(folder);
+			return holds === "empty" || (holds === "syncable" && !emptyOnly);
+		});
 	}
 
 	/** Hardcoded ignores, always enforced: the vault config dir, VCS and trash
@@ -7416,7 +7480,7 @@ export class SyncEngine {
 				!this.syncBlocked &&
 				this.ready &&
 				this.isSyncable(file) &&
-				!this.shouldIgnore(file.path)
+				!this.skipsUpload(file.path)
 			) {
 				this.gateModified.add(file.path);
 			}
@@ -7429,7 +7493,7 @@ export class SyncEngine {
 		// lifts the fence (`isServerDeletedCopy`).
 		this.serverTombstones.delete(normalizePath(file.path));
 		if (!this.isSyncable(file)) return;
-		if (this.shouldIgnore(file.path)) return;
+		if (this.skipsUpload(file.path)) return;
 		// Suppress echoes from flushFromCrdt (remote CRDT update → disk write).
 		// Must NOT key off recentlyPushed: that set is also populated after every
 		// legacy push, so checking it here would drop real user edits made within
@@ -7567,6 +7631,8 @@ export class SyncEngine {
 			// `pushFile` skips a path whose push is still running, and that push may
 			// have read the file before this edit: come back when it is done.
 			if (this.pushing.has(file.path)) return this.handleModify(file);
+			// The file that proves a folder machine-made can land after this one.
+			if (this.skipsUpload(file.path)) return;
 			// pushFile rethrows a real read error; nothing awaits this timer.
 			this.pushFile(file).catch((e) => {
 				devLog().log(
@@ -9063,7 +9129,7 @@ export class SyncEngine {
 		const needsPush = await this.renameSyncedPath(oldPath, file.path);
 
 		// Push new path if it isn't ignored (and the server did not already move it)
-		if (needsPush && !this.shouldIgnore(file.path)) {
+		if (needsPush && !this.skipsUpload(file.path)) {
 			// Refused or failed, and not queued: the server keeps the old path, so
 			// the old-path claims are current again. A plain false (in flight,
 			// deferred) will still be sent; keep the fence.
@@ -9136,6 +9202,7 @@ export class SyncEngine {
 		// existed have no row, so their first rename leaves the old server path
 		// behind until a pull reconciles it — safe-direction, self-healing.
 		const hadOldEvidence = this.syncState.has(normalizePath(oldPath));
+		if (this.isTracked(normalizePath(oldPath))) this.owedUploads.add(normalizePath(newPath));
 		// One vault for the send and the re-queue (see deleteSyncedPath).
 		const renameVaultId = this.settings.vaultId ?? undefined;
 		// Engram#2523 S4: move the attachment row instead of deleting it and
@@ -9308,23 +9375,36 @@ export class SyncEngine {
 	/** Live creates not sent yet (cleaned paths). Obsidian fires one `create`
 	 *  per folder of a copied tree, and a request each emptied a web node's DB
 	 *  pool (Engram#2161). Cleared when sent, on a local delete, on a rename
-	 *  (re-keyed), on a 429 (`failedFolderCreates` owns them then) and on
-	 *  vault switch. */
+	 *  (re-keyed), on a 429 (`failedFolderCreates` owns them then), when the
+	 *  folder is not one to upload, and on vault switch. */
 	private queuedFolderCreates = this.track(["destroy", "vault"], new Set<string>());
 
-	/** Send the queued live creates, one request in flight at a time: a lone
-	 *  create goes at once, and what arrives meanwhile shares the next batch.
-	 *  Taken one batch at a time, so a delete or rename still reaches the rest. */
+	/** Send the queued live creates, one request in flight at a time; what
+	 *  arrives meanwhile shares the next batch. A create event cannot tell a
+	 *  folder the user made from one a tool is about to fill, so each waits the
+	 *  edit debounce first and is then judged by what it holds
+	 *  (`uploadableFolders`). Taken one batch at a time, so a delete or rename
+	 *  still reaches the rest. */
 	private sendQueuedFolderCreates = createCoalescedRunner(async () => {
 		const queue = this.queuedFolderCreates;
 		while (queue.size > 0) {
-			const batch = [...queue].slice(0, MAX_BATCH_FOLDERS);
-			for (const p of batch) queue.delete(p);
-			const { limited } = await this.createFoldersNow(batch);
-			if (!limited) continue;
-			// The next explicit-list poll resends them, batched.
-			for (const p of queue) this.failedFolderCreates.add(p);
-			queue.clear();
+			const arrived = [...queue];
+			if (this.settings.debounceMs > 0) await this.sleep(this.settings.debounceMs);
+			// Gone from the queue: deleted, renamed or a vault switch meanwhile.
+			const waiting = arrived.filter((p) => queue.has(p));
+			const uploadable = this.uploadableFolders(waiting);
+			const keep = new Set(uploadable);
+			for (const p of waiting) if (!keep.has(p)) queue.delete(p);
+			for (;;) {
+				const batch = uploadable.filter((p) => queue.has(p)).slice(0, MAX_BATCH_FOLDERS);
+				if (batch.length === 0) break;
+				for (const p of batch) queue.delete(p);
+				const { limited } = await this.createFoldersNow(batch);
+				if (!limited) continue;
+				// The next explicit-list poll resends them, batched.
+				for (const p of this.uploadableFolders(queue)) this.failedFolderCreates.add(p);
+				queue.clear();
+			}
 		}
 	});
 
@@ -9613,7 +9693,7 @@ export class SyncEngine {
 		try {
 			if (this.gateHolds()) {
 				for (const p of olds)
-					this.journalGateEvent({ op: "folder-create", path: moved(p) });
+					this.journalGateEvent({ op: "folder-create", path: moved(p), moved: true });
 				for (const p of [...olds].reverse()) {
 					this.journalGateEvent({ op: "folder-delete", path: p });
 				}
@@ -9693,34 +9773,33 @@ export class SyncEngine {
 	private folderSeedStreak = 0;
 
 	/** First-sync seeding: POST an explicit marker for every local folder whose
-	 *  entire subtree holds NO syncable file. The server derives a folder only
-	 *  from notes pushed into it, so a truly-empty folder — or one containing
-	 *  only non-syncable types (.txt, .excalidraw, …) — would otherwise never
-	 *  appear in the web UI after a first sync. Folders with a syncable note
-	 *  anywhere beneath them are skipped: they surface via that note, and the
-	 *  web app synthesizes their ancestors. Sent in batches (`createFoldersNow`):
-	 *  one POST per 500 folders, not one per folder, which on a 640-folder vault
-	 *  hit the rate limit and every device re-read the list per create. Best-
-	 *  effort: a failed batch is warn-logged and the next batch still goes. */
+	 *  subtree holds NO file. The server derives a folder only from notes pushed
+	 *  into it, so an empty one would otherwise never appear in the web UI. A
+	 *  folder with a syncable note beneath it surfaces via that note, and the web
+	 *  app synthesizes its ancestors. One holding only files that do not sync is
+	 *  left out: a dependency tree under any name is thousands of those (one
+	 *  import seeded 56k, 2026-12-23). Sent in batches (`createFoldersNow`): one
+	 *  POST per 500 folders, not one per folder, which on a 640-folder vault hit
+	 *  the rate limit and every device re-read the list per create. Best-effort:
+	 *  a failed batch is warn-logged and the next batch still goes. */
 	async seedEmptyFolders(): Promise<void> {
 		if (!this.explicitFolders) return;
 		// Rate-limited last pass: every catch-up calls this, so without a
 		// cooldown each pass re-POSTs every untracked folder into the limiter.
 		if (this.time.now() < this.folderSeedNotBefore) return;
 
-		const paths: string[] = [];
+		const untracked = new Map<string, TFolder>();
 		const loaded = this.app.vault.getAllLoadedFiles?.() ?? [];
 		for (const f of loaded) {
 			if (!(f instanceof TFolder)) continue;
 			const path = normalizePath(f.path);
 			if (!path || path === "/") continue; // vault root
-			if (this.shouldIgnore(path)) continue;
 			if (this.explicitFolders.has(path)) continue; // already tracked
 			if (this.droppedExplicitFolders.has(path)) continue; // the server just dropped it
 			if (this.isCreatingFolder(path)) continue; // about to be sent
-			if (this.subtreeHasSyncableFile(f)) continue; // appears via its notes
-			paths.push(path);
+			untracked.set(path, f);
 		}
+		const paths = this.uploadableFolders(untracked.keys(), true, (p) => untracked.get(p));
 		if (paths.length === 0) return;
 
 		const { landed, limited } = await this.createFoldersNow(paths, { retryOnPoll: false });
@@ -9739,22 +9818,6 @@ export class SyncEngine {
 				reportRateLimited("folder_seed", this.folderSeedStreak, wait, asked);
 			}
 		}
-	}
-
-	/** True if any descendant file (at any depth) is syncable and not ignored. */
-	private subtreeHasSyncableFile(folder: TFolder): boolean {
-		for (const child of folder.children) {
-			if (child instanceof TFolder) {
-				if (this.subtreeHasSyncableFile(child)) return true;
-			} else if (
-				child instanceof TFile &&
-				this.isSyncable(child) &&
-				!this.shouldIgnore(child.path)
-			) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	/** Acquire a push slot, blocking if at max concurrency. */
@@ -13361,7 +13424,7 @@ export class SyncEngine {
 		rlog().info("push", `Post-pull flush: ${paths.length} files`);
 		for (const path of paths) {
 			const file = this.app.vault.getFileByPath(path);
-			if (file) {
+			if (file && !this.skipsUpload(path)) {
 				await this.pushFileBulk(file);
 			}
 		}
@@ -13500,7 +13563,7 @@ export class SyncEngine {
 				this.suppressDeletes = true;
 				const files = this.app.vault.getFiles();
 				const extras = files.filter((f) => {
-					if (!this.isSyncable(f) || this.shouldIgnore(f.path)) return false;
+					if (!this.isSyncable(f) || this.skipsUpload(f.path)) return false;
 					const key = this.isBinaryFile(f) ? f.path : (this.noteIdMap?.get(f.path) ?? "");
 					const onServer = this.isBinaryFile(f) ? serverAttachmentPaths : serverIds;
 					// Held live at an ignored path is still held: never a local extra.
@@ -17705,7 +17768,7 @@ export class SyncEngine {
 	 *  create on exactly the slow uplink that held them. */
 	private pushCandidates(sinceMs: number): TFile[] {
 		return this.app.vault.getFiles().filter((f: TFile) => {
-			if (!this.isSyncable(f) || this.shouldIgnore(f.path)) return false;
+			if (!this.isSyncable(f) || this.skipsUpload(f.path)) return false;
 			if (!this.isTracked(f.path)) {
 				// The server deleted this path after the row we held, and the file
 				// was not touched since: a copy the delete failed to remove, never a
@@ -17886,8 +17949,14 @@ export class SyncEngine {
 		const syncable: TFile[] = [];
 		for (const f of this.app.vault.getFiles()) {
 			if (!this.isSyncable(f)) continue;
-			if (!this.shouldIgnore(f.path)) syncable.push(f);
-			else if (this.isCountedIgnore(f.path)) ignored.add(f.path);
+			if (this.shouldIgnore(f.path)) {
+				if (this.isCountedIgnore(f.path)) ignored.add(f.path);
+				continue;
+			}
+			// Held back from upload; a path the server has is still compared.
+			const listed = serverNotes.has(f.path) || serverAttachments.has(f.path);
+			if (!listed && this.skipsUpload(f.path)) ignored.add(f.path);
+			else syncable.push(f);
 		}
 
 		const localNotes: string[] = [];
@@ -18034,6 +18103,20 @@ export class SyncEngine {
 	 *    confirms via the type-delete gate. Defaults to false (plain push that
 	 *    leaves remote-only files untouched).
 	 */
+	/** Ids of the server's notes at `paths`, or null when the server cannot say.
+	 *  Replace-remote matches notes by id, and a local file held back from upload
+	 *  may have none here: without this the server's copy reads as an extra, is
+	 *  deleted, and nothing uploads it again. */
+	private async serverIdsAt(paths: ReadonlySet<string>): Promise<Set<string> | null> {
+		const manifest = await this.api.getManifest().catch(() => null);
+		const at = manifest?.notes?.filter((n) => paths.has(normalizePath(n.path)));
+		if (!at || at.some((n) => !n.id)) {
+			rlog().warn("push", "replace-remote: no usable manifest; keeping server-only notes");
+			return null;
+		}
+		return new Set(at.flatMap((n) => (n.id ? [n.id] : [])));
+	}
+
 	/** Snapshot the syncable local paths right now. Callers capture this BEFORE
 	 *  markSyncGateAccepted opens the gate, then pass it to pushAll({replaceRemote})
 	 *  so the wipe uses local-truth-at-sync-start and a gate-open live delivery
@@ -18172,7 +18255,23 @@ export class SyncEngine {
 		}
 
 		const files = this.app.vault.getFiles();
-		let toSync = files.filter((f: TFile) => this.isSyncable(f) && !this.shouldIgnore(f.path));
+		let toSync = files.filter((f: TFile) => this.isSyncable(f) && !this.skipsUpload(f.path));
+		if (replaceExtras && replaceExtras.ids.length > 0) {
+			const sending = new Set(toSync.map((f) => f.path));
+			const held = files.filter(
+				(f) =>
+					this.isSyncable(f) &&
+					!this.isBinaryFile(f) &&
+					!this.shouldIgnore(f.path) &&
+					!sending.has(f.path),
+			);
+			if (held.length > 0) {
+				const keep = await this.serverIdsAt(
+					new Set(held.map((f) => normalizePath(f.path))),
+				);
+				replaceExtras.ids = keep ? replaceExtras.ids.filter((id) => !keep.has(id)) : [];
+			}
+		}
 		// When a pre-gate snapshot is supplied (replace-remote), upload ONLY files
 		// that existed before the sync gate opened. A note the gate-open race
 		// delivered into the vault is a REMOTE extra (the delete step below removes
@@ -18365,7 +18464,7 @@ export class SyncEngine {
 		// Check local files against server manifest
 		const files = this.app.vault.getFiles();
 		const syncable = files.filter(
-			(f: TFile) => this.isSyncable(f) && !this.isBinaryFile(f) && !this.shouldIgnore(f.path),
+			(f: TFile) => this.isSyncable(f) && !this.isBinaryFile(f) && !this.skipsUpload(f.path),
 		);
 
 		for (const file of syncable) {

@@ -37,6 +37,8 @@ export interface EngramSyncSettings {
 	 *  suffixes (".pdf"); neither glob nor regex (see SyncEngine.shouldIgnore).
 	 *  Defaults: .obsidian/, .trash/, .git/ */
 	ignorePatterns: string;
+	/** Machine-made folders (machine-folders.ts) the user chose to sync anyway. */
+	syncAnywayFolders: string[];
 	/** Debounce delay in ms for modify events */
 	debounceMs: number;
 	/** Single diagnostics switch. When on: ship sync/error events AND verbose
@@ -133,6 +135,7 @@ export const DEFAULT_SETTINGS: EngramSyncSettings = {
 	apiUrl: "",
 	apiKey: "",
 	ignorePatterns: "",
+	syncAnywayFolders: [],
 	debounceMs: 2000,
 	diagnosticsEnabled: false,
 	diagnosticsEnabledAt: null,

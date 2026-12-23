@@ -1,5 +1,6 @@
-import { Notice, Setting, TFolder } from "obsidian";
+import { Notice, Setting } from "obsidian";
 import { t, tInto } from "../i18n";
+import { countFiles, findMachineFolders } from "../machine-folders";
 import type { EngramSyncSettings } from "../types";
 import type { TabContext } from "./types";
 
@@ -115,63 +116,96 @@ export function renderAdvancedTab(ctx: TabContext): void {
 	licenseItem.createSpan({ text: t("License: {name}", { name: "MIT" }) });
 }
 
-/** Scan vault for problematic directories and render warnings with add-to-ignore buttons. */
+/** What the upload rules skip (machine-folders.ts) with the reason and a way to
+ *  sync it anyway, what the user already allowed, and folders whose name alone
+ *  is only a hint, so they sync until the user ignores them. */
 function renderIgnoreWarnings(
 	containerEl: HTMLElement,
 	app: TabContext["app"],
 	plugin: TabContext["plugin"],
 	redisplay: () => void,
 ): void {
-	const currentIgnores = plugin.settings.ignorePatterns;
-	const detected: { pattern: string; label: string; desc: string; count: number }[] = [];
+	const engine = plugin.syncEngine;
+	const allowed = plugin.settings.syncAnywayFolders;
 
-	for (const dir of problematicDirs()) {
-		if (currentIgnores.includes(dir.pattern)) continue;
-
-		const folder = app.vault.getFolderByPath(dir.label);
-		if (folder) {
-			let count = 0;
-			const walk = (f: TFolder) => {
-				for (const child of f.children) {
-					if (child instanceof TFolder) walk(child);
-					else count++;
-				}
-			};
-			walk(folder);
-			detected.push({ ...dir, count });
-		}
-	}
-
-	if (detected.length === 0) return;
-
-	for (const item of detected) {
-		const warning = new Setting(containerEl)
+	const row = (path: string, files: number, desc: string): Setting => {
+		const setting = new Setting(containerEl)
 			.setName(
 				t("⚠ Detected: {label}/ ({formatted} files)", {
-					label: item.label,
+					label: path,
 					// `count` selects the plural category and must stay numeric;
 					// `formatted` is what the sentence prints.
-					count: item.count,
-					formatted: item.count.toLocaleString(),
+					count: files,
+					formatted: files.toLocaleString(),
 				}),
 			)
-			.setDesc(t("{desc} — should not be synced", { desc: item.desc }))
+			.setDesc(desc);
+		setting.settingEl.addClass("engram-status-warning");
+		return setting;
+	};
+	const addIgnoreButton = (setting: Setting, pattern: string) =>
+		setting.addButton((btn) =>
+			btn
+				.setButtonText(t("Add to ignores"))
+				.setCta()
+				.onClick(async () => {
+					const current = plugin.settings.ignorePatterns.trim();
+					plugin.settings.ignorePatterns = current ? `${current}\n${pattern}` : pattern;
+					await plugin.saveSettings();
+					new Notice(t("Added {pattern} to ignore patterns", { pattern }));
+					redisplay();
+				}),
+		);
+	const setAllowed = async (folders: string[]) => {
+		plugin.settings.syncAnywayFolders = folders;
+		await plugin.saveSettings();
+		redisplay();
+	};
+
+	const skipped = findMachineFolders(app.vault.getRoot(), (p) => engine.machineFolder(p));
+	for (const { root, evidence, files } of skipped) {
+		if (engine.shouldIgnore(`${root}/`)) continue;
+		const why = evidence
+			? t(
+					"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.",
+					{ file: evidence },
+				)
+			: t(
+					"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.",
+				);
+		const setting = row(root, files, why).addButton((btn) =>
+			btn
+				.setButtonText(t("Sync anyway"))
+				.onClick(() => setAllowed([...plugin.settings.syncAnywayFolders, root])),
+		);
+		addIgnoreButton(setting, `${root}/`);
+	}
+
+	for (const path of allowed) {
+		new Setting(containerEl)
+			.setName(`${path}/`)
+			.setDesc(t("A tool made this folder. It syncs because you chose to sync it."))
 			.addButton((btn) =>
 				btn
-					.setButtonText(t("Add to ignores"))
-					.setCta()
-					.onClick(async () => {
-						const current = plugin.settings.ignorePatterns.trim();
-						plugin.settings.ignorePatterns = current
-							? `${current}\n${item.pattern}`
-							: item.pattern;
-						await plugin.saveSettings();
-						new Notice(
-							t("Added {pattern} to ignore patterns", { pattern: item.pattern }),
-						);
-						redisplay();
-					}),
+					.setButtonText(t("Skip new files"))
+					.onClick(() =>
+						setAllowed(plugin.settings.syncAnywayFolders.filter((p) => p !== path)),
+					),
 			);
-		warning.settingEl.addClass("engram-status-warning");
+	}
+
+	for (const dir of problematicDirs()) {
+		if (plugin.settings.ignorePatterns.includes(dir.pattern)) continue;
+		if (allowed.includes(dir.label) || engine.machineFolder(dir.label)) continue;
+		const folder = app.vault.getFolderByPath(dir.label);
+		if (!folder) continue;
+		addIgnoreButton(
+			row(
+				dir.label,
+				countFiles(folder),
+				t("{desc} — should not be synced", { desc: dir.desc }),
+			),
+			dir.pattern,
+		);
 	}
 }

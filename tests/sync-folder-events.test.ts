@@ -326,14 +326,15 @@ describe("SyncEngine.seedEmptyFolders", () => {
 		expect(explicit.has("EmptyDir")).toBe(true);
 	});
 
-	test("seeds a folder containing only non-syncable files (.txt)", async () => {
+	// 56k folders of a dependency tree were seeded this way (prod 2026-12-23).
+	test("does NOT seed a folder containing only non-syncable files (.txt)", async () => {
 		const { engine } = await createEngine();
 		const onlyTxt = new TFolder("OnlyTxt", [new TFile("OnlyTxt/a.txt")]);
 		setVaultFolders([onlyTxt]);
 
 		await engine.seedEmptyFolders();
 
-		expect(mockApi.createFolder).toHaveBeenCalledWith("OnlyTxt");
+		expect(mockApi.createFolder).not.toHaveBeenCalled();
 	});
 
 	test("does NOT seed a folder containing a syncable note", async () => {
@@ -396,16 +397,16 @@ describe("SyncEngine.seedEmptyFolders", () => {
 		expect(explicit.all().sort()).toEqual(["Brittle", "Fine"]);
 	});
 
-	test("seeds a folder whose only note is ignored", async () => {
+	test("does NOT seed a folder whose only note is ignored", async () => {
 		const { engine } = await createEngine();
-		// A per-file ignore makes the .md inside it non-syncable → folder is empty
-		// from the server's view → must be seeded.
+		// It holds a file, so it is not empty; a marker would show the web an
+		// empty folder the user knows is not.
 		(engine as unknown as { ignoredFiles: Set<string> }).ignoredFiles.add("Foo/skip.md");
 		setVaultFolders([new TFolder("Foo", [new TFile("Foo/skip.md")])]);
 
 		await engine.seedEmptyFolders();
 
-		expect(mockApi.createFolder).toHaveBeenCalledWith("Foo");
+		expect(mockApi.createFolder).not.toHaveBeenCalled();
 	});
 });
 
