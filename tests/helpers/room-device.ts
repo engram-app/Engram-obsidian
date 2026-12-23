@@ -22,12 +22,14 @@ export const PATH = "a.md";
 export const BASE = "folder note plain LOCAL";
 export const OFF = " OFF";
 export const REMOTE = "R2 REMOTE ";
+/** The same word changed on each side: no merge, so catch-up makes a copy. */
+export const MINE = "folder note mine LOCAL";
+export const THEIRS = "folder note theirs LOCAL";
 export const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-let live: ProviderRegistry | null = null;
+const live: ProviderRegistry[] = [];
 afterEach(async () => {
-	await live?.destroyAll();
-	live = null;
+	for (const reg of live.splice(0)) await reg.destroyAll();
 });
 
 let runs = 0;
@@ -39,24 +41,63 @@ function genesisOf(text: string): Uint8Array {
 	return Y.encodeStateAsUpdate(doc);
 }
 
-/** A device with one synced, closed note, and the server that holds it. */
-export async function device(base = BASE) {
-	const id = `id-room-state-${++runs}`;
-	const server = new Y.Doc();
+/** A device with one synced, closed note, and the server that holds it.
+ *  `discovered`: the note only came in through the feed, so its file is on disk
+ *  and its doc is still empty. `peer`: another device of the same note, on the
+ *  same server. `readMs`: how long each file read takes.
+ *  `path`: where the note is, `PATH` by default. */
+export async function device(
+	base = BASE,
+	opts: {
+		discovered?: boolean;
+		peer?: { id: string; server: Y.Doc };
+		readMs?: number;
+		path?: string;
+	} = {},
+) {
+	const run = ++runs;
+	const at = opts.path ?? PATH;
+	const id = opts.peer?.id ?? `id-room-state-${run}`;
+	const server = opts.peer?.server ?? new Y.Doc();
 	const serverText = server.getText(CONTENT_KEY);
-	Y.applyUpdate(server, genesisOf(base));
-	const disk = new Map([[PATH, base]]);
+	if (!opts.peer) Y.applyUpdate(server, genesisOf(base));
+	const disk = new Map(opts.discovered ? [] : [[at, base]]);
 	const files = new Map<string, TFile>();
 	const find = (p: string) => {
 		if (!disk.has(p)) return null;
 		const f = files.get(p) ?? new TFile(p);
 		files.set(p, f);
+		(f as any).parent = root;
 		return f;
+	};
+	const root = {
+		get children() {
+			return [...disk.keys()].map(find);
+		},
 	};
 	let engine!: SyncEngine;
 	const write = async (p: string, text: string) => {
 		disk.set(p, text);
 		engine.handleModify(find(p) as TFile);
+	};
+	/** A file moved by the user or the engine; Obsidian keeps the file object. */
+	const carry = (from: string, to: string) => {
+		const f = find(from) as TFile;
+		disk.set(to, disk.get(from) as string);
+		disk.delete(from);
+		files.delete(from);
+		files.set(to, f);
+		f.path = to;
+		return f;
+	};
+	const move = async (from: string, to: string) =>
+		void (await engine.handleRename(carry(from, to), from));
+	const reads = { n: 0 };
+	const read = async (f: TFile) => {
+		reads.n++;
+		const text = disk.get(f.path) ?? "";
+		if (opts.readMs) await tick(opts.readMs);
+		return text;
 	};
 	const app = {
 		vault: {
@@ -65,11 +106,15 @@ export async function device(base = BASE) {
 			getFileByPath: find,
 			getFolderByPath: () => ({}),
 			createFolder: async () => undefined,
-			cachedRead: async (f: TFile) => disk.get(f.path) ?? "",
-			read: async (f: TFile) => disk.get(f.path) ?? "",
+			cachedRead: read,
+			read,
 			modify: (f: TFile, text: string) => write(f.path, text),
-			process: (f: TFile, fn: (s: string) => string) =>
-				write(f.path, fn(disk.get(f.path) ?? "")),
+			process: async (f: TFile, fn: (s: string) => string) => {
+				const now = disk.get(f.path) ?? "";
+				const next = fn(now);
+				if (next !== now) await write(f.path, next);
+				return next;
+			},
 			create: async (p: string, text: string) => {
 				await write(p, text);
 				return find(p);
@@ -77,15 +122,16 @@ export async function device(base = BASE) {
 			getMarkdownFiles: () => [...disk.keys()].map(find),
 			getFiles: () => [...disk.keys()].map(find),
 			getName: () => "Test Vault",
+			rename: async (f: TFile, to: string) => move(f.path, to),
 			adapter: { exists: async (p: string) => disk.has(p) },
 		},
-		fileManager: { trashFile: mock().mockResolvedValue(undefined) },
+		fileManager: { trashFile: async (f: TFile) => void disk.delete(f.path) },
 		workspace: { getActiveViewOfType: () => null },
 	} as any;
 
 	const net = { up: true };
 	const map = new NoteIdMap();
-	map.set(PATH, id);
+	map.set(at, id);
 	engine = new SyncEngine(
 		app,
 		{} as unknown as EngramApi,
@@ -94,6 +140,7 @@ export async function device(base = BASE) {
 	);
 	const wiring = createCrdtWiring({
 		ackScope: () => "s",
+		dbPrefix: `room-device-${run}`,
 		noteIdMap: map,
 		syncEngine: engine,
 		canSendLive: () => true,
@@ -121,23 +168,43 @@ export async function device(base = BASE) {
 		},
 	} as any);
 	const reg = wiring.manager as ProviderRegistry;
-	live = reg;
+	live.push(reg);
 	engine.setCrdtManager(reg);
 	engine.setCrdtEnrollment(wiring.enrollment);
 	engine.setNoteIdMap(map);
 	engine.setLiveBoundCheck(() => false);
 	engine.setCrdtLiveCheck(() => net.up);
 	engine.setReady();
-	await reg.applyRemoteUpdate(id, Y.encodeStateAsUpdate(server));
-	await tick(10);
-	engine.importSyncState({
-		[PATH]: { hash: fnv1a(base), crdtHead: "h0", serverHash: "s1", version: 1, seq: 1 },
-	});
+	const row = (content: string, hash: string, seq: number) =>
+		engine.applyChange({
+			kind: "upsert",
+			id,
+			path: at,
+			title: "a",
+			content,
+			content_hash: hash,
+			version: seq,
+			seq,
+			folder: "",
+			tags: [],
+			deleted: false,
+			mtime: 0,
+			updated_at: "",
+		} as any);
+	if (opts.discovered) await row(base, "s1", 1);
+	else {
+		await reg.applyRemoteUpdate(id, Y.encodeStateAsUpdate(server));
+		await tick(10);
+		engine.importSyncState({
+			[at]: { hash: fnv1a(base), crdtHead: "h0", serverHash: "s1", version: 1, seq: 1 },
+		});
+	}
 	return {
 		id,
 		engine: engine as any,
 		reg,
 		disk,
+		reads,
 		server,
 		connect: (up: boolean) => {
 			net.up = up;
@@ -145,24 +212,18 @@ export async function device(base = BASE) {
 		},
 		/** A user's save of the closed note. */
 		save: write,
-		row: (content: string, hash: string, seq: number) =>
-			engine.applyChange({
-				kind: "upsert",
-				id,
-				path: PATH,
-				title: "a",
-				content,
-				content_hash: hash,
-				version: seq,
-				seq,
-				folder: "",
-				tags: [],
-				deleted: false,
-				mtime: 0,
-				updated_at: "",
-			} as any),
+		move,
+		/** The file part of a folder's move: the caller tells the engine. */
+		carry,
+		row,
 		updateFrame: encodeUpdateFrame,
 		text: () => serverText.toString(),
 		remote: () => serverText.insert(0, REMOTE),
+		/** The other device's edit that overlaps `MINE`. */
+		remoteOverlap: () => {
+			const from = BASE.indexOf("plain");
+			serverText.delete(from, "plain".length);
+			serverText.insert(from, "theirs");
+		},
 	};
 }

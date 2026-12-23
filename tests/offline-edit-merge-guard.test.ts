@@ -6,7 +6,7 @@
 import { expect, mock, test } from "bun:test";
 import * as Y from "yjs";
 import { MAX_CRDT_NOTE_BYTES } from "../src/sync";
-import { BASE, device, OFF, PATH, REMOTE, tick } from "./helpers/room-device";
+import { BASE, device, MINE, OFF, PATH, REMOTE, THEIRS, tick } from "./helpers/room-device";
 import { waitFor } from "./helpers/wait-for";
 
 type Device = Awaited<ReturnType<typeof device>>;
@@ -62,16 +62,16 @@ test("a handshake that brings nothing does not touch an oversized edit", async (
 test("a local edit already copied is not merged in after a newer row", async () => {
 	const d = await device();
 	d.connect(true);
-	d.remote();
-	d.disk.set(PATH, BASE + OFF);
-	await d.row(REMOTE + BASE, "s2", 2);
+	d.remoteOverlap();
+	d.disk.set(PATH, MINE);
+	await d.row(THEIRS, "s2", 2);
 	// A lagged echo of the old text restages the convergence before it commits.
 	await d.row(BASE, "s3", 3);
 	await tick(80);
 
-	expect(d.disk.get(PATH)).toBe(REMOTE + BASE);
-	expect(copies(d).map((p) => d.disk.get(p))).toEqual([BASE + OFF]);
-	expect(d.text()).toBe(REMOTE + BASE);
+	expect(d.disk.get(PATH)).toBe(THEIRS);
+	expect(copies(d).map((p) => d.disk.get(p))).toEqual([MINE]);
+	expect(d.text()).toBe(THEIRS);
 });
 
 test("refused server state is asked for again", async () => {
