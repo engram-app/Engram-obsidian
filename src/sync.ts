@@ -1568,7 +1568,9 @@ export class SyncEngine {
 
 	/** Trash files whose refused id-keyed-move turned out to be a genuine
 	 *  rename after all: the path is absent from the (fresh) manifest and no
-	 *  local id claims it — a duplicate old copy nothing else will clean. */
+	 *  local id claims it — a duplicate old copy nothing else will clean.
+	 *  A file whose text this device never synced goes to a conflict copy first
+	 *  (#838); if that copy cannot be written, the file stays. */
 	private async sweepPendingOrphans(): Promise<void> {
 		// Each trash awaits; a vault switch in between would let the old vault's
 		// decision trash a file of the new one.
@@ -1580,10 +1582,31 @@ export class SyncEngine {
 			if (this.noteIdMap?.get(p)) continue; // locally claimed again
 			const file = this.app.vault.getFileByPath(p);
 			if (!file) continue;
+			if (!(await this.keepUnsyncedText(p, file))) continue;
+			if (switched()) return;
 			this.dropPath(p);
 			await this.trashRemotelyDeleted(file);
 			rlog().info("pull", `Orphan sweep: trashed renamed-away duplicate ${p}`);
 		}
+	}
+
+	/** Before `file` at `path` is trashed: keep its text as a conflict copy
+	 *  unless this device already synced that text there. A CRDT note's recorded
+	 *  hash need not be the text on disk, so this can copy a synced note; it
+	 *  never loses an edit. False when the text could not be kept. */
+	private async keepUnsyncedText(path: string, file: TFile): Promise<boolean> {
+		let disk: string;
+		try {
+			disk = await this.app.vault.cachedRead(file);
+		} catch (e) {
+			rlog().warn("pull", `Kept ${noteRef(path)}, it cannot be read: ${errMsg(e, path)}`);
+			return false;
+		}
+		const synced =
+			disk === "" ||
+			this.baseStore?.get(path)?.content === disk ||
+			this.syncState.get(path)?.hash === fnv1a(disk);
+		return synced || this.keepConflictCopy(path, disk, "renamed-away file has unsynced text");
 	}
 
 	async reconcileNoteIdMapFromManifest(): Promise<number> {
