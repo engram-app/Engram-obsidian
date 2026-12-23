@@ -27,7 +27,10 @@ export function setPreviewRendered(view: unknown, body: string): boolean {
 	if (!pm?.renderer || typeof pm.renderer.set !== "function") return false;
 	try {
 		const shown = pm.renderer.text ?? "";
-		pm.renderer.set(shown.slice(0, frontmatterPrefixLen(shown)) + body);
+		const block = shown.slice(0, frontmatterPrefixLen(shown));
+		// A closing fence at the end of the text has no line break of its own.
+		const gap = block !== "" && body !== "" && !block.endsWith("\n") ? "\n" : "";
+		pm.renderer.set(block + gap + body);
 		// Only trigger onInternalDataChange when the CM6 editor is absent (preview-only
 		// mode). In live-preview mode editor.cm is present and Obsidian's own pipeline
 		// handles the refresh; calling onInternalDataChange there causes a double-update.

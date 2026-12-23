@@ -264,6 +264,24 @@ describe("CrdtReadingView — preview-edit capture (#6)", () => {
 		expect(renderer.text).toBe("---\ntitle: T\n---\nbody\nremote\n");
 	});
 
+	it("a body added to a properties-only note does not break the closing fence", async () => {
+		const ytext = new Y.Doc().getText("content");
+		const renderer = {
+			text: "---\ntitle: T\n---",
+			set(t: string) {
+				this.text = t;
+			},
+		};
+		const rv = new CrdtReadingView({
+			getYText: async () => ytext,
+			isReadingMode: () => true,
+			...noBinding,
+		});
+		await rv.attach({ previewMode: { renderer } }, "n.md");
+		ytext.insert(0, "remote\n");
+		expect(renderer.text).toBe("---\ntitle: T\n---\nremote\n");
+	});
+
 	it("strips frontmatter before diffing into the body-only Y.Text", async () => {
 		const doc = new Y.Doc();
 		const ytext = doc.getText("content");

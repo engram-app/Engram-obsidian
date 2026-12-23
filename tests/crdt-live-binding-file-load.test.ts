@@ -63,6 +63,7 @@ function open(text: Y.Text, data: string | null, held = "") {
 		updating = true;
 		try {
 			binding?.update({
+				view: ed,
 				docChanged: tr.docChanged,
 				transactions: [tr],
 				state,
@@ -94,6 +95,7 @@ function open(text: Y.Text, data: string | null, held = "") {
 		},
 		clear: () =>
 			ed.dispatch({ changes: { from: 0, to: state.doc.length }, userEvent: "delete" }),
+		undo: () => ed.dispatch({ changes: { from: 0, to: 1 }, userEvent: "undo" }),
 		adoptId: (next: Y.Text) => {
 			current = next;
 		},
@@ -282,5 +284,45 @@ test("typing before the load does not replace the note when its id changes", asy
 	expect(ed.shown()).toBe(NOTE);
 	ed.type("typed\n");
 	expect(adopted.text.toJSON()).toBe(`${BODY}typed\n`);
+	ed.binding.destroy();
+});
+
+test("an undo or a plugin's edit on the old note's text does not end the wait", async () => {
+	const old = noteDoc(OLD);
+	const next = noteDoc(NOTE);
+	const ed = open(old.text, OLD, OLD);
+	await tick();
+	ed.switchTo("Notes/Next.md", next.text);
+	ed.undo();
+	await tick();
+	expect(ed.shown(), "painting here is mirrored to the new note's panes").toBe(OLD.slice(1));
+	ed.type("x");
+	expect(next.text.toJSON()).toBe(BODY);
+	ed.load(NOTE);
+	await tick();
+	ed.type("typed\n");
+	expect(next.text.toJSON()).toBe(`${BODY}typed\n`);
+	ed.binding.destroy();
+});
+
+test("a loaded note emptied just before the plugin starts still syncs", async () => {
+	const { text } = noteDoc("body\n");
+	const ed = open(text, "body\n"); // `data` is the last saved text until Obsidian saves
+	await tick();
+	ed.type("typed\n");
+	expect(text.toJSON()).toContain("typed");
+	ed.binding.destroy();
+});
+
+test("a CRLF file ends the wait when it loads", async () => {
+	const old = noteDoc(OLD);
+	const next = noteDoc(NOTE);
+	const ed = open(old.text, OLD, OLD);
+	await tick();
+	ed.switchTo("Notes/Next.md", next.text);
+	ed.load(NOTE.replace(/\n/g, "\r\n"));
+	await tick();
+	ed.type("typed\n");
+	expect(next.text.toJSON()).toBe(`${BODY}typed\n`);
 	ed.binding.destroy();
 });

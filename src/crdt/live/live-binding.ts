@@ -159,14 +159,26 @@ function editorPath(editor: EditorView): string | null {
 	return ownedMarkdownPath(editor, editorOwner(editor));
 }
 
-/** The editor is empty but its note is not loaded. Obsidian empties the editor
- *  in the unload save of a note with unsaved typing, and rebuilds this plugin
- *  on that empty text (Engram#3239). `data` is null then, and "" for a loaded
- *  note that really is empty. */
+/** Obsidian has no loaded text for this note: the unload save of a note with
+ *  unsaved typing sets `data` to null, empties the editor and rebuilds this
+ *  plugin on it (Engram#3239). Anything in the editor then was typed after. */
 function editorIsBlanked(editor: EditorView): boolean {
-	if (editor.state.doc.length > 0) return false;
-	const data = editorOwner(editor)?.data;
-	return data === null || (data?.length ?? 0) > 0;
+	return editorOwner(editor)?.data === null;
+}
+
+/** This update put the note's loaded text in the editor. Obsidian sets `data`
+ *  first and tags an in-place load "set", so an undo, a line move or another
+ *  plugin's edit on the previous file's text is not a load. An owner without
+ *  `data` (not a TextFileView) only has the event to go by. */
+function isFileLoad(u: ViewUpdate): boolean {
+	if (!u.docChanged) return false;
+	const byUser = u.transactions.some((tr) => {
+		const event = tr.annotation(Transaction.userEvent);
+		return event !== undefined && event !== "set";
+	});
+	if (byUser) return false;
+	const data = editorOwner(u.view)?.data;
+	return data === undefined || (data !== null && toLf(data) === u.state.doc.toString());
 }
 
 function hasUserEdit(u: ViewUpdate): boolean {
@@ -205,8 +217,8 @@ export class LiveBindingValue implements PluginValue {
 	 *  painted into it: what we paint, Obsidian mirrors to the note's other panes
 	 *  and can save. Either the editor is blanked (`editorIsBlanked`), or it was
 	 *  reused and still holds the previous file's text while the new one is read.
-	 *  Obsidian ends both by rebuilding the plugin on the loaded text, or by a
-	 *  document change that is not typing. */
+	 *  Obsidian ends both by rebuilding the plugin on the loaded text; an in-place
+	 *  load (`isFileLoad`) ends them too. */
 	private awaitingFile = false;
 	/** The file whose text the editor is known to hold (a rename keeps the same
 	 *  object). Outlives a re-attach: it is how a reused editor is told apart. */
@@ -268,7 +280,7 @@ export class LiveBindingValue implements PluginValue {
 			this.attach();
 			if (this.awaitingFile) {
 				// The update that showed us the new file can be its load.
-				if (u.docChanged && !carriedUserEdit) this.onFileLoaded();
+				if (isFileLoad(u)) this.onFileLoaded();
 				return;
 			}
 			if (carriedUserEdit || held) {
@@ -285,7 +297,7 @@ export class LiveBindingValue implements PluginValue {
 		}
 		if (this.awaitingFile) {
 			// Typing here is not in the note: Obsidian's load replaces it.
-			if (u.docChanged && !hasUserEdit(u)) this.onFileLoaded();
+			if (isFileLoad(u)) this.onFileLoaded();
 			return;
 		}
 		if (!u.docChanged) return;
