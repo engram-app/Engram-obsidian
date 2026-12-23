@@ -200,6 +200,14 @@ test("no merge base: the edit is kept in one copy", async () => {
 	expect(p.copies()).toEqual([`${LINES}mine\n`]);
 });
 
+test("a file still waiting for its first upload is copied, not merged", async () => {
+	const p = await pair(LINES, `${LINES}mine\n`, LINES.replace("one", "one THEIRS"));
+	p.a.engine.patchSyncedRow(PATH, { hash: 0, unbanked: "never_sent" });
+	await p.row();
+	expect(copies(p.a)).toEqual([`${LINES}mine\n`]);
+	expect(await p.a.reg.projectedText(p.a.id)).toBe(LINES);
+});
+
 const FM = (fields: string, body = "body\n") => `---\n${fields}\n---\n${body}`;
 
 test("the server changed the properties, this device the body: merged", async () => {
