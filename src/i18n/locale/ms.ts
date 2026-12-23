@@ -233,6 +233,8 @@ const ms: Dict = {
 	"Engram: syncing ({count})": "Engram: sedang disinkronkan ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: pelayan menerima peranti ini semula. Proses sync sedang disambung semula.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: pelayan menjawab untuk akaun lain, jadi penyegerakan dijeda. Log masuk anda dikekalkan. Untuk membetulkannya, log keluar dan log masuk semula dalam tetapan Engram.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: pelayan menghantar pautan log masuk yang bukan https, jadi ia tidak dibuka.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":

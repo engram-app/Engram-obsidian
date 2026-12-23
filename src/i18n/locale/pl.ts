@@ -297,6 +297,8 @@ const pl: Dict = {
 	"Engram: syncing ({count})": "Engram: synchronizacja w toku ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: serwer ponownie akceptuje to urządzenie. Synchronizacja jest wznawiana.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: serwer odpowiedział dla innego konta, więc synchronizacja jest wstrzymana. Twoje logowanie zostało zachowane. Aby to naprawić, wyloguj się i zaloguj ponownie w ustawieniach Engram.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: serwer wysłał link do logowania, który nie jest HTTPS, więc nie został otwarty.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
