@@ -230,6 +230,8 @@ const vi: Dict = {
 	"Engram: syncing ({count})": "Engram: đang đồng bộ hóa ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: máy chủ chấp nhận thiết bị này. Quá trình đồng bộ hóa đang được tiếp tục.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: máy chủ đã trả lời cho một tài khoản khác, nên đồng bộ hóa đang tạm dừng. Thông tin đăng nhập của bạn được giữ nguyên. Để khắc phục, hãy đăng xuất rồi đăng nhập lại trong phần cài đặt Engram.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: máy chủ đã gửi một liên kết đăng nhập không phải là https, vì vậy nó không được mở.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
