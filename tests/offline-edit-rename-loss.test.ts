@@ -22,8 +22,8 @@ import type { ProviderRegistry } from "../src/crdt/provider-registry";
 import { fromB64, toB64 } from "../src/crdt/wire";
 import { createCrdtWiring } from "../src/crdt/wiring";
 import { makeCrdtOpSend } from "../src/crdt-op-dispatch";
-import { CrdtOpQueue } from "../src/crdt-op-queue";
-import { fnv1a, SyncEngine } from "../src/sync";
+import { type CrdtOp, CrdtOpQueue } from "../src/crdt-op-queue";
+import { fnv1a, reconcileColdStart, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
 
 const OLD = "old.md";
@@ -55,15 +55,27 @@ interface Row {
 	doc: Y.Doc;
 }
 
+/** What outlives an app restart. */
+interface Kept {
+	id: string;
+	disk: Map<string, string>;
+	row: Row;
+	marks: Map<string, unknown>;
+	syncState: any;
+	queue: any[];
+	ops: CrdtOp[];
+	noteIds: Record<string, string>;
+}
+
 let runs = 0;
 
-async function device() {
-	const id = `id-rename-loss-${++runs}`;
-	const disk = new Map([[OLD, BASE]]);
-	const marks = new Map<string, unknown>();
-	const row: Row = { path: OLD, doc: new Y.Doc() };
-	row.doc.getText("content").insert(0, BASE);
-	const net = { up: true, failReads: 0 };
+async function device(kept?: Kept) {
+	const id = kept?.id ?? `id-rename-loss-${++runs}`;
+	const disk = kept?.disk ?? new Map([[OLD, BASE]]);
+	const marks = kept?.marks ?? new Map<string, unknown>();
+	const row: Row = kept?.row ?? { path: OLD, doc: new Y.Doc() };
+	if (!kept) row.doc.getText("content").insert(0, BASE);
+	const net = { up: !kept, failReads: 0 };
 	/** The server's docs of other notes (a conflict copy). */
 	const others = new Map<string, Y.Doc>();
 	const docOf = (docId: string): Y.Doc => {
@@ -214,8 +226,16 @@ async function device() {
 			return { head: "h2" };
 		},
 	} as any);
-	map.set(OLD, id);
-	engine.importSyncState({ [OLD]: { hash: fnv1a(BASE), crdtHead: "h", serverHash: "s" } });
+	// After a restart the index room is empty: the ids are data.json's cache.
+	if (kept) map.seed(kept.noteIds);
+	else map.set(OLD, id);
+	engine.importSyncState(
+		kept?.syncState ?? { [OLD]: { hash: fnv1a(BASE), crdtHead: "h", serverHash: "s" } },
+	);
+	if (kept) {
+		engine.loadQueue(kept.queue);
+		ops.load(kept.ops);
+	}
 	engine.setReady();
 	registry.setConnected(net.up);
 	const indexNames = async (path: string) => {
@@ -269,9 +289,9 @@ async function device() {
 				version: 2,
 			} as any),
 		/** The catch-up's delete pass, while the server has the old path. */
-		deletePass: () =>
+		deletePass: (listed = true) =>
 			(engine as any).reconcileFromManifest({
-				notes: [{ id, path: row.path, content_hash: "s", seq: 7 }],
+				notes: listed ? [{ id, path: row.path, content_hash: "s", seq: 7 }] : [],
 				attachments: [],
 			}),
 		/** The server refuses the queued rename for good. */
@@ -306,8 +326,57 @@ async function device() {
 			await engine.runSelfHealSweep("join");
 			await settle();
 		},
+		/** Quit and start again, still offline: the startup pass looks for edits
+		 *  before the socket is up. `indexFirst`: the shared index was faster, and
+		 *  names the server's path. */
+		restart: async (indexFirst = false) => {
+			await (registry as any).flushAcked?.();
+			const next: Kept = {
+				id,
+				disk,
+				row,
+				marks,
+				syncState: structuredClone(engine.exportSyncState()),
+				queue: structuredClone((engine as any).queue.persistable()),
+				ops: structuredClone(ops.all()),
+				noteIds: map.toJSON(),
+			};
+			await registry.destroyAll();
+			const again = await device(next);
+			if (indexFirst) await again.indexNames(row.path);
+			for (const [path, diskContent] of [...disk]) {
+				if (!again.engine.needsColdReconcile(path, diskContent)) continue;
+				const reread = async () => disk.get(path) ?? "";
+				await reconcileColdStart(
+					{ path, noteId: id, diskContent, reread },
+					again.registry,
+					() => {
+						throw new Error("corrupt");
+					},
+				);
+			}
+			await settle();
+			return again;
+		},
+		/** The id `path` has here, and where the note is. */
+		idAt: (path: string) => map.get(path),
+		mintAt: (path: string) => map.getOrMint(path),
+		notePath: () => map.pathForId(id),
+		nameTaken: (otherId: string) => map.set(NEW, otherId),
+		isHeld: () => map.store.isPendingUpload(id),
+		published: () => (map.store as any).map.toJSON(),
+		id,
+		/** The queued rename is gone: lost with the app, never answered. */
+		dropQueuedRename: () => ops.load([]),
 		/** The server's index answers the rejoin and has the note at `path`. */
 		indexNames,
+		/** The index room's first load, still from before the rename. */
+		staleIndex: async () => {
+			const theirs = new Y.Doc();
+			theirs.getMap(FILEMETA_MAP).set(OLD, { note_id: id });
+			Y.applyUpdate((map.store as any).map.doc, Y.encodeStateAsUpdate(theirs), "server");
+			await engine.onIndexRoomSynced();
+		},
 		/** The same, while its row still has the old path: it takes the note's
 		 *  claim back there. */
 		indexNamesOldPath: () => indexNames(OLD),
@@ -510,4 +579,148 @@ describe("an offline edit whose server text loads late, or with another device's
 			expect(Object.values(disk).sort()).toEqual([PEER + BASE, BASE + EDIT].sort());
 		});
 	}
+});
+
+/** #833: the server has the note at its old path while the rename waits. A
+ *  restart forgets everything but the row, the queues and the files. */
+describe("renamed offline, then the app restarts", () => {
+	const orders = ["edited, then renamed", "renamed, then edited"];
+	const editAndRename = async (order: string) => {
+		const d = await device();
+		d.offline();
+		if (order.startsWith("edited")) await d.edit(OLD);
+		await d.rename(OLD, NEW);
+		if (order.startsWith("renamed")) await d.edit(NEW);
+		return d;
+	};
+	const times = (text: string, part: string) => text.split(part).length - 1;
+
+	for (const order of orders) {
+		test(`${order}: the text is there once`, async () => {
+			const d = await (await editAndRename(order)).restart();
+			await d.rejoin();
+			expect(d.state()).toEqual(WANT);
+		});
+
+		test(`${order}, another device's edit: both kept, nothing twice`, async () => {
+			const before = await editAndRename(order);
+			before.peerEdit();
+			const d = await before.restart();
+			await d.rejoin();
+			await d.rejoin();
+			const { disk, server } = d.state();
+			expect(server).toEqual({ path: NEW, text: PEER + BASE });
+			expect(Object.values(disk).sort()).toEqual([PEER + BASE, BASE + EDIT].sort());
+		});
+	}
+
+	test("the queued rename is lost: the text is still there once", async () => {
+		const before = await editAndRename("renamed, then edited");
+		before.dropQueuedRename();
+		const d = await before.restart();
+		await d.rejoin();
+		await d.rejoin();
+		expect(times(d.state().server.text, BASE)).toBe(1);
+		expect(d.state().server.text).toContain(EDIT);
+	});
+
+	test("the rename lands but the server's text cannot be read: the edit waits", async () => {
+		const d = await (await editAndRename("renamed, then edited")).restart();
+		d.failReads(1000);
+		await d.rejoin();
+		expect(d.state().disk).toEqual({ [NEW]: BASE + EDIT });
+		d.failReads(0);
+		await d.rejoin();
+		expect(d.state()).toEqual(WANT);
+	});
+
+	// The index room is in memory only: a start loads it afresh, and the server
+	// names the old path until it has the rename.
+	for (const when of ["before", "after"]) {
+		for (const order of orders) {
+			test(`${order}, the index names the old path ${when} the startup pass`, async () => {
+				const d = await (await editAndRename(order)).restart(when === "before");
+				if (when === "after") await d.indexNames(OLD);
+				await d.rejoin();
+				expect(d.state()).toEqual(WANT);
+				expect(d.published()).toEqual({ [NEW]: { note_id: d.id } });
+			});
+		}
+	}
+
+	test("a row saved by 1.46.1 names no old path: the text is there once", async () => {
+		const before = await editAndRename("renamed, then edited");
+		for (const row of Object.values(before.engine.exportSyncState())) delete row.movedFrom;
+		const d = await before.restart(true);
+		await d.rejoin();
+		expect(d.state()).toEqual(WANT);
+	});
+
+	test("renamed again after the restart: the text is there once", async () => {
+		const once = await (await editAndRename("edited, then renamed")).restart(true);
+		await once.rename(NEW, "third.md");
+		const d = await once.restart(true);
+		await d.rejoin();
+		expect(d.state()).toEqual({
+			disk: { "third.md": BASE + EDIT },
+			server: { path: "third.md", text: BASE + EDIT },
+		});
+	});
+
+	test("a catch-up row from before the rename leaves the file where it is", async () => {
+		const d = await (await editAndRename("renamed, then edited")).restart(true);
+		await d.feedRow(OLD, 8);
+		expect(d.state().disk).toEqual({ [NEW]: BASE + EDIT });
+	});
+
+	test("deleted elsewhere meanwhile: the delete pass keeps the unsent edit", async () => {
+		const d = await (await editAndRename("renamed, then edited")).restart();
+		await d.deletePass(false);
+		expect(d.state().disk).toEqual({ [NEW]: BASE + EDIT });
+	});
+
+	test("a new note at the old name does not get the renamed note's id", async () => {
+		const d = await (await editAndRename("renamed, then edited")).restart(true);
+		expect(d.idAt(OLD)).toBeNull();
+		expect(d.mintAt(OLD)).not.toBe(d.id);
+		expect(d.notePath()).toBe(NEW);
+	});
+
+	test("the new name went to another note before the restart: it keeps it", async () => {
+		const before = await editAndRename("renamed, then edited");
+		before.nameTaken("other-id");
+		const d = await before.restart();
+		expect(d.idAt(NEW)).toBe("other-id");
+	});
+
+	test("the rename expired and another device moves the note on: nothing stays held", async () => {
+		const d = await (await editAndRename("renamed, then edited")).restart();
+		(d.engine as any).pendingLocalMoves.clear();
+		await d.feedRow("peer.md", 20);
+		expect(d.notePath()).toBe("peer.md");
+		expect(d.isHeld()).toBe(false);
+	});
+
+	test("the rename is confirmed before the index loads with the old path", async () => {
+		const d = await (await editAndRename("renamed, then edited")).restart();
+		await d.rejoin();
+		await d.staleIndex();
+		expect(d.notePath()).toBe(NEW);
+		expect(d.published()).toEqual({ [NEW]: { note_id: d.id } });
+	});
+
+	test("renamed after an offline start: the gate knows the server has the text", async () => {
+		const d = await (await device()).restart();
+		await d.rename(OLD, NEW);
+		await d.edit(NEW);
+		expect(await d.registry.applyLocalEdit(d.id, BASE + EDIT)).toBeNull();
+		await d.rejoin();
+		expect(d.state()).toEqual(WANT);
+	});
+
+	test("no restart, the index names the old path again: the gate stays shut", async () => {
+		const d = await editAndRename("renamed, then edited");
+		await d.indexNames(OLD);
+		expect(await d.registry.applyLocalEdit(d.id, BASE + EDIT)).toBeNull();
+	});
 });

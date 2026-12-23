@@ -24,8 +24,23 @@ hazard").
 A note the server holds, whose doc has no history on this device, accepts NO
 local input until it has loaded the server's state. One predicate decides it:
 `ProviderRegistry.awaitsServerState(noteId)` = resident doc,
-`!docHasAnyHistory`, and `serverHolds` (wired to `canSendLive`, i.e.
-`SyncEngine.hasServerNote`, the same oracle the create-ack gate reads).
+`!docHasAnyHistory`, and `serverHolds` (`SyncEngine.serverHoldsNote`: the note's
+row has a server head).
+
+`hasServerNote`, which the create-ack gate reads, is narrower: it also says no
+while a local rename waits for its create (`relocating` on the row), because the
+server would refuse an op then. The gate must not ask that one. It did until
+#833: after a restart the startup pass found the renamed file's edit, the gate
+was open, and the file's text was seeded beside the server's.
+
+The row is looked up at the note's path HERE (`livePathOf`), not at the one the
+shared index names. The index room is in memory only: every start loads it
+afresh, and the server names the old path until it has the rename. So a restart
+with an unconfirmed rename must rebuild the claim on the new path and the fence
+(`restoreLocalMoves`, from `relocating` and `movedFrom` on the row), as
+`restoreFolderOps` does for folder ops. Without it the gate finds no row, the
+text doubles, the file goes back to its old name, and a new note made at the old
+name gets the renamed note's id.
 
 Both disk-to-doc entry points check it:
 

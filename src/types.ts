@@ -510,6 +510,10 @@ export interface FileSyncState {
 	/** Set by a LOCAL rename until its relocating `crdt_create` is acked: the
 	 *  server still holds the note at the old path (see SyncEngine.renamePath). */
 	relocating?: true;
+	/** With `relocating`: the note and the paths it left. A restart loses the
+	 *  rename's fence and claim; they are rebuilt from this
+	 *  (SyncEngine.restoreLocalMoves). Absent on rows from 1.46.1 and older. */
+	movedFrom?: { id: string; paths: string[] };
 	/** `hash: 0` set on purpose, not a head-only placeholder. `true`: the
 	 *  server dropped a frame, so re-send (`clearPushedBaselineForId`).
 	 *  `"never_sent"`: a kept note queued for its first upload

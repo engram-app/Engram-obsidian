@@ -73,7 +73,9 @@ describe("a rename re-keys the sync-state row", () => {
 
 		engine.renamePath("a.md", "b.md", "local");
 
-		expect(engine.exportSyncState()).toEqual({ "b.md": { ...ROW, relocating: true } });
+		expect(engine.exportSyncState()).toEqual({
+			"b.md": { ...ROW, relocating: true, movedFrom: { id: "id-1", paths: ["a.md"] } },
+		});
 		// Its push must be the relocating create, not a crdt_msg (e2e test_93).
 		expect(engine.hasServerNote("id-1")).toBe(false);
 	});

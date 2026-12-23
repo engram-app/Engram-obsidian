@@ -36,7 +36,7 @@ type WiringSyncEngine = Pick<
 	| "adoptResetLineage"
 	| "readLineageAdoptState"
 > &
-	Partial<Pick<SyncEngine, "isLoadUndecided" | "settleUndecided">>;
+	Partial<Pick<SyncEngine, "isLoadUndecided" | "settleUndecided" | "serverHoldsNote">>;
 
 /** How often the structural invariants are swept. Cheap (set arithmetic over
  *  in-memory state), so this is about log volume, not CPU. */
@@ -408,8 +408,10 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		},
 		// The load gate: a server-known note with an empty doc takes no local
 		// input until the server's state is loaded (see awaitsServerState).
-		// "Server-known" is the same oracle the create-ack gate reads.
-		serverHolds: deps.canSendLive,
+		// Not `canSendLive` alone: while a local rename waits for its create no op
+		// may be sent, but the server has the text (#833).
+		serverHolds: (noteId) =>
+			deps.canSendLive?.(noteId) === true || syncEngine.serverHoldsNote?.(noteId) === true,
 		loadUndecided: (noteId) => syncEngine.isLoadUndecided?.(noteId) === true,
 		onAwaitingServer: (noteId) => void syncEngine.loadServerState(noteId),
 		onPersistError: (noteId, err) => {

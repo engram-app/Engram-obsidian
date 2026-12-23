@@ -2115,7 +2115,10 @@ export class SyncEngine {
 	 *  No server state exists for it, so it can vouch for nothing: not an empty
 	 *  body, not a route. Ids learned from the server are never pending. */
 	private isUnackedMint(noteId: string): boolean {
-		return this.noteIdMap?.store?.isPendingUpload(noteId) === true;
+		const store = this.noteIdMap?.store;
+		if (store?.isPendingUpload(noteId) !== true) return false;
+		// A rename's claim waits like a mint's, but a note with a head is known.
+		return !store.isHeldMove?.(noteId) || this.syncedHeadOf(noteId) === null;
 	}
 
 	/** Whether an ADOPT may copy the live mint buffer into the server's doc.
@@ -2181,7 +2184,7 @@ export class SyncEngine {
 		// the authoritative head.
 		this.setCrdtHead(path, CRDT_HEAD_CREATED);
 		// The create at this path IS the relocation of a local rename (renamePath).
-		this.patchSyncedRow(normalized, { relocating: undefined });
+		this.patchSyncedRow(normalized, { relocating: undefined, movedFrom: undefined });
 		this.confirmNoteId(effectiveId);
 		this.queueCreatedCtime(normalized);
 		if (consumed !== null) {
@@ -3713,8 +3716,12 @@ export class SyncEngine {
 			}
 			return;
 		}
-		const { relocating: _, ...kept } = row;
-		this.syncState.set(to, origin === "local" ? { ...kept, relocating: true } : kept);
+		const { relocating: _, movedFrom, ...kept } = row;
+		const id = this.noteIdMap?.get(to);
+		const left = new Set(movedFrom?.id === id ? movedFrom?.paths : []).add(from);
+		left.delete(to);
+		const moved = id ? { movedFrom: { id, paths: [...left] } } : {};
+		this.syncState.set(to, origin === "local" ? { ...kept, relocating: true, ...moved } : kept);
 		this.noteRowWrite(to);
 	}
 
@@ -5065,6 +5072,7 @@ export class SyncEngine {
 	 *  restored claim still puts at the op's target is re-keyed: a different
 	 *  note at an old path is not ours to move. O(id map) once per reload. */
 	async onIndexRoomSynced(): Promise<void> {
+		this.reclaimLocalMoves();
 		if (this.opsAwaitingIndex.size === 0) return;
 		const ops = this.folderOps.all().filter((op) => this.opsAwaitingIndex.has(op.folder_id));
 		this.opsAwaitingIndex.clear();
@@ -5466,6 +5474,37 @@ export class SyncEngine {
 		for (const [path, state] of Object.entries(kept)) {
 			this.stampSyncedRow(path, distrustPersistedHead(state));
 		}
+		this.restoreLocalMoves();
+	}
+
+	/** A restart with a rename the server has not confirmed: rebuild what the
+	 *  rename set up in its own session, the claim on the new path and the fence
+	 *  against older ones, from the saved row (`restoreFolderOps` does it for
+	 *  folder ops). Left out, the shared index put the note back at its old path:
+	 *  the server's text moved the file there, and the load gate, finding no row
+	 *  at that path, let the file's text in a second time (#833, #834). */
+	private restoreLocalMoves(): void {
+		for (const [path, row] of this.syncState) {
+			// A path the server never hears of has nothing that would end the hold.
+			if (!row.relocating || !this.isCrdtEligiblePath(path) || this.shouldIgnore(path))
+				continue;
+			const id = row.movedFrom?.id ?? this.noteIdMap?.get(path);
+			if (!id || this.heldByAnother(path, id)) continue;
+			// A row from 1.46.1 or older names no old path; the id cache may.
+			const from = row.movedFrom?.paths ?? this.noteIdMap?.priorPathsForId(id) ?? [];
+			this.noteIdMap?.restoreMove(id, path);
+			this.fenceLocalMove(id, path, new Set(from));
+		}
+	}
+
+	/** The index room's state landed and can still name the old path of a note
+	 *  whose rename the server took a moment before: claim the new one again, or
+	 *  the later key wins and the file goes back. */
+	private reclaimLocalMoves(): void {
+		for (const [id, { path }] of this.pendingLocalMoves) {
+			const mapped = this.noteIdMap?.pathForId(id) ?? null;
+			if (mapped !== path && this.renamedHere(id, mapped)) this.noteIdMap?.set(path, id);
+		}
 	}
 
 	/** Positive proof that the server held the file at `path` as a NOTE: a field
@@ -5580,19 +5619,29 @@ export class SyncEngine {
 	 *  `crdtHead` lives in syncState under the note's current path, resolved via
 	 *  the id map. The note's own CRDT state is the oracle, never a REST-era set. */
 	hasServerNote(noteId: string | null): boolean {
+		if (!this.serverHoldsNote(noteId)) return false;
+		// A local rename not yet relocated server-side: the server holds the note
+		// at its OLD path, so the push must be the relocating create (renamePath).
+		const path = noteId && this.livePathOf(noteId);
+		return !path || !this.syncState.get(normalizePath(path))?.relocating;
+	}
+
+	/** Does the server hold this note's text, at whatever path? `hasServerNote`
+	 *  asks whether an op may be sent now, and says no while a local rename waits
+	 *  for its create; the text is on the server all the same. The load gate asks
+	 *  this one: seeding the file into an empty doc in that window made a second
+	 *  lineage, and the text came back twice (#833). Read from the row, so it
+	 *  holds after a restart too. */
+	serverHoldsNote(noteId: string | null): boolean {
 		if (!noteId) return false;
 		// The head is recorded per PATH, so a duplicate id minted for a path the
 		// server already knows would inherit that path's verdict and route ops
 		// the server drops as note_not_found (#538). An unacked mint is never
 		// server-known; the genesis create adopts the server's id instead.
 		if (this.isUnackedMint(noteId)) return false;
-		const path = this.noteIdMap?.pathForId(noteId);
-		if (!path) return false;
-		const row = this.syncState.get(normalizePath(path));
-		// A local rename not yet relocated server-side: the server holds the note
-		// at its OLD path, so the push must be the relocating create (renamePath).
-		if (row?.relocating) return false;
-		return row?.crdtHead != null || this.discoveryWriteInFlight(path);
+		if (this.syncedHeadOf(noteId) !== null) return true;
+		const path = this.livePathOf(noteId);
+		return path !== null && this.discoveryWriteInFlight(path);
 	}
 
 	/** Paths a discovery pull is materializing from a server row (e2e test_84).
@@ -6089,7 +6138,8 @@ export class SyncEngine {
 	 *  once it can be read, would replace it as if it had been synced (#804). The
 	 *  load gate holds the empty doc open for that case (`awaitsServerState`).
 	 *
-	 *  Except an edit of a note this session renamed: its old hash is the only
+	 *  Except an edit of a note renamed here, this session or (the row's
+	 *  `relocating`, not cleared yet) an earlier one: its old hash is the only
 	 *  record that disk holds unsent text, and stamping over it lost the edit
 	 *  (#825). The load gate holds that one instead, and loads the server's text
 	 *  now and on every rejoin (`loadServerState`).
@@ -6107,7 +6157,8 @@ export class SyncEngine {
 		try {
 			const disk = await this.app.vault.cachedRead(file);
 			if (
-				this.pendingLocalMoves.get(noteId)?.path === normalized &&
+				(this.syncState.get(normalized)?.relocating ||
+					this.pendingLocalMoves.get(noteId)?.path === normalized) &&
 				this.needsColdReconcile(normalized, disk)
 			) {
 				void this.loadServerState(noteId);
@@ -14046,12 +14097,11 @@ export class SyncEngine {
 		const from = new Set(this.pendingLocalMoves.get(id)?.from);
 		from.add(normalizePath(oldPath));
 		from.delete(normalized);
-		this.pendingLocalMoves.set(id, {
-			path: normalized,
-			from,
-			echoed: false,
-			at: this.time.now(),
-		});
+		this.fenceLocalMove(id, normalized, from);
+	}
+
+	private fenceLocalMove(id: string, path: string, from: Set<string>): void {
+		this.pendingLocalMoves.set(id, { path, from, echoed: false, at: this.time.now() });
 		this.scheduleMoveSweep();
 	}
 
@@ -14146,6 +14196,18 @@ export class SyncEngine {
 		return this.heldByAnother(move.path, id) ? null : move.path;
 	}
 
+	/** The path of note `id` here, also while the shared index names one it left. */
+	private livePathOf(id: string): string | null {
+		const mapped = this.noteIdMap?.pathForId(id) ?? null;
+		return this.renamedHere(id, mapped) ?? mapped;
+	}
+
+	/** The head on note `id`'s row, null when there is none. */
+	private syncedHeadOf(id: string): string | null {
+		const path = this.livePathOf(id);
+		return (path && this.syncState.get(normalizePath(path))?.crdtHead) ?? null;
+	}
+
 	/** Does the id map give `path` to a note other than `id`? */
 	private heldByAnother(path: string, id: string): boolean {
 		const holder = this.noteIdMap?.get(normalizePath(path)) ?? null;
@@ -14212,8 +14274,7 @@ export class SyncEngine {
 	 *  it carries still converges and the path does not move. */
 	private resolvePathClaim(id: string, path: string, seq?: number): string {
 		if (!this.isStalePathClaim(id, path, seq)) return path;
-		const mapped = this.noteIdMap?.pathForId(id) ?? null;
-		const current = this.renamedHere(id, mapped) ?? mapped;
+		const current = this.livePathOf(id);
 		if (!current) return path;
 		rlog().anomaly("sync", "stale_path_claim");
 		rlog().info(
