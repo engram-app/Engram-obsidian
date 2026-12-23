@@ -6,6 +6,7 @@
  */
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
+import { merge3 } from "../src/crdt/lca-merge";
 import { toB64 } from "../src/crdt/wire";
 import { fnv1a, MAX_CRDT_NOTE_BYTES } from "../src/sync";
 import { BASE, device, OFF, PATH, REMOTE, tick } from "./helpers/room-device";
@@ -113,22 +114,26 @@ test("the server's text moved on after the row: judged again, by the newer text"
 	expect(copies(d)).toEqual([mine]);
 });
 
-test("the server's text moved on after the row, and the merge is in doubt now: a copy", async () => {
-	const d = await device(text(...P));
+test("the server's text moved on after the row, and a clean merge is in doubt now: a copy", async () => {
+	const [p0, p1, p2] = ["p0 zipper candle", "p1 ladder zipper", "p2 needle ocean"];
+	const [p3, p4, p5] = ["p3 ocean candle", "p4 zipper needle", "p5 needle candle"];
+	const list = (...lines: string[]) => text("title", "intro", ...lines);
+	const base = list(p0, p1, p2, p3, p4, p5);
+	const mine = list(p0, p3, p2, p4, p5, p1);
+	const theirs = list(p0, p1, p2, p4, p5, `${p3} X`);
+	expect(merge3(base, mine, theirs).clean).toBe(true);
+	const d = await device(base);
 	d.connect(false);
-	const mine = text("p0", "p1 X", "p2", "p3", "p4");
 	d.disk.set(PATH, mine);
-	await d.row(text(...P, "row"), "s2", 2);
+	await d.row(base.replace("title", "title row"), "s2", 2);
 	expect(copies(d)).toEqual([]);
 	const body = d.server.getText("content");
-	body.insert(9, "p1\n");
-	body.delete(3, 3);
-	const theirs = text("p0", "p2", "p1", "p3", "p4");
-	expect(d.text()).toBe(theirs);
+	body.delete(0, body.length);
+	body.insert(0, theirs);
 	d.connect(true);
 	d.reg.enroll(d.id, "test");
-	await waitFor(() => copies(d).length > 0, "copied");
-	await tick(40);
+	await waitFor(() => d.disk.get(PATH) !== mine, "written");
+	await tick(60);
 	expect(d.disk.get(PATH)).toBe(theirs);
 	expect(copies(d)).toEqual([mine]);
 });
