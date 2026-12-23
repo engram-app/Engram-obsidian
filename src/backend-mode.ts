@@ -57,6 +57,7 @@ function emptySlot(apiUrl: string): BackendSlot {
 		apiUrl,
 		apiKey: "",
 		refreshToken: undefined,
+		pendingRefreshToken: undefined,
 		userEmail: undefined,
 		authMethod: null,
 		vaultId: null,

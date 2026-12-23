@@ -11,6 +11,7 @@ export const BACKEND_SCOPED_FIELDS = [
 	"apiUrl",
 	"apiKey",
 	"refreshToken",
+	"pendingRefreshToken",
 	"userEmail",
 	"authMethod",
 	"vaultId",
@@ -71,6 +72,11 @@ export interface EngramSyncSettings {
 	clientId: string;
 	/** OAuth refresh token (device flow). When set, OAuth takes precedence over apiKey. */
 	refreshToken?: string;
+	/** The refresh token this device chose to replace `refreshToken`, tied to it
+	 *  by `bindPending` (read it with `pendingFor`, never directly), saved
+	 *  before the server is asked. Set only while no definite answer has come:
+	 *  a lost reply is recovered by sending the same pair again. */
+	pendingRefreshToken?: string;
 	/** Cached OAuth access token, persisted so a reload within its lifetime can
 	 *  reuse it instead of refreshing (which would consume the single-use
 	 *  refresh token on every restart). */

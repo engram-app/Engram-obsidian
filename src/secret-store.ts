@@ -10,7 +10,10 @@ export interface SecretStore {
 
 /** Bearer credentials kept out of the vault's data.json when SecretStorage
  *  exists. Older Obsidian keeps them in data.json, as before. */
-const SECRET_FIELDS = ["apiKey", "refreshToken", "accessToken"] as const;
+const LOGIN_FIELDS = ["apiKey", "refreshToken", "accessToken"] as const;
+/** `pendingRefreshToken` comes after `refreshToken`: it is only valid next to
+ *  the token it replaces, so both functions below decide it by that one. */
+const SECRET_FIELDS = [...LOGIN_FIELDS, "pendingRefreshToken"] as const;
 type SecretField = (typeof SECRET_FIELDS)[number];
 type Slot = Partial<Pick<EngramSyncSettings, SecretField>>;
 
@@ -60,6 +63,15 @@ function trySet(store: SecretStore, id: string, value: string): boolean {
 	}
 }
 
+/** An unreadable store reads as empty: signed out, same as before migration. */
+function tryGet(store: SecretStore, id: string): string | null {
+	try {
+		return store.getSecret(id);
+	} catch {
+		return null;
+	}
+}
+
 /** Load: fill credentials missing from data.json from the store. A string on
  *  disk wins: it exists only before migration, after a failed store write, after
  *  a downgrade-and-relogin, or as the "" sign-out marker, and is never older than
@@ -76,18 +88,23 @@ export function loadSecrets(
 	for (const [slot, mode] of slots(settings)) {
 		// The active slot is merged over defaults, so read presence from raw.
 		const onDisk = (slot === settings ? (raw ?? {}) : slot) as Record<string, unknown>;
+		// Read before the loop, which fills the slot and the store. A stored next
+		// token belongs to the stored refresh token: sending it with another one
+		// from disk would be refused. Both hold the same one after a refused write.
+		const diskRefresh = onDisk.refreshToken;
+		const storedPendingFits =
+			typeof diskRefresh !== "string" ||
+			diskRefresh === tryGet(store, secretId(mode, "refreshToken"));
 		for (const f of SECRET_FIELDS) {
 			const v = onDisk[f];
-			if (typeof v === "string") {
+			// An empty pending token on disk is no sign-out marker: a later one may
+			// have been saved to the store alone.
+			if (typeof v === "string" && (v || f !== "pendingRefreshToken")) {
 				if (v && trySet(store, secretId(mode, f), v)) migrate = true;
 				continue;
 			}
-			let stored: string | null = null;
-			try {
-				stored = store.getSecret(secretId(mode, f));
-			} catch {
-				// Unreadable store: leave the field as loaded (signed out), same as before migration.
-			}
+			if (f === "pendingRefreshToken" && !storedPendingFits) continue;
+			const stored = tryGet(store, secretId(mode, f));
 			if (stored) slot[f] = stored;
 		}
 	}
@@ -105,7 +122,8 @@ export function signedOutBySync(
 	store: SecretStore | null,
 ): boolean {
 	if (!store || !settings.authMethod) return false;
-	if (!SECRET_FIELDS.some((f) => raw?.[f] === undefined)) return false;
+	// Not the pending token: it is absent from nearly every data.json.
+	if (!LOGIN_FIELDS.some((f) => raw?.[f] === undefined)) return false;
 	return !settings.apiKey && !settings.refreshToken;
 }
 
@@ -128,11 +146,33 @@ export function settingsForDisk(
 			const stored = trySet(store, secretId(mode, f), v);
 			// A missing stash stays missing on disk; only its keychain entries blank.
 			if (slot !== out && !out.inactiveBackend) continue;
+			if (f === "pendingRefreshToken") {
+				// Leaves disk even when empty: a "" synced from another device would
+				// drop this device's pending token. Stays next to a refresh token
+				// that had to stay.
+				if (stored && !slot.refreshToken) delete slot[f];
+				else slot[f] = v;
+				continue;
+			}
 			if (!v) slot[f] = "";
 			else if (stored) delete slot[f];
 		}
 	}
 	return out;
+}
+
+/** Save the active backend's pending token, and the refresh token it belongs
+ *  to, in the store alone. False when that is not possible and data.json has to
+ *  be written: no store, or it refused. */
+export function storePendingRefresh(
+	settings: EngramSyncSettings,
+	store: SecretStore | null,
+): boolean {
+	const mode = settings.backendMode;
+	if (!store || !mode) return false;
+	return (["refreshToken", "pendingRefreshToken"] as const).every((f) =>
+		trySet(store, secretId(mode, f), settings[f] ?? ""),
+	);
 }
 
 /** True when this device keeps a login in plaintext data.json because the

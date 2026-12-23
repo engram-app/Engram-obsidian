@@ -230,6 +230,8 @@ const ko: Dict = {
 	"Engram: syncing ({count})": "Engram: 동기화 중 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: 서버가 이 장치를 다시 허용합니다. 동기화가 재개됩니다.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: 서버가 다른 계정으로 응답하여 동기화가 일시 중지되었습니다. 로그인 정보는 그대로 유지됩니다. 해결하려면 Engram 설정에서 로그아웃한 후 다시 로그인하세요.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: 서버에서 전송된 로그인 링크가 https가 아니어서 열리지 않았습니다.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":

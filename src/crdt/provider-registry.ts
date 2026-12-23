@@ -194,6 +194,32 @@ function readHandshakeFrame(
 	return null;
 }
 
+/** The Yjs update inside a room frame, or null for one that carries none (a
+ *  syncStep1 only asks) or won't decode (the provider reports it). */
+function updateInFrame(frameB64: string): Uint8Array | null {
+	try {
+		const decoder = decoding.createDecoder(fromB64(frameB64));
+		if (decoding.readVarUint(decoder) !== MESSAGE_SYNC) return null;
+		if (decoding.readVarUint(decoder) === syncProtocol.messageYjsSyncStep1) return null;
+		return decoding.readVarUint8Array(decoder);
+	} catch {
+		return null;
+	}
+}
+
+/** Would merging `update` change `doc`? The same bytes often arrive twice (a
+ *  fan-out and the room), and an up-to-date note's handshake brings none. */
+function changesDoc(doc: Y.Doc, update: Uint8Array): boolean {
+	try {
+		if (!svCovers(Y.decodeStateVector(Y.encodeStateVector(doc)), Y.parseUpdateMeta(update).to))
+			return true;
+		const deletes = Y.decodeUpdate(update).ds.clients;
+		return deletes.size > 0 && !dsCovers(Y.snapshot(doc).ds.clients, deletes);
+	} catch {
+		return false; // malformed: the merge itself throws and writes nothing
+	}
+}
+
 function snapshotOf(doc: Y.Doc): Uint8Array {
 	return Y.encodeSnapshot(Y.snapshot(doc));
 }
@@ -395,7 +421,37 @@ export interface ProviderRegistryOpts {
 	resendStore?: ResendStore;
 }
 
+/** What the engine does around ANY remote bytes merging into a doc, whatever
+ *  brought them (a fan-out, a room frame, a room-free state read). The merge
+ *  writes the doc over the note's file, so an edit only the file holds must be
+ *  in the doc, or in a copy, first. Installed by `SyncEngine.setCrdtPorts`. */
+export interface MergeGuard {
+	/** Take the file's unsent edit in. False: it is kept nowhere but the file,
+	 *  so the bytes are refused and nothing is written. */
+	keepDiskEdit: (noteId: string) => Promise<boolean>;
+	/** Run in the note's lane, so a room frame never interleaves with a push
+	 *  or a fan-out of the same note (fan-outs already run in it). */
+	inLane: <T>(noteId: string, fn: () => Promise<T>) => Promise<T>;
+}
+
+interface InboundFrame {
+	frame: string;
+	gen: number;
+	resolve: () => void;
+	reject: (err: unknown) => void;
+}
+
 export class ProviderRegistry {
+	private mergeGuard: MergeGuard | null = null;
+	/** Bumped by `destroyAll`: work queued before it must not reopen a doc. */
+	private epoch = 0;
+	/** Room frames waiting for their note's lane, oldest first. The first turn
+	 *  takes them all, so a burst costs one look at the file, not one each. */
+	private readonly inbox = new Map<string, InboundFrame[]>();
+	/** The frames of the turn now looking at the file. A turn whose file read
+	 *  hangs is passed by the lane (its stall limit); the next one takes these
+	 *  over, ahead of its own, and the hung one finds them gone. */
+	private readonly merging = new Map<string, InboundFrame[]>();
 	private readonly entries = new Map<string, Entry>();
 	/** Tombstones for notes torn down via removeDoc (delete). A late fan-out
 	 *  update or a stray edit for a deleted note must NOT re-materialize + re-flush
@@ -1185,30 +1241,31 @@ export class ProviderRegistry {
 		this.persistMergeBase(noteId, e);
 	}
 
-	/** Write the entry's base state as one record, queued behind any write in
-	 *  flight. Not lifetime-gated: `destroy` awaits it before the store closes. */
+	/** Write the entry's base state as one record. Issued at once, never queued
+	 *  behind a write in flight: IndexedDB runs them in order, and a doc freed
+	 *  now (idle, right after a merge) closes its store, so a write still
+	 *  waiting its turn was lost and the reopened doc loaded the base before
+	 *  it, merging the next disk edit from a stale text. Not lifetime-gated. */
 	private persistMergeBase(noteId: string, e: Entry): void {
 		const text = e.mergeBase;
-		const invalid = e.mergeBaseInvalid;
-		const prior = e.mergeBaseWrite ?? Promise.resolve();
-		const write = prior.then(async () => {
-			if (e.mergeBase !== text || e.mergeBaseInvalid !== invalid) return; // superseded
-			try {
-				const rec =
-					text === null
-						? invalid
-							? { text, invalid }
-							: { text }
-						: { text, hash: fnv1a(text) };
-				await e.persistence.set(MERGE_BASE_KEY, JSON.stringify(rec));
-			} catch (err) {
+		const rec =
+			text !== null
+				? { text, hash: fnv1a(text) }
+				: e.mergeBaseInvalid
+					? { text, invalid: true }
+					: { text };
+		const write = e.persistence
+			.set(MERGE_BASE_KEY, JSON.stringify(rec))
+			.then(() => undefined)
+			.catch(async (err: unknown) => {
 				this.opts.onPersistError?.(noteId, err);
 				// The older record is self-consistent and would load after a
 				// restart as a STALE base: drop it (best effort), so no base
-				// (the two-way path, or a later seed) is used instead.
-				await e.persistence.del(MERGE_BASE_KEY).catch(() => undefined);
-			}
-		});
+				// (the two-way path, or a later seed) is used instead. Unless a
+				// newer write already replaced it.
+				if (e.mergeBase === text)
+					await e.persistence.del(MERGE_BASE_KEY).catch(() => undefined);
+			});
 		e.mergeBaseWrite = write;
 		void write.finally(() => {
 			if (e.mergeBaseWrite === write) e.mergeBaseWrite = null;
@@ -1361,7 +1418,10 @@ export class ProviderRegistry {
 	async applyRemoteUpdate(noteId: string, update: Uint8Array, gen = 0): Promise<boolean> {
 		if (this.removed.has(noteId)) return false; // deleted — a late fan-out must not resurrect
 		if (this.resetting.has(noteId)) return false; // the adopt that follows carries it
-		const e = await this.entry(noteId);
+		const epoch = this.epoch;
+		let e = await this.entry(noteId);
+		if (this.guardsMerge(e, gen, update)) e = await this.keepDiskEdit(noteId, e, epoch);
+		if (this.resetting.has(noteId)) return false;
 		if (!e.lifetime.active) return false; // destroyed while we awaited hydration
 		// Never merge bytes of one lineage into a doc of another (#958).
 		if (!this.sameGeneration(noteId, e, gen)) return false;
@@ -1379,6 +1439,38 @@ export class ProviderRegistry {
 		// the text the doc just took (#804).
 		if (flush) await flush;
 		return true;
+	}
+
+	setMergeGuard(guard: MergeGuard): void {
+		this.mergeGuard = guard;
+	}
+
+	/** The entry remote bytes may merge into now: its file holds no edit the
+	 *  merge would write over (`MergeGuard`). Throws when it does, so no caller
+	 *  reads a refused merge as one that needed no work. */
+	private async keepDiskEdit(noteId: string, e: Entry, epoch: number): Promise<Entry> {
+		if (!(await this.mergeGuard?.keepDiskEdit(noteId)))
+			throw new Error(`remote update refused for ${noteId}: disk holds an edit kept nowhere`);
+		if (epoch !== this.epoch) throw new NoteDestroyedError(noteId);
+		// Freed while idle during the capture: load it again.
+		return e.lifetime.active ? e : this.entry(noteId);
+	}
+
+	/** Whether `keepDiskEdit` must run first: only for bytes that will change
+	 *  the doc, and so the file. Not for the doc's first server state, nor
+	 *  until that is on disk: `resolveDriftOnLoad` resolves the file's edit
+	 *  there, on a retry too, and later flushes queue behind it. Asked inline, so
+	 *  with no guard a merge lands before any read queued after it. */
+	private guardsMerge(e: Entry, gen: number, update: Uint8Array): boolean {
+		if (this.mergeGuard === null || !e.hadHistory || e.firstLoadOpen || gen !== e.gen)
+			return false;
+		return changesDoc(e.doc, update);
+	}
+
+	/** Has the doc held anything since it was opened (`Entry.hadHistory`)? True
+	 *  for one that is empty again, whose next merge is not a first load. */
+	async hadHistory(noteId: string): Promise<boolean> {
+		return (await this.entry(noteId)).hadHistory;
 	}
 
 	/** Resolves once no disk flush is in flight for the note, landed or not. The
@@ -1604,8 +1696,78 @@ export class ProviderRegistry {
 	/** Route an inbound wire frame to its provider (creating it if a fan-out
 	 *  announced a note this device hasn't opened). */
 	async receive(noteId: string, frameB64: string, gen = 0): Promise<void> {
-		if (this.resetting.has(noteId)) return; // the adopt that follows carries it
-		const e = await this.entry(noteId);
+		const guard = this.mergeGuard;
+		if (!guard) return this.receiveNow(noteId, await this.entryFor(noteId), frameB64, gen);
+		return new Promise((resolve, reject) => {
+			const waiting = this.inbox.get(noteId);
+			const item = { frame: frameB64, gen, resolve, reject };
+			if (waiting) {
+				waiting.push(item);
+				return;
+			}
+			this.inbox.set(noteId, [item]);
+			void guard.inLane(noteId, () => this.drainInbox(noteId));
+		});
+	}
+
+	/** Merge every room frame waiting for the note, in order, behind one
+	 *  `keepDiskEdit`. Never throws: each frame settles its own `receive`. */
+	private async drainInbox(noteId: string): Promise<void> {
+		const waiting = this.inbox.get(noteId);
+		if (!waiting) return; // dropped by a teardown
+		this.inbox.delete(noteId);
+		const batch = [...(this.merging.get(noteId) ?? []), ...waiting];
+		this.merging.set(noteId, batch);
+		let e: Entry | null = null;
+		let refused: unknown = null;
+		try {
+			const loaded = await this.entryFor(noteId);
+			e = loaded;
+			if (loaded && batch.some((f) => this.guardsFrame(loaded, f)))
+				e = await this.keepDiskEdit(noteId, loaded, this.epoch);
+		} catch (err) {
+			refused = err;
+		}
+		// No await from here on: nothing moves between the check and the merge.
+		if (this.merging.get(noteId) !== batch) return; // taken over, or dropped
+		this.merging.delete(noteId);
+		for (const f of batch) {
+			// Refused bytes must not land, but a syncStep1 is still answered: it
+			// writes nothing here, and its reply uploads this device's work.
+			if (refused !== null && (!e?.lifetime.active || this.guardsFrame(e, f))) {
+				f.reject(refused);
+				continue;
+			}
+			try {
+				this.receiveNow(noteId, e, f.frame, f.gen);
+				f.resolve();
+			} catch (err) {
+				f.reject(err);
+			}
+		}
+	}
+
+	/** Give up a note's held frames: its doc is going away for good. */
+	private dropFrames(noteId: string): void {
+		for (const held of [this.merging, this.inbox]) {
+			for (const f of held.get(noteId) ?? []) f.reject(new NoteDestroyedError(noteId));
+			held.delete(noteId);
+		}
+	}
+
+	private guardsFrame(e: Entry, f: InboundFrame): boolean {
+		const update = updateInFrame(f.frame);
+		return update !== null && this.guardsMerge(e, f.gen, update);
+	}
+
+	/** The entry a room frame goes to; null while the note's lineage is being
+	 *  reset (the adopt that follows carries the frame's bytes). */
+	private entryFor(noteId: string): Promise<Entry | null> {
+		return this.resetting.has(noteId) ? Promise.resolve(null) : this.entry(noteId);
+	}
+
+	private receiveNow(noteId: string, e: Entry | null, frameB64: string, gen: number): void {
+		if (!e || this.resetting.has(noteId)) return;
 		// A frame of another lineage is dropped whole (#958), handshake or not.
 		if (!this.sameGeneration(noteId, e, gen)) return;
 		// Only a note on the resend list needs the coverage proof; skip the
@@ -2088,6 +2250,7 @@ export class ProviderRegistry {
 		this.removed.add(noteId); // tombstone: block any resurrection of a deleted note
 		this.removedAtSeq.set(noteId, Math.max(deleteSeq, this.removedAtSeq.get(noteId) ?? 0));
 		if (path !== undefined) this.removedAtPath.set(noteId, path);
+		this.dropFrames(noteId);
 		await this.destroy(noteId, true);
 	}
 
@@ -2125,6 +2288,10 @@ export class ProviderRegistry {
 	}
 
 	async destroyAll(): Promise<void> {
+		this.epoch += 1;
+		// Frames queued for the old stack must not reach a doc opened after it.
+		for (const noteId of [...this.merging.keys(), ...this.inbox.keys()])
+			this.dropFrames(noteId);
 		this.flushRoomOpenCounts();
 		this.flushResendIds();
 		for (const noteId of [...this.entries.keys()]) await this.destroy(noteId, false);

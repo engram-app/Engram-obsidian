@@ -285,6 +285,8 @@ const ptBR: Dict = {
 	"Engram: syncing ({count})": "Engram: sincronizando ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: o servidor aceitou este dispositivo novamente. A sincronização está sendo retomada.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: o servidor respondeu para outra conta, então a sincronização está pausada. Seu login foi mantido. Para corrigir, saia e entre novamente nas configurações de Engram.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: o servidor enviou um link de login que não é HTTPS, portanto, não foi aberto.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":

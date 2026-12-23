@@ -234,6 +234,8 @@ const ja: Dict = {
 	"Engram: syncing ({count})": "Engram: 同期中 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: サーバーがこのデバイスを再度許可しました。同期を再開します。",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: サーバーが別のアカウントとして応答したため、同期を一時停止しています。ログイン情報はそのまま保持されています。解決するには、Engram の設定でサインアウトしてから、もう一度サインインしてください。",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: サーバーから送信されたサインインリンクがhttpsでないため、開けませんでした。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
