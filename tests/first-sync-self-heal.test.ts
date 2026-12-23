@@ -24,6 +24,7 @@ import { destroyRemoteLog, initRemoteLog } from "../src/remote-log";
 import { SyncEngine } from "../src/sync";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 /** A fake server behind a flapping socket. */
 function fakeServer(initialCap = Number.POSITIVE_INFINITY) {
@@ -80,7 +81,7 @@ function makeVault(paths: string[], mtime = 1000) {
 				getAbstractFileByPath: (p: string) => files.get(p) ?? null,
 				getFileByPath: (p: string) => files.get(p) ?? null,
 				modify: mock(async () => {}),
-				process: mock(async (_f: unknown, fn: (d: string) => string) => fn("")),
+				process: mock(fakeProcess(() => app.vault)),
 				modifyBinary: mock(async () => {}),
 				create: mock(async () => {}),
 				createBinary: mock(async () => {}),

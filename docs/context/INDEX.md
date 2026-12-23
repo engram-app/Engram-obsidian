@@ -28,6 +28,7 @@ One line per doc: the symptom or task that should send you there, then the doc. 
 
 - Adding a `Map`/`Set` field to `SyncEngine`, or state survived a vault switch and addressed the new vault with the old vault's ids -> [sync-engine-sweep-registry.md](sync-engine-sweep-registry.md)
 - Tempted to build a textual 3-way merge or reach for `BaseStore` (the legacy merge is deleted; `BaseStore` is stale for CRDT notes; where a real LCA still exists) -> [three-way-merge.md](three-way-merge.md)
+- A line saved to a note vanished during a server update, or you are adding any write over a note's file (never a plain `vault.modify`: `replaceIfStill`) -> [three-way-merge.md](three-way-merge.md)
 - #544 (TABLED): typing while a note loads doubles or reverts after an autosave; the live binding's merge base, the sync engine writing disk into an entering doc, Relay has the same bug, 8 failed approaches, the r6 design + prototype, the CRDT-snapshot open question. READ BEFORE touching the go-live reconcile -> [live-binding-544-investigation.md](live-binding-544-investigation.md)
 - Logging layers (`devLog`, `rlog`, the always-on `anomaly()` path and its slug contract, no cleartext paths) -> [logging-architecture.md](logging-architecture.md)
 - V8 OOM prevention on large-vault operations (ready gate, content-free queue, push semaphore) -> [v8-oom-prevention.md](v8-oom-prevention.md)

@@ -6,6 +6,7 @@ import { expect, mock, test } from "bun:test";
 import "fake-indexeddb/auto";
 import { TFile, TFolder } from "obsidian";
 import type { EngramApi } from "../src/api";
+import { fnv1a } from "../src/content-hash";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { HOLD_MAX_MS } from "../src/folder-ops";
 import { SyncEngine } from "../src/sync";
@@ -163,6 +164,8 @@ test("an inbound write for a path our pending op moved lands in the moved file, 
 		app.vault.modify = async (f: TFile, text: string) => {
 			modified.push([f.path, text]);
 		};
+		// The moved file holds what was last synced: no edit of its own to keep.
+		(e as any).syncState.set("Done/a.md", { hash: fnv1a("body"), crdtHead: "h", seq: 3 });
 		await (e as any).createFileWithFolders("Proj/a.md", "alpha 107\n\npeer edit");
 		expect(created).toEqual([]);
 		expect(modified).toEqual([["Done/a.md", "alpha 107\n\npeer edit"]]);

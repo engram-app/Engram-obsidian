@@ -351,6 +351,7 @@ test("#578: on a doc WITH history, an older flush finishing LAST keeps the newer
 	// inside that window and the outer write resolves last.
 	const { e, mgr, disk, hooks, updates } = await scenario("disc-echo-history-older-last");
 	disk.set(PATH, "old");
+	(e as any).recordCrdtBaseline(PATH, "old"); // synced and behind, not an unsent edit (#813)
 	hooks.onModify = async () => {
 		hooks.onModify = async () => {};
 		await mgr.applyRemoteUpdate(ID, updates[2]);

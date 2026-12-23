@@ -15,6 +15,7 @@ import type { EngramApi } from "../src/api";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 const mockApi = {
 	pushNote: mock().mockResolvedValue({ note: { id: "sid" }, chunks_indexed: 1 }),
@@ -37,9 +38,7 @@ function makeApp() {
 			getAbstractFileByPath: mock().mockReturnValue(null),
 			getFileByPath: mock().mockReturnValue(null),
 			modify: mock().mockResolvedValue(undefined),
-			process: mock().mockImplementation((_f: any, fn: (d: string) => string) =>
-				Promise.resolve(fn("")),
-			),
+			process: mock(fakeProcess(() => app.vault)),
 			create: mock().mockResolvedValue(undefined),
 			createFolder: mock().mockResolvedValue(undefined),
 			trash: mock().mockResolvedValue(undefined),

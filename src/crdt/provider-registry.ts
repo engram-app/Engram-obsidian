@@ -27,6 +27,7 @@ import {
 	CONTENT_KEY,
 	frontmatterOf,
 	keepDiskFrontmatter,
+	parseFrontmatterBlock,
 	projectNote,
 	rawFrontmatterOf,
 	sameNoteMeaning,
@@ -34,6 +35,7 @@ import {
 } from "./frontmatter-codec";
 import { diskOnlyText, merge3, mergeDiskOntoDoc } from "./lca-merge";
 import { toLf } from "./line-endings";
+import { holdsAllOf } from "./live/live-binding-decisions";
 import { type FrameKind, NoteProvider } from "./note-provider";
 import {
 	adoptHiddenKeys,
@@ -241,6 +243,10 @@ interface Entry {
 	/** The frontmatter block as of the last flush, so the next one can say
 	 *  whether the frontmatter CHANGED. `null` means "no block". */
 	lastFlushedFm: string | null;
+	/** While a flush with new properties runs: the block it replaces in the file.
+	 *  An open editor still has that one, so a save with it is no edit of them.
+	 *  Undefined when no such flush runs. */
+	replacedFm: string | null | undefined;
 	/** Editor-echo window (Engram#2480 B3). Hash of the doc's text right before
 	 *  the first remote merge after an EDITOR edit (any local origin but a disk
 	 *  ingest or the IndexedDB replay): what an open editor's buffer held. Disk
@@ -592,6 +598,9 @@ export class ProviderRegistry {
 	async ingestFrontmatter(noteId: string, content: string): Promise<void> {
 		const e = await this.entry(noteId);
 		if (this.awaitsServerState(noteId)) return; // the binding's load resolves it
+		// Saved under the write of another device's change to the properties.
+		if (e.replacedFm !== undefined && splitFrontmatter(content).fmBlock === e.replacedFm)
+			return;
 		seedFrontmatterInto(e.doc, content);
 	}
 
@@ -704,6 +713,7 @@ export class ProviderRegistry {
 			ready: Promise.resolve(),
 			remoteSeq: 0,
 			lastFlushedFm: null,
+			replacedFm: undefined,
 			localHead: null,
 			localHeadAt: 0,
 			localDirty: false,
@@ -809,11 +819,19 @@ export class ProviderRegistry {
 			// editor on Obsidian's default mode.
 			const fmBlock = splitFrontmatter(projected).fmBlock;
 			const fmChanged = fmBlock !== entry.lastFlushedFm;
+			const before = entry.mergeBase ?? null;
+			const replaced = before ? splitFrontmatter(before).fmBlock : entry.lastFlushedFm;
+			entry.replacedFm = fmChanged ? replaced : undefined;
 			entry.lastFlushedFm = fmBlock;
 			// Still open when the first load's own flush failed or hung: disk may
 			// hold the input it was resolving, so this one resolves it too.
 			const firstLoad = entry.firstLoadOpen;
-			const ok = await this.opts.onFlushToDisk(noteId, projected, fmChanged, firstLoad);
+			let ok: boolean | undefined;
+			try {
+				ok = await this.opts.onFlushToDisk(noteId, projected, fmChanged, firstLoad);
+			} finally {
+				entry.replacedFm = undefined;
+			}
 			if (ok === false) throw new Error(`flushFromCrdt write failure for ${noteId}`);
 			entry.firstLoadOpen = false;
 		};
@@ -1052,16 +1070,7 @@ export class ProviderRegistry {
 				: this.mergeBaseFor(noteId, e)
 			: null;
 		if (base !== null && e.kind === "note") {
-			// The doc re-serialises YAML: when its frontmatter means what the
-			// base's does, merge from the base's bytes, so formatting alone is
-			// never a doc-side edit that clashes with a disk edit to the block.
-			const current = keepDiskFrontmatter(this.project(e), base);
-			// diff3, never fuzzy: a conflicting region is re-merged by character
-			// and only a true overlap is dirty (see `merge3`). All three in LF,
-			// the doc's form: a CRLF base reads every line as changed.
-			const merged = merge3(toLf(base), toLf(diskContent), toLf(current));
-			if (merged.clean) {
-				this.seedFromDisk(e, merged.text, docHasHistory(e.doc, e.kind));
+			if (this.mergeDiskFrom(noteId, e, base, diskContent)) {
 				return this.writeBack(noteId, e, diskContent);
 			}
 			this.opts.onDirtyMerge?.(noteId);
@@ -1112,10 +1121,30 @@ export class ProviderRegistry {
 		// that wrong is the #846 lineage-doubling class.
 
 		if (e.kind === "canvas") {
-			return seedCanvasInto(e.doc, content) ? content : null;
+			if (!seedCanvasInto(e.doc, content)) return null;
+			this.markTakenIn(noteId, content);
+			return content;
 		}
 		this.seedFromDisk(e, content, lca);
+		this.markTakenIn(noteId, content);
 		return content;
+	}
+
+	/** Merge disk text made from `base` into the doc. False, and nothing done,
+	 *  when the two sides overlap. */
+	private mergeDiskFrom(noteId: string, e: Entry, base: string, disk: string): boolean {
+		// The doc re-serialises YAML: when its frontmatter means what the
+		// base's does, merge from the base's bytes, so formatting alone is
+		// never a doc-side edit that clashes with a disk edit to the block.
+		const current = keepDiskFrontmatter(this.project(e), base);
+		// diff3, never fuzzy: a conflicting region is re-merged by character
+		// and only a true overlap is dirty (see `merge3`). All three in LF,
+		// the doc's form: a CRLF base reads every line as changed.
+		const merged = merge3(toLf(base), toLf(disk), toLf(current));
+		if (!merged.clean) return false;
+		this.seedFromDisk(e, merged.text, docHasHistory(e.doc, e.kind));
+		this.markTakenIn(noteId, disk);
+		return true;
 	}
 
 	/** Seed disk text into the doc under the DISK origin (see `localHead`). */
@@ -1182,6 +1211,7 @@ export class ProviderRegistry {
 						: `${current.replace(/\n*$/, "")}\n${only}`;
 				this.seedFromDisk(e, kept, true);
 			}
+			this.markTakenIn(noteId, diskContent);
 		}
 		return this.writeBack(noteId, e, diskContent);
 	}
@@ -1224,6 +1254,7 @@ export class ProviderRegistry {
 	 *  and hash in one record, so a crash or a force-quit keeps them together. */
 	setMergeBase(noteId: string, text: string | null): void {
 		const e = this.entries.get(noteId);
+		this.takenIn.delete(noteId); // the baseline moved: that text would be a new edit
 		if (!e?.lifetime.active || e.kind !== "note") return;
 		e.mergeBaseTouched = true;
 		// A real base supersedes any invalidation asked for before it.
@@ -1278,6 +1309,7 @@ export class ProviderRegistry {
 	 *  (see `mergeBaseInvalid`). A non-resident note is marked straight in its
 	 *  IndexedDB record, without hydrating the doc. */
 	invalidateMergeBase(noteId: string, hash: number): void {
+		this.takenIn.delete(noteId);
 		const e = this.entries.get(noteId);
 		if (e && !e.mergeBaseLoaded) {
 			this.pendingInvalidation.set(noteId, hash); // applied when the load lands
@@ -1372,6 +1404,84 @@ export class ProviderRegistry {
 		}
 	}
 
+	/** Has the doc already taken in `disk`: is it the merge base, was it merged
+	 *  since the baseline moved, or is it an editor's late save of text the doc
+	 *  held? A write may then replace it. */
+	hasTakenIn(noteId: string, disk: string): boolean {
+		const e = this.entries.get(noteId);
+		const hash = fnv1a(disk);
+		if (this.takenIn.get(noteId) === hash || e?.mergeBase === disk) return true;
+		return e?.localHead === hash && Date.now() - e.localHeadAt <= ECHO_COOLDOWN_MS;
+	}
+
+	/** Per note, the hash of the disk text last merged into the doc since the
+	 *  baseline moved. Text kept in a copy is not in here: the copy can be edited
+	 *  or deleted, so the engine reads it again (`copiedDisk`). */
+	private readonly takenIn = new Map<string, number>();
+
+	private markTakenIn(noteId: string, disk: string): void {
+		if (!this.removed.has(noteId)) this.takenIn.set(noteId, fnv1a(disk));
+	}
+
+	/** Take in disk text the doc has never seen, when the doc already holds a
+	 *  remote change disk lacks (#813): merged from the base. A two-way diff here
+	 *  would read the remote change as deleted by the user.
+	 *  `clash`: the doc cannot hold both, the caller keeps `disk` in a copy.
+	 *  Null when there is no doc to merge into: nothing may be written. */
+	async takeInUnderFlush(noteId: string, disk: string): Promise<"merged" | "clash" | null> {
+		if (this.removed.has(noteId)) return null;
+		const e = await this.entry(noteId);
+		if (!e.lifetime.active) return null;
+		// A canvas has no text merge: diffing it in would remove remote cards.
+		if (e.kind === "canvas") return "clash";
+		if (!docHasAnyHistory(e.doc, e.kind)) return null;
+		// An editor's old text (`takeEditorEcho`, past its window) is no edit of
+		// the base: keep both.
+		const stale = e.localHead === fnv1a(disk);
+		const base = stale || e.mergeBaseInvalid ? null : this.mergeBaseFor(noteId, e);
+		adoptHiddenKeys(e.doc, disk, hiddenKeys(e.doc), DISK);
+		if (base === null) return "clash";
+		// Properties the codec cannot read (a key still being typed) never reach
+		// the doc: seeding skips the block, and the merge would look complete.
+		const { fmBlock } = splitFrontmatter(toLf(disk));
+		if (
+			fmBlock !== null &&
+			fmBlock !== splitFrontmatter(toLf(base)).fmBlock &&
+			parseFrontmatterBlock(fmBlock).kind === "degraded"
+		)
+			return "clash";
+		// An overlap needs no copy when the save only added text, and the doc has
+		// it all (an editor's last save, then more from another device). Without a
+		// base, or with text taken out, the doc winning would undo it unseen.
+		const merged =
+			this.mergeDiskFrom(noteId, e, base, disk) ||
+			(holdsAllOf(toLf(disk), toLf(base)) &&
+				holdsAllOf(keepDiskFrontmatter(this.project(e), disk), toLf(disk)));
+		if (!merged) return "clash";
+		// Its lines are in the doc now: what the file gains from here on is merged
+		// from this text, or each round would bring them again.
+		this.setMergeBase(noteId, disk);
+		this.markTakenIn(noteId, disk);
+		return "merged";
+	}
+
+	/** Is `disk` what the note's open editor saved? The doc then holds its body.
+	 *  Its properties do not count when they are still the merge base's: the
+	 *  editor does not see a remote change to them. Another program's text is in
+	 *  the doc only once Obsidian has loaded it. */
+	holdsEditorSave(noteId: string, disk: string): boolean {
+		const e = this.entries.get(noteId);
+		if (!e?.lifetime.active || e.kind !== "note") return true;
+		const doc = splitFrontmatter(this.project(e));
+		const file = splitFrontmatter(toLf(disk));
+		const base = this.mergeBaseFor(noteId, e);
+		const known = base === null ? file.fmBlock : splitFrontmatter(toLf(base)).fmBlock;
+		return (
+			holdsAllOf(doc.body, file.body) &&
+			(file.fmBlock === known || file.fmBlock === doc.fmBlock)
+		);
+	}
+
 	/** Merge a disk edit made FROM `base` onto the doc, with no await between
 	 *  the check and the seed. The doc must still project `expected` (what the
 	 *  caller just applied); if a fan-out or autosave moved it since, return
@@ -1400,6 +1510,7 @@ export class ProviderRegistry {
 		// the fuzzy patch, which at least lands the disk edit.
 		const text = merged.clean ? merged.text : mergeDiskOntoDoc(b, d, current).text;
 		this.seedFromDisk(e, text, true);
+		this.markTakenIn(noteId, disk);
 		return text;
 	}
 
@@ -2261,7 +2372,10 @@ export class ProviderRegistry {
 		// forever (invariant WARN every sweep, lying e2e `enrolled` probe).
 		this.enrolledIds.delete(noteId);
 		// A delete leaves nothing to resend; an eviction keeps the entry.
-		if (clearData) this.trackResend(noteId, false);
+		if (clearData) {
+			this.trackResend(noteId, false);
+			this.takenIn.delete(noteId);
+		}
 		const e = this.entries.get(noteId);
 		// A pending acked mark is snapshotted NOW (the sync head of
 		// persistAcked) and written below, before the store closes.
@@ -2297,6 +2411,7 @@ export class ProviderRegistry {
 		for (const noteId of [...this.entries.keys()]) await this.destroy(noteId, false);
 		this.removedAtSeq.clear();
 		this.removedAtPath.clear();
+		this.takenIn.clear();
 		this.removed.clear(); // fresh stack — tombstones do not outlive a teardown
 		// Enrollments for never-materialized docs (enroll raced a teardown) have
 		// no entries key above; a fresh stack starts with none either way.

@@ -13,6 +13,7 @@ import type { SyncedFileTable } from "../src/synced-file";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
 import { __noticeCapture } from "./__mocks__/obsidian";
+import { fakeProcess } from "./helpers/fake-process";
 
 // Mock the API
 const mockApi = {
@@ -70,10 +71,7 @@ const mockApp = {
 		getAbstractFileByPath: mock().mockReturnValue(null),
 		getFileByPath: mock().mockReturnValue(null) as jest.Mock,
 		modify: mock().mockResolvedValue(undefined),
-		process: mock().mockImplementation((_file: any, fn: (data: string) => string) => {
-			fn(""); // call the transform function
-			return Promise.resolve("");
-		}),
+		process: mock(fakeProcess(() => mockApp.vault)),
 		modifyBinary: mock().mockResolvedValue(undefined),
 		create: mock().mockResolvedValue(undefined),
 		createBinary: mock().mockResolvedValue(undefined),
@@ -93,18 +91,9 @@ const mockApp = {
 const mockSaveData = mock().mockResolvedValue(undefined);
 
 /** Helper: get the content that was written via vault.process or vault.modify */
+/** The text last stored: `fakeProcess` stores through `modify`, changes only. */
 function getWrittenContent(): string | undefined {
-	if (mockApp.vault.process.mock.calls.length > 0) {
-		const lastCall =
-			mockApp.vault.process.mock.calls[mockApp.vault.process.mock.calls.length - 1];
-		return lastCall[1](""); // call transform fn
-	}
-	if (mockApp.vault.modify.mock.calls.length > 0) {
-		const lastCall =
-			mockApp.vault.modify.mock.calls[mockApp.vault.modify.mock.calls.length - 1];
-		return lastCall[1];
-	}
-	return undefined;
+	return mockApp.vault.modify.mock.calls.at(-1)?.[1];
 }
 
 const activeEngines: SyncEngine[] = [];
@@ -150,12 +139,7 @@ beforeEach(() => {
 	mockApp.vault.getAbstractFileByPath.mockReset().mockReturnValue(null);
 	mockApp.vault.cachedRead.mockReset().mockResolvedValue("# Test\n\nContent");
 	mockApp.vault.read.mockReset().mockResolvedValue("# Test\n\nContent");
-	mockApp.vault.process
-		.mockReset()
-		.mockImplementation((_file: any, fn: (data: string) => string) => {
-			fn(""); // call the transform function
-			return Promise.resolve("");
-		});
+	mockApp.vault.process.mockReset().mockImplementation(fakeProcess(() => mockApp.vault));
 	(mockApi.pushNote as jest.Mock).mockReset().mockResolvedValue({ note: {}, chunks_indexed: 1 });
 	(mockApi.pushNotesBatch as jest.Mock).mockReset().mockRejectedValue({ status: 404 });
 	// Empty manifest default (no reconcileFromManifest action) so a catch-up not
@@ -3631,10 +3615,10 @@ describe("modifyFile active editor refresh", () => {
 		mockApp.vault.modify.mockReset();
 		mockApp.vault.modify.mockResolvedValue(undefined);
 		mockApp.vault.process.mockReset();
-		mockApp.vault.process.mockImplementation((_file: any, fn: (data: string) => string) => {
-			fn("");
-			return Promise.resolve("");
-		});
+		// These tests check that `modify` is not used: read the file, store nothing.
+		mockApp.vault.process.mockImplementation(async (file: any, fn: (data: string) => string) =>
+			fn(await mockApp.vault.cachedRead(file)),
+		);
 		(mockApi.pushNote as jest.Mock).mockReset();
 		(mockApi.pushNote as jest.Mock).mockResolvedValue({ note: {}, chunks_indexed: 1 });
 	});
@@ -3665,9 +3649,11 @@ describe("modifyFile active editor refresh", () => {
 		expect(mockApp.vault.process).toHaveBeenCalled();
 		expect(mockApp.vault.modify).not.toHaveBeenCalled();
 
-		// The transform function should return the new content
+		// The transform returns the new content over the text that was read, and
+		// leaves any other text alone (#813).
 		const transformFn = mockApp.vault.process.mock.calls[0][1];
-		expect(transformFn("anything")).toBe("new content from server");
+		expect(transformFn("old content")).toBe("new content from server");
+		expect(transformFn("saved meanwhile")).toBe("saved meanwhile");
 	});
 
 	test("falls back to vault.modify when vault.process is unavailable", async () => {
@@ -3753,6 +3739,8 @@ describe("SyncEngine Obsidian API best practices", () => {
 			mockApp.vault.getFileByPath.mockReturnValueOnce(existingFile);
 			mockApp.vault.cachedRead.mockClear();
 			mockApp.vault.read.mockClear();
+			// Once for the check, once for the compare inside `process`.
+			mockApp.vault.cachedRead.mockResolvedValueOnce("local content");
 			mockApp.vault.cachedRead.mockResolvedValueOnce("local content");
 
 			await engine.applySyncChange(

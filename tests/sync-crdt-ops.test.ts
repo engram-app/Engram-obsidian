@@ -14,6 +14,7 @@ import { ProviderRegistry } from "../src/crdt/provider-registry";
 import { fromB64 } from "../src/crdt/wire";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 /** Mark a note_id as server-confirmed — same pattern as
  *  tests/sync-crdt-route.test.ts / tests/sync-crdt-gate.test.ts. */
@@ -69,9 +70,7 @@ const mockApp = {
 		getAbstractFileByPath: mock().mockReturnValue(null),
 		getFileByPath: mock().mockReturnValue(null),
 		modify: mock().mockResolvedValue(undefined),
-		process: mock().mockImplementation((_f: any, fn: (d: string) => string) =>
-			Promise.resolve(fn("")),
-		),
+		process: mock(fakeProcess(() => mockApp.vault)),
 		modifyBinary: mock().mockResolvedValue(undefined),
 		create: mock().mockResolvedValue(undefined),
 		createBinary: mock().mockResolvedValue(undefined),
