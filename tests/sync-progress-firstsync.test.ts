@@ -18,6 +18,7 @@ import type { ProviderRegistry as CrdtManager } from "../src/crdt/provider-regis
 import { destroyRemoteLog, initRemoteLog } from "../src/remote-log";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS, type SyncChange, type SyncProgress } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 const makeApi = () =>
 	({
@@ -56,9 +57,7 @@ const makeApp = () =>
 			getAbstractFileByPath: mock().mockReturnValue(null),
 			getFileByPath: mock().mockReturnValue(null),
 			modify: mock().mockResolvedValue(undefined),
-			process: mock().mockImplementation((_f: any, fn: (d: string) => string) =>
-				Promise.resolve(fn("")),
-			),
+			process: mock(fakeProcess(() => app.vault)),
 			modifyBinary: mock().mockResolvedValue(undefined),
 			create: mock().mockResolvedValue(undefined),
 			createBinary: mock().mockResolvedValue(undefined),

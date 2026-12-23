@@ -3,6 +3,7 @@ import { TFile } from "obsidian";
 import type { EngramApi } from "../src/api";
 import { fnv1a, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 // Protocol rev: hash-compare live sync + serverHash-based reconcile over the
 // op-log feed (the REST batch/changes endpoints were removed in #304).
@@ -42,10 +43,7 @@ const mockApp = {
 		getAbstractFileByPath: mock().mockReturnValue(null),
 		getFileByPath: mock().mockReturnValue(null) as jest.Mock,
 		modify: mock().mockResolvedValue(undefined),
-		process: mock().mockImplementation((_file: unknown, fn: (data: string) => string) => {
-			fn("");
-			return Promise.resolve("");
-		}),
+		process: mock(fakeProcess(() => mockApp.vault)),
 		modifyBinary: mock().mockResolvedValue(undefined),
 		create: mock().mockResolvedValue(undefined),
 		createBinary: mock().mockResolvedValue(undefined),

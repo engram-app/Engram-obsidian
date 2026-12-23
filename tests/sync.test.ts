@@ -13,6 +13,7 @@ import type { SyncedFileTable } from "../src/synced-file";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
 import { __noticeCapture } from "./__mocks__/obsidian";
+import { fakeProcess } from "./helpers/fake-process";
 
 // Mock the API
 const mockApi = {
@@ -70,10 +71,7 @@ const mockApp = {
 		getAbstractFileByPath: mock().mockReturnValue(null),
 		getFileByPath: mock().mockReturnValue(null) as jest.Mock,
 		modify: mock().mockResolvedValue(undefined),
-		process: mock().mockImplementation((_file: any, fn: (data: string) => string) => {
-			fn(""); // call the transform function
-			return Promise.resolve("");
-		}),
+		process: mock(fakeProcess(() => mockApp.vault)),
 		modifyBinary: mock().mockResolvedValue(undefined),
 		create: mock().mockResolvedValue(undefined),
 		createBinary: mock().mockResolvedValue(undefined),
@@ -150,12 +148,7 @@ beforeEach(() => {
 	mockApp.vault.getAbstractFileByPath.mockReset().mockReturnValue(null);
 	mockApp.vault.cachedRead.mockReset().mockResolvedValue("# Test\n\nContent");
 	mockApp.vault.read.mockReset().mockResolvedValue("# Test\n\nContent");
-	mockApp.vault.process
-		.mockReset()
-		.mockImplementation((_file: any, fn: (data: string) => string) => {
-			fn(""); // call the transform function
-			return Promise.resolve("");
-		});
+	mockApp.vault.process.mockReset().mockImplementation(fakeProcess(() => mockApp.vault));
 	(mockApi.pushNote as jest.Mock).mockReset().mockResolvedValue({ note: {}, chunks_indexed: 1 });
 	(mockApi.pushNotesBatch as jest.Mock).mockReset().mockRejectedValue({ status: 404 });
 	// Empty manifest default (no reconcileFromManifest action) so a catch-up not
@@ -3631,10 +3624,10 @@ describe("modifyFile active editor refresh", () => {
 		mockApp.vault.modify.mockReset();
 		mockApp.vault.modify.mockResolvedValue(undefined);
 		mockApp.vault.process.mockReset();
-		mockApp.vault.process.mockImplementation((_file: any, fn: (data: string) => string) => {
-			fn("");
-			return Promise.resolve("");
-		});
+		// These tests check that `modify` is not used: read the file, store nothing.
+		mockApp.vault.process.mockImplementation(async (file: any, fn: (data: string) => string) =>
+			fn(await mockApp.vault.cachedRead(file)),
+		);
 		(mockApi.pushNote as jest.Mock).mockReset();
 		(mockApi.pushNote as jest.Mock).mockResolvedValue({ note: {}, chunks_indexed: 1 });
 	});

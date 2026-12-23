@@ -16,6 +16,7 @@ import type { EngramApi } from "../src/api";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 // ---------------------------------------------------------------------------
 // Shared mock infrastructure (mirrors sync-crdt-gate.test.ts patterns)
@@ -60,9 +61,7 @@ const mockApp = {
 		trash: mock().mockResolvedValue(undefined),
 		rename: mock().mockResolvedValue(undefined),
 		getName: mock().mockReturnValue("Test Vault"),
-		process: mock().mockImplementation((_f: any, fn: (d: string) => string) =>
-			Promise.resolve(fn("")),
-		),
+		process: mock(fakeProcess(() => mockApp.vault)),
 	},
 	fileManager: { trashFile: mock().mockResolvedValue(undefined) },
 	workspace: { getActiveViewOfType: mock().mockReturnValue(null) },

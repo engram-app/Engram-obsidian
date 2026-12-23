@@ -26,6 +26,7 @@ import { NoteIdMap } from "../src/crdt/note-id-map";
 import { fnv1a, SyncEngine } from "../src/sync";
 import type { SyncedFileTable } from "../src/synced-file";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 /** Cast engine to access private syncState for test setup. */
 function seedSyncState(engine: SyncEngine, path: string, content: string, version?: number): void {
@@ -95,9 +96,7 @@ const mockApp = {
 		trash: mock().mockResolvedValue(undefined),
 		rename: mock().mockResolvedValue(undefined),
 		getName: mock().mockReturnValue("Test Vault"),
-		process: mock().mockImplementation((_f: any, fn: (d: string) => string) =>
-			Promise.resolve(fn("")),
-		),
+		process: mock(fakeProcess(() => mockApp.vault)),
 	},
 	fileManager: { trashFile: mock().mockResolvedValue(undefined) },
 	workspace: { getActiveViewOfType: mock().mockReturnValue(null) },

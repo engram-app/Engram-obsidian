@@ -4,6 +4,7 @@ import type { EngramApi } from "../src/api";
 import { CRDT_HEAD_CREATED, fnv1a, SyncEngine } from "../src/sync";
 import type { SyncProgress } from "../src/types";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 // Mock the API — mirrors the pattern from sync.test.ts
 const mockApi = {
@@ -36,10 +37,7 @@ const mockApp = {
 		getAbstractFileByPath: mock().mockReturnValue(null),
 		getFileByPath: mock().mockReturnValue(null) as jest.Mock,
 		modify: mock().mockResolvedValue(undefined),
-		process: mock().mockImplementation((_file: any, fn: (data: string) => string) => {
-			fn("");
-			return Promise.resolve("");
-		}),
+		process: mock(fakeProcess(() => mockApp.vault)),
 		modifyBinary: mock().mockResolvedValue(undefined),
 		create: mock().mockResolvedValue(undefined),
 		createBinary: mock().mockResolvedValue(undefined),

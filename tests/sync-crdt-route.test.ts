@@ -20,6 +20,7 @@ import {
 } from "../src/sync";
 import type { SyncedFileTable } from "../src/synced-file";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 // ---------------------------------------------------------------------------
 // routeModify unit tests (pure, no SyncEngine needed)
@@ -176,9 +177,7 @@ const mockApp = {
 		getAbstractFileByPath: mock().mockReturnValue(null),
 		getFileByPath: mock().mockReturnValue(null),
 		modify: mock().mockResolvedValue(undefined),
-		process: mock().mockImplementation((_f: any, fn: (d: string) => string) =>
-			Promise.resolve(fn("")),
-		),
+		process: mock(fakeProcess(() => mockApp.vault)),
 		modifyBinary: mock().mockResolvedValue(undefined),
 		create: mock().mockResolvedValue(undefined),
 		createBinary: mock().mockResolvedValue(undefined),
