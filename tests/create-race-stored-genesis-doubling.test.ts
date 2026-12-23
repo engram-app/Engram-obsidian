@@ -202,8 +202,9 @@ test("create race: a create racing a discovery write routes as server-known and 
 	expect(count(textOf(server))).toBe(1);
 	const local = textOf(await mgr.getDoc(SERVER_ID));
 	expect({ doc: count(local), disk: count(disk.get(PATH) ?? "") }).toEqual({ doc: 1, disk: 1 });
-	// No conflict copy, no rename, nothing trashed.
-	expect([...disk.keys()]).toEqual([PATH]);
+	// The text the user's create wrote is kept in one copy (#813); nothing renamed.
+	const others = [...disk].filter(([p]) => p !== PATH);
+	expect(others.map(([, text]) => text)).toEqual([PLUGIN_BODY]);
 	expect(app.vault.rename).not.toHaveBeenCalled();
 	expect(app.fileManager.renameFile).not.toHaveBeenCalled();
 	expect(app.fileManager.trashFile).not.toHaveBeenCalled();

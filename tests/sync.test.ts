@@ -91,18 +91,9 @@ const mockApp = {
 const mockSaveData = mock().mockResolvedValue(undefined);
 
 /** Helper: get the content that was written via vault.process or vault.modify */
+/** The text last stored: `fakeProcess` stores through `modify`, changes only. */
 function getWrittenContent(): string | undefined {
-	if (mockApp.vault.process.mock.calls.length > 0) {
-		const lastCall =
-			mockApp.vault.process.mock.calls[mockApp.vault.process.mock.calls.length - 1];
-		return lastCall[1](""); // call transform fn
-	}
-	if (mockApp.vault.modify.mock.calls.length > 0) {
-		const lastCall =
-			mockApp.vault.modify.mock.calls[mockApp.vault.modify.mock.calls.length - 1];
-		return lastCall[1];
-	}
-	return undefined;
+	return mockApp.vault.modify.mock.calls.at(-1)?.[1];
 }
 
 const activeEngines: SyncEngine[] = [];
@@ -3658,9 +3649,11 @@ describe("modifyFile active editor refresh", () => {
 		expect(mockApp.vault.process).toHaveBeenCalled();
 		expect(mockApp.vault.modify).not.toHaveBeenCalled();
 
-		// The transform function should return the new content
+		// The transform returns the new content over the text that was read, and
+		// leaves any other text alone (#813).
 		const transformFn = mockApp.vault.process.mock.calls[0][1];
-		expect(transformFn("anything")).toBe("new content from server");
+		expect(transformFn("old content")).toBe("new content from server");
+		expect(transformFn("saved meanwhile")).toBe("saved meanwhile");
 	});
 
 	test("falls back to vault.modify when vault.process is unavailable", async () => {
@@ -3746,6 +3739,8 @@ describe("SyncEngine Obsidian API best practices", () => {
 			mockApp.vault.getFileByPath.mockReturnValueOnce(existingFile);
 			mockApp.vault.cachedRead.mockClear();
 			mockApp.vault.read.mockClear();
+			// Once for the check, once for the compare inside `process`.
+			mockApp.vault.cachedRead.mockResolvedValueOnce("local content");
 			mockApp.vault.cachedRead.mockResolvedValueOnce("local content");
 
 			await engine.applySyncChange(

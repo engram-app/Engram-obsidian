@@ -299,15 +299,16 @@ test("a CRLF file takes an update, and a late line", async () => {
 	await crlf.end();
 });
 
-test("text no sync ever saw, with no merge base, is kept as a copy", async () => {
+test("an edit already on disk, with no merge base, goes in before the update", async () => {
 	const n = await synced();
 	await n.reg.setMergeBase(n.id, null);
 	n.disk.set(n.path, "something else\n");
 	n.server.getText("content").insert(0, "from the server\n");
 	await n.room();
 	await settle(120);
-	expect(n.copies).toEqual(["something else\n"]);
-	expect(n.disk.get(n.path)).toBe(`from the server\n${BODY}`);
+	// Read before the merge (#831): the doc holds only the old text then.
+	expect(n.copies).toEqual([]);
+	expect(n.disk.get(n.path)).toBe("from the server\nsomething else\n");
 	await n.end();
 });
 
@@ -438,7 +439,8 @@ test("a copied catch-up edit the user goes on typing in keeps the new text", asy
 	await n.room();
 	await settle(120);
 	const disk = n.disk.get(n.path) as string;
-	expect([disk, ...n.copies].join("")).toContain(LATE);
+	// The update's word goes in where "first" was, at the end of the line (#831).
+	expect([disk, ...n.copies].join("")).toContain(LATE.trim());
 	await n.end();
 });
 
@@ -547,5 +549,227 @@ test("the put-back text is not overwritten without a new copy", async () => {
 	n.engine.handleModify(n.file);
 	await settle(120);
 	expect([n.disk.get(n.path), ...n.copies].join("")).toContain("mine");
+	await n.end();
+});
+
+/** Every read takes `ms`, as on a phone or a network drive. */
+function slowReads(n: Awaited<ReturnType<typeof synced>>, ms = 20) {
+	for (const name of ["cachedRead", "read"] as const) {
+		const read = n.app.vault[name];
+		n.app.vault[name] = async (f: any) => {
+			const text = await read(f);
+			await settle(ms);
+			return text;
+		};
+	}
+}
+
+/** The server's doc once it has what this device's doc holds. */
+async function onServer(n: Awaited<ReturnType<typeof synced>>) {
+	Y.applyUpdate(n.server, await n.reg.encodeStateAsUpdate(n.id));
+	return n.server.getText("content").toString();
+}
+
+for (const event of [true, false]) {
+	test(`slow reads: a line saved at any moment of an update is kept once (event: ${event})`, async () => {
+		for (let at = 0; at <= 200; at += 10) {
+			const n = await synced();
+			slowReads(n);
+			const update = n.update(0, "from the server\n").catch(() => {});
+			await settle(at);
+			n.disk.set(n.path, `${n.disk.get(n.path)}${LATE}`);
+			if (event) n.engine.handleModify(n.file);
+			await update;
+			await settle(150);
+			// Saved after the write: an ordinary edit, sent by its own event.
+			if (!event) n.engine.handleModify(n.file);
+			await settle(150);
+			const want = `from the server\n${BODY}${LATE}`;
+			expect({ at, disk: n.disk.get(n.path) }).toEqual({ at, disk: want });
+			expect({ at, server: await onServer(n) }).toEqual({ at, server: want });
+			expect({ at, copies: n.copies }).toEqual({ at, copies: [] });
+			await n.end();
+		}
+	}, 60_000);
+}
+
+test("two saves in a row, each during a try of the write, are both merged", async () => {
+	const n = await synced();
+	n.onWrite((k, now) => (k <= 2 ? `${now}line ${k}\n` : undefined));
+	await n.update(0, "from the server\n");
+	await settle(120);
+	const want = `from the server\n${BODY}line 1\nline 2\n`;
+	expect(n.disk.get(n.path)).toBe(want);
+	expect(await onServer(n)).toBe(want);
+	expect(n.copies).toEqual([]);
+	await n.end();
+});
+
+test("typing on in a line the server changed makes one copy, not one per save", async () => {
+	const n = await synced();
+	const words = ["m", "mi", "min", "mine"].map((w) => `# Note\n\n${w}\n`);
+	n.onWrite((k) => words[k - 1]);
+	n.server.getText("content").delete(8, 5);
+	await n.update(8, "theirs").catch(() => {});
+	await settle(150);
+	n.engine.handleModify(n.file);
+	await settle(150);
+	const all = [n.disk.get(n.path) as string, ...n.copies].join("\n");
+	expect(all).toContain("mine");
+	expect(all).toContain("theirs");
+	expect(n.copies.length).toBeLessThanOrEqual(1);
+	expect(await n.reg.projectedText(n.id)).toBe(n.disk.get(n.path) as string);
+	await n.end();
+});
+
+test("another sync tool replaces the file: seen past Obsidian's cache, and merged", async () => {
+	const n = await synced();
+	let cache = n.disk.get(n.path) as string; // refreshed by Obsidian's watcher only
+	n.app.vault.cachedRead = async () => cache;
+	n.app.vault.read = async (f: any) => (cache = n.disk.get(f.path) as string);
+	n.disk.set(n.path, BODY + LATE);
+	await n.update(0, "from the server\n");
+	await settle(120);
+	const want = `from the server\n${BODY}${LATE}`;
+	expect(n.disk.get(n.path)).toBe(want);
+	expect(await onServer(n)).toBe(want);
+	expect(n.copies).toEqual([]);
+	await n.end();
+});
+
+test("a sync tool that puts its own text back every time does not loop", async () => {
+	const n = await synced();
+	const tool = BODY + LATE;
+	n.onWrite(() => tool);
+	await n.update(0, "from the server\n").catch(() => {});
+	await settle(300);
+	const writes = n.writes();
+	expect(writes).toBeLessThanOrEqual(12);
+	await settle(300);
+	expect(n.writes()).toBe(writes); // quiet: nobody writes on their own
+	const doc = await n.reg.projectedText(n.id);
+	expect(count(doc, LATE)).toBe(1);
+	expect(count(doc, "from the server\n")).toBe(1);
+	expect(n.copies.length).toBeLessThanOrEqual(1);
+	await n.end();
+});
+
+for (const who of ["the user", "another program"]) {
+	test(`open in a pane: a line ${who} saves while new properties are written is kept`, async () => {
+		const n = await synced(undefined, FM);
+		const { open, end } = openEditors(n as any);
+		const pane = open(n.path);
+		await settle();
+		const before = n.writes();
+		let late = false;
+		n.onWrite((k, now) => {
+			if (k !== before + 1) return undefined;
+			late = true;
+			if (who === "the user") {
+				pane.type(pane.text().length, LATE);
+				pane.save();
+				return n.disk.get(n.path);
+			}
+			setTimeout(() => {
+				pane.fileChanged(); // Obsidian loads what changed on disk
+				n.engine.handleModify(n.file);
+			}, 20);
+			return now + LATE;
+		});
+		seedContentInto(n.server, n.server.getText("content"), FM.replace("a\n", "b\n"), true);
+		await n.room();
+		await settle(500);
+		pane.save();
+		await settle(120);
+		expect(late).toBe(true);
+		const want = FM.replace("a\n", "b\n") + LATE;
+		expect(n.disk.get(n.path)).toBe(want);
+		expect(await n.reg.projectedText(n.id)).toBe(want);
+		expect(pane.text()).toBe(want);
+		expect(n.copies).toEqual([]);
+		pane.close();
+		end();
+		await n.end();
+	});
+}
+
+test("a file no sync has recorded: text that lands under the write is kept", async () => {
+	const n = await synced();
+	n.engine.syncState.delete(n.path);
+	n.onWrite((k, now) => (k === 1 ? now + LATE : undefined));
+	await n.engine.flushFromCrdt(n.path, "x");
+	await n.room();
+	await settle(120);
+	n.server.getText("content").insert(0, "from the server\n");
+	n.engine.syncState.delete(n.path);
+	const next = n.writes() + 1;
+	n.onWrite((k, now) => (k === next ? `${now}again\n` : undefined));
+	await n.room();
+	await settle(120);
+	expect([n.disk.get(n.path), ...n.copies].join("")).toContain("again\n");
+	expect(n.disk.get(n.path)).toContain("from the server\n");
+	await n.end();
+});
+
+/** The writes that do not come from `writeCrdtNote`'s own read of the file. */
+test("a note sync keeps without a doc (REST only): a late line gets one copy", async () => {
+	const n = await synced();
+	n.engine.isCrdtEligiblePath = () => false;
+	n.onWrite((k, now) => (k === 1 ? now + LATE : undefined));
+	await n.engine.applyChange(row(n, "theirs\n"));
+	expect(n.disk.get(n.path)).toBe("theirs\n");
+	expect(n.copies).toEqual([BODY + LATE]);
+	await n.end();
+});
+
+test("a file that appears under the create of a new note is kept as one copy", async () => {
+	const n = await synced();
+	const path = `Late/${++seq}.md`;
+	n.map.set(path, `raced-${seq}`);
+	const create = n.app.vault.create;
+	n.app.vault.create = async (p: string, text: string) => {
+		if (p === path && !n.disk.has(path)) await create(path, "made by hand\n");
+		return create(p, text);
+	};
+	await n.engine.flushFromCrdt(path, "theirs\n");
+	expect(n.disk.get(path)).toBe("theirs\n");
+	expect(n.copies).toEqual(["made by hand\n"]);
+	await n.end();
+});
+
+test("a file our own folder move carried away: a late line is merged", async () => {
+	const n = await synced();
+	const old = "Old/gone.md";
+	n.engine.fileMovedByPendingOp = (p: string) => (p === old ? n.file : null);
+	n.server.getText("content").insert(0, "from the server\n");
+	n.engine.syncBlocked = true; // the update is in the doc, its write is not done
+	await n.room().catch(() => {});
+	n.engine.syncBlocked = false;
+	const next = n.writes() + 1;
+	n.onWrite((k, now) => (k === next ? now + LATE : undefined));
+	const wrote = await n.engine.createFileWithFolders(old, "x", () => n.reg.projectedText(n.id));
+	const want = `from the server\n${BODY}${LATE}`;
+	expect(wrote?.disk).toBe(want);
+	expect(n.disk.get(n.path)).toBe(want);
+	expect(n.copies).toEqual([]);
+	await n.end();
+});
+
+test("a file that follows its note's new name: a late line is kept", async () => {
+	const n = await synced();
+	const next = n.writes() + 1;
+	n.onWrite((k, now) => (k === next ? now + LATE : undefined));
+	const mine = `${BODY}mine\n`;
+	n.disk.set(n.path, mine);
+	n.engine.baseStore = { get: () => ({ content: BODY }), rename() {}, delete() {}, set() {} };
+	const kept = await n.engine.keepUnpushedEditOnMove(
+		n.path,
+		n.path,
+		n.file,
+		`from the server\n${BODY}`,
+		mine,
+	);
+	expect(kept).toBe(`from the server\n${mine}${LATE}`);
+	expect(n.disk.get(n.path)).toBe(kept);
 	await n.end();
 });
