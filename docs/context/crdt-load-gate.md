@@ -78,10 +78,13 @@ Text that lands while the interlock works gets another round
 (at most 5) and goes into the same copy, and the write itself only replaces the
 text the interlock saw.
 A copy is an ordinary file: the user may edit, rename or delete it while the note
-still waits. So a remembered copy proves nothing. `keepHeldText` and
-`captureDiskDriftBeforeRemote` read the file (`copyHolds`) before they count a text
-as kept, and `growCopy` compares and writes in one step. A copy that is gone or
-changed is the user's: it is left alone and a new one is made.
+still waits, and another plugin may add an id to every new note. So a remembered
+copy proves nothing. `keepHeldText` and `captureDiskDriftBeforeRemote` read the file
+(`copyHolds`) before they count a text as kept: it must hold the whole text in one
+piece, whatever was added around it. `growCopy` compares exactly and writes in one
+step, so a copy anyone touched is never written again. A copy that is gone or lacks
+the text gets a new one beside it, at most two per text (`MAX_COPIES_PER_TEXT`):
+after that the note waits, unwritten, and the Sync Center says so.
 Until that is settled the row says `unbanked: "undecided"`: no disk text is
 diffed into the doc, and whoever writes the file next, also after a restart,
 runs the interlock first. A file typed here and closed before its upload is not

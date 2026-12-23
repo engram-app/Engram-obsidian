@@ -38,7 +38,7 @@ import {
 } from "./crdt/frontmatter-codec";
 import { merge3 } from "./crdt/lca-merge";
 import { toLf } from "./crdt/line-endings";
-import { holdsAllOf } from "./crdt/live/live-binding-decisions";
+import { holdsAllOf, holdsInOnePiece } from "./crdt/live/live-binding-decisions";
 import type { NoteIdMap } from "./crdt/note-id-map";
 import type { ProviderRegistry } from "./crdt/provider-registry";
 import { encodeUpdateFrame, fromB64, toB64 } from "./crdt/wire";
@@ -499,6 +499,10 @@ interface LoadResolution {
 const EMPTY_CANVAS = '{"nodes":[],"edges":[]}';
 /** How often the load interlock looks again when the file changes under it. */
 const HELD_TEXT_ROUNDS = 5;
+
+/** Copies made of one held text before the note waits instead: another plugin
+ *  that rewrites every new file would get one more on every try. */
+const MAX_COPIES_PER_TEXT = 2;
 const DEGRADED_NOTICE_DURATION_MS = 10_000;
 
 // Re-exported so existing importers keep working; the implementation moved to
@@ -3875,7 +3879,7 @@ export class SyncEngine {
 		}
 		const normalized = at();
 		if (!this.needsColdReconcile(normalized, disk)) return true; // in-sync / no baseline
-		// A conflict copy holds exactly this text, and it is still what disk holds.
+		// A conflict copy holds this text, and it is still what disk holds.
 		const kept = this.copiedDisk.get(noteId);
 		if (
 			kept?.hash === fnv1a(disk) &&
@@ -4036,7 +4040,7 @@ export class SyncEngine {
 			if (disk === handled) {
 				const kept = base !== null || holdsAllOf(toLf(server), toLf(disk));
 				if (kept || (await this.keptCopyStands(normalized, disk))) return done;
-				handled = null; // the user took the copy: this text needs a new one
+				handled = null; // gone, or changed: this text needs a new one
 			}
 			if (handled !== null && base !== null) return { ...done, typing: true };
 			if (handled === null) {
@@ -4162,54 +4166,66 @@ export class SyncEngine {
 	 *  fan-out), and both writers must wait for one copy, not make two. */
 	private readonly heldCopies = this.track(
 		["vault", "destroy"],
-		new Map<string, { text: string; copy: Promise<string> }>(),
+		new Map<string, { text: string; copy: Promise<string>; made: number }>(),
 	);
 
-	/** One copy per text: the earlier one when it is still the file we wrote and
-	 *  holds `disk`. The same text with more typed into it goes into that copy.
-	 *  A copy the user changed, renamed or deleted is theirs: a new one is made. */
+	/** One copy per text: the earlier one while it holds all of `disk`, also with
+	 *  something added around it. The same text with more typed into it goes into
+	 *  that copy when nobody touched it. A copy that was renamed or deleted, or
+	 *  lacks the text, is not ours any more: a new one is made, at most
+	 *  `MAX_COPIES_PER_TEXT` for one text. After that this throws and the note
+	 *  waits, unwritten, until its text changes or the app restarts. */
 	private keepHeldText(normalized: string, disk: string): Promise<string> {
 		const before = this.heldCopies.get(normalized);
-		const copy = (async () => {
+		const held = { text: disk, copy: Promise.resolve(""), made: 0 };
+		held.copy = (async () => {
 			const prior = await before?.copy.then(
 				(path) => ({ path, text: before.text }),
 				() => null,
 			);
+			if (before?.text === disk) held.made = before.made;
 			if (prior?.text === disk && (await this.copyHolds(prior.path, disk))) return prior.path;
 			const grown = prior && prior.text !== disk && holdsAllOf(toLf(disk), toLf(prior.text));
 			const saved = grown ? null : await this.savedCopy(normalized, disk);
-			return (
-				saved ?? this.writeDriftConflictCopy(normalized, disk, grown ? prior : undefined)
+			if (saved !== null) return saved;
+			if (held.made >= MAX_COPIES_PER_TEXT)
+				throw new Error("another app keeps changing the copies of this note");
+			const path = await this.writeDriftConflictCopy(
+				normalized,
+				disk,
+				grown ? prior : undefined,
 			);
+			held.made++;
+			return path;
 		})();
-		const held = { text: disk, copy };
 		this.heldCopies.set(normalized, held);
 		// The next write retries, from the copy there was: forgotten, a copy that
 		// cannot be read for now would get another one beside it each time.
-		void copy.catch(() => {
+		void held.copy.catch(() => {
 			if (this.heldCopies.get(normalized) !== held) return;
 			if (before) this.heldCopies.set(normalized, before);
 			else this.heldCopies.delete(normalized);
 		});
-		return copy;
+		return held.copy;
 	}
 
-	/** Is `text` in the file at `path` now? A copy is an ordinary file the user
-	 *  can edit, rename or delete, so what we once wrote there proves nothing.
+	/** Is all of `text` in the file at `path` now (`holdsInOnePiece`)? A copy is an
+	 *  ordinary file the user and other plugins can edit, rename or delete, so
+	 *  what we once wrote there proves nothing.
 	 *  Throws when the file is there and cannot be read: that is no answer. */
-	private async copyHolds(path: string, text: string): Promise<boolean> {
+	private async copyHolds(path: string, text: string, wholeLines = false): Promise<boolean> {
 		const file = this.app.vault.getFileByPath(path);
 		if (!file) return false;
 		try {
-			return (await this.app.vault.read(file)) === text;
+			return holdsInOnePiece(await this.app.vault.read(file), text, wholeLines);
 		} catch (e) {
 			if (this.app.vault.getFileByPath(path)) throw e;
 			return false; // deleted meanwhile
 		}
 	}
 
-	/** Is the copy made for `disk` (it may hold more, an editor's text) still the
-	 *  file we wrote? Asked last before the write that replaces `disk`. */
+	/** Does the copy made for `disk` (of the same text or more, an editor's) still
+	 *  hold what we wrote? Asked last before the write that replaces `disk`. */
 	private async keptCopyStands(normalized: string, disk: string): Promise<boolean> {
 		const held = this.heldCopies.get(normalized);
 		if (!held || (held.text !== disk && !holdsAllOf(toLf(held.text), toLf(disk)))) return false;
@@ -4217,14 +4233,14 @@ export class SyncEngine {
 		return path !== null && this.copyHolds(path, held.text).catch(() => false);
 	}
 
-	/** A copy of exactly this text that lies beside the file, made in an earlier
+	/** A copy holding this text, as whole lines, that lies beside the file: made in an earlier
 	 *  session (killed before the file itself was written) or for an earlier text.
 	 *  Looked for, not remembered: a row is saved later than the copy. */
 	private async savedCopy(normalized: string, text: string): Promise<string | null> {
 		const { prefix } = conflictCopyName(normalized, "");
 		for (const f of this.app.vault.getFileByPath(normalized)?.parent?.children ?? []) {
 			if (!(f instanceof TFile) || !f.path.startsWith(prefix)) continue;
-			if (await this.copyHolds(f.path, text).catch(() => false)) return f.path;
+			if (await this.copyHolds(f.path, text, true).catch(() => false)) return f.path;
 		}
 		return null;
 	}

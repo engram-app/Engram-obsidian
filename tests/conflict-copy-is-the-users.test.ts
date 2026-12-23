@@ -7,8 +7,9 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { diff_match_patch } from "diff-match-patch";
 import * as Y from "yjs";
-import { holdsAllOf } from "../src/crdt/live/live-binding-decisions";
+import { holdsAllOf, holdsInOnePiece } from "../src/crdt/live/live-binding-decisions";
 import { seedContentInto } from "../src/crdt/note-seed";
+import { fnv1a } from "../src/sync";
 import { fmVault } from "./helpers/first-sync-fm";
 import { BASE, device, PATH, tick } from "./helpers/room-device";
 
@@ -77,12 +78,21 @@ async function locked() {
 	return { ...d, id, lock, unlock };
 }
 
-/** The user's file is as they left it, and this device's text is in another. */
+/** Does the user's version of the copy, still in its place, hold all of `mine`?
+ *  Then no other copy is needed. */
+const usersCopyHolds = (users: [string, string][], mine: string) =>
+	users.some(([p, text]) => p.startsWith("Race/Copy (conflict ") && text.includes(mine));
+
+/** The user's file is as they left it, and this device's text is in it or in another. */
 function bothKept(disk: Map<string, string>, users: [string, string][], mine: string) {
 	for (const [path, text] of users) expect(disk.get(path)).toBe(text);
 	const others = [...disk].filter(([p]) => !users.some(([u]) => u === p));
-	expect(others.map(([, text]) => text)).toContain(mine);
+	if (!usersCopyHolds(users, mine)) expect(others.map(([, text]) => text)).toContain(mine);
 }
+
+/** The note, the user's file, and a copy of ours when theirs does not do. */
+const filesFor = (users: [string, string][], mine: string) =>
+	1 + users.length + (usersCopyHolds(users, mine) ? 0 : 1);
 
 describe("a new note whose file is locked after its copy was made", () => {
 	test.each(cases)("the user %s, typed %j in the note", async (how, typed) => {
@@ -98,7 +108,7 @@ describe("a new note whose file is locked after its copy was made", () => {
 		expect(d.disk.get(P)).toBe(API);
 		bothKept(d.disk, users, MINE + typed);
 		expect([...d.disk.keys()]).toEqual(before);
-		expect(before.length).toBe(2 + users.length);
+		expect(before.length).toBe(filesFor(users, MINE + typed));
 		await d.reg.destroyAll();
 	});
 
@@ -118,7 +128,7 @@ describe("a new note whose file is locked after its copy was made", () => {
 		expect(next.disk.get(P)).toBe(API);
 		bothKept(next.disk, users, MINE + typed);
 		expect([...next.disk.keys()]).toEqual(before);
-		expect(before.length).toBe(2 + users.length);
+		expect(before.length).toBe(filesFor(users, MINE + typed));
 		await next.reg.destroyAll();
 	});
 
@@ -246,7 +256,9 @@ describe("a synced note edited here, with the server's text still on its way", (
 		for (let seq = 3; seq < 7; seq++) await d.row("their text", `s${seq}`, seq);
 		await tick(5);
 		for (const [path, text] of users) expect(d.disk.get(path)).toBe(text);
-		expect(d.disk.size).toBe(2 + users.length); // the note, one copy, theirs
+		const holds = users.some(([p, t]) => p.includes(" (conflict ") && t.includes(EDIT + typed));
+		const theirs = holds && !users[0][0].startsWith("Archive/");
+		expect(d.disk.size).toBe((theirs ? 1 : 2) + users.length); // the note, theirs, our copy
 		d.answers();
 		d.remote();
 		await d.row(`R2 REMOTE ${BASE}`, "s9", 9);
@@ -283,6 +295,151 @@ describe("a synced note edited here, with the server's text still on its way", (
 		expect([...d.disk.values()]).toEqual([EDIT]);
 		expect(d.engine.heldCopies.size).toBe(0);
 	});
+});
+
+/** Another plugin that changes every new note as soon as it is made. */
+function onNewNotes(vault: any, disk: Map<string, string>, change: (text: string) => string) {
+	const create = vault.create;
+	vault.create = async (p: string, text: string) => {
+		const file = await create(p, text);
+		disk.set(p, change(text));
+		return file;
+	};
+}
+
+describe("another plugin changes every new note", () => {
+	/** `new`: made here, undecided. `synced`: a first load over an unsent edit. */
+	function note(kind: string, mine = MINE) {
+		const d = fmVault({ [P]: mine }, kind === "new" ? Date.now() + 60_000 : 1_000);
+		if (kind === "synced")
+			d.engine.importSyncState({ [P]: { hash: fnv1a("# Raced\n\nold\n"), crdtHead: "h0" } });
+		return { ...d, id: d.ids.get(P) as string };
+	}
+	const adds: [string, string, (t: string) => string][] = [
+		["an id on top", MINE, (t) => `---\nid: 1\n---\n${t}`],
+		["a date below", MINE, (t) => `${t}2026-12-23\n`],
+		["an id on the last line", MINE.trimEnd(), (t) => `${t} ^id1`],
+		[
+			"LF line ends and an id",
+			MINE.replace(/\n/g, "\r\n"),
+			(t) => `id\n${t.replace(/\r/g, "")}`,
+		],
+	];
+	test.each(["new", "synced"].flatMap((k) => adds.map((a) => [k, ...a] as const)))(
+		"%s note, it adds %s: one copy, and the note is written",
+		async (kind, _what, mine, change) => {
+			const d = note(kind, mine);
+			onNewNotes(d.app.vault, d.disk, change);
+			await d.reg.applyRemoteUpdate(d.id, stateOf(API), 0);
+			expect(d.disk.get(P)).toBe(API);
+			expect(d.copies).toEqual([change(mine)]);
+			await d.reg.destroyAll();
+		},
+	);
+
+	test("a copy that got an id is found again after a restart", async () => {
+		const d = await locked();
+		const withId = `---\nid: 1\n---\n${MINE}`;
+		d.disk.set(copiesOf(d.disk)[0], withId);
+		const next = fmVault(Object.fromEntries(d.disk), 1_000, d.ids);
+		next.engine.importSyncState(JSON.parse(JSON.stringify(d.engine.exportSyncState())));
+		expect(await next.engine.settleUndecided(d.id)).toBe(true);
+		expect(next.copies).toEqual([withId]);
+		await d.reg.destroyAll();
+		await next.reg.destroyAll();
+	});
+
+	test("a longer word in an older copy is not the text", async () => {
+		const d = note("new", "ok\n");
+		const old = "Race/Copy (conflict 2026-01-01T00-00-00-000Z).md";
+		d.app.vault.create(old, "a book\nlook\n");
+		await d.reg.applyRemoteUpdate(d.id, stateOf(API), 0);
+		expect(d.copies).toEqual(["a book\nlook\n", "ok\n"]);
+		await d.reg.destroyAll();
+	});
+
+	const rewrites: [string, (t: string) => string][] = [
+		["one letter", (t) => t.replace("plugin", "Plugin")],
+		["a word put into the middle", (t) => t.replace("content", "content (new)")],
+		["blank", () => " \n"],
+	];
+	test.each(
+		["at once", "a moment later"].flatMap((w) => rewrites.map((r) => [w, ...r] as const)),
+	)(
+		"it rewrites the text (%s, %s): two copies at most, the note waits and says so",
+		async (when, _what, change) => {
+			const d = note("new");
+			if (when === "at once") onNewNotes(d.app.vault, d.disk, change);
+			else
+				d.app.vault.process = async () => {
+					throw new Error("EBUSY");
+				};
+			await d.reg.applyRemoteUpdate(d.id, stateOf(API), 0).catch(() => {});
+			for (let i = 0; i < 6; i++) {
+				for (const c of copiesOf(d.disk))
+					if (d.disk.get(c) === MINE) d.disk.set(c, change(MINE));
+				expect(await d.engine.settleUndecided(d.id)).toBe(false);
+			}
+			expect(d.copies).toEqual([change(MINE), change(MINE)]);
+			expect(d.disk.get(P)).toBe(MINE);
+			expect(d.engine.issues.get(P)?.category).toBe("copy_failed");
+			await d.reg.destroyAll();
+		},
+	);
+
+	test("after it stops, the next edit of the note gets its copy and settles", async () => {
+		const d = note("new");
+		const create = d.app.vault.create;
+		onNewNotes(d.app.vault, d.disk, (t) => t.toUpperCase());
+		await d.reg.applyRemoteUpdate(d.id, stateOf(API), 0).catch(() => {});
+		expect(d.copies).toHaveLength(2);
+		d.app.vault.create = create;
+		d.disk.set(P, `${MINE}more\n`);
+		expect(await d.engine.settleUndecided(d.id)).toBe(true);
+		expect(d.copies.at(-1)).toBe(`${MINE}more\n`);
+		expect(d.engine.issues.get(P)).toBeUndefined();
+		await d.reg.destroyAll();
+	});
+
+	test("the file is locked and each copy gets a line later: one copy", async () => {
+		const d = await locked();
+		for (let i = 0; i < 6; i++) {
+			for (const c of copiesOf(d.disk)) d.disk.set(c, `${d.disk.get(c)}touched\n`);
+			await d.engine.settleUndecided(d.id);
+		}
+		expect(d.copies).toEqual([`${MINE}${"touched\n".repeat(6)}`]);
+		await d.reg.destroyAll();
+	});
+});
+
+test("a blank text is held by no other file", () => {
+	expect(holdsInOnePiece("anything\n\nelse\n", "\n")).toBe(false);
+	expect(holdsInOnePiece("anything", "")).toBe(false);
+	expect(holdsInOnePiece("\n", "\n")).toBe(true);
+});
+
+test("a long text against a different one that could be in it does not block for a second", () => {
+	const words = "the of and to in is that for it was on are as with his they at be this".split(
+		" ",
+	);
+	const text = (length: number, seed: number) => {
+		let [s, out] = [seed, ""];
+		while (out.length < length) {
+			s = (s * 1103515245 + 12345) & 0x7fffffff;
+			out += `${words[(s >> 8) % words.length]} `;
+		}
+		return out;
+	};
+	const [long, short] = [text(1_000_000, 1), text(50_000, 99)];
+	const diff = spyOn(diff_match_patch.prototype, "diff_main");
+	try {
+		const start = Date.now();
+		expect(holdsAllOf(long, short)).toBe(false);
+		expect(diff.mock.calls[0]?.[3]).toBeLessThanOrEqual(Date.now() + 200);
+		expect(diff.mock.calls[0]?.[3]).toBeGreaterThanOrEqual(start);
+	} finally {
+		diff.mockRestore();
+	}
 });
 
 test("two different long texts are told apart without a full diff", () => {
