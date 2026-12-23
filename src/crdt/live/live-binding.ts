@@ -398,7 +398,9 @@ export class LiveBindingValue implements PluginValue {
 		this.hydrated = false;
 		if (!path) return;
 		const file = editorOwner(this.editor)?.file ?? null;
-		this.awaitingFile =
+		// A re-attach (an id change, a new doc) does not load the file: a wait goes
+		// on, or text typed into it would pass for the note's and replace the doc.
+		this.awaitingFile ||=
 			this.loadedFile === null ? editorIsBlanked(this.editor) : this.loadedFile !== file;
 		if (!this.awaitingFile) this.loadedFile = file;
 		if (!coordinator) return;
@@ -739,7 +741,6 @@ export class LiveBindingValue implements PluginValue {
 		this.noteId = null;
 		this.ready = false;
 		this.dirtySinceAttach = false;
-		this.awaitingFile = false;
 		this.preEditText = null;
 		this.boundCoordinator = null;
 		this.path = null;

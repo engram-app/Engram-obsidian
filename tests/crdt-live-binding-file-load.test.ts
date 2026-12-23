@@ -264,3 +264,23 @@ test("a loaded note the user just emptied stays live across an id change", async
 	expect(adopted.text.toJSON()).toBe("new");
 	ed.binding.destroy();
 });
+
+test("typing before the load does not replace the note when its id changes", async () => {
+	const { text } = noteDoc(NOTE);
+	const adopted = noteDoc(NOTE);
+	ids.set(adopted.text, "server-id");
+	const ed = open(text, null);
+	await tick();
+	ed.type("x");
+	ed.adoptId(adopted.text);
+	ed.type("y"); // this same update re-attaches, still before the load
+	await tick();
+	expect(adopted.text.toJSON(), "every device would lose the body").toBe(BODY);
+	expect(ed.shown(), "a body-only paint is mirrored to the note's other panes").toBe("xy");
+	ed.load(NOTE);
+	await tick();
+	expect(ed.shown()).toBe(NOTE);
+	ed.type("typed\n");
+	expect(adopted.text.toJSON()).toBe(`${BODY}typed\n`);
+	ed.binding.destroy();
+});
