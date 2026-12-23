@@ -326,3 +326,18 @@ test("a CRLF file ends the wait when it loads", async () => {
 	expect(next.text.toJSON()).toBe(`${BODY}typed\n`);
 	ed.binding.destroy();
 });
+
+test.each(["on open", "while live"])(
+	"a body added %s to a properties-only note does not break the closing fence",
+	async (when) => {
+		const block = NOTE.slice(0, -BODY.length - 1); // no line break after the fence
+		const { text } = noteDoc(block);
+		if (when === "on open") text.insert(0, "remote\n");
+		const ed = open(text, block, block);
+		await tick();
+		if (when === "while live") text.insert(0, "remote\n");
+		expect(ed.shown()).toBe(`${block}\nremote\n`);
+		expect(text.toJSON()).toBe("remote\n");
+		ed.binding.destroy();
+	},
+);

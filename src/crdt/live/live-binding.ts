@@ -52,6 +52,7 @@ import {
 	decideLoadedReconcile,
 	decideReconcile,
 	type EditorOwnerInfo,
+	fenceGap,
 	fmCreationBodyDiff,
 	frontmatterPrefixLen,
 	needsReattach,
@@ -62,12 +63,17 @@ import {
 /** Interval for the drift backstop. */
 const DRIFT_CHECK_MS = 3000;
 
-/** Shift CM change offsets by `n` (0 leaves them untouched). Used to map body-Y.Text
- *  coordinates to the editor's coordinates when a frontmatter block occupies the
- *  first `n` chars of the CM document (Source mode). */
-function shiftChanges(changes: CmChangeSpec[], n: number): CmChangeSpec[] {
+/** Shift CM change offsets past `block` ("" leaves them untouched). Used to map
+ *  body-Y.Text coordinates to the editor's coordinates when a frontmatter block
+ *  starts the CM document (Source mode). */
+function shiftChanges(changes: CmChangeSpec[], block: string): CmChangeSpec[] {
+	const n = block.length;
 	if (n === 0) return changes;
-	return changes.map((c) => ({ from: c.from + n, to: c.to + n, insert: c.insert }));
+	const shifted = changes.map((c) => ({ from: c.from + n, to: c.to + n, insert: c.insert }));
+	// A block with no line break at its end is the whole text: the first insert follows it.
+	const first = shifted.find((c) => c.insert !== "");
+	if (first) first.insert = fenceGap(block, first.insert) + first.insert;
+	return shifted;
 }
 
 /** Editor (LF view) forward edits mapped onto a doc that may hold a CR. */
@@ -533,7 +539,8 @@ export class LiveBindingValue implements PluginValue {
 	 *  frontmatter block, annotated so update() does not echo them back. */
 	private paintEditor(changes: CmChangeSpec[], prefix: number): void {
 		if (changes.length === 0) return;
-		syncDispatch(this.editor, shiftChanges(changes, prefix));
+		const block = this.editor.state.doc.toString().slice(0, prefix);
+		syncDispatch(this.editor, shiftChanges(changes, block));
 	}
 
 	/** Apply BODY-coordinate changes into the Y.Text under our own origin (so the
@@ -635,7 +642,10 @@ export class LiveBindingValue implements PluginValue {
 					const merged = merge3(docText, now.slice(p), editorText);
 					const target = merged.clean ? merged.text : editorText;
 					this.editor.dispatch({
-						changes: shiftChanges(textDiffToChangeSpec(now.slice(p), target), p),
+						changes: shiftChanges(
+							textDiffToChangeSpec(now.slice(p), target),
+							now.slice(0, p),
+						),
 					});
 				});
 			});
@@ -720,7 +730,10 @@ export class LiveBindingValue implements PluginValue {
 			);
 			try {
 				this.editor.dispatch({
-					changes: shiftChanges(textDiffToChangeSpec(editorText, docText), prefix),
+					changes: shiftChanges(
+						textDiffToChangeSpec(editorText, docText),
+						fullText.slice(0, prefix),
+					),
 					annotations: [ySyncAnnotation.of(this.editor)],
 				});
 			} catch (err) {

@@ -5,7 +5,7 @@
 //
 // Derived from No-Instructions/Relay (MIT); see THIRD-PARTY-NOTICES.md.
 import type { EditorView } from "@codemirror/view";
-import { frontmatterPrefixLen } from "./live-binding-decisions";
+import { fenceGap, frontmatterPrefixLen } from "./live-binding-decisions";
 
 export function getEditorViewForLeaf(view: unknown): EditorView | null {
 	const cm = (view as { editor?: { cm?: unknown } })?.editor?.cm;
@@ -28,9 +28,7 @@ export function setPreviewRendered(view: unknown, body: string): boolean {
 	try {
 		const shown = pm.renderer.text ?? "";
 		const block = shown.slice(0, frontmatterPrefixLen(shown));
-		// A closing fence at the end of the text has no line break of its own.
-		const gap = block !== "" && body !== "" && !block.endsWith("\n") ? "\n" : "";
-		pm.renderer.set(block + gap + body);
+		pm.renderer.set(block + fenceGap(block, body) + body);
 		// Only trigger onInternalDataChange when the CM6 editor is absent (preview-only
 		// mode). In live-preview mode editor.cm is present and Obsidian's own pipeline
 		// handles the refresh; calling onInternalDataChange there causes a double-update.
