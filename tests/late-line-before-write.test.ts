@@ -773,3 +773,17 @@ test("a file that follows its note's new name: a late line is kept", async () =>
 	expect(n.disk.get(n.path)).toBe(kept);
 	await n.end();
 });
+
+test("a note deleted between two tries of the write does not come back", async () => {
+	const n = await synced();
+	n.onWrite((k, now) => {
+		if (k !== 1) return undefined;
+		// Saved, then deleted before the write looks again.
+		queueMicrotask(() => n.disk.delete(n.path));
+		return now + LATE;
+	});
+	await n.update(0, "from the server\n").catch(() => {});
+	await settle(120);
+	expect(n.disk.has(n.path)).toBe(false);
+	await n.end();
+});

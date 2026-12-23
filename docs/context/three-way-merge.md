@@ -95,3 +95,23 @@ The live binding's drift repair is unchanged from main (only remote paints skip 
   different questions. The reconcile only answers the first; the second is
   `needsColdReconcile`, and the disk-drift class is already handled by
   `reconcileColdStart` / `captureDiskDriftBeforeRemote`.
+## Writing a doc's text over the file (#813)
+
+The file can change between the read and the write. So a write names the text it
+may replace, and `SyncEngine.replaceIfStill` compares and writes in one
+`vault.process` step. Every write of server text over a note goes through it.
+
+- Before each try, `takeInUnseen` asks whether the file holds an edit that no doc
+  and no copy has. Such an edit is merged from the merge base
+  (`ProviderRegistry.takeInUnderFlush`), or kept in one copy when it overlaps.
+- The compare fails: read the file again, past Obsidian's cache, and start over.
+  At most `HELD_TEXT_ROUNDS` tries. After that the file stays as it is and the
+  update is not acknowledged; the save's own modify event brings both together.
+- An open note: a save by its editor is in the doc already
+  (`holdsEditorSave`). Another program's line is not, and is merged. A save that
+  still has the old properties while new ones are being written is no edit of them
+  (`Entry.replacedFm`).
+- Not covered: `restoreLocalText` writes the user's own text without a compare.
+
+Tests: `tests/late-line-before-write.test.ts`.
+
