@@ -5,6 +5,7 @@
 //
 // Derived from No-Instructions/Relay (MIT); see THIRD-PARTY-NOTICES.md.
 import type { EditorView } from "@codemirror/view";
+import { frontmatterPrefixLen } from "./live-binding-decisions";
 
 export function getEditorViewForLeaf(view: unknown): EditorView | null {
 	const cm = (view as { editor?: { cm?: unknown } })?.editor?.cm;
@@ -16,12 +17,17 @@ export function getMarkdownFilePath(view: unknown): string | null {
 	return typeof path === "string" ? path : null;
 }
 
-export function setPreviewRendered(view: unknown, text: string): boolean {
-	const pm = (view as { previewMode?: { renderer?: { set?: (t: string) => void } } })
-		?.previewMode;
+/** Render the note BODY in the reading view, keeping the frontmatter block it
+ *  shows now. The renderer's text is what Obsidian saves while the view is in
+ *  reading mode, so a body-only paint writes the file without its properties. */
+export function setPreviewRendered(view: unknown, body: string): boolean {
+	const pm = (
+		view as { previewMode?: { renderer?: { text?: string; set?: (t: string) => void } } }
+	)?.previewMode;
 	if (!pm?.renderer || typeof pm.renderer.set !== "function") return false;
 	try {
-		pm.renderer.set(text);
+		const shown = pm.renderer.text ?? "";
+		pm.renderer.set(shown.slice(0, frontmatterPrefixLen(shown)) + body);
 		// Only trigger onInternalDataChange when the CM6 editor is absent (preview-only
 		// mode). In live-preview mode editor.cm is present and Obsidian's own pipeline
 		// handles the refresh; calling onInternalDataChange there causes a double-update.
