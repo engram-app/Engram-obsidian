@@ -5580,6 +5580,20 @@ export class SyncEngine {
 	 *  `crdtHead` lives in syncState under the note's current path, resolved via
 	 *  the id map. The note's own CRDT state is the oracle, never a REST-era set. */
 	hasServerNote(noteId: string | null): boolean {
+		if (!this.serverHoldsNote(noteId)) return false;
+		// A local rename not yet relocated server-side: the server holds the note
+		// at its OLD path, so the push must be the relocating create (renamePath).
+		const path = this.noteIdMap?.pathForId(noteId ?? "");
+		return !path || !this.syncState.get(normalizePath(path))?.relocating;
+	}
+
+	/** Does the server hold this note's text, at whatever path? `hasServerNote`
+	 *  asks whether an op may be sent now, and says no while a local rename waits
+	 *  for its create; the text is on the server all the same. The load gate asks
+	 *  this one: seeding the file into an empty doc in that window made a second
+	 *  lineage, and the text came back twice (#833). Read from the row, so it
+	 *  holds after a restart too. */
+	serverHoldsNote(noteId: string | null): boolean {
 		if (!noteId) return false;
 		// The head is recorded per PATH, so a duplicate id minted for a path the
 		// server already knows would inherit that path's verdict and route ops
@@ -5589,9 +5603,6 @@ export class SyncEngine {
 		const path = this.noteIdMap?.pathForId(noteId);
 		if (!path) return false;
 		const row = this.syncState.get(normalizePath(path));
-		// A local rename not yet relocated server-side: the server holds the note
-		// at its OLD path, so the push must be the relocating create (renamePath).
-		if (row?.relocating) return false;
 		return row?.crdtHead != null || this.discoveryWriteInFlight(path);
 	}
 
@@ -6089,7 +6100,8 @@ export class SyncEngine {
 	 *  once it can be read, would replace it as if it had been synced (#804). The
 	 *  load gate holds the empty doc open for that case (`awaitsServerState`).
 	 *
-	 *  Except an edit of a note this session renamed: its old hash is the only
+	 *  Except an edit of a note renamed here, this session or (the row's
+	 *  `relocating`, not cleared yet) an earlier one: its old hash is the only
 	 *  record that disk holds unsent text, and stamping over it lost the edit
 	 *  (#825). The load gate holds that one instead, and loads the server's text
 	 *  now and on every rejoin (`loadServerState`).
@@ -6107,7 +6119,8 @@ export class SyncEngine {
 		try {
 			const disk = await this.app.vault.cachedRead(file);
 			if (
-				this.pendingLocalMoves.get(noteId)?.path === normalized &&
+				(this.syncState.get(normalized)?.relocating ||
+					this.pendingLocalMoves.get(noteId)?.path === normalized) &&
 				this.needsColdReconcile(normalized, disk)
 			) {
 				void this.loadServerState(noteId);
