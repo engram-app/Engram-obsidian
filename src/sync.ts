@@ -2895,10 +2895,10 @@ export class SyncEngine {
 		const normalized = normalizePath(path);
 		const server = await this.crdt.projectedText(noteId);
 		// Blank also when another device emptied the note; the doc knows. A canvas
-		// with nothing on it is never taken for that.
+		// is never blank (it projects JSON), so an empty one is always refused.
 		if (
 			this.holdsNoText(normalized, server) &&
-			(this.isCanvasPath(normalized) || (await this.emptyWriteRefusal(noteId)) !== null)
+			(await this.emptyWriteRefusal(noteId)) !== null
 		) {
 			// The server's text is not here yet; its load settles the note.
 			if (this.isLoadUndecided(noteId)) void this.loadServerState(noteId);

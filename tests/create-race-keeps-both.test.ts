@@ -453,6 +453,143 @@ describe("the app closes before the copy is written", () => {
 		}
 		expect(d.copies).toEqual([MINE]);
 	});
+	test("a catch-up row settles the note before anything else is done with it", async () => {
+		const d = await nextStart();
+		const staged: boolean[] = [];
+		d.engine.stageAndConverge = () => staged.push(d.engine.isLoadUndecided(d.id));
+		const row = { id: d.id, path: P, content: API, content_hash: "h2", seq: 2 };
+		await d.engine.applyChange({ ...row, version: 2, deleted: false });
+		expect(staged).not.toContain(true);
+		expect(d.engine.isLoadUndecided(d.id)).toBe(false);
+		expect(d.disk.get(P)).toBe(API);
+		expect(d.copies).toEqual([MINE]);
+	});
+	test("the copy cannot be written: a push takes nothing into the doc and sends nothing", async () => {
+		const d = await nextStart();
+		const used: string[] = [];
+		d.engine.writeDriftConflictCopy = async () => {
+			throw new Error("disk full");
+		};
+		d.engine.crdt.applyLocalEdit = async () => used.push("edit");
+		d.engine.setCrdtPorts({
+			live: () => true,
+			create: async () => {
+				used.push("create");
+				return { docId: d.id, seeded: false, genesisOutcome: "occupied" };
+			},
+		});
+		expect(await d.engine.pushFile(d.files.get(P), true)).toBe(false);
+		await settle();
+		expect(used).toEqual([]);
+		expect(d.engine.isLoadUndecided(d.id)).toBe(true);
+	});
+	test("the copy cannot be written: a converged note is not recorded as synced", async () => {
+		const d = await nextStart();
+		d.engine.writeDriftConflictCopy = async () => {
+			throw new Error("disk full");
+		};
+		const staged = { serverHash: "h2", content: API, version: 2, seq: 2 };
+		d.engine.pendingConvergence.set(d.id, staged);
+		await d.engine.commitCrdtConvergence(d.id);
+		const { serverHash, seq } = d.engine.syncState.get(P);
+		expect([serverHash, seq]).toEqual([undefined, undefined]);
+		expect(d.engine.isLoadUndecided(d.id)).toBe(true);
+	});
+	test("only the settle step ends an undecided note, no other record does", async () => {
+		const d = await nextStart();
+		d.engine.recordCrdtBaseline(P, MINE); // a push that thinks it was taken in
+		d.engine.patchSyncedRow(P, { hash: 0, serverHash: "h2" }); // a row's own hash
+		expect(d.engine.isLoadUndecided(d.id)).toBe(true);
+		expect(d.engine.syncState.get(P).hash).toBe(0);
+	});
+	test("two callers settle one after the other, not at once", async () => {
+		const d = await nextStart();
+		const settleNow = d.engine.settleNow.bind(d.engine);
+		let running = 0;
+		let most = 0;
+		d.engine.settleNow = async (id: string) => {
+			most = Math.max(most, ++running);
+			await settle(10);
+			const ok = await settleNow(id);
+			running--;
+			return ok;
+		};
+		const both = [d.engine.settleUndecided(d.id), d.engine.settleUndecided(d.id)];
+		expect(await Promise.all(both)).toEqual([true, true]);
+		expect(most).toBe(1);
+		expect(d.copies).toEqual([MINE]);
+	});
+	test.each([
+		[
+			"the next write to the file",
+			"",
+			async (d: any) => d.engine.flushFromCrdt(P, await d.reg.projectedText(d.id)),
+		],
+		["a save", "typed ", (_d: any, pane: any) => pane.save()],
+	])("open while no copy can be made: %s makes it live", async (_name, typed, act) => {
+		const d = await nextStart();
+		const keep = d.engine.writeDriftConflictCopy;
+		d.engine.writeDriftConflictCopy = async () => {
+			throw new Error("disk full");
+		};
+		const { open, end } = openEditors(d);
+		const pane = open(P);
+		await settle();
+		expect([pane.isLive(), pane.text(), d.disk.get(P)]).toEqual([false, MINE, MINE]);
+		if (typed) pane.type(0, typed);
+		d.engine.writeDriftConflictCopy = keep;
+		await act(d, pane);
+		await settle();
+		expect([pane.isLive(), pane.text(), d.disk.get(P)]).toEqual([true, API, API]);
+		expect(d.engine.isLoadUndecided(d.id)).toBe(false);
+		expect(d.copies).toEqual([typed + MINE]);
+		pane.close();
+		end();
+	});
+	test("a write that does not know the note is undecided keeps both texts too", async () => {
+		const d = await nextStart();
+		await d.engine.writeCrdtNote(P, API);
+		expect(d.copies).toEqual([MINE]);
+		expect(d.disk.get(P)).toBe(API);
+		expect(d.engine.isLoadUndecided(d.id)).toBe(false);
+	});
+	test("the copy cannot be written: catch-up does not count the note as brought in line", async () => {
+		const d = await nextStart();
+		d.engine.writeDriftConflictCopy = async () => {
+			throw new Error("disk full");
+		};
+		await expect(d.engine.writeIfDiskBehind(d.id, P)).rejects.toThrow("not settled");
+		expect(d.disk.get(P)).toBe(MINE);
+		expect(d.engine.isLoadUndecided(d.id)).toBe(true);
+	});
+	test("typed while the editor's text is being copied: the copy has it too", async () => {
+		const d = await nextStart();
+		const keep = d.engine.writeDriftConflictCopy;
+		const { open, end } = openEditors(d);
+		let first = true;
+		d.engine.writeDriftConflictCopy = async (p: string, text: string, into?: string) => {
+			if (first) pane.type(0, "typed ");
+			first = false;
+			return keep(p, text, into);
+		};
+		const pane = open(P);
+		await settle();
+		expect(d.copies.at(-1)).toBe(`typed ${MINE}`);
+		expect([pane.isLive(), pane.text()]).toEqual([true, API]);
+		pane.close();
+		end();
+	});
+	test("a row for a note never sent: after its copy it is undecided, not synced", async () => {
+		const d = fmVault({ [P]: MINE }, inSession());
+		const id = d.ids.get(P) as string;
+		d.engine.stageAndConverge = () => {}; // the server's text is not here yet
+		d.engine.syncState.set(P, { hash: 0, unbanked: "never_sent" });
+		const row = { id, path: P, content: API, content_hash: "h2", seq: 2 };
+		await d.engine.applyChange({ ...row, version: 2, deleted: false });
+		expect(d.copies).toEqual([MINE]);
+		expect(d.engine.isLoadUndecided(id)).toBe(true);
+		expect(d.engine.syncState.get(P).hash).toBe(0);
+	});
 	test("the copy cannot be written: the Sync Center says so until it can", async () => {
 		const d = await nextStart();
 		const keep = d.engine.writeDriftConflictCopy;
