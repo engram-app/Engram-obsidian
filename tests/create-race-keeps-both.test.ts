@@ -495,6 +495,24 @@ describe("the app closes before the copy is written", () => {
 		expect([serverHash, seq]).toEqual([undefined, undefined]);
 		expect(d.engine.isLoadUndecided(d.id)).toBe(true);
 	});
+	test("settled: the next edit goes out as an edit, not as a new note", async () => {
+		const d = await nextStart();
+		let creates = 0;
+		d.engine.setCrdtPorts({
+			live: () => true,
+			create: async () => {
+				creates++;
+				return { docId: d.id, seeded: false, genesisOutcome: "occupied" };
+			},
+		});
+		expect(await d.engine.settleUndecided(d.id)).toBe(true);
+		d.disk.set(P, `${API}later\n`);
+		await d.engine.pushFile(d.files.get(P), true);
+		await settle();
+		expect(creates).toBe(0);
+		expect(await d.reg.projectedText(d.id)).toBe(`${API}later\n`);
+		expect(d.disk.get(P)).toBe(`${API}later\n`);
+	});
 	test("only the settle step ends an undecided note, no other record does", async () => {
 		const d = await nextStart();
 		d.engine.recordCrdtBaseline(P, MINE); // a push that thinks it was taken in
