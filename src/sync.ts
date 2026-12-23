@@ -36,7 +36,7 @@ import {
 	sameNoteText,
 	splitFrontmatter,
 } from "./crdt/frontmatter-codec";
-import { merge3 } from "./crdt/lca-merge";
+import { mayDouble, merge3 } from "./crdt/lca-merge";
 import { toLf } from "./crdt/line-endings";
 import { holdsAllOf, holdsInOnePiece } from "./crdt/live/live-binding-decisions";
 import type { NoteIdMap } from "./crdt/note-id-map";
@@ -1190,6 +1190,10 @@ export class SyncEngine {
 			// Optional call: partial test doubles.
 			this.crdt?.setMergeGuard?.({
 				keepDiskEdit: async (noteId) => {
+					// The write behind this merge takes the edit in, on the server's
+					// text. Taken in first, the two would be concurrent changes, and
+					// those can mix into a text neither device had (#835).
+					if (this.editAwaitsServer(noteId)) return true;
 					if (await this.captureDiskDrift(noteId)) return true;
 					// The refused bytes are asked for again, paced by the heal pool.
 					const path = this.noteIdMap?.pathForId(noteId);
@@ -1977,6 +1981,8 @@ export class SyncEngine {
 				seq?: number;
 				/** `time.now()` at staging, so a stage that never commits stops holding pushes. */
 				at: number;
+				/** The file holds an edit that waits for it (`editAwaitsServer`). */
+				edit?: boolean;
 			}
 		>(),
 	);
@@ -2843,6 +2849,13 @@ export class SyncEngine {
 		return state !== undefined && state.hash === fnv1a(content);
 	}
 
+	/** Is the text recorded for `path` another one than `content`? False when no
+	 *  text is recorded (hash 0). */
+	baselineDiffers(path: string, content: string): boolean {
+		const hash = this.syncState.get(normalizePath(path))?.hash ?? 0;
+		return hash !== 0 && hash !== fnv1a(content);
+	}
+
 	/** True only when this path has a recorded CRDT baseline that disagrees
 	 *  with disk — a real external-edit-while-closed that must be captured into
 	 *  CRDT. No baseline (fresh note → the bounded REST fullSync uploads it and
@@ -3361,16 +3374,21 @@ export class SyncEngine {
 		// lists, spacing, comments), and a flush must never rewrite what the
 		// user wrote when the meaning is unchanged. Equal by meaning then reads
 		// as "disk already holds it" below, so nothing is written at all.
+		// Asked under the path the note has now: a rename during this write must not
+		// turn the answer into "no doc", or the caller's older text is written over
+		// an edit the doc has just taken from the file.
+		const loadId = this.noteIdMap?.get(normalized);
 		const latest = async (): Promise<string | null> => {
-			let text = await this.currentDocText(normalized);
+			const at = normalizePath((loadId && this.noteIdMap?.pathForId(loadId)) || normalized);
+			let text = await this.currentDocText(at);
 			if (text === null) return null;
-			const onDiskNow = this.app.vault.getAbstractFileByPath(normalized);
-			const id = this.noteIdMap?.get(normalized);
+			const onDiskNow = this.app.vault.getAbstractFileByPath(at);
+			const id = this.noteIdMap?.get(at);
 			// Rare (a note an old plugin damaged), so the common path gains no
 			// await and no disk read. The doc is hydrated: it just projected.
 			if (id && onDiskNow instanceof TFile && this.crdt?.hasHiddenAtLoad?.(id)) {
 				this.crdt.adoptHiddenFromDisk(id, await this.app.vault.cachedRead(onDiskNow));
-				text = await this.currentDocText(normalized);
+				text = await this.currentDocText(at);
 			}
 			if (text === null || text.trim() === "") return null;
 			return onDiskNow instanceof TFile
@@ -3378,7 +3396,6 @@ export class SyncEngine {
 				: text;
 		};
 		// A write that did not come through `settleUndecided` settles it too.
-		const loadId = this.noteIdMap?.get(normalized);
 		if (loadedId === undefined && loadId && this.isLoadUndecided(loadId)) loadedId = loadId;
 		if (loadedId !== undefined && content.trim() !== "" && this.isUnsyncedNewFile(normalized))
 			this.patchSyncedRow(normalized, { hash: 0, unbanked: "undecided" });
@@ -3629,71 +3646,26 @@ export class SyncEngine {
 		if (!noteId || exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES))
 			return this.keepConflictCopy(normalized, disk, "late edit has no doc to merge into");
 		try {
-			const taken = await this.mergeLateEdit(normalized, file, noteId, disk);
+			const taken = await this.crdt?.takeInUnderFlush(noteId, disk);
 			if (!taken) return false;
 			if (taken === "clash") {
 				if (!(await this.keepConflictCopy(normalized, disk, "late edit overlaps the doc")))
 					return false;
 				// What the file gains from here on is merged from this text.
 				this.crdt?.setMergeBase?.(noteId, disk);
+				return true;
 			}
+			// As any ingest: or taking the line back out would read as "unchanged
+			// since sync", and the doc would put it back. A row waiting to be sent
+			// again keeps its mark (`clearPushedBaselineForId`).
+			if (!this.syncState.get(normalized)?.unbanked)
+				this.recordCrdtBaseline(normalized, disk);
+			await this.queueEditIfOffline(file, noteId);
 			return true;
 		} catch (e) {
 			rlog().warn(
 				"crdt",
 				`late edit not merged for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
-			);
-			return false;
-		}
-	}
-
-	/** `takeInUnderFlush`, and what goes with a merge. */
-	private async mergeLateEdit(
-		normalized: string,
-		file: TFile,
-		noteId: string,
-		disk: string,
-		coming?: string,
-	): Promise<"merged" | "clash" | null> {
-		const taken = (await this.crdt?.takeInUnderFlush(noteId, disk, coming)) ?? null;
-		if (taken !== "merged") return taken;
-		// As any ingest: or taking the line back out would read as "unchanged
-		// since sync", and the doc would put it back. A row waiting to be sent
-		// again keeps its mark (`clearPushedBaselineForId`), and an edit merged
-		// before the server's text is here gets it: not sent yet, so a delete
-		// that comes first must still copy it.
-		if (coming !== undefined) this.clearPushedBaselineForId(noteId);
-		else if (!this.syncState.get(normalized)?.unbanked)
-			this.recordCrdtBaseline(normalized, disk);
-		await this.queueEditIfOffline(file, noteId);
-		return taken;
-	}
-
-	/** Catch-up found an edit in the file and a newer text on the server: will the
-	 *  note hold both once the server's update is here (#835)? Merged into the
-	 *  doc now, or left to the first load of a doc still empty, which merges it
-	 *  (`resolveDriftOnLoad`). False: the edit needs a copy. */
-	private async mergesBesideRow(
-		normalized: string,
-		file: TFile,
-		noteId: string,
-		disk: string,
-		server: string,
-	): Promise<boolean> {
-		// A copy holds it already, or only the settle step may decide.
-		if (this.copiedDisk.get(noteId)?.hash === fnv1a(disk)) return false;
-		if (this.crdt?.hasTakenIn?.(noteId, disk)) return true; // by an earlier row
-		if (this.isUnsyncedNewFile(normalized)) return false;
-		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return false;
-		try {
-			const taken = await this.mergeLateEdit(normalized, file, noteId, disk, server);
-			if (taken !== null) return taken === "merged";
-			const base = this.provableBase(normalized, server);
-			return base !== null && merge3(toLf(base), toLf(disk), toLf(server)).clean;
-		} catch (e) {
-			rlog().warn(
-				"crdt",
-				`catch-up edit not merged for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
 			);
 			return false;
 		}
@@ -7047,6 +7019,7 @@ export class SyncEngine {
 		content: string | null,
 		version?: number,
 		seq?: number,
+		edit = false,
 	): void {
 		this.pendingConvergence.set(noteId, {
 			path,
@@ -7055,7 +7028,46 @@ export class SyncEngine {
 			version,
 			seq,
 			at: this.time.now(),
+			// A newer row brings no text to merge into: the edit goes on waiting.
+			edit: edit || this.editAwaitsServer(noteId),
 		});
+	}
+
+	/** Catch-up left an edit in this closed note's file, to be merged once the
+	 *  server's text is in the doc (#835). Until then it goes into no doc. */
+	editAwaitsServer(noteId: string): boolean {
+		return this.pendingConvergence.get(noteId)?.edit === true;
+	}
+
+	/** Can an edit in the file wait for the server's text, to be merged with it?
+	 *  Judged by the row's text; the merge itself is made, or refused, when the
+	 *  server's text is in the doc. False: it needs a copy now. */
+	private async mergesWithRow(
+		normalized: string,
+		noteId: string,
+		disk: string,
+		server: string,
+	): Promise<boolean> {
+		if (typeof this.crdt?.mergeBaseOf !== "function") return false;
+		if (this.isUnsyncedNewFile(normalized)) return false; // the settle step decides
+		try {
+			let base = await this.crdt.mergeBaseOf(noteId);
+			if (base === undefined) base = this.provableBase(normalized, server);
+			if (base === null) return false;
+			const sides = [toLf(base), toLf(disk), keepDiskFrontmatter(server, base)] as const;
+			const { text, clean } = merge3(...sides);
+			return (
+				clean &&
+				!mayDouble(...sides, text) &&
+				!exceedsCrdtNoteLimit(text, MAX_CRDT_NOTE_BYTES)
+			);
+		} catch (e) {
+			rlog().warn(
+				"crdt",
+				`catch-up: no merge base for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
+			);
+			return false;
+		}
 	}
 
 	/** Is `normalized` a 0-byte placeholder THIS device wrote and never
@@ -9936,6 +9948,7 @@ export class SyncEngine {
 			devLog().log("push", `hold (convergence staged): ${file.path}`);
 			return false;
 		}
+		if (pushedId !== null && !(await this.copyWaitingEdit(file, pushedId))) return false;
 		if (!isBinary) {
 			let echoHash: number;
 			try {
@@ -13016,6 +13029,26 @@ export class SyncEngine {
 		return true;
 	}
 
+	/** The server's text never came while the push was held. The push goes on, and
+	 *  its text and the server's will be concurrent changes: keep it in a copy
+	 *  too. False when that failed: the edit stays in the file. */
+	private async copyWaitingEdit(file: TFile, noteId: string): Promise<boolean> {
+		const staged = this.pendingConvergence.get(noteId);
+		if (!staged?.edit) return true;
+		const disk = await this.app.vault.cachedRead(file);
+		if (!(await this.keepConflictCopy(file.path, disk, "no server text to merge with")))
+			return false;
+		staged.edit = false;
+		return true;
+	}
+
+	/** Free the doc a waiting edit was merged into, once the file has it too. */
+	private async freeMergedDoc(noteId: string): Promise<void> {
+		await this.crdt?.flushSettled?.(noteId);
+		const path = this.noteIdMap?.pathForId(noteId);
+		if (path && !this.isLiveBound(normalizePath(path))) this.crdt?.freeStored?.(noteId);
+	}
+
 	/** Commit a staged convergence (see `pendingConvergence` — staged by BOTH
 	 *  the live-bound and the cold catch-up legs since Phase E3) — the ONLY
 	 *  place those legs' `serverHash`/`version`/`seq` get written. Wired
@@ -13116,6 +13149,7 @@ export class SyncEngine {
 		this.crdtRehandshakeAttempts.delete(noteId);
 		const path = this.noteIdMap?.pathForId(noteId);
 		this.rearmHeldPush(noteId);
+		if (staged.edit) void this.freeMergedDoc(noteId);
 		if (!path) {
 			// Id unmapped since staging (deleted) — nothing to record, and a
 			// deleted note must not keep holding a room.
@@ -13126,6 +13160,11 @@ export class SyncEngine {
 			if (this.isCanvasPath(path) && !(await this.canvasLanded(path, noteId))) {
 				// Recording would mark an update applied that this device lacks.
 				rlog().warn("crdt", `canvas not on disk, nothing recorded: ${noteRef(path)}`);
+				this.releaseAfterHandshake(noteId, path);
+				return;
+			}
+			if (staged.edit && !(await this.editLanded(path, noteId))) {
+				rlog().warn("crdt", `edit still only on disk, nothing recorded: ${noteRef(path)}`);
 				this.releaseAfterHandshake(noteId, path);
 				return;
 			}
@@ -13179,6 +13218,13 @@ export class SyncEngine {
 		if (!file || !this.crdt || this.noteIdMap?.pathForId(noteId) !== path) return false;
 		const disk = await this.app.vault.cachedRead(file);
 		return sameCanvas(disk, await this.crdt.projectedText(noteId));
+	}
+
+	/** Whether the edit that waited in the file is in the doc or in a copy now. */
+	private async editLanded(path: string, noteId: string): Promise<boolean> {
+		await this.crdt?.flushSettled?.(noteId);
+		const file = this.app.vault.getFileByPath(path);
+		return !file || !this.needsColdReconcile(path, await this.app.vault.cachedRead(file));
 	}
 
 	/** Drop a note's hold timer without re-running the push. True if one was set. */
@@ -15722,15 +15768,9 @@ export class SyncEngine {
 						// main file to the server via the room.
 						if (noteId && !(await this.settleUndecided(noteId))) return false;
 						const localFile = this.app.vault.getFileByPath(normalized);
-						let localNow: string | null = null;
-						let known: number | undefined;
-						// Again when a write landed during the read, as in
-						// `captureDiskDriftBeforeRemote`: merged from the newer base,
-						// the older text would delete what that write brought.
-						do {
-							known = this.syncState.get(normalized)?.hash;
-							if (localFile) localNow = await this.app.vault.cachedRead(localFile);
-						} while (localFile && this.syncState.get(normalized)?.hash !== known);
+						const localNow = localFile
+							? await this.app.vault.cachedRead(localFile)
+							: null;
 						// Re-read the row AFTER the awaited file read: `stored` was taken
 						// before it, and the engine's own flush (genesis apply) can write disk
 						// and stamp a new baseline in between (backend e2e test_101). Every
@@ -15800,29 +15840,33 @@ export class SyncEngine {
 						}
 						if (localDiverged && localNow !== null) {
 							// Both the file and the server moved off the last-synced
-							// text. An edit that merges goes into the note (#835).
+							// text. An edit that fits waits in the file for the server's
+							// state and is merged with it (#835).
 							if (
 								noteId &&
-								localFile &&
-								(await this.mergesBesideRow(
-									normalized,
-									localFile,
-									noteId,
-									localNow,
-									content,
-								))
+								(await this.mergesWithRow(normalized, noteId, localNow, content))
 							) {
 								rlog().info(
 									"pull",
-									`CRDT catch-up: local+remote both diverged, merge + converge ${noteRef(change.path)}`,
+									`CRDT catch-up: local+remote both diverged, merge on converge ${noteRef(change.path)}`,
 								);
-								this.stageAndConverge(
+								this.stageConvergence(
 									noteId,
 									normalized,
 									change.content_hash,
 									content,
 									change.version,
 									change.seq,
+									true,
+								);
+								// No event may come for this edit: the commit pushes it.
+								this.holdForConvergence(normalized);
+								await this.convergeColdNoteRoomFree(
+									noteId,
+									normalized,
+									change,
+									content,
+									change.content_hash,
 								);
 								return true;
 							}
@@ -15986,6 +16030,19 @@ export class SyncEngine {
 							// backend that doesn't know the frame, a rate limit, a
 							// dropped socket. Convergence is the invariant; the room is
 							// only the expensive way to reach it.
+							//
+							// The same edit made on both devices: as one that differs, it
+							// waits for the server's, or the doc would hold it twice.
+							if (localNow !== null && this.needsColdReconcile(normalized, localNow))
+								this.stageConvergence(
+									noteId,
+									normalized,
+									change.content_hash,
+									content,
+									change.version,
+									change.seq,
+									true,
+								);
 							await this.convergeColdNoteRoomFree(
 								noteId,
 								normalized,

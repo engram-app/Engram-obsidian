@@ -139,8 +139,6 @@ function overlaps(a: Edit, b: Edit): boolean {
 }
 
 const same = (a: Edit, b: Edit) => a.start === b.start && a.end === b.end && a.text === b.text;
-const putInTwice = (mine: Edit[], theirs: Edit[]) =>
-	mine.some((m) => m.text !== "" && theirs.some((r) => same(m, r)));
 
 /** Apply non-overlapping edits from both sides to `base`. Remote before
  *  local at the same start; at one start an insertion (empty range) goes
@@ -168,21 +166,15 @@ export const CHAR_MERGE_MAX = 64 * 1024;
 
 /** Merge one conflicting region at character level; null on a true overlap
  *  or a region past CHAR_MERGE_MAX. */
-function mergeRegion(
-	base: string,
-	local: string,
-	remote: string,
-): { text: string; twice: boolean } | null {
+function mergeRegion(base: string, local: string, remote: string): string | null {
 	if (Math.max(base.length, local.length, remote.length) > CHAR_MERGE_MAX) return null;
 	const mine = editsFrom(base, local, "char");
-	const all = editsFrom(base, remote, "char");
-	const theirs = all.filter((r) => !mine.some((m) => same(m, r)));
+	const theirs = editsFrom(base, remote, "char").filter((r) => !mine.some((m) => same(m, r)));
 	if (mine.some((m) => theirs.some((r) => overlaps(m, r)))) return null;
-	const text = apply(base, [
+	return apply(base, [
 		...theirs.map((e) => ({ e, side: 0 })),
 		...mine.map((e) => ({ e, side: 1 })),
 	]);
-	return { text, twice: putInTwice(mine, all) };
 }
 
 /**
@@ -200,27 +192,8 @@ function mergeRegion(
  * patch_apply reports a same-word conflict as clean and drops one side.
  */
 export function merge3(base: string, local: string, remote: string): LcaMergeResult {
-	const { text, clean } = mergeSides(base, local, remote);
-	return { text, clean };
-}
-
-/** Can two docs from `base` each take one side in and then be merged? Not when
- *  the edits overlap, nor when both put in the same text at the same place:
- *  `merge3` has it once, the merged docs would hold it twice. */
-export function docsWouldMerge(base: string, local: string, remote: string): boolean {
-	const { clean, twice } = mergeSides(base, local, remote);
-	return clean && !twice;
-}
-
-function mergeSides(
-	base: string,
-	local: string,
-	remote: string,
-): LcaMergeResult & { twice: boolean } {
 	const mine = editsFrom(base, local, "line");
-	const all = editsFrom(base, remote, "line");
-	const theirs = all.filter((r) => !mine.some((m) => same(m, r)));
-	let twice = putInTwice(mine, all);
+	const theirs = editsFrom(base, remote, "line").filter((r) => !mine.some((m) => same(m, r)));
 	type Side = { e: Edit; side: number };
 	// Group clashing edits into regions. Each side's edits are disjoint and
 	// sorted, so a chain of clashes is a run of consecutive edits by start.
@@ -250,12 +223,36 @@ function mergeSides(
 					e: { ...m.e, start: m.e.start - start, end: m.e.end - start },
 					side,
 				}));
-		const merged = mergeRegion(region, apply(region, shift(1)), apply(region, shift(0)));
-		if (merged === null) return { text: remote, clean: false, twice };
-		twice ||= merged.twice;
-		out.push({ e: { start, end, text: merged.text }, side: 0 });
+		const text = mergeRegion(region, apply(region, shift(1)), apply(region, shift(0)));
+		if (text === null) return { text: remote, clean: false };
+		out.push({ e: { start, end, text }, side: 0 });
 	}
-	return { text: apply(base, out), clean: true, twice };
+	return { text: apply(base, out), clean: true };
+}
+
+const linesOf = (text: string) => text.split("\n").filter((l) => l.trim() !== "");
+
+/** Can `merged`, a clean merge of two sides made from `base`, hold one line
+ *  twice? When it has a line more often than either side does, or when both
+ *  sides took a line from its place and one put it back elsewhere: a paragraph
+ *  moved on both, or moved on one and edited on the other. Texts in LF. */
+export function mayDouble(base: string, local: string, remote: string, merged: string): boolean {
+	const count = (text: string) => {
+		const n = new Map<string, number>();
+		for (const l of linesOf(text)) n.set(l, (n.get(l) ?? 0) + 1);
+		return n;
+	};
+	const [mine, theirs] = [count(local), count(remote)];
+	for (const [l, n] of count(merged))
+		if (n > Math.max(1, mine.get(l) ?? 0, theirs.get(l) ?? 0)) return true;
+	const [a, b] = [local, remote].map((side) => {
+		const edits = editsFrom(base, side, "line");
+		return {
+			out: new Set(edits.flatMap((e) => linesOf(base.slice(e.start, e.end)))),
+			put: new Set(edits.flatMap((e) => linesOf(e.text))),
+		};
+	}) as [{ out: Set<string>; put: Set<string> }, { out: Set<string>; put: Set<string> }];
+	return [...a.out].some((l) => b.out.has(l) && (a.put.has(l) || b.put.has(l)));
 }
 
 /** The text `disk` holds that `doc` lacks, line by line, in order: what a

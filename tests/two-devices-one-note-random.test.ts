@@ -10,6 +10,7 @@
  * with `SLOW=20` for file reads of 20 ms.
  */
 import { expect, test } from "bun:test";
+import { merge3 } from "../src/crdt/lca-merge";
 import { device, PATH, tick } from "./helpers/room-device";
 
 const LINES = ["# Title", "first line", "second line", "third line"];
@@ -146,5 +147,75 @@ test("no edit is lost or doubled, and no text is copied twice", async () => {
 		process.stderr.write(
 			`#RND ${JSON.stringify({ RUNS, failed: failed.length, kinds, ...sum })}\n`,
 		);
+	expect(failed).toEqual([]);
+}, 600_000);
+
+/** Both devices move, swap and edit paragraphs of one note, one of them offline;
+ *  the row reaches it before the update. More runs: `MOVES=300`. */
+async function moves(seed: number) {
+	const r = rng(seed + 100_000);
+	const upTo = (n: number) => Math.floor(r() * n);
+	const word = () => ["ocean", "zipper", "candle", "ladder", "summer", "needle"][upTo(6)];
+	const gap = upTo(2) === 0 ? "\n" : "\n\n";
+	const base = Array.from({ length: 4 + upTo(4) }, (_, i) => `- p${i} ${word()} ${word()}`);
+	const change = (tag: string) => {
+		const list = [...base];
+		for (let n = 1 + upTo(3); n > 0; n--) {
+			const [at, to, how] = [upTo(list.length), upTo(list.length), upTo(4)];
+			if (how < 2) list.splice(to, 0, ...list.splice(at, 1));
+			else if (how === 2) [list[at], list[to]] = [list[to] as string, list[at] as string];
+			else list[at] = `${list[at]} <${tag}${n}>`;
+		}
+		return `${list.join(gap)}\n`;
+	};
+	const text = `${base.join(gap)}\n`;
+	const edited = (tag: string): string => {
+		const t = change(tag);
+		return t === text ? edited(tag) : t;
+	};
+	const [mine, theirs] = [edited("A"), edited("B")];
+	const a = await device(text, { readMs });
+	const b = await device(text, { readMs, peer: a });
+	a.connect(false);
+	b.connect(true);
+	a.disk.set(PATH, mine);
+	await b.save(PATH, theirs);
+	await tick(20 + readMs * 5);
+	a.server.on("update", (u: Uint8Array) => void b.engine.applyPushedNoteUpdate(b.id, u, "h"));
+	await a.row(a.text(), "s2", 2);
+	a.connect(true);
+	a.reg.enroll(a.id, "test");
+	await tick(80 + readMs * 15);
+
+	const want = merge3(text, mine, theirs);
+	const [got, copies] = [a.disk.get(PATH) as string, copiesOf(a)];
+	const kept = copies.includes(mine);
+	const bad: string[] = [];
+	if (got !== a.text() || got !== b.disk.get(PATH)) bad.push("DIFFERS");
+	if (!kept && !(want.clean && got === want.text)) bad.push("WRONG");
+	if (!kept)
+		for (const [i] of base.entries()) {
+			const n = times(got, `- p${i} `);
+			if (n === 0) bad.push("LOST");
+			if (n > 1) bad.push("DOUBLED");
+		}
+	await a.reg.destroyAll();
+	await b.reg.destroyAll();
+	return { bad, copies: copies.length, text, mine, theirs, got };
+}
+
+test("paragraphs moved on both sides: the three-way merge, or a copy", async () => {
+	const runs = Number(process.env.MOVES ?? 25);
+	const kinds: Record<string, number> = {};
+	const failed: string[] = [];
+	let copies = 0;
+	for (let seed = FROM; seed < FROM + runs; seed++) {
+		const o = await moves(seed);
+		copies += o.copies;
+		for (const k of new Set(o.bad)) kinds[k] = (kinds[k] ?? 0) + 1;
+		if (o.bad.length) failed.push(`seed ${seed}: ${JSON.stringify(o)}`);
+	}
+	if (process.env.MOVES)
+		process.stderr.write(`#MOV ${JSON.stringify({ runs, kinds, copies })}\n`);
 	expect(failed).toEqual([]);
 }, 600_000);

@@ -36,7 +36,16 @@ type WiringSyncEngine = Pick<
 	| "adoptResetLineage"
 	| "readLineageAdoptState"
 > &
-	Partial<Pick<SyncEngine, "isLoadUndecided" | "settleUndecided" | "serverHoldsNote">>;
+	Partial<
+		Pick<
+			SyncEngine,
+			| "isLoadUndecided"
+			| "settleUndecided"
+			| "serverHoldsNote"
+			| "editAwaitsServer"
+			| "baselineDiffers"
+		>
+	>;
 
 /** How often the structural invariants are swept. Cheap (set arithmetic over
  *  in-memory state), so this is about log volume, not CPU. */
@@ -412,7 +421,13 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		// may be sent, but the server has the text (#833).
 		serverHolds: (noteId) =>
 			deps.canSendLive?.(noteId) === true || syncEngine.serverHoldsNote?.(noteId) === true,
-		loadUndecided: (noteId) => syncEngine.isLoadUndecided?.(noteId) === true,
+		loadUndecided: (noteId) =>
+			syncEngine.isLoadUndecided?.(noteId) === true ||
+			syncEngine.editAwaitsServer?.(noteId) === true,
+		baselineDiffers: (noteId, text) => {
+			const path = noteIdMap.pathForId(noteId);
+			return path !== null && syncEngine.baselineDiffers?.(path, text) === true;
+		},
 		onAwaitingServer: (noteId) => void syncEngine.loadServerState(noteId),
 		onPersistError: (noteId, err) => {
 			rlog().warn(
