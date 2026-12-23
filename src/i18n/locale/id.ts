@@ -108,6 +108,7 @@ const id: Dict = {
 		"Tidak dapat terhubung ke Engram — periksa koneksi",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Tidak dapat membuat vault — nama mungkin tidak valid atau sudah digunakan.",
+	"Couldn't save a second copy": "Tidak dapat menyimpan salinan kedua",
 	"Couldn't send your feedback, please try again.":
 		"Tidak dapat mengirim umpan balik Anda, silakan coba lagi.",
 	Create: "Buat",
@@ -567,6 +568,8 @@ const id: Dict = {
 		"Jenis file ini tidak diterima oleh server ini.",
 	"This note could not be processed and was skipped.":
 		"Catatan ini tidak dapat diproses dan dilewati.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Catatan ini berbeda dari yang ada di server, dan menyimpan salinan versi Anda gagal. Tidak ada yang ditimpa. Kosongkan ruang penyimpanan atau perpendek nama catatan, lalu sinkronisasi lagi.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Server ini dihosting sendiri, jadi umpan balik tidak dikumpulkan di sini. ",
 	"This server isn't accepting this attachment for your account.":

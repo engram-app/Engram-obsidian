@@ -1460,6 +1460,9 @@ export default class EngramSyncPlugin extends Plugin {
 							if (!this.syncEngine.needsColdReconcile(file.path, diskContent)) return;
 							// Never uploaded: the sweep creates it, like a fresh note.
 							if (this.syncEngine.awaitsUpload(file.path)) return;
+							// Its first load was cut off: keep both texts, do not diff.
+							if (this.syncEngine.isLoadUndecided(noteId))
+								return this.syncEngine.settleUndecided(noteId).then(() => {});
 							return reconcileColdStart(
 								{
 									path: file.path,
@@ -3320,7 +3323,10 @@ export default class EngramSyncPlugin extends Plugin {
 							resolveId: (path) => this.noteIdMap.getOrMint(path),
 							resolveExistingId: (path) => this.noteIdMap.get(path),
 							flushToDisk: (path, content) =>
-								this.syncEngine.flushFromCrdt(path, content).then(() => {}),
+								this.syncEngine.flushReleased(path, content),
+							isLoadUndecided: (id) => this.syncEngine.isLoadUndecided(id),
+							openUndecided: (id, editor) =>
+								this.syncEngine.openUndecided(id, editor),
 							loadMergeBase: (path, server) =>
 								this.syncEngine.loadMergeBase(path, server),
 							keepConflictCopy: (path, text) =>

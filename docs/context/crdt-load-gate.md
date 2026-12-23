@@ -64,9 +64,32 @@ had no history before this update). Wiring passes it to `flushFromCrdt` as
 disk drifted from the recorded baseline it is held input, and the write
 becomes the merge (seeded into the doc so it syncs) or the server text after
 one conflict copy. A failed copy forces the merge in (base known) or leaves
-disk alone (no base): never overwritten. Flushes after the first wait for it
-(`loadFlush`) and project afresh, so a fan-out racing the merge cannot write
-first. `adoptHistoryLessNote` no longer handles drift itself: it applies, and
+disk alone (no base): never overwritten. Every flush waits for the one before
+it (`pendingFlush`) and projects afresh, so a fan-out racing the merge cannot write
+first. A file with no baseline counts as held input only when it was created this
+session and its text really differs (a create race, #804); an older one is a first
+sync or reinstall and takes the server's text with no copy.
+Under an id this device minted, the server's text is our own create coming back:
+what we sent is the base, so typing during the create merges and needs no copy.
+A create sent after the server announced its note goes out under that note's id
+and proves nothing. The pull and the create's answer can both write a first load:
+one at a time (`fileLoads`), so the second sees what the first left and recorded.
+Text that lands while the interlock works gets another round
+(at most 5) and goes into the same copy, and the write itself only replaces the
+text the interlock saw.
+A copy is an ordinary file: the user may edit, rename or delete it while the note
+still waits, and another plugin may add an id to every new note. So a remembered
+copy proves nothing. `keepHeldText` and `captureDiskDriftBeforeRemote` read the file
+(`copyHolds`) before they count a text as kept: it must hold the whole text in one
+piece, whatever was added around it. `growCopy` compares exactly and writes in one
+step, so a copy anyone touched is never written again. A copy that is gone or lacks
+the text gets a new one beside it, at most two per text (`MAX_COPIES_PER_TEXT`):
+after that the note waits, unwritten, and the Sync Center says so.
+Until that is settled the row says `unbanked: "undecided"`: no disk text is
+diffed into the doc, and whoever writes the file next, also after a restart,
+runs the interlock first. A file typed here and closed before its upload is not
+recorded as synced by its autosave or by the flush on close.
+`adoptHistoryLessNote` no longer handles drift itself: it applies, and
 this one choke point resolves.
 
 This is what makes the offline case safe: B opens a discovered note offline

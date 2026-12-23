@@ -513,9 +513,12 @@ export interface FileSyncState {
 	/** `hash: 0` set on purpose, not a head-only placeholder. `true`: the
 	 *  server dropped a frame, so re-send (`clearPushedBaselineForId`).
 	 *  `"never_sent"`: a kept note queued for its first upload
-	 *  (`resendUnprovenNotes`, SyncEngine.awaitsUpload). Cleared by the next
-	 *  recorded hash (`patchSyncedRow`, or a whole-row stamp). */
-	unbanked?: true | "never_sent";
+	 *  (`resendUnprovenNotes`, SyncEngine.awaitsUpload). `"undecided"`: the
+	 *  doc holds the server's first text and the file this device's own, not
+	 *  settled yet. Only `SyncEngine.settleUndecided` clears that one; the
+	 *  others end with the next recorded hash (`patchSyncedRow`, or a
+	 *  whole-row stamp). */
+	unbanked?: true | "never_sent" | "undecided";
 }
 
 /** A single entry in the sync log ring buffer. */
@@ -535,6 +538,8 @@ export type SyncIssueCategory =
 	| "server"
 	| "network"
 	| "conflict"
+	/** The copy that keeps this device's text could not be written. */
+	| "copy_failed"
 	/** The server already holds this name (another note or folder). */
 	| "name_taken"
 	| "needs_pro"

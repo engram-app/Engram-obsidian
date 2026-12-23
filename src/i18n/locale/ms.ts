@@ -104,6 +104,7 @@ const ms: Dict = {
 	"Could not reach Engram — check connection": "Tidak dapat mencapai Engram — semak sambungan",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Tidak dapat mencipta peti nota — nama tersebut mungkin tidak sah atau sudah digunakan.",
+	"Couldn't save a second copy": "Tidak dapat menyimpan salinan kedua",
 	"Couldn't send your feedback, please try again.":
 		"Tidak dapat menghantar maklum balas anda, sila cuba lagi.",
 	Create: "Buat",
@@ -564,6 +565,8 @@ const ms: Dict = {
 		"Jenis fail ini tidak diterima oleh pelayan ini.",
 	"This note could not be processed and was skipped.":
 		"Nota ini tidak dapat diproses dan telah dilepaskan.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Nota ini berbeza dengan yang ada di server, dan menyimpan salinan versi anda gagal. Tiada apa yang ditimpa. Kosongkan ruang atau pendekkan nama nota, kemudian segerakkan semula.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Pelayan ini dikendalikan sendiri, jadi maklum balas tidak dikumpul di sini. ",
 	"This server isn't accepting this attachment for your account.":

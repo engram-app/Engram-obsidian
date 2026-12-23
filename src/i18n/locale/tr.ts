@@ -104,6 +104,7 @@ const tr: Dict = {
 		"Engram adresine ulaşılamadı — bağlantıyı kontrol edin",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Kasa oluşturulamadı - isim geçersiz olabilir veya zaten kullanımda olabilir.",
+	"Couldn't save a second copy": "İkinci bir kopyayı kaydedemedik",
 	"Couldn't send your feedback, please try again.":
 		"Geri bildiriminizi göndermek mümkün olmadı, lütfen tekrar deneyin.",
 	Create: "Oluştur",
@@ -598,6 +599,8 @@ const tr: Dict = {
 	"This file type isn't accepted by this server.":
 		"Bu dosya türü bu sunucu tarafından kabul edilmiyor.",
 	"This note could not be processed and was skipped.": "Bu not işlenemedi ve atlandı.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Bu not, sunucudaki olanından farklı ve kendi sürümünüzün bir kopyasını kaydetme işlemi başarısız oldu. Herhangi bir şey üzerine yazılmadı. Biraz yer açın veya notun adını kısaltın, ardından tekrar senkronize edin.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Bu sunucu kendi kendine barındırıldığı için geri bildirim burada toplanmaz. ",
 	"This server isn't accepting this attachment for your account.":

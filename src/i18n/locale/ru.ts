@@ -111,6 +111,7 @@ const ru: Dict = {
 		"Не удалось связаться с Engram — проверьте соединение",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Не удалось создать хранилище — имя может быть недействительным или уже используется.",
+	"Couldn't save a second copy": "Не удалось сохранить вторую копию",
 	"Couldn't send your feedback, please try again.":
 		"Не удалось отправить ваш отзыв, попробуйте ещё раз.",
 	Create: "Создать",
@@ -650,6 +651,8 @@ const ru: Dict = {
 	"This file type isn't accepted by this server.": "Этот тип файла не принимается этим сервером.",
 	"This note could not be processed and was skipped.":
 		"Эта заметка не может быть обработана и была пропущена.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Эта заметка отличается от версии на сервере, и сохранение копии вашей версии не удалось. Ничего не было перезаписано. Освободите место или сократите имя заметки, затем синхронизируйте снова.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Этот сервер работает локально, поэтому отзывы здесь не собираются. ",
 	"This server isn't accepting this attachment for your account.":

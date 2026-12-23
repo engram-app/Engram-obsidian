@@ -332,3 +332,17 @@ export function flushTarget(
 export function sameNoteMeaning(a: string, b: string): boolean {
 	return keepDiskFrontmatter(a, b) === toLf(b);
 }
+
+/** Is a properties block the doc cannot read (YAML still being typed) all that
+ *  sets `disk` apart from the doc's `text`? */
+export function differsInRefusedProperties(text: string, disk: string): boolean {
+	const { fmBlock, body } = splitFrontmatter(toLf(disk));
+	if (fmBlock === null || parseFrontmatterBlock(fmBlock).kind !== "degraded") return false;
+	return splitFrontmatter(toLf(text)).body.trimEnd() === body.trimEnd();
+}
+
+/** `sameNoteMeaning`, also ignoring line endings on both sides and blank
+ *  space at the end: nothing a reader would call a different text. */
+export function sameNoteText(a: string, b: string): boolean {
+	return sameNoteMeaning(`${toLf(a).trimEnd()}\n`, `${toLf(b).trimEnd()}\n`);
+}

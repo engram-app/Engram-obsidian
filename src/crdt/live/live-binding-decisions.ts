@@ -6,6 +6,7 @@ import { isMarkdownPath } from "../../file-kind";
 import { isVaultPath } from "../../vault-path";
 import { splitFrontmatter } from "../frontmatter-codec";
 import { merge3 } from "../lca-merge";
+import { toLf } from "../line-endings";
 import { type CmChangeSpec, textDiffToChangeSpec } from "./cm-yjs-bridge";
 
 /** The shape of Obsidian's `editorInfoField` that the binding actually reads. */
@@ -244,4 +245,35 @@ export function decideLoadedReconcile(
 		toDoc: textDiffToChangeSpec(docText, merged.text),
 		toEditor: textDiffToChangeSpec(editorText, merged.text),
 	};
+}
+
+/** What `holdsAllOf` may spend on a diff, on the main thread. */
+const HOLDS_DIFF_LIMIT_MS = 100;
+
+/** Is `text` the text `part` with typing added, so that keeping `text` keeps
+ *  `part`? Only insertions, and few for its length: a very short text is found
+ *  in pieces inside any long one. */
+export function holdsAllOf(text: string, part: string): boolean {
+	// A diff stopped at its time limit reads as "no", the safe answer: the text
+	// gets a copy of its own.
+	// Insertions only means every character of `part` comes in order: one cheap
+	// pass that spares two different texts a diff of up to a second.
+	let found = 0;
+	for (let i = 0; i < text.length && found < part.length; i++)
+		if (text.charCodeAt(i) === part.charCodeAt(found)) found++;
+	if (found < part.length) return false;
+	const changes = textDiffToChangeSpec(part, text, HOLDS_DIFF_LIMIT_MS);
+	return changes.every((c) => c.from === c.to) && changes.length * 8 <= part.length + 8;
+}
+
+/** Is all of `text` in `file`, unbroken? Whatever was added before or after it
+ *  does not matter, one changed character does. In LF, the doc's form: a sync
+ *  or an editor may change line ends. A blank text is in every file, so that
+ *  one must match exactly. `wholeLines`: not as a part of a longer line. */
+export function holdsInOnePiece(file: string, text: string, wholeLines = false): boolean {
+	const [f, t] = [toLf(file), toLf(text)];
+	if (f === t) return true;
+	if (t.trim() === "") return false;
+	if (!wholeLines) return f.includes(t);
+	return `\n${f}\n`.includes(`\n${t.endsWith("\n") ? t : `${t}\n`}`);
 }

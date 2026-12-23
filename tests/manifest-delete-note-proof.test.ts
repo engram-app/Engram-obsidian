@@ -109,6 +109,7 @@ function world() {
 			getAbstractFileByPath: (p: string) => disk.get(p)?.file ?? null,
 			getFileByPath: (p: string) => disk.get(p)?.file ?? null,
 			cachedRead: async (f: TFile) => disk.get(f.path)?.body ?? "",
+			read: async (f: TFile) => disk.get(f.path)?.body ?? "",
 			getFolderByPath: () => null,
 			readBinary: async (f: TFile) => new TextEncoder().encode(disk.get(f.path)?.body).buffer,
 			getAllLoadedFiles: () => [],
@@ -967,6 +968,18 @@ describe("a note refused at the plan's note cap", () => {
 		await upgrade(w, s);
 		expect(w.trashed).toEqual([]);
 		expect(w.uploads).toEqual([path]);
+	});
+
+	test("refused, then a restart: another device's note there leaves a copy of ours", async () => {
+		const { w, s } = await refused({}, false, true);
+		await s.poll();
+		expect(s.engine.exportSyncState()[path]).toEqual({ hash: 0, unbanked: "never_sent" });
+		const next = s.restart();
+		w.notes.set(path, { id: "theirs-id", body: "theirs\n", seq: w.seq() + 1 });
+		w.removeOnServer("nothing.md"); // only bumps change_seq
+		await next.engine.catchUp();
+		await waitFor(() => w.disk.get(path)?.body === "theirs\n");
+		expect([...w.disk.values()].some((e) => e.body.includes("my only copy"))).toBe(true);
 	});
 
 	for (const restarts of [false, true]) {

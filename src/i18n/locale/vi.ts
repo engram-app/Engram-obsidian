@@ -103,6 +103,7 @@ const vi: Dict = {
 	"Could not reach Engram — check connection": "Không thể kết nối với Engram — kiểm tra kết nối",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Không thể tạo kho lưu trữ — tên có thể không hợp lệ hoặc đã được sử dụng.",
+	"Couldn't save a second copy": "Không thể lưu bản sao thứ hai",
 	"Couldn't send your feedback, please try again.":
 		"Không thể gửi phản hồi của bạn, vui lòng thử lại.",
 	Create: "Tạo",
@@ -560,6 +561,8 @@ const vi: Dict = {
 		"Loại tệp này không được chấp nhận bởi máy chủ này.",
 	"This note could not be processed and was skipped.":
 		"Ghi chú này không thể xử lý và đã bị bỏ qua.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Ghi chú này khác với bản trên máy chủ, và việc lưu bản sao của bạn không thành công. Không có gì bị ghi đè. Giải phóng một chút dung lượng hoặc rút ngắn tên ghi chú, sau đó đồng bộ hóa lại.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Máy chủ này được tự lưu trữ, vì vậy phản hồi không được thu thập ở đây. ",
 	"This server isn't accepting this attachment for your account.":

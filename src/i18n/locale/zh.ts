@@ -94,6 +94,7 @@ const zh: Dict = {
 	"Could not reach Engram — check connection": "无法连接到 Engram，请检查连接",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"无法创建仓库 — 可能是名称无效或已被使用。",
+	"Couldn't save a second copy": "无法保存第二个副本",
 	"Couldn't send your feedback, please try again.": "无法发送您的反馈，请重试。",
 	Create: "创建",
 	"Create a hosted account at {signup}, or self-host the server ({guide}).":
@@ -517,6 +518,8 @@ const zh: Dict = {
 		"此设备的仓库为空。从服务器下载 {what} 吗？",
 	"This file type isn't accepted by this server.": "此文件类型不受服务器支持。",
 	"This note could not be processed and was skipped.": "无法处理此笔记，已跳过。",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"此笔记与服务器上的版本不同，保存您的版本失败。未覆盖任何内容。释放一些空间或缩短笔记的名称，然后再次同步。",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"此服务器为自托管，因此不收集反馈。",
 	"This server isn't accepting this attachment for your account.":

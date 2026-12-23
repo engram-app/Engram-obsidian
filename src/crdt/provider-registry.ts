@@ -14,6 +14,7 @@ import * as decoding from "lib0/decoding";
 import { IndexeddbPersistence } from "y-indexeddb";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
+import { RequestTimeoutError, withTimeout } from "../api";
 import { fnv1a } from "../content-hash";
 import { ECHO_COOLDOWN_MS } from "../echo-window";
 import { errMsg } from "../error-util";
@@ -21,6 +22,7 @@ import { Lifetime } from "../lifetime";
 import { rlog } from "../remote-log";
 import { projectCanvas, seedCanvasInto } from "./canvas-codec";
 import { isDestroyedError, NoteDestroyedError } from "./destroyed-error";
+import { DISK_LIMIT_MS } from "./disk-limit";
 import {
 	CONTENT_KEY,
 	frontmatterOf,
@@ -309,6 +311,13 @@ interface Entry {
 	/** In-flight disk-flush from the last remote merge; applyRemoteUpdate awaits
 	 *  it so a write failure can leave crdtHead unadvanced (#235). */
 	pendingFlush: Promise<void> | null;
+	/** A flush is waiting behind the running one (`queueFlush`). */
+	flushWaiting: boolean;
+	/** The first server state is not on disk yet: the next flush must still
+	 *  resolve local input held there. */
+	firstLoadOpen: boolean;
+	/** The hung-write warning was logged for this note. */
+	flushHungLogged: boolean;
 	/** Ownership window for this doc. Ended the instant removeDoc/destroy begins
 	 *  (before doc.destroy()), so an in-flight operation that captured this entry
 	 *  across an await is ABANDONED rather than resuming onto a dead doc
@@ -327,9 +336,6 @@ interface Entry {
 	/** Bindings waiting for `openLoadGate` (an empty server state). Fired and
 	 *  cleared when the gate opens; dropped with the entry. */
 	gateWaiters: Set<() => void>;
-	/** The in-flight first-load flush; later flushes queue behind it. Cleared
-	 *  when it settles. */
-	loadFlush?: Promise<void> | null;
 }
 
 /** Ship the room-open counts every this many opens (and on teardown). */
@@ -337,6 +343,8 @@ const ROOM_OPEN_REPORT_EVERY = 50;
 
 export interface ProviderRegistryOpts {
 	dbPrefix?: string;
+	/** Tests only: a shorter `DISK_LIMIT_MS`. */
+	flushLimitMs?: number;
 	/** Transport: base64 frame → wire for `noteId`. False when the socket isn't
 	 *  joined (provider buffers + flushes on rejoin). Read the CURRENT socket at
 	 *  call time so a reconnect is transparent. `kind` separates peer-vouched
@@ -364,6 +372,9 @@ export interface ProviderRegistryOpts {
 	/** Adopt-first gate: content byte-identical to the last-synced content must
 	 *  NOT seed (would fork a second lineage → #846 doubling). */
 	isUnchangedSynced?: (noteId: string, content: string) => boolean;
+	/** The note's first server text and this device's own are not settled yet
+	 *  (`SyncEngine.isLoadUndecided`): a diff of disk would delete the server's. */
+	loadUndecided?: (noteId: string) => boolean;
 	/** The server holds this note. With an empty doc that means this device has
 	 *  not loaded the server's state yet, so local input must wait (see
 	 *  `awaitsServerState`). */
@@ -704,6 +715,9 @@ export class ProviderRegistry {
 			hiddenAtLoad: new Set(),
 			mergeBaseWrite: null,
 			pendingFlush: null,
+			flushWaiting: false,
+			firstLoadOpen: false,
+			flushHungLogged: false,
 			lifetime: new Lifetime(),
 			hadHistory: false,
 			gateWaiters: new Set(),
@@ -753,48 +767,8 @@ export class ProviderRegistry {
 				this.markAckedDirty(noteId, entry);
 			}
 			entry.remoteSeq += 1;
-			const write = () => {
-				const projected = this.project(entry);
-				// Compare the BLOCK against what the last flush projected, not against
-				// the editor. The editor is the wrong oracle: in Live Preview the CM
-				// document is body-only, so it never carries a fence, and comparing
-				// against it reported "frontmatter differs" for EVERY note that has
-				// any — turning the bound-path nudge into a direct write under a live
-				// editor on Obsidian's default mode.
-				const fmBlock = splitFrontmatter(projected).fmBlock;
-				const fmChanged = fmBlock !== entry.lastFlushedFm;
-				entry.lastFlushedFm = fmBlock;
-				return this.opts.onFlushToDisk(noteId, projected, fmChanged, firstLoad);
-			};
-			// While the first-load flush resolves held disk input, later flushes
-			// wait for it (and project afresh): writing first would put server text
-			// over the very input the interlock is reading.
-			const prior = entry.loadFlush;
-			const flush = Promise.resolve(
-				prior ? prior.catch(() => undefined).then(write) : write(),
-			).then((ok) => {
-				if (ok === false) throw new Error(`flushFromCrdt write failure for ${noteId}`);
-			});
-			if (firstLoad) {
-				entry.loadFlush = flush;
-				void flush
-					.catch(() => undefined)
-					.finally(() => {
-						if (entry.loadFlush === flush) entry.loadFlush = null;
-					});
-			}
-			entry.pendingFlush = flush;
-			// Clear pendingFlush once it SETTLES (success or failure) so it only ever
-			// reflects an in-flight flush. The room path (readSyncMessage) has no
-			// applyRemoteUpdate caller to consume it, so without this a single
-			// rejected room-path flush would stay pending forever and poison every
-			// later applyLocalEdit's stale-snapshot guard (test_83 poison case).
-			// Guarded by identity so a newer flush (or applyRemoteUpdate's null) wins.
-			void flush
-				.catch(() => undefined)
-				.finally(() => {
-					if (entry.pendingFlush === flush) entry.pendingFlush = null;
-				});
+			if (firstLoad) entry.firstLoadOpen = true;
+			this.queueFlush(noteId, entry);
 		});
 		entry.ready = persistence.whenSynced.then(async () => {
 			// The generation first: the provider's first frame carries it.
@@ -811,6 +785,89 @@ export class ProviderRegistry {
 		});
 		this.entries.set(noteId, entry);
 		return entry;
+	}
+
+	/** Write the doc to disk after a remote merge: one flush at a time, in order,
+	 *  each projecting afresh, so the text the doc held last is the one disk
+	 *  holds last (#804). A failed flush never blocks the next.
+	 *
+	 *  A disk call that never settles counts as failed after `DISK_LIMIT_MS`.
+	 *  If it lands after all, it may have put an older text over a newer one, so
+	 *  the doc is flushed once more behind it. */
+	private queueFlush(noteId: string, entry: Entry): void {
+		const write = async (): Promise<void> => {
+			// Closed while it waited its turn. Deleted: nothing to write. Unloaded:
+			// disk is behind the doc, so it must not count as written.
+			if (this.removed.has(noteId)) return;
+			if (!entry.lifetime.active) throw new NoteDestroyedError(noteId);
+			const projected = this.project(entry);
+			// Compare the BLOCK against what the last flush projected, not against
+			// the editor. The editor is the wrong oracle: in Live Preview the CM
+			// document is body-only, so it never carries a fence, and comparing
+			// against it reported "frontmatter differs" for EVERY note that has
+			// any, turning the bound-path nudge into a direct write under a live
+			// editor on Obsidian's default mode.
+			const fmBlock = splitFrontmatter(projected).fmBlock;
+			const fmChanged = fmBlock !== entry.lastFlushedFm;
+			entry.lastFlushedFm = fmBlock;
+			// Still open when the first load's own flush failed or hung: disk may
+			// hold the input it was resolving, so this one resolves it too.
+			const firstLoad = entry.firstLoadOpen;
+			const ok = await this.opts.onFlushToDisk(noteId, projected, fmChanged, firstLoad);
+			if (ok === false) throw new Error(`flushFromCrdt write failure for ${noteId}`);
+			entry.firstLoadOpen = false;
+		};
+		const limited = async (): Promise<void> => {
+			const writing = write();
+			let settled = false;
+			const done = writing
+				.catch(() => undefined)
+				.then(() => {
+					settled = true;
+				});
+			try {
+				await withTimeout(writing, this.opts.flushLimitMs ?? DISK_LIMIT_MS);
+			} catch (err) {
+				if (!settled && err instanceof RequestTimeoutError) {
+					if (!entry.flushHungLogged) {
+						entry.flushHungLogged = true;
+						rlog().warn(
+							"crdt",
+							`disk write for ${noteId} still running at its limit; later writes go on`,
+						);
+					}
+					void done.then(() => {
+						if (entry.lifetime.active) this.queueFlush(noteId, entry);
+					});
+				}
+				throw err;
+			}
+		};
+		// One running, one waiting: the waiting write projects when it starts, so
+		// it covers every update that arrives before then.
+		if (entry.flushWaiting) return;
+		const prior = entry.pendingFlush;
+		if (prior) entry.flushWaiting = true;
+		const flush = prior
+			? prior
+					.catch(() => undefined)
+					.then(() => {
+						entry.flushWaiting = false;
+						return limited();
+					})
+			: limited();
+		entry.pendingFlush = flush;
+		// Clear pendingFlush once it SETTLES (success or failure) so it only ever
+		// reflects an in-flight flush. The room path (readSyncMessage) has no
+		// applyRemoteUpdate caller to consume it, so without this a single
+		// rejected room-path flush would stay pending forever and poison every
+		// later applyLocalEdit's stale-snapshot guard (test_83 poison case).
+		// Guarded by identity so a newer flush wins.
+		void flush
+			.catch(() => undefined)
+			.finally(() => {
+				if (entry.pendingFlush === flush) entry.pendingFlush = null;
+			});
 	}
 
 	/** Sync handle for the live-editor ViewPlugin: the resident Y.Text now (empty
@@ -916,6 +973,7 @@ export class ProviderRegistry {
 		// The load gate (`awaitsServerState`). Disk unchanged since sync is no
 		// input at all. Anything else is held on disk, unconsumed, while the
 		// engine loads the server state and merges it.
+		if (this.opts.loadUndecided?.(noteId) && docHasAnyHistory(e.doc, e.kind)) return null;
 		if (this.awaitsServerState(noteId)) {
 			if (this.opts.isUnchangedSynced?.(noteId, diskContent)) return diskContent;
 			this.opts.onAwaitingServer?.(noteId);
@@ -1376,10 +1434,10 @@ export class ProviderRegistry {
 		// everything the sync machinery applies uses the provider as origin.)
 		Y.applyUpdate(e.doc, update, e.provider);
 		const flush = e.pendingFlush;
-		if (flush) {
-			e.pendingFlush = null;
-			await flush;
-		}
+		// Left set until it settles (the listener clears it, also on failure): a
+		// local edit arriving meanwhile must wait for it, or the write lands over
+		// the text the doc just took (#804).
+		if (flush) await flush;
 		return true;
 	}
 
@@ -1400,11 +1458,12 @@ export class ProviderRegistry {
 
 	/** Whether `keepDiskEdit` must run first: only for bytes that will change
 	 *  the doc, and so the file. Not for the doc's first server state, nor
-	 *  while that is still being written: `resolveDriftOnLoad` resolves the
-	 *  file's edit there, and later flushes queue behind it. Asked inline, so
+	 *  until that is on disk: `resolveDriftOnLoad` resolves the file's edit
+	 *  there, on a retry too, and later flushes queue behind it. Asked inline, so
 	 *  with no guard a merge lands before any read queued after it. */
 	private guardsMerge(e: Entry, gen: number, update: Uint8Array): boolean {
-		if (this.mergeGuard === null || !e.hadHistory || e.loadFlush || gen !== e.gen) return false;
+		if (this.mergeGuard === null || !e.hadHistory || e.firstLoadOpen || gen !== e.gen)
+			return false;
 		return changesDoc(e.doc, update);
 	}
 
@@ -1970,6 +2029,20 @@ export class ProviderRegistry {
 
 	// --- Lifecycle no-ops the persistent doc doesn't need -----------------------
 
+	/** Did this note's doc and file last agree on exactly `text`? False when
+	 *  unknown: a baseline alone only says what the file held. */
+	isMergeBase(noteId: string, text: string): boolean {
+		const e = this.entries.get(noteId);
+		return e?.lifetime.active === true && this.mergeBaseFor(noteId, e) === text;
+	}
+
+	/** Has a remote update been applied (and so flushed) since this doc was
+	 *  loaded? Undefined when it isn't resident. */
+	flushedSinceLoad(noteId: string): boolean | undefined {
+		const e = this.entries.get(noteId);
+		return e?.lifetime.active ? e.remoteSeq > 0 : undefined;
+	}
+
 	/** The doc is NEVER closed on a transport reconnect (that was the
 	 *  re-mint/re-push doubling). */
 	/** Idle eviction: free the Y.Doc + provider + its open IndexedDB connection
@@ -1985,7 +2058,9 @@ export class ProviderRegistry {
 	 *  data-loss class ("moving between files, only some make it"). */
 	closeDoc(noteId: string): void {
 		const e = this.entries.get(noteId);
-		if (e?.lifetime.active && e.provider.isFullySynced()) void this.destroy(noteId, false);
+		// A write still running or waiting needs the doc: closing now would drop it.
+		if (e?.lifetime.active && !e.pendingFlush && e.provider.isFullySynced())
+			void this.destroy(noteId, false);
 	}
 
 	/** No LRU eviction — the doc is persistent; protect/unprotect are no-ops. */

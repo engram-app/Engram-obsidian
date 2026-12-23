@@ -69,9 +69,14 @@ export function applyCmChangesToYText(
  *  changes touching the same boundary. They are coalesced into ONE replacement:
  *  CM6 silently drops the split pair, and a single replace is what both CM6 and
  *  applyCmChangesToYText handle most predictably anyway. */
-export function textDiffToChangeSpec(before: string, after: string): CmChangeSpec[] {
+export function textDiffToChangeSpec(
+	before: string,
+	after: string,
+	/** Stop looking for the smallest diff after this long; else the library's limit. */
+	limitMs?: number,
+): CmChangeSpec[] {
 	if (before === after) return [];
-	const diffs = dmp.diff_main(before, after);
+	const diffs = dmp.diff_main(before, after, undefined, limitMs && Date.now() + limitMs);
 	dmp.diff_cleanupSemantic(diffs);
 	const changes: CmChangeSpec[] = [];
 	let cursor = 0;
