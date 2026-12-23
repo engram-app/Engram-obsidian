@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.46.2](https://github.com/engram-app/Engram-obsidian/compare/1.46.1...1.46.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* keep a line saved during a server update ([#848](https://github.com/engram-app/Engram-obsidian/issues/848)) ([b0c34b0](https://github.com/engram-app/Engram-obsidian/commit/b0c34b0ee5bc8dd064011daba1341507b53c1cdc))
+* keep both texts when two devices create a note ([#814](https://github.com/engram-app/Engram-obsidian/issues/814)) ([7862e1c](https://github.com/engram-app/Engram-obsidian/commit/7862e1c245a5e7c557350e8c9c7a31a6a8513ae8))
+* keep unsynced edits in the orphan sweep ([#839](https://github.com/engram-app/Engram-obsidian/issues/839)) ([2395d6c](https://github.com/engram-app/Engram-obsidian/commit/2395d6cdfde8c111adffe47cc0f6c22cc47066dd))
+* rename then restart doubles the text ([#844](https://github.com/engram-app/Engram-obsidian/issues/844)) ([7bbe0d8](https://github.com/engram-app/Engram-obsidian/commit/7bbe0d8d4e7e871448383b53650c4f2ace9c334f))
+
 ## [1.46.1](https://github.com/engram-app/Engram-obsidian/compare/1.46.0...1.46.1) (2026-12-23)
 
 
