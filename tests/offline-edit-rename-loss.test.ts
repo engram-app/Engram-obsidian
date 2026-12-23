@@ -218,6 +218,17 @@ async function device() {
 	engine.importSyncState({ [OLD]: { hash: fnv1a(BASE), crdtHead: "h", serverHash: "s" } });
 	engine.setReady();
 	registry.setConnected(net.up);
+	const indexNames = async (path: string) => {
+		const mine = (map.store as any).map.doc as Y.Doc;
+		const theirs = new Y.Doc();
+		Y.applyUpdate(theirs, Y.encodeStateAsUpdate(mine));
+		const claims = theirs.getMap(FILEMETA_MAP);
+		theirs.transact(() => {
+			claims.delete(NEW);
+			claims.set(path, { note_id: id });
+		});
+		Y.applyUpdate(mine, Y.encodeStateAsUpdate(theirs), "server");
+	};
 	return {
 		engine,
 		registry,
@@ -295,19 +306,14 @@ async function device() {
 			await engine.runSelfHealSweep("join");
 			await settle();
 		},
-		/** The server's index answers the rejoin while its row still has the old
-		 *  path: it takes the note's claim back there. */
-		indexNamesOldPath: async () => {
-			const mine = (map.store as any).map.doc as Y.Doc;
-			const theirs = new Y.Doc();
-			Y.applyUpdate(theirs, Y.encodeStateAsUpdate(mine));
-			const claims = theirs.getMap(FILEMETA_MAP);
-			theirs.transact(() => {
-				claims.delete(NEW);
-				claims.set(OLD, { note_id: id });
-			});
-			Y.applyUpdate(mine, Y.encodeStateAsUpdate(theirs), "server");
-		},
+		/** The server's index answers the rejoin and has the note at `path`. */
+		indexNames,
+		/** The same, while its row still has the old path: it takes the note's
+		 *  claim back there. */
+		indexNamesOldPath: () => indexNames(OLD),
+		/** Where a server row naming the note at `path` is applied. */
+		claimedAt: (path: string, seq: number): string =>
+			(engine as any).resolvePathClaim(id, path, seq),
 		/** The catch-up feed's row from before the rename. */
 		catchUpRow: () => engine.catchupViaSeqReplay(),
 		/** The server's text reaches the note (a room's first answer). */
@@ -424,16 +430,35 @@ describe("an unconfirmed rename against the server's older view", () => {
 		expect(d.state()).toEqual(WANT);
 	});
 
-	test("an old claim never puts the note on a name another note took since", async () => {
+	test("an old row does not undo another device's later rename", async () => {
 		const d = await device();
 		await d.rename(OLD, NEW);
 		await d.broadcast(NEW);
-		await d.feedRow("third.md", 20);
+		await d.broadcast("third.md");
+		await d.feedRow(OLD, 8);
+		expect(d.state().disk).toEqual({ "third.md": BASE });
+	});
+
+	test("an old row follows the index to a path the note never left", async () => {
+		const d = await device();
+		d.offline();
+		await d.rename(OLD, NEW);
+		d.connect();
+		await d.indexNames("third.md");
+		expect(d.claimedAt(OLD, 8)).toBe("third.md");
+	});
+
+	test("an old row is not aimed at another note that took the new name", async () => {
+		const d = await device();
+		d.offline();
+		await d.rename(OLD, NEW);
+		d.connect();
+		await d.indexNamesOldPath();
+		expect(d.claimedAt(OLD, 8)).toBe(NEW);
 		const other = "0199aaaa-0000-7000-8000-000000000001";
 		d.peerNote(other, "another note");
 		await d.feedRow(NEW, 21, other);
-		await d.feedRow(OLD, 8);
-		expect(d.state().disk).toEqual({ "third.md": BASE, [NEW]: "another note" });
+		expect(d.claimedAt(OLD, 8)).toBe(OLD);
 	});
 });
 
