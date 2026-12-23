@@ -362,6 +362,8 @@ async function device(kept?: Kept) {
 		idAt: (path: string) => map.get(path),
 		mintAt: (path: string) => map.getOrMint(path),
 		notePath: () => map.pathForId(id),
+		nameTaken: (otherId: string) => map.set(NEW, otherId),
+		isHeld: () => map.store.isPendingUpload(id),
 		published: () => (map.store as any).map.toJSON(),
 		id,
 		/** The queued rename is gone: lost with the app, never answered. */
@@ -682,6 +684,21 @@ describe("renamed offline, then the app restarts", () => {
 		expect(d.idAt(OLD)).toBeNull();
 		expect(d.mintAt(OLD)).not.toBe(d.id);
 		expect(d.notePath()).toBe(NEW);
+	});
+
+	test("the new name went to another note before the restart: it keeps it", async () => {
+		const before = await editAndRename("renamed, then edited");
+		before.nameTaken("other-id");
+		const d = await before.restart();
+		expect(d.idAt(NEW)).toBe("other-id");
+	});
+
+	test("the rename expired and another device moves the note on: nothing stays held", async () => {
+		const d = await (await editAndRename("renamed, then edited")).restart();
+		(d.engine as any).pendingLocalMoves.clear();
+		await d.feedRow("peer.md", 20);
+		expect(d.notePath()).toBe("peer.md");
+		expect(d.isHeld()).toBe(false);
 	});
 
 	test("the rename is confirmed before the index loads with the old path", async () => {
