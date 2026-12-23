@@ -3382,12 +3382,15 @@ export class SyncEngine {
 		if (loadedId === undefined && loadId && this.isLoadUndecided(loadId)) loadedId = loadId;
 		if (loadedId !== undefined && content.trim() !== "" && this.isUnsyncedNewFile(normalized))
 			this.patchSyncedRow(normalized, { hash: 0, unbanked: "undecided" });
+		const had =
+			tried.seen !== undefined ||
+			this.app.vault.getAbstractFileByPath(normalized) instanceof TFile;
 		// A first load's text is the registry's projection of that load: the
 		// interlock below resolves held input against exactly that.
 		if (loadedId === undefined) content = (await latest()) ?? content;
 		const file = this.app.vault.getAbstractFileByPath(normalized);
-		// Gone since the last try: deleted or renamed, never made anew here.
-		if (tried.seen !== undefined && !(file instanceof TFile)) return null;
+		// Gone since the last look: deleted or renamed, never made anew here.
+		if (had && !(file instanceof TFile)) return null;
 		// Idempotency: skip the write when the file already holds exactly this
 		// content. An identical re-push re-flushes the same CRDT body; rewriting it
 		// needlessly bumps mtime and emits a modify echo, which reads as a spurious
@@ -3597,10 +3600,12 @@ export class SyncEngine {
 		changed: boolean,
 	): Promise<"write" | "again" | "leave"> {
 		if (disk.trim() === "") return "write"; // nothing to keep
+		// Renamed while this write was under way: the file took its row along.
+		const now = normalizePath(file.path);
+		const at = this.syncState.has(now) ? now : normalized;
 		const own = this.flushingHash.get(normalized)?.has(fnv1a(disk)) === true;
 		const drifted =
-			this.needsColdReconcile(normalized, disk) ||
-			(changed && !own && !this.syncState.has(normalized));
+			this.needsColdReconcile(at, disk) || (changed && !own && !this.syncState.has(at));
 		if (!drifted) return "write";
 		const copy = noteId ? this.copiedDisk.get(noteId) : undefined;
 		const copied = copy?.hash === fnv1a(disk);
@@ -3608,10 +3613,9 @@ export class SyncEngine {
 		if (noteId && !copied) {
 			if (this.crdt?.hasTakenIn?.(noteId, disk) !== false) return "write";
 			// An open editor's save is in the doc already; another program's is not.
-			if (this.isLiveBound(normalized) && this.crdt.holdsEditorSave(noteId, disk))
-				return "write";
+			if (this.isLiveBound(at) && this.crdt.holdsEditorSave(noteId, disk)) return "write";
 		}
-		return (await this.takeInLateEdit(normalized, file, copied ? null : noteId, disk))
+		return (await this.takeInLateEdit(at, file, copied ? null : noteId, disk))
 			? "again"
 			: "leave";
 	}

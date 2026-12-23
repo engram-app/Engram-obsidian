@@ -27,6 +27,7 @@ import {
 	CONTENT_KEY,
 	frontmatterOf,
 	keepDiskFrontmatter,
+	parseFrontmatterBlock,
 	projectNote,
 	rawFrontmatterOf,
 	sameNoteMeaning,
@@ -1440,6 +1441,15 @@ export class ProviderRegistry {
 		const base = stale || e.mergeBaseInvalid ? null : this.mergeBaseFor(noteId, e);
 		adoptHiddenKeys(e.doc, disk, hiddenKeys(e.doc), DISK);
 		if (base === null) return "clash";
+		// Properties the codec cannot read (a key still being typed) never reach
+		// the doc: seeding skips the block, and the merge would look complete.
+		const { fmBlock } = splitFrontmatter(toLf(disk));
+		if (
+			fmBlock !== null &&
+			fmBlock !== splitFrontmatter(toLf(base)).fmBlock &&
+			parseFrontmatterBlock(fmBlock).kind === "degraded"
+		)
+			return "clash";
 		// An overlap needs no copy when the save only added text, and the doc has
 		// it all (an editor's last save, then more from another device). Without a
 		// base, or with text taken out, the doc winning would undo it unseen.

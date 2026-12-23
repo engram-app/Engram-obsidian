@@ -787,3 +787,94 @@ test("a note deleted between two tries of the write does not come back", async (
 	expect(n.disk.has(n.path)).toBe(false);
 	await n.end();
 });
+
+for (const half of ["due", "aliases: [one, two"]) {
+	test(`a late save with a property still being typed is kept as one copy (${half})`, async () => {
+		const n = await synced(undefined, FM);
+		const mine = `---\nstatus: a\n${half}\n---\nbody\n`; // no YAML the codec can read
+		n.onWrite((k) => (k === 1 ? mine : undefined));
+		await n.update(0, "from the server\n");
+		await settle(120);
+		expect(n.copies).toEqual([mine]);
+		expect(n.disk.get(n.path)).toBe("---\nstatus: a\n---\nfrom the server\nbody\n");
+		expect(await onServer(n)).toContain("from the server\n");
+		await n.end();
+	});
+}
+
+test("a block that was unreadable before too: a late line in the body is merged", async () => {
+	const broken = "---\nstatus: a\ndue\n---\nbody\n";
+	const n = await synced(undefined, broken);
+	n.onWrite((k, now) => (k === 1 ? now + LATE : undefined));
+	await n.update(n.server.getText("content").length, "from the server\n").catch(() => {});
+	await settle(120);
+	expect([n.disk.get(n.path), ...n.copies].join("\n")).toContain(LATE);
+	await n.end();
+});
+
+/** Rename the note's file as Obsidian does: the file object follows. */
+async function rename(n: Awaited<ReturnType<typeof synced>>, to: string) {
+	n.disk.set(to, n.disk.get(n.path) as string);
+	n.disk.delete(n.path);
+	n.file.path = to;
+	n.files.set(to, n.file);
+	n.files.delete(n.path);
+	await n.engine.handleRename(n.file, n.path).catch(() => {});
+}
+
+test("slow reads: a line saved just before a rename, during an update, is kept once", async () => {
+	for (let at = 0; at <= 90; at += 6) {
+		const n = await synced();
+		slowReads(n, 10);
+		const update = n.update(0, "from the server\n").catch(() => {});
+		await settle(at);
+		const to = `Renamed/${seq}.md`;
+		n.disk.set(n.path, `${n.disk.get(n.path)}${LATE}`);
+		await settle(4);
+		await rename(n, to);
+		await update;
+		await settle(150);
+		// The save's own event, which Obsidian sends for the file's new path.
+		n.engine.handleModify(n.file);
+		await settle(150);
+		expect({ at, late: count([...n.disk.values()].join("\n"), LATE) }).toEqual({ at, late: 1 });
+		expect({ at, files: [...n.disk.keys()] }).toEqual({ at, files: [to] });
+		// The update may have been refused under the rename: the next brings it.
+		n.server.getText("content").insert(0, "next\n");
+		const state = Y.encodeStateAsUpdate(n.server);
+		await n.engine.applyPushedNoteUpdate(n.id, state, `h${++seq}`, 0);
+		await settle(100);
+		const want = `next\nfrom the server\n${BODY}${LATE}`;
+		expect({ at, text: n.disk.get(to) }).toEqual({ at, text: want });
+		expect({ at, server: await onServer(n) }).toEqual({ at, server: want });
+		await n.end();
+	}
+}, 60_000);
+
+test("slow reads: a note deleted while an update reads it does not come back", async () => {
+	for (let at = 0; at <= 90; at += 6) {
+		const n = await synced();
+		slowReads(n, 10);
+		const update = n.update(0, "from the server\n").catch(() => {});
+		await settle(at);
+		n.disk.delete(n.path);
+		n.files.delete(n.path);
+		await n.engine.handleDelete(n.file).catch(() => {});
+		await update;
+		await settle(150);
+		expect({ at, files: [...n.disk.keys()] }).toEqual({ at, files: [] });
+		await n.end();
+	}
+}, 60_000);
+
+test("a late line merged while the note channel is down is queued", async () => {
+	const n = await synced();
+	n.engine.crdtLive = () => false;
+	const queued: string[] = [];
+	n.engine.enqueueCrdtEdit = async (_f: unknown, id: string) => void queued.push(id);
+	n.onWrite((k, now) => (k === 1 ? now + LATE : undefined));
+	await n.update(0, "from the server\n").catch(() => {});
+	await settle(120);
+	expect(queued).toContain(n.id);
+	await n.end();
+});
