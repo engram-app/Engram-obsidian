@@ -139,6 +139,8 @@ function overlaps(a: Edit, b: Edit): boolean {
 }
 
 const same = (a: Edit, b: Edit) => a.start === b.start && a.end === b.end && a.text === b.text;
+const putInTwice = (mine: Edit[], theirs: Edit[]) =>
+	mine.some((m) => m.text !== "" && theirs.some((r) => same(m, r)));
 
 /** Apply non-overlapping edits from both sides to `base`. Remote before
  *  local at the same start; at one start an insertion (empty range) goes
@@ -166,15 +168,21 @@ export const CHAR_MERGE_MAX = 64 * 1024;
 
 /** Merge one conflicting region at character level; null on a true overlap
  *  or a region past CHAR_MERGE_MAX. */
-function mergeRegion(base: string, local: string, remote: string): string | null {
+function mergeRegion(
+	base: string,
+	local: string,
+	remote: string,
+): { text: string; twice: boolean } | null {
 	if (Math.max(base.length, local.length, remote.length) > CHAR_MERGE_MAX) return null;
 	const mine = editsFrom(base, local, "char");
-	const theirs = editsFrom(base, remote, "char").filter((r) => !mine.some((m) => same(m, r)));
+	const all = editsFrom(base, remote, "char");
+	const theirs = all.filter((r) => !mine.some((m) => same(m, r)));
 	if (mine.some((m) => theirs.some((r) => overlaps(m, r)))) return null;
-	return apply(base, [
+	const text = apply(base, [
 		...theirs.map((e) => ({ e, side: 0 })),
 		...mine.map((e) => ({ e, side: 1 })),
 	]);
+	return { text, twice: putInTwice(mine, all) };
 }
 
 /**
@@ -192,8 +200,27 @@ function mergeRegion(base: string, local: string, remote: string): string | null
  * patch_apply reports a same-word conflict as clean and drops one side.
  */
 export function merge3(base: string, local: string, remote: string): LcaMergeResult {
+	const { text, clean } = mergeSides(base, local, remote);
+	return { text, clean };
+}
+
+/** Can two docs from `base` each take one side in and then be merged? Not when
+ *  the edits overlap, nor when both put in the same text at the same place:
+ *  `merge3` has it once, the merged docs would hold it twice. */
+export function docsWouldMerge(base: string, local: string, remote: string): boolean {
+	const { clean, twice } = mergeSides(base, local, remote);
+	return clean && !twice;
+}
+
+function mergeSides(
+	base: string,
+	local: string,
+	remote: string,
+): LcaMergeResult & { twice: boolean } {
 	const mine = editsFrom(base, local, "line");
-	const theirs = editsFrom(base, remote, "line").filter((r) => !mine.some((m) => same(m, r)));
+	const all = editsFrom(base, remote, "line");
+	const theirs = all.filter((r) => !mine.some((m) => same(m, r)));
+	let twice = putInTwice(mine, all);
 	type Side = { e: Edit; side: number };
 	// Group clashing edits into regions. Each side's edits are disjoint and
 	// sorted, so a chain of clashes is a run of consecutive edits by start.
@@ -223,11 +250,12 @@ export function merge3(base: string, local: string, remote: string): LcaMergeRes
 					e: { ...m.e, start: m.e.start - start, end: m.e.end - start },
 					side,
 				}));
-		const text = mergeRegion(region, apply(region, shift(1)), apply(region, shift(0)));
-		if (text === null) return { text: remote, clean: false };
-		out.push({ e: { start, end, text }, side: 0 });
+		const merged = mergeRegion(region, apply(region, shift(1)), apply(region, shift(0)));
+		if (merged === null) return { text: remote, clean: false, twice };
+		twice ||= merged.twice;
+		out.push({ e: { start, end, text: merged.text }, side: 0 });
 	}
-	return { text: apply(base, out), clean: true };
+	return { text: apply(base, out), clean: true, twice };
 }
 
 /** The text `disk` holds that `doc` lacks, line by line, in order: what a

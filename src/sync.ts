@@ -3629,26 +3629,71 @@ export class SyncEngine {
 		if (!noteId || exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES))
 			return this.keepConflictCopy(normalized, disk, "late edit has no doc to merge into");
 		try {
-			const taken = await this.crdt?.takeInUnderFlush(noteId, disk);
+			const taken = await this.mergeLateEdit(normalized, file, noteId, disk);
 			if (!taken) return false;
 			if (taken === "clash") {
 				if (!(await this.keepConflictCopy(normalized, disk, "late edit overlaps the doc")))
 					return false;
 				// What the file gains from here on is merged from this text.
 				this.crdt?.setMergeBase?.(noteId, disk);
-				return true;
 			}
-			// As any ingest: or taking the line back out would read as "unchanged
-			// since sync", and the doc would put it back. A row waiting to be sent
-			// again keeps its mark (`clearPushedBaselineForId`).
-			if (!this.syncState.get(normalized)?.unbanked)
-				this.recordCrdtBaseline(normalized, disk);
-			await this.queueEditIfOffline(file, noteId);
 			return true;
 		} catch (e) {
 			rlog().warn(
 				"crdt",
 				`late edit not merged for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
+			);
+			return false;
+		}
+	}
+
+	/** `takeInUnderFlush`, and what goes with a merge. */
+	private async mergeLateEdit(
+		normalized: string,
+		file: TFile,
+		noteId: string,
+		disk: string,
+		coming?: string,
+	): Promise<"merged" | "clash" | null> {
+		const taken = (await this.crdt?.takeInUnderFlush(noteId, disk, coming)) ?? null;
+		if (taken !== "merged") return taken;
+		// As any ingest: or taking the line back out would read as "unchanged
+		// since sync", and the doc would put it back. A row waiting to be sent
+		// again keeps its mark (`clearPushedBaselineForId`), and an edit merged
+		// before the server's text is here gets it: not sent yet, so a delete
+		// that comes first must still copy it.
+		if (coming !== undefined) this.clearPushedBaselineForId(noteId);
+		else if (!this.syncState.get(normalized)?.unbanked)
+			this.recordCrdtBaseline(normalized, disk);
+		await this.queueEditIfOffline(file, noteId);
+		return taken;
+	}
+
+	/** Catch-up found an edit in the file and a newer text on the server: will the
+	 *  note hold both once the server's update is here (#835)? Merged into the
+	 *  doc now, or left to the first load of a doc still empty, which merges it
+	 *  (`resolveDriftOnLoad`). False: the edit needs a copy. */
+	private async mergesBesideRow(
+		normalized: string,
+		file: TFile,
+		noteId: string,
+		disk: string,
+		server: string,
+	): Promise<boolean> {
+		// A copy holds it already, or only the settle step may decide.
+		if (this.copiedDisk.get(noteId)?.hash === fnv1a(disk)) return false;
+		if (this.crdt?.hasTakenIn?.(noteId, disk)) return true; // by an earlier row
+		if (this.isUnsyncedNewFile(normalized)) return false;
+		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return false;
+		try {
+			const taken = await this.mergeLateEdit(normalized, file, noteId, disk, server);
+			if (taken !== null) return taken === "merged";
+			const base = this.provableBase(normalized, server);
+			return base !== null && merge3(toLf(base), toLf(disk), toLf(server)).clean;
+		} catch (e) {
+			rlog().warn(
+				"crdt",
+				`catch-up edit not merged for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
 			);
 			return false;
 		}
@@ -15409,8 +15454,8 @@ export class SyncEngine {
 		// both try to write the same file. Deletes (handled above) and attachments
 		// (routed via applyAttachmentChange) are unaffected. One exception: when
 		// LOCAL and REMOTE both diverged from the last-synced state (a real
-		// conflict), the drift-copy below preserves the local edit instead of
-		// silently backfilling over it.
+		// conflict), the local edit is merged, or kept in a drift-copy below,
+		// instead of silently backfilling over it.
 		if (crdtOwnsBody) {
 			// Canvas converges via the Yjs handshake ONLY. Its authoritative content
 			// lives in the Yjs doc; the seq-feed `content` is vestigial for canvas
@@ -15677,9 +15722,15 @@ export class SyncEngine {
 						// main file to the server via the room.
 						if (noteId && !(await this.settleUndecided(noteId))) return false;
 						const localFile = this.app.vault.getFileByPath(normalized);
-						const localNow = localFile
-							? await this.app.vault.cachedRead(localFile)
-							: null;
+						let localNow: string | null = null;
+						let known: number | undefined;
+						// Again when a write landed during the read, as in
+						// `captureDiskDriftBeforeRemote`: merged from the newer base,
+						// the older text would delete what that write brought.
+						do {
+							known = this.syncState.get(normalized)?.hash;
+							if (localFile) localNow = await this.app.vault.cachedRead(localFile);
+						} while (localFile && this.syncState.get(normalized)?.hash !== known);
 						// Re-read the row AFTER the awaited file read: `stored` was taken
 						// before it, and the engine's own flush (genesis apply) can write disk
 						// and stamp a new baseline in between (backend e2e test_101). Every
@@ -15748,13 +15799,38 @@ export class SyncEngine {
 							return false;
 						}
 						if (localDiverged && localNow !== null) {
-							// Both the on-disk file AND the authoritative doc moved off
-							// the last-synced baseline. Preserve the local drift as a
-							// "(conflict)" copy (existing convention, shared with the
-							// tombstone/foreign-delete sites) and converge the main file
-							// to the server via the room — no three-way merge, no modal
-							// (#306 Phase A: the drift-copy replaces the legacy tail for
-							// the CRDT double-divergence case).
+							// Both the file and the server moved off the last-synced
+							// text. An edit that merges goes into the note (#835).
+							if (
+								noteId &&
+								localFile &&
+								(await this.mergesBesideRow(
+									normalized,
+									localFile,
+									noteId,
+									localNow,
+									content,
+								))
+							) {
+								rlog().info(
+									"pull",
+									`CRDT catch-up: local+remote both diverged, merge + converge ${noteRef(change.path)}`,
+								);
+								this.stageAndConverge(
+									noteId,
+									normalized,
+									change.content_hash,
+									content,
+									change.version,
+									change.seq,
+								);
+								return true;
+							}
+							// They overlap, or nothing tells what the edit was made from:
+							// keep the local text as a "(conflict)" copy (existing
+							// convention, shared with the tombstone/foreign-delete sites)
+							// and converge the main file to the server via the room, no
+							// modal (#306 Phase A).
 							rlog().warn(
 								"pull",
 								`CRDT catch-up: local+remote both diverged, drift-copy + converge ${noteRef(change.path)}`,
@@ -15970,7 +16046,7 @@ export class SyncEngine {
 				}
 			}
 			// A CRDT-managed note (markdown OR canvas since #306) is fully handled
-			// above: markdown double-divergence by the drift-copy (#306 Phase A),
+			// above: markdown double-divergence by the merge or drift-copy (#835),
 			// canvas by the Yjs handshake. The LWW write below serves only the
 			// legacy/oversized REST notes that remain outside the CRDT domain.
 			return false;

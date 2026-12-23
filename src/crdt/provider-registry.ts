@@ -33,7 +33,7 @@ import {
 	sameNoteMeaning,
 	splitFrontmatter,
 } from "./frontmatter-codec";
-import { diskOnlyText, merge3, mergeDiskOntoDoc } from "./lca-merge";
+import { diskOnlyText, docsWouldMerge, merge3, mergeDiskOntoDoc } from "./lca-merge";
 import { toLf } from "./line-endings";
 import { holdsAllOf } from "./live/live-binding-decisions";
 import { type FrameKind, NoteProvider } from "./note-provider";
@@ -339,6 +339,8 @@ interface Entry {
 	 *  state: its flush is told so (`firstLoad`), so disk drift is merged, not
 	 *  overwritten. */
 	hadHistory: boolean;
+	/** Asked for again since it was loaded: whoever did may still use it. */
+	shared?: true;
 	/** Bindings waiting for `openLoadGate` (an empty server state). Fired and
 	 *  cleared when the gate opens; dropped with the entry. */
 	gateWaiters: Set<() => void>;
@@ -662,7 +664,10 @@ export class ProviderRegistry {
 	 *  Lets the live-editor ViewPlugin bind instantly and paint as the doc loads. */
 	private ensureEntrySync(noteId: string): Entry {
 		const cached = this.entries.get(noteId);
-		if (cached) return cached;
+		if (cached) {
+			cached.shared = true;
+			return cached;
+		}
 		// The contract: a destroyed doc is not
 		// re-creatable — touching it throws — until a sequenced server row newer
 		// than its delete revives the id (`revive`, a restore keeps the id). This is the ONE choke point where a
@@ -1427,10 +1432,30 @@ export class ProviderRegistry {
 	 *  remote change disk lacks (#813): merged from the base. A two-way diff here
 	 *  would read the remote change as deleted by the user.
 	 *  `clash`: the doc cannot hold both, the caller keeps `disk` in a copy.
-	 *  Null when there is no doc to merge into: nothing may be written. */
-	async takeInUnderFlush(noteId: string, disk: string): Promise<"merged" | "clash" | null> {
+	 *  Null when there is no doc to merge into: nothing may be written.
+	 *  `coming`: the server's text whose update is still on its way (#835). It
+	 *  must fit beside `disk` too, or the doc would mix both when it arrives. */
+	async takeInUnderFlush(
+		noteId: string,
+		disk: string,
+		coming?: string,
+	): Promise<"merged" | "clash" | null> {
 		if (this.removed.has(noteId)) return null;
+		const loaded = !this.entries.has(noteId);
 		const e = await this.entry(noteId);
+		const taken = this.takeIn(noteId, e, disk, coming);
+		// Loaded only to ask: a catch-up over many notes must not hold them all.
+		if (loaded && coming !== undefined && taken !== "merged" && !e.shared)
+			void this.destroy(noteId, false);
+		return taken;
+	}
+
+	private takeIn(
+		noteId: string,
+		e: Entry,
+		disk: string,
+		coming?: string,
+	): "merged" | "clash" | null {
 		if (!e.lifetime.active) return null;
 		// A canvas has no text merge: diffing it in would remove remote cards.
 		if (e.kind === "canvas") return "clash";
@@ -1439,6 +1464,11 @@ export class ProviderRegistry {
 		// the base: keep both.
 		const stale = e.localHead === fnv1a(disk);
 		const base = stale || e.mergeBaseInvalid ? null : this.mergeBaseFor(noteId, e);
+		if (coming !== undefined) {
+			const server = keepDiskFrontmatter(coming, base ?? "");
+			if (base === null || !docsWouldMerge(toLf(base), toLf(disk), toLf(server)))
+				return "clash";
+		}
 		adoptHiddenKeys(e.doc, disk, hiddenKeys(e.doc), DISK);
 		if (base === null) return "clash";
 		// Properties the codec cannot read (a key still being typed) never reach

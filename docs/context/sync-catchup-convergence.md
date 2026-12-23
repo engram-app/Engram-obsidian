@@ -1,6 +1,6 @@
 # Catch-up convergence (missed-delivery healing)
 
-_Last verified: 2026-10-03_
+_Last verified: 2026-12-23_
 
 Why a missed CRDT delivery used to be missed forever, and the rules the healing path must keep. The transport has been rewritten twice since the original fix (2026-07: CRDT-authoritative rewire, which removed the per-open `verifyConvergenceOnOpen`; then the REST-converge purge, which deleted `api.getUpdates`/`postUpdate`). The reasoning below survived; for current mechanism read the docstrings around `catchupViaSocket`, `socketConverge` and `commitCrdtConvergence` in `src/sync.ts`.
 
@@ -19,7 +19,7 @@ File-open is a pure local bind. Missed deliveries are healed by socket vault-cat
 A healing write is itself a write and needs the same staleness and dirtiness discipline as a push. Each rule shipped after a real failure:
 
 1. **Seed-only CAS base.** A note received only over CRDT has no `base_hash`, so a later fallback push bypasses the CAS gate and erases server edits. Seed `serverHash`/`version` from the event gated on `prior?.serverHash === undefined` (no base yet, NOT "file exists", because the room delivery races the file onto disk). Never advance a real base: stamping the announced hash over it marks the note converged before the body lands and defeats every recovery path.
-2. **Dirty guard before backfill.** "Server moved" is not enough. If the LOCAL file also diverged from the last-synced hash it is a genuine conflict, and a backfill silently erases the unpushed local edit. Both diverged falls through to the conflict flow.
+2. **Dirty guard before backfill.** "Server moved" is not enough. If the LOCAL file also diverged from the last-synced hash a backfill silently erases the unpushed local edit. Both diverged (#835): `mergesBesideRow` merges the edit into the doc with `takeInUnderFlush`, given the row's text as well, because the server's update is not in the doc yet. It goes to a conflict copy when the two overlap, when both put in the same text (two docs would hold it twice), or when there is no merge base. A merged edit is marked not sent (`clearPushedBaselineForId`), so a delete that arrives first still copies it. The file is read again when a write landed during the read: merged from the newer base, the older text reads as a deletion.
 3. **Re-check identity after every await before writing.** `materializeRelocated` is unawaited and races the pull's id-keyed move; a stale old-path upsert re-created a tombstoned file, whose modify event re-pushed it under a FRESH mint (server-side path resurrection). Re-check id to path after the `projectedText` await, immediately before the write. `flushFromCrdt` has no identity guard and fails open.
 4. **A bound editor is the sole writer.** Never write disk under a live-bound note; divergence there forces a reset+enroll re-handshake.
 5. **Never record a hash or seq for bytes you did not apply.** See `crdt-empty-placeholder-cold-rooms.md`.
