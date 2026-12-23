@@ -462,6 +462,21 @@ describe("an unconfirmed rename against the server's older view", () => {
 	});
 });
 
+describe("a file that moves along with a note", () => {
+	test("another note took the old name: its text is not sent as this note's edit", async () => {
+		const d = await device();
+		await d.feedRow("third.md", 9);
+		const other = "0199aaaa-0000-7000-8000-000000000001";
+		d.peerNote(other, "another note");
+		await d.feedRow(OLD, 10, other);
+		await d.rename("third.md", NEW);
+		await d.rejoin();
+		await d.feedRow("third.md", 11);
+		await d.serverState();
+		expect(d.state().server.text).toBe(BASE);
+	});
+});
+
 describe("an offline edit whose server text loads late, or with another device's edit", () => {
 	for (const reads of [1, 1000]) {
 		test(`the rename lands and ${reads} read(s) of the server's text fail`, async () => {

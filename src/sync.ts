@@ -13396,8 +13396,13 @@ export class SyncEngine {
 		const move = this.pendingLocalMoves.get(id);
 		if (!move || !this.syncState.has(move.path)) return null;
 		if (mapped !== null && !move.from.has(normalizePath(mapped))) return null;
-		const holder = this.noteIdMap?.get(move.path) ?? null;
-		return holder === null || holder === id ? move.path : null;
+		return this.heldByAnother(move.path, id) ? null : move.path;
+	}
+
+	/** Does the id map give `path` to a note other than `id`? */
+	private heldByAnother(path: string, id: string): boolean {
+		const holder = this.noteIdMap?.get(normalizePath(path)) ?? null;
+		return holder !== null && holder !== id;
 	}
 
 	/** Is a server row or broadcast naming `id` at `path` an OLD claim, not a
@@ -15786,6 +15791,10 @@ export class SyncEngine {
 			const cameFrom =
 				this.relocatedFrom.get(normalized)?.from ?? this.staleOriginFor(normalized);
 			if (!cameFrom || cameFrom === normalized) return undefined;
+			// Another note may have taken the old name since. Its text is then no
+			// edit of this note: left unsynced, it was sent over this note's text.
+			const mover = this.noteIdMap?.get(normalized);
+			const foreign = !!mover && this.heldByAnother(cameFrom, mover);
 			const existing = this.app.vault.getFileByPath?.(cameFrom);
 			if (!existing || this.app.vault.getAbstractFileByPath?.(normalized)) return undefined;
 			await this.renameFollowingIdentity(cameFrom, normalized);
@@ -15794,7 +15803,7 @@ export class SyncEngine {
 			const moved = this.app.vault.getFileByPath?.(normalized);
 			if (!moved) return undefined;
 			const kept = await this.keepUnpushedEditOnMove(cameFrom, normalized, moved, content);
-			if (kept !== null) return { disk: kept, synced: content };
+			if (kept !== null) return { disk: kept, synced: foreign ? kept : content };
 			const text = await this.textForWrite(content, latest, mark);
 			await this.modifyFile(moved, text);
 			this.rememberFileFor(normalized);
