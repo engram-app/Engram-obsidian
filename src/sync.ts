@@ -6259,7 +6259,11 @@ export class SyncEngine {
 	 *  once it can be read, would replace it as if it had been synced (#804). The
 	 *  load gate holds the empty doc open for that case (`awaitsServerState`).
 	 *
-	 *  Except an edit of a note renamed here, this session or (the row's
+	 *  Nor does an edit of a file the server sent us, for the same reason: a
+	 *  board that arrived with no ops goes out as a create on its first save, and
+	 *  its old hash is the only record that disk holds unsent text.
+	 *
+	 *  The same goes for an edit of a note renamed here, this session or (the row's
 	 *  `relocating`, not cleared yet) an earlier one: its old hash is the only
 	 *  record that disk holds unsent text, and stamping over it lost the edit
 	 *  (#825). The load gate holds that one instead, and loads the server's text
@@ -6278,7 +6282,8 @@ export class SyncEngine {
 		try {
 			const disk = await this.app.vault.cachedRead(file);
 			if (
-				(this.syncState.get(normalized)?.relocating ||
+				(sent === null ||
+					this.syncState.get(normalized)?.relocating ||
 					this.pendingLocalMoves.get(noteId)?.path === normalized) &&
 				this.needsColdReconcile(normalized, disk)
 			) {
