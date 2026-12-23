@@ -156,6 +156,19 @@ function editorPath(editor: EditorView): string | null {
 	return ownedMarkdownPath(editor, info);
 }
 
+/** Obsidian builds the editor empty and puts the file's text in afterwards.
+ *  Until then the empty text says nothing about the note, and reconciling
+ *  against it loses data (Engram#3239): a doc with content is painted in as
+ *  body only, so a save in that window writes the file without its properties
+ *  and the next ingest deletes them on every device; an empty doc goes live,
+ *  so the file load is forwarded as typing and doubles the body when the
+ *  server's copy arrives. A file that really is empty has size 0. */
+function editorAwaitsFile(editor: EditorView): boolean {
+	if (editor.state.doc.length > 0) return false;
+	const info = editor.state.field(editorInfoField, false) as EditorOwnerInfo | undefined;
+	return (info?.file?.stat?.size ?? 0) > 0;
+}
+
 export class LiveBindingValue implements PluginValue {
 	private readonly viewId = `lb-${viewSeq++}`;
 	private editor: EditorView;
@@ -184,6 +197,9 @@ export class LiveBindingValue implements PluginValue {
 	 *  (CRDT delivery advances the syncState hash alone), so it goes stale for
 	 *  live-synced notes. Null = unknown -> two-way fallback. */
 	private preEditText: string | null = null;
+	/** The reconcile is waiting for Obsidian to put the file in the editor
+	 *  (`editorAwaitsFile`); the next document change runs it. */
+	private awaitingFile = false;
 	private destroyed = false;
 	/** The permanent delta->editor observer, once live. */
 	private observer: ((event: Y.YTextEvent, tr: Y.Transaction) => void) | null = null;
@@ -264,6 +280,15 @@ export class LiveBindingValue implements PluginValue {
 				// Keep the base tracking it until the user's first keystroke, so the
 				// merge diffs against what they actually saw.
 				this.preEditText = u.state.doc.toString();
+			}
+			if (this.awaitingFile && this.ytext) {
+				this.awaitingFile = false;
+				const text = this.ytext;
+				// Not here: CM6 refuses a dispatch from inside an update.
+				queueMicrotask(() => {
+					if (this.destroyed || this.ready || this.ytext !== text) return;
+					this.reconcileAndGoLive(text);
+				});
 			}
 			return;
 		}
@@ -389,6 +414,10 @@ export class LiveBindingValue implements PluginValue {
 	 *  FORWARD the editor's edits into the doc when the user typed during hydration
 	 *  (never revert them — the cold-open loss bug), or defer an unseeded doc. */
 	private reconcileAndGoLive(text: Y.Text): void {
+		if (editorAwaitsFile(this.editor)) {
+			this.awaitingFile = true;
+			return;
+		}
 		healOnOpen(text, this);
 		const fullText = this.editor.state.doc.toString();
 		// Compare/reconcile against the BODY only: in Source mode the CM document
@@ -678,6 +707,7 @@ export class LiveBindingValue implements PluginValue {
 		this.noteId = null;
 		this.ready = false;
 		this.dirtySinceAttach = false;
+		this.awaitingFile = false;
 		this.preEditText = null;
 		this.boundCoordinator = null;
 		this.path = null;

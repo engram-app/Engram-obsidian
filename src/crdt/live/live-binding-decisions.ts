@@ -10,7 +10,7 @@ import { type CmChangeSpec, textDiffToChangeSpec } from "./cm-yjs-bridge";
 
 /** The shape of Obsidian's `editorInfoField` that the binding actually reads. */
 export interface EditorOwnerInfo {
-	file?: { path?: string } | null;
+	file?: { path?: string; stat?: { size?: number } } | null;
 	editor?: { cm?: unknown };
 }
 
