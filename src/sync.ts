@@ -36,7 +36,7 @@ import {
 	sameNoteText,
 	splitFrontmatter,
 } from "./crdt/frontmatter-codec";
-import { mayDouble, merge3 } from "./crdt/lca-merge";
+import { merge3, mergeInDoubt } from "./crdt/lca-merge";
 import { toLf } from "./crdt/line-endings";
 import { holdsAllOf, holdsInOnePiece } from "./crdt/live/live-binding-decisions";
 import type { NoteIdMap } from "./crdt/note-id-map";
@@ -7049,17 +7049,16 @@ export class SyncEngine {
 		disk: string,
 		server: string,
 	): Promise<boolean> {
-		if (typeof this.crdt?.mergeBaseOf !== "function") return false;
 		if (this.isUnsyncedNewFile(normalized)) return false; // the settle step decides
 		try {
-			let base = await this.crdt.mergeBaseOf(noteId);
+			let base = await this.crdt?.mergeBaseOf(noteId);
 			if (base === undefined) base = this.provableBase(normalized, server);
 			if (base === null) return false;
 			const sides = [toLf(base), toLf(disk), keepDiskFrontmatter(server, base)] as const;
 			const { text, clean } = merge3(...sides);
 			return (
 				clean &&
-				!mayDouble(...sides, text) &&
+				!mergeInDoubt(...sides, text) &&
 				!exceedsCrdtNoteLimit(text, MAX_CRDT_NOTE_BYTES)
 			);
 		} catch (e) {
@@ -13164,7 +13163,7 @@ export class SyncEngine {
 			}
 			if (staged.edit && !(await this.editLanded(path, noteId, staged.content))) {
 				rlog().warn("crdt", `edit still only on disk, nothing recorded: ${noteRef(path)}`);
-				this.releaseAfterHandshake(noteId, path, true);
+				this.releaseAfterHandshake(noteId, path);
 				return;
 			}
 			if (!(await this.settleUndecided(noteId))) {

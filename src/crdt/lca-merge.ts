@@ -232,27 +232,48 @@ export function merge3(base: string, local: string, remote: string): LcaMergeRes
 
 const linesOf = (text: string) => text.split("\n").filter((l) => l.trim() !== "");
 
-/** Can `merged`, a clean merge of two sides made from `base`, hold one line
- *  twice? When it has a line more often than either side does, or when both
- *  sides took a line from its place and one put it back elsewhere: a paragraph
- *  moved on both, or moved on one and edited on the other. Texts in LF. */
-export function mayDouble(base: string, local: string, remote: string, merged: string): boolean {
-	const count = (text: string) => {
+/** Did `line` become another line, not an edited one: most of its text gone? */
+function rewritten(line: string, now: string): boolean {
+	const gone = editsFrom(line, now, "char").reduce((n, e) => n + e.end - e.start, 0);
+	return gone * 2 > line.length;
+}
+
+/** Is `merged`, a clean merge of two sides made from `base`, perhaps not what
+ *  both meant? Paragraphs moved on both sides are the usual reason. In doubt when
+ *  - it has more lines than the two changes add up to, or one line more often
+ *    than either side: text stands in two places;
+ *  - a line made of both sides' words is not surely one base line that both
+ *    edited (a side that also dropped a line may have edited that one): the
+ *    words may have gone to another line.
+ *  Texts in LF. */
+export function mergeInDoubt(base: string, local: string, remote: string, merged: string): boolean {
+	if (local === remote) return false; // one edit, made twice
+	const [was, mine, theirs, now] = [
+		linesOf(base),
+		linesOf(local),
+		linesOf(remote),
+		linesOf(merged),
+	];
+	const count = (lines: string[]) => {
 		const n = new Map<string, number>();
-		for (const l of linesOf(text)) n.set(l, (n.get(l) ?? 0) + 1);
+		for (const l of lines) n.set(l, (n.get(l) ?? 0) + 1);
 		return n;
 	};
-	const [mine, theirs] = [count(local), count(remote)];
-	for (const [l, n] of count(merged))
-		if (n > Math.max(1, mine.get(l) ?? 0, theirs.get(l) ?? 0)) return true;
-	const [a, b] = [local, remote].map((side) => {
-		const edits = editsFrom(base, side, "line");
-		return {
-			out: new Set(edits.flatMap((e) => linesOf(base.slice(e.start, e.end)))),
-			put: new Set(edits.flatMap((e) => linesOf(e.text))),
-		};
-	}) as [{ out: Set<string>; put: Set<string> }, { out: Set<string>; put: Set<string> }];
-	return [...a.out].some((l) => b.out.has(l) && (a.put.has(l) || b.put.has(l)));
+	const [b, m, t, x] = [count(was), count(mine), count(theirs), count(now)];
+	const addedTwice = [...m.keys()].filter((l) => !b.has(l) && t.has(l) && x.get(l) === 1).length;
+	if (now.length > mine.length + theirs.length - was.length - addedTwice) return true;
+	for (const [l, n] of x) if (n > Math.max(1, m.get(l) ?? 0, t.get(l) ?? 0)) return true;
+	const mixed = now.filter((l) => !m.has(l) && !t.has(l));
+	const used = (side: string[]) => side.filter((l) => !b.has(l) && !x.has(l));
+	if (mixed.length === 0) return false;
+	if (Math.min(mine.length, theirs.length) < was.length) return true;
+	const from = was.filter((l) => !m.has(l) && !t.has(l));
+	const [ours, others] = [used(mine), used(theirs)];
+	return mixed.some((l, i) => {
+		const [f, o, r] = [from[i], ours[i], others[i]];
+		if (f === undefined || o === undefined || r === undefined) return true;
+		return rewritten(f, o) || rewritten(f, r) || merge3(f, o, r).text !== l;
+	});
 }
 
 /** The text `disk` holds that `doc` lacks, line by line, in order: what a

@@ -191,7 +191,12 @@ async function moves(seed: number) {
 	await a.row(a.text(), "s2", 2);
 	a.connect(true);
 	a.reg.enroll(a.id, "test");
-	await tick(80 + readMs * 15);
+	// A run that never settles is judged as it is, and fails.
+	await waitFor(
+		() => a.disk.get(PATH) === a.text() && b.disk.get(PATH) === a.text(),
+		"settled",
+	).catch(() => {});
+	await tick(40 + readMs * 5);
 
 	const want = merge3(text, mine, theirs);
 	const [got, copies] = [a.disk.get(PATH) as string, copiesOf(a)];
@@ -199,12 +204,20 @@ async function moves(seed: number) {
 	const bad: string[] = [];
 	if (got !== a.text() || got !== b.disk.get(PATH)) bad.push("DIFFERS");
 	if (!kept && !(want.clean && got === want.text)) bad.push("WRONG");
-	if (!kept)
-		for (const [i] of base.entries()) {
-			const n = times(got, `- p${i} `);
+	// Not by `merge3`: each paragraph is there once, with the words added to it.
+	if (!kept) {
+		const lines = got.split("\n");
+		const plain = lines.map((l) => l.replace(/ <\w\d>/g, ""));
+		for (const p of base) {
+			const n = plain.filter((l) => l === p).length;
 			if (n === 0) bad.push("LOST");
 			if (n > 1) bad.push("DOUBLED");
 		}
+		for (const l of `${mine}${theirs}`.split("\n"))
+			for (const word of l.match(/<\w\d>/g) ?? [])
+				if (!lines.some((g) => g.includes(word) && g.startsWith(l.slice(0, 5))))
+					bad.push("AWAY");
+	}
 	await a.reg.destroyAll();
 	await b.reg.destroyAll();
 	return { bad, copies: copies.length, text, mine, theirs, got };

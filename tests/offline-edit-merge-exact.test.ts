@@ -113,6 +113,32 @@ test("the server's text moved on after the row: judged again, by the newer text"
 	expect(copies(d)).toEqual([mine]);
 });
 
+test("the server's text moved on after the row, and the merge is in doubt now: a copy", async () => {
+	const d = await device(text(...P));
+	d.connect(false);
+	const mine = text("p0", "p1 X", "p2", "p3", "p4");
+	d.disk.set(PATH, mine);
+	await d.row(text(...P, "row"), "s2", 2);
+	expect(copies(d)).toEqual([]);
+	const body = d.server.getText("content");
+	body.insert(9, "p1\n");
+	body.delete(3, 3);
+	const theirs = text("p0", "p2", "p1", "p3", "p4");
+	expect(d.text()).toBe(theirs);
+	d.connect(true);
+	d.reg.enroll(d.id, "test");
+	await waitFor(() => copies(d).length > 0, "copied");
+	await tick(40);
+	expect(d.disk.get(PATH)).toBe(theirs);
+	expect(copies(d)).toEqual([mine]);
+});
+
+test("no text recorded for the file: its merge base is still used", async () => {
+	const d = await device();
+	d.engine.syncState.get(PATH).hash = 0;
+	expect(await d.reg.mergeBaseOf(d.id)).toBe(BASE);
+});
+
 /** The note got " WORK" from the other device. Then the vault folder, with the
  *  sync state, is put back to before that; the doc and its merge base are not in
  *  the folder and stay new. */

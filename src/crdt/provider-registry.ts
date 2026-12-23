@@ -33,7 +33,7 @@ import {
 	sameNoteMeaning,
 	splitFrontmatter,
 } from "./frontmatter-codec";
-import { diskOnlyText, mayDouble, merge3, mergeDiskOntoDoc } from "./lca-merge";
+import { diskOnlyText, merge3, mergeDiskOntoDoc, mergeInDoubt } from "./lca-merge";
 import { toLf } from "./line-endings";
 import { holdsAllOf } from "./live/live-binding-decisions";
 import { type FrameKind, NoteProvider } from "./note-provider";
@@ -1139,15 +1139,8 @@ export class ProviderRegistry {
 	}
 
 	/** Merge disk text made from `base` into the doc. False, and nothing done,
-	 *  when the two sides overlap. */
-	private mergeDiskFrom(
-		noteId: string,
-		e: Entry,
-		base: string,
-		disk: string,
-		/** Refuse a merge that can put a line in twice too. */
-		once = false,
-	): boolean {
+	 *  when the two sides overlap or the merge is in doubt (`mergeInDoubt`). */
+	private mergeDiskFrom(noteId: string, e: Entry, base: string, disk: string): boolean {
 		// The doc re-serialises YAML: when its frontmatter means what the
 		// base's does, merge from the base's bytes, so formatting alone is
 		// never a doc-side edit that clashes with a disk edit to the block.
@@ -1157,7 +1150,7 @@ export class ProviderRegistry {
 		// the doc's form: a CRLF base reads every line as changed.
 		const [b, d, c] = [toLf(base), toLf(disk), toLf(current)];
 		const merged = merge3(b, d, c);
-		if (!merged.clean || (once && mayDouble(b, d, c, merged.text))) return false;
+		if (!merged.clean || mergeInDoubt(b, d, c, merged.text)) return false;
 		this.seedFromDisk(e, merged.text, docHasHistory(e.doc, e.kind));
 		this.markTakenIn(noteId, disk);
 		return true;
@@ -1494,7 +1487,7 @@ export class ProviderRegistry {
 		// it all (an editor's last save, then more from another device). Without a
 		// base, or with text taken out, the doc winning would undo it unseen.
 		const merged =
-			this.mergeDiskFrom(noteId, e, base, disk, true) ||
+			this.mergeDiskFrom(noteId, e, base, disk) ||
 			(holdsAllOf(toLf(disk), toLf(base)) &&
 				holdsAllOf(keepDiskFrontmatter(this.project(e), disk), toLf(disk)));
 		if (!merged) return "clash";
@@ -2219,8 +2212,7 @@ export class ProviderRegistry {
 	 *  open room is freed when that closes (`closeDoc`). */
 	freeStored(noteId: string): void {
 		const e = this.entries.get(noteId);
-		if (e?.lifetime.active && !e.pendingFlush && !this.enrolledIds.has(noteId))
-			void this.destroy(noteId, false);
+		if (e && !e.pendingFlush && !this.enrolledIds.has(noteId)) void this.destroy(noteId, false);
 	}
 
 	/** No LRU eviction — the doc is persistent; protect/unprotect are no-ops. */

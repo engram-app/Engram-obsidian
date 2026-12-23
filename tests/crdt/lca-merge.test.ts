@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { merge3, mergeDiskOntoDoc } from "../../src/crdt/lca-merge";
+import { merge3, mergeDiskOntoDoc, mergeInDoubt } from "../../src/crdt/lca-merge";
 
 describe("mergeDiskOntoDoc", () => {
 	test("applies a disk-side edit that the doc has not seen", () => {
@@ -219,3 +219,134 @@ test("merge3: an appended line plus an edit elsewhere is not duplicated", () => 
 		merge3("# T\n\nbody\n", "# T\n\nbody\n- [ ] task\n", "# T\n\nintro\nbody\n- [ ] task\n"),
 	).toEqual({ text: "# T\n\nintro\nbody\n- [ ] task\n", clean: true });
 });
+
+// Each is a clean `merge3` that is wrong, found by random moves and edits (#835).
+for (const [what, base, mine, theirs, wrong] of [
+	[
+		"a paragraph moved here, moved and edited there, stands twice",
+		[
+			"p0 zipper candle",
+			"p1 ladder zipper",
+			"p2 needle ocean",
+			"p3 ocean candle",
+			"p4 zipper needle",
+			"p5 needle candle",
+		],
+		[
+			"p0 zipper candle",
+			"p3 ocean candle",
+			"p2 needle ocean",
+			"p4 zipper needle",
+			"p5 needle candle",
+			"p1 ladder zipper",
+		],
+		[
+			"p0 zipper candle",
+			"p1 ladder zipper",
+			"p2 needle ocean",
+			"p4 zipper needle",
+			"p5 needle candle",
+			"p3 ocean candle X",
+		],
+		"p3 ocean candle\n",
+	],
+	[
+		"as above, and both added one same line",
+		["p0 ocean candle", "", "p1 ladder candle", "", "p2 ladder candle", "", "p3 zipper needle"],
+		["new", "", "p0 ocean candle <A>", "", "p2 ladder candle", "", "p3 zipper needle"],
+		[
+			"new",
+			"",
+			"p1 ladder candle",
+			"",
+			"p2 ladder candle",
+			"",
+			"<B> p0 ocean candle",
+			"",
+			"p3 zipper needle",
+		],
+		"p0 ocean candle <A>\n",
+	],
+	[
+		"one new line put in at two places",
+		["p0 ladder", "p1 ocean", "p2 needle", "p3 candle"],
+		["new", "p0 ladder", "p1 ocean", "p2 needle", "p3 candle"],
+		["p0 ladder", "p1 ocean", "p2 needle", "new", "p3 candle"],
+		"new\np3 candle\n",
+	],
+	[
+		"words added to a line the other side dropped go to its neighbour",
+		["- p0 summer summer", "- p1 summer needle", "- p2 ladder candle", "- p3 zipper candle"],
+		["- p0 summer summer", "- qA2 new", "- p1 summer needle", "- <A1> p3 zipper candle"],
+		["- p0 summer summer", "- <B2> p2 ladder candle", "- p3 zipper candle"],
+		"- <B2> <A1> p3 zipper candle\n",
+	],
+	[
+		"words added to a line the other side moved go to the line now there",
+		["- p0 ocean needle", "- p1 ocean zipper", "- p2 ocean summer", "- p3 summer summer"],
+		["- qA1 new", "- p0 ocean needle", "- p3 summer summer", "- p1 ocean zipper"],
+		["- <B1> p0 ocean needle", "- p1 ocean zipper", "- p2 ocean summer", "- p3 summer summer"],
+		"- <B1> qA1 new\n",
+	],
+	[
+		"words added there to a line replaced here",
+		["- p0 candle candle", "- p1 zipper ocean", "- p2 summer candle", "- p3 needle ocean"],
+		["- qS new", "- p1 zipper ocean", "- p2 summer candle", "- p3 needle ocean"],
+		["- <B1> p0 candle candle", "- p1 zipper ocean", "- p3 needle ocean", "- p2 summer candle"],
+		"- <B1> qS new\n",
+	],
+	[
+		"words added here to a line replaced there",
+		["- p0 ocean needle", "- p1 needle candle", "- p2 ladder ocean", "- p3 ladder summer"],
+		["- p0 ocean needle", "- <A1> p1 needle candle", "- p2 ladder ocean", "- p3 ladder summer"],
+		["- p0 ocean needle", "- qS new", "- p2 ladder ocean", "- p3 ladder summer"],
+		"- <A1> qS new\n",
+	],
+	[
+		"the words of two lines end up in one",
+		["- p0 ocean candle", "- p1 ladder ocean", "- p2 needle summer", "- p3 summer ocean"],
+		[
+			"- p0 ocean candle",
+			"- p1 ladder ocean",
+			"- <A2> p2 needle summer",
+			"- p3 summer ocean <A1>",
+		],
+		[
+			"- p0 ocean candle",
+			"- qS new",
+			"- p2 needle summer",
+			"- p1 ladder ocean",
+			"- <B3> p3 summer ocean",
+		],
+		"- <A2> <B3> p3 summer ocean <A1>\n",
+	],
+] as const)
+	test(`mergeInDoubt: ${what}`, () => {
+		const [b, m, t] = [base, mine, theirs].map((l) => `${l.join("\n")}\n`) as [
+			string,
+			string,
+			string,
+		];
+		const { text, clean } = merge3(b, m, t);
+		expect(clean).toBe(true);
+		expect(text).toContain(wrong);
+		expect(mergeInDoubt(b, m, t, text)).toBe(true);
+	});
+
+for (const [what, base, mine, theirs] of [
+	[
+		"words added to both ends of one line",
+		"a\none two\nb\n",
+		"a\nX one two\nb\n",
+		"a\none two Y\nb\n",
+	],
+	["a line dropped here, another edited there", "a\nb\nc\nd\n", "a\nc\nd\n", "a\nb\nc\nd Y\n"],
+	["the same line dropped on both sides", "a\nb\nc\n", "a\nc\n", "a\nc\n"],
+	["the same line added on both sides", "a\nb\n", "a\nb\nc\n", "a\nb\nc\n"],
+	["each side adds a line of its own", "a\nb\n", "a\nb\nx\n", "y\na\nb\n"],
+] as const)
+	test(`mergeInDoubt: no doubt about ${what}`, () => {
+		const { text, clean } = merge3(base, mine, theirs);
+		expect(clean).toBe(true);
+		expect(mergeInDoubt(base, mine, theirs, text)).toBe(false);
+	});
