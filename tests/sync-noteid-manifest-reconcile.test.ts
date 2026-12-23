@@ -16,7 +16,7 @@
  */
 import { describe, expect, mock, test } from "bun:test";
 import { NoteIdMap } from "../src/crdt/note-id-map";
-import { SyncEngine } from "../src/sync";
+import { fnv1a, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
 
 const mockApp = {
@@ -227,6 +227,8 @@ describe("the orphan sweep stops at a vault switch", () => {
 				getFiles: () => [],
 				getAbstractFileByPath: () => null,
 				getFileByPath: (p: string) => ({ path: p }),
+				cachedRead: async () => "",
+				read: async () => "",
 			},
 		} as any;
 		const engine = new SyncEngine(
@@ -249,5 +251,117 @@ describe("the orphan sweep stops at a vault switch", () => {
 		await e.sweepPendingOrphans();
 
 		expect(trashed).toEqual(["one.md"]);
+	});
+});
+
+describe("the orphan sweep keeps unsynced text (#838)", () => {
+	const SYNCED = "synced text\n";
+	const EDITED = "synced text\nedit the server never got\n";
+
+	/** One queued orphan `old.md`; its last synced text was SYNCED. */
+	function setup(
+		disk: string,
+		opts: {
+			failCopy?: boolean;
+			onRead?: () => void;
+			onCreate?: (files: Map<string, string>) => void;
+			cached?: string;
+		} = {},
+	) {
+		const files = new Map([["old.md", disk]]);
+		const app = {
+			vault: {
+				configDir: ".obsidian",
+				getFiles: () => [],
+				getAbstractFileByPath: () => null,
+				getFileByPath: (p: string) => (files.has(p) ? { path: p } : null),
+				cachedRead: async (f: { path: string }) => {
+					opts.onRead?.();
+					return opts.cached ?? files.get(f.path)!;
+				},
+				read: async (f: { path: string }) => files.get(f.path)!,
+				create: async (p: string, text: string) => {
+					if (opts.failCopy) throw new Error("ENOSPC: no space left on device");
+					files.set(p, text);
+					opts.onCreate?.(files);
+					return { path: p };
+				},
+			},
+			fileManager: {
+				trashFile: async (f: { path: string }) => {
+					files.delete(f.path);
+				},
+			},
+		} as any;
+		const engine = new SyncEngine(
+			app,
+			{} as any,
+			{ ...DEFAULT_SETTINGS, vaultId: "vault-A" },
+			mock(async () => {}),
+		);
+		engine.setReady();
+		engine.setNoteIdMap(new NoteIdMap());
+		engine.importSyncState({ "old.md": { hash: fnv1a(SYNCED) } });
+		const e = engine as any;
+		e.pendingOrphanSweep.add("old.md");
+		return { engine, e, files };
+	}
+
+	test("a file with an unsynced edit goes to a conflict copy before the trash", async () => {
+		const { e, files } = setup(EDITED);
+		await e.sweepPendingOrphans();
+		expect(files.has("old.md")).toBe(false);
+		expect([...files.values()]).toEqual([EDITED]);
+	});
+
+	test("a file with the synced text is trashed, with no copy", async () => {
+		const { e, files } = setup(SYNCED);
+		await e.sweepPendingOrphans();
+		expect(files.size).toBe(0);
+	});
+
+	test("the file stays when its copy cannot be written", async () => {
+		const { e, files } = setup(EDITED, { failCopy: true });
+		await e.sweepPendingOrphans();
+		expect(files.get("old.md")).toBe(EDITED);
+	});
+
+	test("an edit saved while the copy is written is kept too", async () => {
+		const LATER = `${EDITED}typed during the copy\n`;
+		let saved = false;
+		const { e, files } = setup(EDITED, {
+			onCreate: (all) => {
+				if (saved) return;
+				saved = true;
+				all.set("old.md", LATER);
+			},
+		});
+		await e.sweepPendingOrphans();
+		expect(files.has("old.md")).toBe(false);
+		expect([...files.values()]).toContain(LATER);
+	});
+
+	test("text a stale cached read misses is kept", async () => {
+		const { e, files } = setup(EDITED, { cached: "" });
+		await e.sweepPendingOrphans();
+		expect([...files.values()]).toEqual([EDITED]);
+	});
+
+	test("a CRDT-written note leaves no copy, its baseline is the text on disk", async () => {
+		const { engine, e, files } = setup(SYNCED);
+		const text = "---\ntags: [a,   b]\n---\nbody\n";
+		await engine.flushFromCrdt("note.md", text);
+		e.pendingOrphanSweep.add("note.md");
+		await e.sweepPendingOrphans();
+		expect(files.size).toBe(0);
+	});
+
+	test("a vault switch while the file is read touches nothing", async () => {
+		let engine: SyncEngine | null = null;
+		const s = setup(SYNCED, { onRead: () => void engine?.resetForVaultChange() });
+		engine = s.engine;
+		await s.e.sweepPendingOrphans();
+		// No conflict copy either: the new vault would upload it.
+		expect([...s.files.keys()]).toEqual(["old.md"]);
 	});
 });
