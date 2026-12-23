@@ -1131,7 +1131,13 @@ export class SyncEngine {
 			this.crdt = ports.manager ?? null;
 			// Optional call: partial test doubles.
 			this.crdt?.setMergeGuard?.({
-				keepDiskEdit: (noteId) => this.captureDiskDrift(noteId),
+				keepDiskEdit: async (noteId) => {
+					if (await this.captureDiskDrift(noteId)) return true;
+					// The refused bytes are asked for again, paced by the heal pool.
+					const path = this.noteIdMap?.pathForId(noteId);
+					if (path) this.socketConverge(path, noteId);
+					return false;
+				},
 				inLane: (noteId, fn) => this.serial.run(noteId, fn),
 			});
 		}
@@ -1876,14 +1882,18 @@ export class SyncEngine {
 				content: string | null;
 				version?: number;
 				seq?: number;
-				/** Hash of the disk text a conflict copy already holds: this
-				 *  convergence may replace exactly that text. */
-				copiedHash?: number;
 				/** `time.now()` at staging, so a stage that never commits stops holding pushes. */
 				at: number;
 			}
 		>(),
 	);
+
+	/** Hash of the disk text a conflict copy already holds, by note id: a remote
+	 *  merge may replace exactly that text, and must not copy it again or merge
+	 *  it in as well. Set by `writeDriftConflictCopy`; cleared once the file has
+	 *  a new baseline (`recordCrdtBaseline`), so the same text typed again
+	 *  later is a new edit. */
+	private copiedDisk = this.track(["vault", "destroy"], new Map<string, number>());
 
 	/** Notes whose push `pushFile` held back because their convergence is
 	 *  staged (Engram-obsidian#666), keyed by note id so a rename in between
@@ -3392,6 +3402,7 @@ export class SyncEngine {
 		// holds exactly that text, which the registry checks.
 		const noteId = this.noteIdMap?.get(normalized);
 		if (!noteId) return;
+		this.copiedDisk.delete(noteId);
 		if (opts?.mergeBase === "if-doc-holds") this.crdt?.recordEditorSave?.(noteId, content);
 		else this.crdt?.setMergeBase?.(noteId, opts?.mergeBase === false ? null : content);
 	}
@@ -3472,7 +3483,7 @@ export class SyncEngine {
 	 *
 	 *  PRECONDITION (history-FULL docs only): the callers (`captureDiskDrift`,
 	 *  `flushStrandedNote`) invoke this ONLY when the note's
-	 *  Y.Doc already carries the baseline lineage (`crdt.hasHistory` true). A
+	 *  Y.Doc already carries the baseline lineage (`crdt.hadHistory` true). A
 	 *  history-LESS doc is routed to `adoptHistoryLessNote` instead — seeding disk
 	 *  into an empty doc here would mint a FRESH lineage that unions with the
 	 *  server lineage and DOUBLES the baseline (#234). On a history-full doc the
@@ -3495,8 +3506,8 @@ export class SyncEngine {
 			return true; // unreadable — let the remote apply proceed rather than block sync
 		}
 		if (!this.needsColdReconcile(normalized, disk)) return true; // in-sync / no baseline
-		// Catch-up already kept exactly this text as a conflict copy.
-		if (this.pendingConvergence.get(noteId)?.copiedHash === fnv1a(disk)) return true;
+		// A conflict copy already holds exactly this text.
+		if (this.copiedDisk.get(noteId) === fnv1a(disk)) return true;
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES))
 			return this.keepConflictCopy(normalized, disk, "disk edit over the size limit");
 		let taken: string | null = null;
@@ -3507,6 +3518,11 @@ export class SyncEngine {
 			taken = await this.crdt.applyLocalEdit(noteId, disk, undefined, () =>
 				this.app.vault.cachedRead(file),
 			);
+			// Doc and disk agree now, so this text is the baseline and the merge
+			// base, as after a push. Left on the old one, the next edit reads as
+			// a clash with this one (a false conflict copy), and an undo back to
+			// the old text as no edit at all.
+			if (taken !== null) this.recordCrdtBaseline(normalizePath(file.path), taken);
 			// The seeded drift ships live via manager.onUpdate -> sendCrdt ONLY
 			// when the crdt topic is joined. In the reconnect window where the sync
 			// topic delivered THIS fan-out but the crdt topic has not re-joined yet
@@ -3528,6 +3544,10 @@ export class SyncEngine {
 			);
 		}
 		if (taken !== null) return true;
+		// Deleted meanwhile: nothing to write over, and the delete's own path
+		// decides whether a copy is kept.
+		if (this.crdt.removedIds?.has(noteId) || !this.app.vault.getAbstractFileByPath(file.path))
+			return true;
 		return this.keepConflictCopy(normalized, disk, "the note's doc could not take a disk edit");
 	}
 
@@ -3924,6 +3944,8 @@ export class SyncEngine {
 		// in-place modify — silently clobbering the first preserved copy.
 		const conflictPath = conflictCopyPath(normalized);
 		await this.createFileWithFolders(conflictPath, localDisk);
+		const noteId = this.noteIdMap?.get(normalized);
+		if (noteId) this.copiedDisk.set(noteId, fnv1a(localDisk));
 		return conflictPath;
 	}
 
@@ -5212,12 +5234,13 @@ export class SyncEngine {
 	 *  registry asks this before EVERY remote merge (`MergeGuard`: a
 	 *  fan-out, a room frame, a room-free state read), and lineage recovery
 	 *  before its rebase. Not for an open note (the editor already forwards
-	 *  every keystroke) nor a doc with no history (the ingest's precondition;
-	 *  `resolveDriftOnLoad` owns that first load). False: do not write. */
+	 *  every keystroke) nor a doc that never held anything (`resolveDriftOnLoad`
+	 *  owns that first load); one with only frontmatter, or emptied since, does
+	 *  count. False: do not write. */
 	async captureDiskDrift(noteId: string): Promise<boolean> {
 		const path = this.noteIdMap?.pathForId(noteId);
 		if (!path || !this.crdt || this.isLiveBound(normalizePath(path))) return true;
-		if (typeof this.crdt.hasHistory === "function" && !(await this.crdt.hasHistory(noteId)))
+		if (typeof this.crdt.hadHistory === "function" && !(await this.crdt.hadHistory(noteId)))
 			return true;
 		return this.captureDiskDriftBeforeRemote(path, noteId);
 	}
@@ -6116,9 +6139,8 @@ export class SyncEngine {
 		content: string | null,
 		version?: number,
 		seq?: number,
-		copiedHash?: number,
 	): void {
-		this.stageConvergence(noteId, path, serverHash, content, version, seq, copiedHash);
+		this.stageConvergence(noteId, path, serverHash, content, version, seq);
 		this.socketConverge(path, noteId);
 	}
 
@@ -6135,7 +6157,6 @@ export class SyncEngine {
 		content: string | null,
 		version?: number,
 		seq?: number,
-		copiedHash?: number,
 	): void {
 		this.pendingConvergence.set(noteId, {
 			path,
@@ -6143,7 +6164,6 @@ export class SyncEngine {
 			content,
 			version,
 			seq,
-			copiedHash,
 			at: this.time.now(),
 		});
 	}
@@ -14827,7 +14847,6 @@ export class SyncEngine {
 									content,
 									change.version,
 									change.seq,
-									fnv1a(localNow),
 								);
 							}
 							// Diverged: a converge was FIRED that will rewrite this file —
