@@ -1,6 +1,6 @@
 # Context Doc: Probing real Obsidian editor behaviour over CDP (throwaway instance)
 
-_Last verified: 2026-10-08 (Obsidian 1.12.7)_
+_Last verified: 2026-12-22 (Obsidian 1.12.7)_
 
 ## Why
 Unit tests and the sim tier model CodeMirror and Obsidian; they cannot tell you
@@ -83,12 +83,28 @@ then kill the Xvfb.
    already loaded and `owner.editor.cm === view` in every case tried: new tab,
    same-leaf file switch (editor rebuilt), startup restore, deferred tab
    reveal, plugin loaded late.
+   Exception: finding 5.
 4. **Live Preview CM doc includes frontmatter.** The CM document length equals
    the full file, `---` block included. This contradicts the header comment at
    `src/crdt/live/live-binding.ts:21-23` ("in Live Preview the CM document is
    body-only too"). The same stale claim is in `live-binding-decisions.ts`
    ~49-50, `src/crdt/wiring.ts` ~324-327 and `src/crdt/provider-registry.ts`
    ~250-255 (the stated reason `fmChanged` does not consult the editor).
+5. **The editor's text is not always the note's** (Engram#3239; probed by
+   delaying `vault.read` / `vault.modify`). A brand-new tab has no plugins until
+   the file is loaded, but a reused leaf has two windows:
+   - Leaving a note with **unsaved typing**: the unload save empties the editor
+     and rebuilds the ViewPlugin on it, with `owner.file` still the old note and
+     `owner.data` null, until `vault.modify` finishes.
+   - Leaving a **saved** note: the editor keeps the OLD text, with `owner.file`
+     already the new note, until `vault.read` finishes.
+
+   Obsidian does not save in either window by itself. A paint of ours does harm:
+   it is mirrored to the note's other panes, which do save it, and typing over
+   the old text went into the new note. The binding waits (`awaitingFile`).
+6. **Reading mode saves the renderer's text.** `getViewData()` returns
+   `previewMode.renderer.text`, so rendering a body-only text there and then
+   saving writes the file without its properties.
 
 ## Gotchas
 - Forgetting `suppress_origin=True` looks like a CDP auth problem; it is only

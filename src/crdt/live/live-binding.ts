@@ -148,25 +148,29 @@ export function setLiveBindingCoordinator(c: LiveBindingCoordinator | null): voi
 
 let viewSeq = 0;
 
+function editorOwner(editor: EditorView): EditorOwnerInfo | undefined {
+	return editor.state.field(editorInfoField, false) as EditorOwnerInfo | undefined;
+}
+
 /** The markdown file path this editor currently shows, or null when it is not the
  *  leaf's own markdown editor (non-md, no file, or a nested editor such as the
  *  Live Preview table cell — see ownedMarkdownPath). */
 function editorPath(editor: EditorView): string | null {
-	const info = editor.state.field(editorInfoField, false) as EditorOwnerInfo | undefined;
-	return ownedMarkdownPath(editor, info);
+	return ownedMarkdownPath(editor, editorOwner(editor));
 }
 
-/** Obsidian builds the editor empty and puts the file's text in afterwards.
- *  Until then the empty text says nothing about the note, and reconciling
- *  against it loses data (Engram#3239): a doc with content is painted in as
- *  body only, so a save in that window writes the file without its properties
- *  and the next ingest deletes them on every device; an empty doc goes live,
- *  so the file load is forwarded as typing and doubles the body when the
- *  server's copy arrives. A file that really is empty has size 0. */
-function editorAwaitsFile(editor: EditorView): boolean {
+/** The editor is empty but its note is not loaded. Obsidian empties the editor
+ *  in the unload save of a note with unsaved typing, and rebuilds this plugin
+ *  on that empty text (Engram#3239). `data` is null then, and "" for a loaded
+ *  note that really is empty. */
+function editorIsBlanked(editor: EditorView): boolean {
 	if (editor.state.doc.length > 0) return false;
-	const info = editor.state.field(editorInfoField, false) as EditorOwnerInfo | undefined;
-	return (info?.file?.stat?.size ?? 0) > 0;
+	const data = editorOwner(editor)?.data;
+	return data === null || (data?.length ?? 0) > 0;
+}
+
+function hasUserEdit(u: ViewUpdate): boolean {
+	return u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete"));
 }
 
 export class LiveBindingValue implements PluginValue {
@@ -197,9 +201,18 @@ export class LiveBindingValue implements PluginValue {
 	 *  (CRDT delivery advances the syncState hash alone), so it goes stale for
 	 *  live-synced notes. Null = unknown -> two-way fallback. */
 	private preEditText: string | null = null;
-	/** The reconcile is waiting for Obsidian to put the file in the editor
-	 *  (`editorAwaitsFile`); the next document change runs it. */
+	/** The editor's text is not the note's yet, so nothing may be read from it or
+	 *  painted into it: what we paint, Obsidian mirrors to the note's other panes
+	 *  and can save. Either the editor is blanked (`editorIsBlanked`), or it was
+	 *  reused and still holds the previous file's text while the new one is read.
+	 *  Obsidian ends both by rebuilding the plugin on the loaded text, or by a
+	 *  document change that is not typing. */
 	private awaitingFile = false;
+	/** The file whose text the editor is known to hold (a rename keeps the same
+	 *  object). Outlives a re-attach: it is how a reused editor is told apart. */
+	private loadedFile: object | null = null;
+	/** `ready` of the resident doc has resolved for this attach. */
+	private hydrated = false;
 	private destroyed = false;
 	/** The permanent delta->editor observer, once live. */
 	private observer: ((event: Y.YTextEvent, tr: Y.Transaction) => void) | null = null;
@@ -245,9 +258,7 @@ export class LiveBindingValue implements PluginValue {
 			// doc after its content was transferred to serverId). Carry the dirty flag
 			// so the reconcile FORWARDS the editor into the new doc instead of reverting
 			// that keystroke. A programmatic file-load re-attach is not a user event.
-			const carriedUserEdit =
-				u.docChanged &&
-				u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete"));
+			const carriedUserEdit = u.docChanged && hasUserEdit(u);
 			// Typing already held from an earlier unbound stretch on this same file
 			// (a re-attach that found the doc mid-reset left the binding unbound):
 			// keep it and its base, or this attach adopts the doc over it.
@@ -255,6 +266,11 @@ export class LiveBindingValue implements PluginValue {
 			const heldBase = this.preEditText;
 			this.detach();
 			this.attach();
+			if (this.awaitingFile) {
+				// The update that showed us the new file can be its load.
+				if (u.docChanged && !carriedUserEdit) this.onFileLoaded();
+				return;
+			}
 			if (carriedUserEdit || held) {
 				this.dirtySinceAttach = true;
 				// attach() snapshotted the base AFTER that keystroke, which would make
@@ -267,12 +283,17 @@ export class LiveBindingValue implements PluginValue {
 			}
 			return;
 		}
+		if (this.awaitingFile) {
+			// Typing here is not in the note: Obsidian's load replaces it.
+			if (u.docChanged && !hasUserEdit(u)) this.onFileLoaded();
+			return;
+		}
 		if (!u.docChanged) return;
 		if (!this.ready || !this.ytext) {
 			// Typed before the doc finished hydrating: remember it so the reconcile
 			// FORWARDS these edits into the doc instead of reverting them. Only real
 			// user edits count — Obsidian's programmatic file load is not a user event.
-			if (u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete"))) {
+			if (hasUserEdit(u)) {
 				this.dirtySinceAttach = true;
 			} else if (!this.dirtySinceAttach) {
 				// Obsidian's programmatic file load lands here (it is not a user event),
@@ -280,15 +301,6 @@ export class LiveBindingValue implements PluginValue {
 				// Keep the base tracking it until the user's first keystroke, so the
 				// merge diffs against what they actually saw.
 				this.preEditText = u.state.doc.toString();
-			}
-			if (this.awaitingFile && this.ytext) {
-				this.awaitingFile = false;
-				const text = this.ytext;
-				// Not here: CM6 refuses a dispatch from inside an update.
-				queueMicrotask(() => {
-					if (this.destroyed || this.ready || this.ytext !== text) return;
-					this.reconcileAndGoLive(text);
-				});
 			}
 			return;
 		}
@@ -383,7 +395,13 @@ export class LiveBindingValue implements PluginValue {
 		this.dirtySinceAttach = false;
 		this.preEditText = this.editor.state.doc.toString();
 		this.boundCoordinator = coordinator;
-		if (!path || !coordinator) return;
+		this.hydrated = false;
+		if (!path) return;
+		const file = editorOwner(this.editor)?.file ?? null;
+		this.awaitingFile =
+			this.loadedFile === null ? editorIsBlanked(this.editor) : this.loadedFile !== file;
+		if (!this.awaitingFile) this.loadedFile = file;
+		if (!coordinator) return;
 		const noteId = coordinator.resolveId(path);
 		let resident: { text: Y.Text; ready: Promise<void> };
 		try {
@@ -406,7 +424,25 @@ export class LiveBindingValue implements PluginValue {
 	private onReady(noteId: string, text: Y.Text): void {
 		// A newer attach (file switch / adopt) or destroy superseded this.
 		if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
-		this.reconcileAndGoLive(text);
+		this.hydrated = true;
+		if (!this.awaitingFile) this.reconcileAndGoLive(text);
+	}
+
+	/** The note's text just replaced whatever the editor held, typing included:
+	 *  that text is the merge base now, and nothing is typed on top of it. */
+	private onFileLoaded(): void {
+		this.awaitingFile = false;
+		this.loadedFile = editorOwner(this.editor)?.file ?? null;
+		this.dirtySinceAttach = false;
+		this.preEditText = this.editor.state.doc.toString();
+		const text = this.ytext;
+		if (!text || !this.hydrated) return; // onReady reconciles
+		// Not here: CM6 refuses a dispatch from inside an update.
+		queueMicrotask(() => {
+			// A re-attach since then reconciles from its own `onReady`.
+			if (this.destroyed || this.ready || !this.hydrated || this.ytext !== text) return;
+			this.reconcileAndGoLive(text);
+		});
 	}
 
 	/** Initial reconcile then activate. Delegates the decision to decideReconcile
@@ -414,10 +450,6 @@ export class LiveBindingValue implements PluginValue {
 	 *  FORWARD the editor's edits into the doc when the user typed during hydration
 	 *  (never revert them — the cold-open loss bug), or defer an unseeded doc. */
 	private reconcileAndGoLive(text: Y.Text): void {
-		if (editorAwaitsFile(this.editor)) {
-			this.awaitingFile = true;
-			return;
-		}
 		healOnOpen(text, this);
 		const fullText = this.editor.state.doc.toString();
 		// Compare/reconcile against the BODY only: in Source mode the CM document

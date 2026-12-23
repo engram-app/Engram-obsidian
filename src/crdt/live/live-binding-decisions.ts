@@ -10,8 +10,10 @@ import { type CmChangeSpec, textDiffToChangeSpec } from "./cm-yjs-bridge";
 
 /** The shape of Obsidian's `editorInfoField` that the binding actually reads. */
 export interface EditorOwnerInfo {
-	file?: { path?: string; stat?: { size?: number } } | null;
+	file?: { path?: string } | null;
 	editor?: { cm?: unknown };
+	/** `TextFileView.data`: the loaded text, null until the file is loaded. */
+	data?: string | null;
 }
 
 /** The markdown path `view` is the note editor FOR, or null when it must not bind.
