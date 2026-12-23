@@ -2,6 +2,7 @@
  *  written to it. The write replaces only text the note's doc has taken in;
  *  anything newer is merged first (or kept as a copy), never overwritten. */
 import { expect, mock, test } from "bun:test";
+import { TFolder } from "obsidian";
 import * as Y from "yjs";
 import { seedContentInto } from "../src/crdt/note-seed";
 import { MAX_CRDT_NOTE_BYTES } from "../src/sync";
@@ -863,6 +864,32 @@ test("slow reads: a note deleted while an update reads it does not come back", a
 		await update;
 		await settle(150);
 		expect({ at, files: [...n.disk.keys()] }).toEqual({ at, files: [] });
+		await n.end();
+	}
+}, 60_000);
+
+test("slow reads: our own folder move during an update: the moved file gets it", async () => {
+	for (let at = 0; at <= 60; at += 3) {
+		const n = await synced();
+		n.engine.setCrdtPorts({ folderOp: async () => ({ kind: "retry" }) });
+		n.engine.learnFolders([{ id: "f1", parent_id: null, name: "Late" }]);
+		await n.engine.setFolderOpsEnabled(true);
+		slowReads(n, 10);
+		const update = n.update(0, "from the server\n");
+		await settle(at);
+		const to = n.path.replace("Late/", "Moved/");
+		n.disk.set(to, n.disk.get(n.path) as string);
+		n.disk.delete(n.path);
+		n.file.path = to;
+		n.files.set(to, n.file);
+		n.files.delete(n.path);
+		await n.engine.handleRename(new TFolder("Moved", [n.file]), "Late");
+		await update;
+		await settle(150);
+		expect({ at, files: [...n.disk] }).toEqual({
+			at,
+			files: [[to, `from the server\n${BODY}`]],
+		});
 		await n.end();
 	}
 }, 60_000);

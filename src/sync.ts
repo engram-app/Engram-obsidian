@@ -3389,8 +3389,10 @@ export class SyncEngine {
 		// interlock below resolves held input against exactly that.
 		if (loadedId === undefined) content = (await latest()) ?? content;
 		const file = this.app.vault.getAbstractFileByPath(normalized);
-		// Gone since the last look: deleted or renamed, never made anew here.
-		if (had && !(file instanceof TFile)) return null;
+		// Gone since the last look: deleted or renamed, never made anew here. A
+		// file our own pending folder move took along is looked up again.
+		if (had && !(file instanceof TFile))
+			return this.inboundLandingPath(path) === normalized ? null : undefined;
 		// Idempotency: skip the write when the file already holds exactly this
 		// content. An identical re-push re-flushes the same CRDT body; rewriting it
 		// needlessly bumps mtime and emits a modify echo, which reads as a spurious
