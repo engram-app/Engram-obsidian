@@ -30,17 +30,21 @@ function serverNote(text: string) {
 	return { first, edit };
 }
 
-test("an undecided note takes their next edit in: the file waits, then one copy", async () => {
-	const d = fmVault({ [P]: MINE }, Date.now() + 60_000);
-	const id = d.ids.get(P) as string;
+test("restarted while undecided: their next edit goes in, the file waits, then one copy", async () => {
 	const server = serverNote("# Raced\n\napi-content\n");
-	const keep = d.engine.writeDriftConflictCopy;
-	d.engine.writeDriftConflictCopy = async () => {
+	const before = fmVault({ [P]: MINE }, Date.now() + 60_000);
+	before.engine.writeDriftConflictCopy = async () => {
 		throw new Error("disk full");
 	};
-	await d.reg.applyRemoteUpdate(id, server.first).catch(() => {});
-	expect(d.engine.isLoadUndecided(id)).toBe(true);
+	const id = before.ids.get(P) as string;
+	await before.reg.applyRemoteUpdate(id, server.first).catch(() => {});
+	await before.reg.destroyAll();
 
+	const d = fmVault({ [P]: MINE }, 1_000, before.ids);
+	d.engine.importSyncState(before.engine.exportSyncState());
+	expect(d.engine.isLoadUndecided(id)).toBe(true);
+	const keep = d.engine.writeDriftConflictCopy;
+	d.engine.writeDriftConflictCopy = before.engine.writeDriftConflictCopy;
 	await d.reg.applyRemoteUpdate(id, server.edit("api-later\n")).catch(() => {});
 	expect(await d.reg.projectedText(id)).toBe("# Raced\n\napi-content\napi-later\n");
 	expect(d.disk.get(P)).toBe(MINE);

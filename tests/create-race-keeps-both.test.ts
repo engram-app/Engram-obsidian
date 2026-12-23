@@ -982,6 +982,41 @@ describe("a note made here that the server accepted, edited while its create was
 		await d.reg.destroyAll();
 	});
 
+	test("our create comes back with another device's line before the ack: the merged file counts as synced", async () => {
+		const sent = "one\n\ntwo\n";
+		const d = fmDevice("merged-before-ack", sent, inSession());
+		d.engine.stampOwnGenesis(d.ID, d.PATH, sent);
+		const genesisUpdate = d.reg.encodeGenesisUpdate(sent) as Uint8Array;
+		d.disk.set(d.PATH, `${sent}typed\n`);
+		const server = new Y.Doc();
+		Y.applyUpdate(server, genesisUpdate);
+		server.getText("content").insert(0, "zero\n");
+		await d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(server), 0);
+		const acked = await d.engine.seedBodyAfterCreate({
+			effectiveId: d.ID,
+			normalized: d.PATH,
+			file: d.file,
+			seeded: true,
+			sameId: true,
+			genesisOutcome: "stored",
+			genesisUpdate,
+			genesisContent: sent,
+		});
+		await d.engine.adoptCreateAck(d.ID, d.PATH, acked, { flushHeld: false });
+		expect(d.diskSynced()).toEqual({ now: `zero\n${sent}typed\n`, synced: true });
+		expect(await d.reg.projectedText(d.ID)).toBe(`zero\n${sent}typed\n`);
+		expect(d.copies).toEqual([]);
+		await d.reg.destroyAll();
+	});
+
+	test("typed during a create whose answer cannot be read: only what was sent counts as synced", async () => {
+		const d = fmDevice("unread-answer", `${MINE}typed\n`, inSession());
+		const { ID, PATH, file } = d;
+		await d.engine.deferToServerLineage(ID, PATH, file, MINE, "state unavailable");
+		expect(d.engine.isUnchangedSynced(PATH, MINE)).toBe(true);
+		expect(d.engine.needsColdReconcile(PATH, d.disk.get(PATH))).toBe(true);
+	});
+
 	test("another note's text under another id is still a race: one copy", async () => {
 		const d = fmDevice("plain", MINE, inSession());
 		d.engine.stampOwnGenesis("our-own-id", d.PATH, MINE); // our create, answered with d.ID
@@ -1012,6 +1047,23 @@ describe("review of the first version", () => {
 		await write;
 		expect(d.disk.get(P)).toBe(API);
 		expect([...files.values()]).toEqual([`${MINE}template filled\n`]);
+	});
+
+	test("the same on an Obsidian without vault.process", async () => {
+		const P = "Race/LateOld.md";
+		const d = fmVault({ [P]: "" }, inSession());
+		const { vault } = d.engine.app;
+		expect(vault.process).toBeUndefined();
+		const settleText = d.engine.textForWrite.bind(d.engine);
+		let first = true;
+		d.engine.textForWrite = async (...a: any[]) => {
+			if (first) d.disk.set(P, MINE);
+			first = false;
+			return settleText(...a);
+		};
+		await d.engine.flushFromCrdt(P, API, d.ids.get(P));
+		expect(d.disk.get(P)).toBe(API);
+		expect(d.copies).toEqual([MINE]);
 	});
 
 	test("text that lands between the last look and the write is kept too", async () => {
