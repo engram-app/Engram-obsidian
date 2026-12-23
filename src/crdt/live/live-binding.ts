@@ -30,6 +30,7 @@
 // server room heals it (a doc from before that rule, or a live update from an
 // old plugin); only the room removes those, so meanwhile the binding reads the
 // doc through its LF view and maps its own edits back to raw offsets.
+
 import { Annotation, type ChangeSpec, Transaction } from "@codemirror/state";
 import { type EditorView, type PluginValue, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { editorInfoField } from "obsidian";
@@ -37,6 +38,7 @@ import type * as Y from "yjs";
 import { noteRef } from "../../note-ref";
 import { rlog } from "../../remote-log";
 import { isDestroyedError } from "../destroyed-error";
+import { fenceGap } from "../frontmatter-codec";
 import { merge3 } from "../lca-merge";
 import { hasCr, lfEditsToRaw, toLf } from "../line-endings";
 import { liftBodyFence } from "../note-seed";
@@ -52,7 +54,6 @@ import {
 	decideLoadedReconcile,
 	decideReconcile,
 	type EditorOwnerInfo,
-	fenceGap,
 	fmCreationBodyDiff,
 	frontmatterPrefixLen,
 	needsReattach,

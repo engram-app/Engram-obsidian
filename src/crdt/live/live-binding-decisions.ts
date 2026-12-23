@@ -68,13 +68,6 @@ export function frontmatterPrefixLen(editorText: string): number {
 	return fmBlock === null ? 0 : editorText.length - body.length;
 }
 
-/** What must go between a properties block and body text put after it. A closing
- *  fence that ends the text has no line break of its own, and `---body` is no
- *  longer a fence: the note would lose its properties. */
-export function fenceGap(block: string, body: string): string {
-	return block !== "" && body !== "" && !block.endsWith("\n") ? "\n" : "";
-}
-
 /** Classify a CM edit (PRE-change offsets) against the frontmatter block that
  *  occupies [0, prefix) of the editor document.
  *   - "body": forward to the Y.Text, mapped by -prefix.

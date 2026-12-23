@@ -5,7 +5,8 @@
 //
 // Derived from No-Instructions/Relay (MIT); see THIRD-PARTY-NOTICES.md.
 import type { EditorView } from "@codemirror/view";
-import { fenceGap, frontmatterPrefixLen } from "./live-binding-decisions";
+import { fenceGap } from "../frontmatter-codec";
+import { frontmatterPrefixLen } from "./live-binding-decisions";
 
 export function getEditorViewForLeaf(view: unknown): EditorView | null {
 	const cm = (view as { editor?: { cm?: unknown } })?.editor?.cm;
