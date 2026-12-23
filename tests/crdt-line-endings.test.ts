@@ -76,6 +76,18 @@ describe("a CRLF disk file against an LF doc", () => {
 		expect(onDisk).toBe("---\ntitle: T # mine\n---\n\nbody\n");
 		expect(onDisk.includes("\r")).toBe(false);
 	});
+
+	test.each(["---\ntitle: T # mine\n---", "---\r\ntitle: T # mine\r\n---"])(
+		"a flush adding a body after a closing fence with no line break keeps the fence",
+		(block) => {
+			const { onDisk } = flushTarget("---\ntitle: T\n---\nremote\n", block);
+			expect(onDisk).toBe("---\ntitle: T # mine\n---\nremote\n");
+			// No body: nothing is added to the user's file.
+			expect(flushTarget("---\ntitle: T\n---\n", block).onDisk).toBe(
+				"---\ntitle: T # mine\n---",
+			);
+		},
+	);
 });
 
 /** The room heal, as the server's room process does it: the only actor that

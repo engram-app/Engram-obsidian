@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.46.1](https://github.com/engram-app/Engram-obsidian/compare/1.46.0...1.46.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* batch live folder creates ([#821](https://github.com/engram-app/Engram-obsidian/issues/821)) ([caf73d3](https://github.com/engram-app/Engram-obsidian/commit/caf73d3b14967f643ce9ef40097c5aadde109151))
+* keep login when a refresh reply is lost ([#826](https://github.com/engram-app/Engram-obsidian/issues/826)) ([1226200](https://github.com/engram-app/Engram-obsidian/commit/1226200c914549ce2ef294a8ca1f8cc3576375ec))
+* keep offline edits of a renamed note ([#829](https://github.com/engram-app/Engram-obsidian/issues/829)) ([76d58e7](https://github.com/engram-app/Engram-obsidian/commit/76d58e7376b27a13a2a88e5c760f0f707d16558a))
+* keep offline edits when a room catches up ([#831](https://github.com/engram-app/Engram-obsidian/issues/831)) ([8dfdcef](https://github.com/engram-app/Engram-obsidian/commit/8dfdcef78ecee3e6a211a10d2512669dc39ed004))
+* keep one index path per note on moves ([#816](https://github.com/engram-app/Engram-obsidian/issues/816)) ([8a7bad9](https://github.com/engram-app/Engram-obsidian/commit/8a7bad95bf46074924ef852c26cec0c1bb31a3d7))
+* look up a note's path without a vault scan ([#828](https://github.com/engram-app/Engram-obsidian/issues/828)) ([e948205](https://github.com/engram-app/Engram-obsidian/commit/e948205c4cb43190ad771abcd8255a67bd3764db))
+* wait for the file before binding a note ([#836](https://github.com/engram-app/Engram-obsidian/issues/836)) ([d26dd1b](https://github.com/engram-app/Engram-obsidian/commit/d26dd1b4dabeb564b6f1f492a620ca3029120061))
+
 ## [1.46.0](https://github.com/engram-app/Engram-obsidian/compare/1.45.2...1.46.0) (2026-12-22)
 
 

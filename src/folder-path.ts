@@ -4,3 +4,9 @@
 export function cleanFolderPath(path: string): string {
 	return path.split("/").filter(Boolean).join("/");
 }
+
+/** `path` after folder `from` moved to `to`: re-keyed when it is `from` or
+ *  under it, else null (the move does not touch it). */
+export function movedPath(path: string, from: string, to: string): string | null {
+	return path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : null;
+}

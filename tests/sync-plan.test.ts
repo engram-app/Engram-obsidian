@@ -1410,7 +1410,7 @@ describe("folder creation never makes an empty-named folder", () => {
 		expect(mockApp.vault.createFolder.mock.calls.map((c: any[]) => c[0])).toEqual(["a", "a/b"]);
 	});
 
-	test("createFolderNow skips an empty path and cleans doubled slashes", async () => {
+	test("createFoldersNow skips an empty path and cleans doubled slashes", async () => {
 		const engine = createEngine();
 		const added: string[] = [];
 		(engine as any).explicitFolders = {
@@ -1418,9 +1418,9 @@ describe("folder creation never makes an empty-named folder", () => {
 			add: async (p: string) => void added.push(p),
 		};
 		(mockApi as any).createFolder = mock().mockResolvedValue({});
-		for (const p of ["", "/"]) await (engine as any).createFolderNow(p);
+		for (const p of ["", "/"]) await (engine as any).createFoldersNow([p]);
 		expect((mockApi as any).createFolder).not.toHaveBeenCalled();
-		await (engine as any).createFolderNow("x//y/");
+		await (engine as any).createFoldersNow(["x//y/"]);
 		expect(added).toEqual(["x/y"]);
 	});
 });
