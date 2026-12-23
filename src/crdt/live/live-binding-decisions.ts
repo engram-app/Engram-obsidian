@@ -250,6 +250,12 @@ export function decideLoadedReconcile(
  *  `part`? Only insertions, and few for its length: a very short text is found
  *  in pieces inside any long one. */
 export function holdsAllOf(text: string, part: string): boolean {
+	// Insertions only means every character of `part` comes in order: one cheap
+	// pass that spares two different texts a diff of up to a second.
+	let found = 0;
+	for (let i = 0; i < text.length && found < part.length; i++)
+		if (text.charCodeAt(i) === part.charCodeAt(found)) found++;
+	if (found < part.length) return false;
 	const changes = textDiffToChangeSpec(part, text);
 	return changes.every((c) => c.from === c.to) && changes.length * 8 <= part.length + 8;
 }

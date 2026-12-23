@@ -8,7 +8,6 @@
  * ORDER_RUNS and ORDER_FROM widen the random part, ORDER replays one order.
  */
 import { expect, test } from "bun:test";
-import { TFile } from "obsidian";
 import * as Y from "yjs";
 import { fnv1a } from "../src/content-hash";
 import {
@@ -43,6 +42,8 @@ const STEPS = [
 	"late", // the server stops answering
 	"answer",
 	"their edit",
+	"edit copy", // the user writes in the newest copy
+	"delete copy", // while the note still shows the same text
 ] as const;
 type Step = (typeof STEPS)[number];
 
@@ -56,8 +57,7 @@ async function world() {
 	};
 	const mine = ["plugin-content", "mood: bad", "mine: yes"];
 	const theirs = ["api-content", "mood: good", "theirs: one"];
-	const copies = new Map<string, string>();
-	const state = { copyFails: false, locked: false, late: false, midCopy: false, seq: 1, made: 0 };
+	const state = { copyFails: false, locked: false, late: false, midCopy: false, seq: 1 };
 	const waiting: Array<() => void> = [];
 	const answered = async () => {
 		if (state.late) await new Promise<void>((r) => waiting.push(r));
@@ -80,7 +80,8 @@ async function world() {
 		devices.push(vault);
 		d = vault;
 		const live = d;
-		d.engine.writeDriftConflictCopy = async (p: string, text: string, into?: string) => {
+		const keep = d.engine.writeDriftConflictCopy;
+		d.engine.writeDriftConflictCopy = async (...a: any[]) => {
 			await settle(2);
 			if (d !== live) return new Promise(() => {}); // killed meanwhile
 			if (state.midCopy) {
@@ -88,15 +89,11 @@ async function world() {
 				outside();
 			}
 			if (state.copyFails) throw new Error("disk full");
-			const at = into ?? `${p.slice(0, -3)} (conflict ${++state.made}).md`;
-			copies.set(at, text);
-			d.disk.set(at, text);
-			if (!d.files.has(at)) d.files.set(at, new TFile(at));
-			return at;
+			return keep(...a);
 		};
 		const write = d.app.vault.modify;
 		d.app.vault.modify = async (f: any, text: string) => {
-			if (state.locked) throw new Error("EBUSY");
+			if (state.locked && f.path === P) throw new Error("EBUSY");
 			await write(f, text);
 		};
 		const full = () => Y.encodeStateAsUpdate(server);
@@ -119,13 +116,6 @@ async function world() {
 			await d.reg.applyRemoteUpdate(id, full(), 0).catch(() => {});
 			await d.engine.commitCrdtConvergence(id);
 		};
-		// One folder: a copy an earlier session made is found beside the note.
-		const folder = {
-			get children() {
-				return [...d.files.values()];
-			},
-		};
-		d.files.get(P).parent = folder;
 		ed = openEditors(d);
 	};
 	const cold = async () => {
@@ -155,6 +145,8 @@ async function world() {
 	boot(fmVault({ [P]: MINE }, 1000, first.ids));
 	d.engine.importSyncState(JSON.parse(rows));
 
+	const newestCopy = (): string | undefined =>
+		[...d.disk.keys()].filter((p: string) => p.includes(" (conflict ")).at(-1);
 	const run: Record<Step, () => unknown> = {
 		row: () => {
 			const seq = ++state.seq;
@@ -208,6 +200,17 @@ async function world() {
 			const text = server.getText("content");
 			text.insert(text.length, `${word}\n`);
 		},
+		"edit copy": () => {
+			const copy = newestCopy();
+			if (!copy) return;
+			const word = `copy${mine.length}`;
+			mine.push(word);
+			d.disk.set(copy, `${d.disk.get(copy)}${word}\n`);
+		},
+		"delete copy": () => {
+			const copy = newestCopy();
+			if (copy && d.disk.get(copy) === d.disk.get(P)) d.disk.delete(copy);
+		},
 	};
 
 	/** What this device has sent, or will: the server merges it. */
@@ -221,7 +224,7 @@ async function world() {
 				disk: d.disk.get(P),
 				doc: await d.reg.projectedText(id),
 				server: serverText(),
-				copies: [...copies],
+				copies: d.copies,
 				row: d.engine.syncState.get(P),
 				pane: pane?.text(),
 				live: pane?.isLive(),
@@ -234,11 +237,11 @@ async function world() {
 		const doc = await d.reg.projectedText(id);
 		const disk = d.disk.get(P) as string;
 		const bad: string[] = [];
-		const kept = [disk, doc, ...copies.values(), pane?.text() ?? ""].join("\n");
+		const kept = [disk, doc, ...d.copies, pane?.text() ?? ""].join("\n");
 		for (const x of mine) if (!kept.includes(x)) bad.push(`this device's "${x}" is gone`);
 		const there = `${kept}\n${serverText()}`;
 		for (const x of theirs) if (!there.includes(x)) bad.push(`the other's "${x}" is gone`);
-		const texts = [...copies.values()];
+		const texts: string[] = d.copies;
 		if (new Set(texts).size < texts.length) bad.push("one text copied twice");
 		// The doc may be ahead (unsaved typing, a locked file), never behind.
 		const synced = d.engine.syncState.get(P)?.hash === fnv1a(disk);

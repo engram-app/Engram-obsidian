@@ -1967,12 +1967,16 @@ export class SyncEngine {
 		>(),
 	);
 
-	/** Hash of the disk text a conflict copy already holds, by note id: a remote
-	 *  merge may replace exactly that text, and must not copy it again or merge
-	 *  it in as well. Set by `writeDriftConflictCopy`; cleared once the file has
+	/** The disk text a conflict copy was made of (its hash) and that copy's path,
+	 *  by note id: while the copy still holds it (`copyHolds`), a remote merge
+	 *  may replace exactly that text, and must not copy it again or merge it in
+	 *  as well. Set by `writeDriftConflictCopy`; cleared once the file has
 	 *  a new baseline (`recordCrdtBaseline`), so the same text typed again
 	 *  later is a new edit. */
-	private copiedDisk = this.track(["vault", "destroy"], new Map<string, number>());
+	private copiedDisk = this.track(
+		["vault", "destroy"],
+		new Map<string, { hash: number; path: string }>(),
+	);
 
 	/** Notes whose push `pushFile` held back because their convergence is
 	 *  staged (Engram-obsidian#666), keyed by note id so a rename in between
@@ -3871,8 +3875,14 @@ export class SyncEngine {
 		}
 		const normalized = at();
 		if (!this.needsColdReconcile(normalized, disk)) return true; // in-sync / no baseline
-		// A conflict copy already holds exactly this text.
-		if (this.copiedDisk.get(noteId) === fnv1a(disk)) return true;
+		// A conflict copy holds exactly this text, and it is still what disk holds.
+		const kept = this.copiedDisk.get(noteId);
+		if (
+			kept?.hash === fnv1a(disk) &&
+			(await this.copyHolds(kept.path, disk)) &&
+			(await this.app.vault.cachedRead(file).catch(() => null)) === disk
+		)
+			return true;
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES))
 			return this.keepDrift(normalized, disk, "disk edit over the size limit");
 		let taken: string | null = null;
@@ -4022,7 +4032,12 @@ export class SyncEngine {
 			// Text that landed while the last round was merging or copying gets
 			// its own round, or the write below would go over it.
 			const done = { text: server, base, handled, disk };
-			if (disk === server || disk === handled) return done;
+			if (disk === server) return done;
+			if (disk === handled) {
+				const kept = base !== null || holdsAllOf(toLf(server), toLf(disk));
+				if (kept || (await this.keptCopyStands(normalized, disk))) return done;
+				handled = null; // the user took the copy: this text needs a new one
+			}
 			if (handled !== null && base !== null) return { ...done, typing: true };
 			if (handled === null) {
 				if (!this.holdsLocalText(normalized, server, disk, own)) return done;
@@ -4147,27 +4162,27 @@ export class SyncEngine {
 	 *  fan-out), and both writers must wait for one copy, not make two. */
 	private readonly heldCopies = this.track(
 		["vault", "destroy"],
-		new Map<string, { hash: number; text: string; copy: Promise<string> }>(),
+		new Map<string, { text: string; copy: Promise<string> }>(),
 	);
 
-	/** One copy per text: the running or saved one when it holds `disk` already.
-	 *  The same text with more typed into it goes into the same copy. */
+	/** One copy per text: the earlier one when it is still the file we wrote and
+	 *  holds `disk`. The same text with more typed into it goes into that copy.
+	 *  A copy the user changed, renamed or deleted is theirs: a new one is made. */
 	private keepHeldText(normalized: string, disk: string): Promise<string> {
-		const hash = fnv1a(disk);
-		const running = this.heldCopies.get(normalized);
-		if (running?.hash === hash) return running.copy;
+		const before = this.heldCopies.get(normalized);
 		const copy = (async () => {
-			const prior = running
-				? await running.copy.then(
-						(path) => ({ path, text: running.text }),
-						() => null,
-					)
-				: await this.savedCopy(normalized, disk);
-			if (prior?.text === disk) return prior.path;
-			const grown = prior !== null && holdsAllOf(toLf(disk), toLf(prior.text));
-			return this.writeDriftConflictCopy(normalized, disk, grown ? prior.path : undefined);
+			const prior = await before?.copy.then(
+				(path) => ({ path, text: before.text }),
+				() => null,
+			);
+			if (prior?.text === disk && (await this.copyHolds(prior.path, disk))) return prior.path;
+			const grown = prior && prior.text !== disk && holdsAllOf(toLf(disk), toLf(prior.text));
+			const saved = grown ? null : await this.savedCopy(normalized, disk);
+			return (
+				saved ?? this.writeDriftConflictCopy(normalized, disk, grown ? prior : undefined)
+			);
 		})();
-		const held = { hash, text: disk, copy };
+		const held = { text: disk, copy };
 		this.heldCopies.set(normalized, held);
 		// The next write retries.
 		void copy.catch(() => {
@@ -4176,17 +4191,35 @@ export class SyncEngine {
 		return copy;
 	}
 
-	/** A copy of exactly this text that an earlier session left beside the file
-	 *  (killed before the file itself was written). Looked for, not remembered: a
-	 *  row is saved later than the copy. */
-	private async savedCopy(
-		normalized: string,
-		text: string,
-	): Promise<{ path: string; text: string } | null> {
+	/** Is `text` in the file at `path` now? A copy is an ordinary file the user
+	 *  can edit, rename or delete, so what we once wrote there proves nothing. */
+	private async copyHolds(path: string, text: string): Promise<boolean> {
+		const file = this.app.vault.getFileByPath(path);
+		if (!file) return false;
+		try {
+			return (await this.app.vault.read(file)) === text;
+		} catch {
+			return false; // deleted meanwhile, or unreadable: not proven
+		}
+	}
+
+	/** Is the copy made for `disk` (it may hold more, an editor's text) still the
+	 *  file we wrote? Asked last before the write that replaces `disk`. */
+	private async keptCopyStands(normalized: string, disk: string): Promise<boolean> {
+		const held = this.heldCopies.get(normalized);
+		if (!held || (held.text !== disk && !holdsAllOf(toLf(held.text), toLf(disk)))) return false;
+		const path = await held.copy.catch(() => null);
+		return path !== null && this.copyHolds(path, held.text);
+	}
+
+	/** A copy of exactly this text that lies beside the file, made in an earlier
+	 *  session (killed before the file itself was written) or for an earlier text.
+	 *  Looked for, not remembered: a row is saved later than the copy. */
+	private async savedCopy(normalized: string, text: string): Promise<string | null> {
 		const { prefix } = conflictCopyName(normalized, "");
 		for (const f of this.app.vault.getFileByPath(normalized)?.parent?.children ?? []) {
 			if (!(f instanceof TFile) || !f.path.startsWith(prefix)) continue;
-			if ((await this.app.vault.cachedRead(f)) === text) return { path: f.path, text };
+			if (await this.copyHolds(f.path, text)) return f.path;
 		}
 		return null;
 	}
@@ -4494,25 +4527,47 @@ export class SyncEngine {
 	 *  Throws on a GENUINE write failure — `createFileWithFolders` degrades a
 	 *  benign "already exists" race to a modify with the same content, so only
 	 *  real errors (disk full, permission, illegal path) propagate. Returns the
-	 *  conflict path written. */
+	 *  conflict path written.
+	 *  `into`: an earlier copy and the text it was written with. It takes
+	 *  `localDisk` when it still holds exactly that; else a new copy is made. */
 	private async writeDriftConflictCopy(
 		normalized: string,
 		localDisk: string,
-		into?: string,
+		into?: { path: string; text: string },
 	): Promise<string> {
-		const existing = into && this.app.vault.getFileByPath(into);
-		if (existing) {
-			await this.modifyFile(existing, localDisk);
-			return into;
+		const path =
+			into && (await this.growCopy(into, localDisk))
+				? into.path
+				: await this.writeNewCopy(normalized, localDisk);
+		const noteId = this.noteIdMap?.get(normalized);
+		if (noteId) this.copiedDisk.set(noteId, { hash: fnv1a(localDisk), path });
+		return path;
+	}
+
+	/** Put `text` into an earlier copy that nobody touched. False when the user
+	 *  did, or has it open: an editor may hold typing the file does not. */
+	private async growCopy(copy: { path: string; text: string }, text: string): Promise<boolean> {
+		const file = this.app.vault.getFileByPath(copy.path);
+		if (!file || this.isLiveBound(copy.path)) return false;
+		assertVaultPath(file.path, "write");
+		try {
+			return await this.replaceIfStill(file, copy.text, text);
+		} catch (e) {
+			if (this.app.vault.getFileByPath(copy.path)) throw e;
+			return false; // deleted under us
 		}
+	}
+
+	private async writeNewCopy(normalized: string, localDisk: string): Promise<string> {
 		// Millisecond-precision stamp (not date-only): two double-divergence
 		// resolutions on the SAME note within one day would otherwise produce an
 		// identical path, and createFileWithFolders degrades that collision to an
 		// in-place modify — silently clobbering the first preserved copy.
-		const conflictPath = conflictCopyPath(normalized);
+		let at = Date.now();
+		const taken = () => this.app.vault.getAbstractFileByPath(conflictCopyPath(normalized, at));
+		for (let tries = 0; tries < 1_000 && taken(); tries++) at++;
+		const conflictPath = conflictCopyPath(normalized, at);
 		await this.createFileWithFolders(conflictPath, localDisk);
-		const noteId = this.noteIdMap?.get(normalized);
-		if (noteId) this.copiedDisk.set(noteId, fnv1a(localDisk));
 		return conflictPath;
 	}
 
@@ -7015,6 +7070,7 @@ export class SyncEngine {
 		await this.trashRemotelyDeleted(file);
 		await this.removeEmptyFolders(normalized);
 		this.dropPath(normalized, opts);
+		this.heldCopies.delete(normalized); // a note made here again is another note
 	}
 
 	/** Path -> when (engine clock, ms) this device applied a server tombstone
@@ -16358,19 +16414,25 @@ export class SyncEngine {
 			await this.app.vault.modify(file, text);
 			return { disk: text, synced: text };
 		}
-		// `process` compares and writes in one step; without it (old Obsidian) a
-		// small gap between the two stays.
+		const wrote = await this.replaceIfStill(file, still, text);
+		return wrote ? { disk: text, synced: text } : undefined;
+	}
+
+	/** Replace the file's text only while it is exactly `still`; false when it is
+	 *  not. `process` compares and writes in one step; without it (old Obsidian)
+	 *  a small gap between the two stays. */
+	private async replaceIfStill(file: TFile, still: string, text: string): Promise<boolean> {
 		if (this.app.vault.process) {
 			let wrote = false;
 			await this.app.vault.process(file, (now) => {
 				wrote = now === still;
 				return wrote ? text : now;
 			});
-			return wrote ? { disk: text, synced: text } : undefined;
+			return wrote;
 		}
-		if ((await this.app.vault.cachedRead(file)) !== still) return undefined;
+		if ((await this.app.vault.cachedRead(file)) !== still) return false;
 		await this.app.vault.modify(file, text);
-		return { disk: text, synced: text };
+		return true;
 	}
 
 	/** The text for ONE disk call, asked immediately before it (Engram#2271):
@@ -19193,10 +19255,10 @@ export class SyncEngine {
  *  attachment copy stays an image (a `.md` suffix made Obsidian read the
  *  only copy of the bytes as a note). A name with no extension gets `.md`. A
  *  long name is cut to fit a file system's limit, or no copy could be made. */
-function conflictCopyPath(normalized: string): string {
+function conflictCopyPath(normalized: string, at = Date.now()): string {
 	const { prefix, suffix } = conflictCopyName(
 		normalized,
-		new Date().toISOString().replace(/[:.]/g, "-"),
+		new Date(at).toISOString().replace(/[:.]/g, "-"),
 	);
 	return prefix + suffix;
 }

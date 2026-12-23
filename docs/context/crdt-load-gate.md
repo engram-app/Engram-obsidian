@@ -77,6 +77,11 @@ one at a time (`fileLoads`), so the second sees what the first left and recorded
 Text that lands while the interlock works gets another round
 (at most 5) and goes into the same copy, and the write itself only replaces the
 text the interlock saw.
+A copy is an ordinary file: the user may edit, rename or delete it while the note
+still waits. So a remembered copy proves nothing. `keepHeldText` and
+`captureDiskDriftBeforeRemote` read the file (`copyHolds`) before they count a text
+as kept, and `growCopy` compares and writes in one step. A copy that is gone or
+changed is the user's: it is left alone and a new one is made.
 Until that is settled the row says `unbanked: "undecided"`: no disk text is
 diffed into the doc, and whoever writes the file next, also after a restart,
 runs the interlock first. A file typed here and closed before its upload is not

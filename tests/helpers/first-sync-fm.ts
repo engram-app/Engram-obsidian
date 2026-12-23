@@ -43,16 +43,49 @@ export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map
 	const files = new Map<string, TFile>();
 	const ids = new Map<string, string>();
 	const map = new NoteIdMap();
-	for (const p of disk.keys()) {
-		const f = new TFile(p);
-		(f as any).stat = { ...(f as any).stat, ctime };
+	const folderOf = (p: string) => p.slice(0, p.lastIndexOf("/") + 1);
+	const addFile = (p: string, made = ctime) => {
+		const f = new TFile(p) as any;
+		f.stat = { ...f.stat, ctime: made };
+		// The files beside it: how a copy an earlier session made is found.
+		const children = () =>
+			[...files.values()].filter((o) => disk.has(o.path) && folderOf(o.path) === folderOf(p));
+		Object.defineProperty(f, "parent", {
+			get: () => ({ children: children() }),
+			enumerable: false,
+			configurable: true,
+		});
 		files.set(p, f);
+		return f as TFile;
+	};
+	for (const p of disk.keys()) {
+		addFile(p);
 		ids.set(p, idOf?.get(p) ?? `fm-first-sync-${++seq}`);
 		map.set(p, ids.get(p) as string);
 	}
 	/** Set by `openNote` (./open-editor.ts); nothing is open by default. */
 	const live = { isBound: (_path: string) => false };
-	const at = (p: string) => files.get(p) ?? null;
+	// A deleted file is gone for the engine too.
+	const at = (p: string) => (disk.has(p) ? (files.get(p) ?? null) : null);
+	/** The text of every conflict copy now in the vault, oldest first. The copies
+	 *  are real files: a test can edit, rename or delete one like a user does. */
+	const copies: string[] = [];
+	const track = () => {
+		const texts = [...disk].filter(([p]) => p.includes(" (conflict ")).map(([, t]) => t);
+		copies.splice(0, copies.length, ...texts);
+	};
+	track();
+	const [setText, removeText] = [disk.set.bind(disk), disk.delete.bind(disk)];
+	disk.set = (p, text) => {
+		setText(p, text);
+		track();
+		return disk;
+	};
+	disk.delete = (p) => {
+		const had = removeText(p);
+		track();
+		return had;
+	};
 	const app = {
 		vault: {
 			configDir: ".obsidian",
@@ -61,8 +94,14 @@ export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map
 			cachedRead: mock(async (f: TFile) => disk.get(f.path) ?? ""),
 			read: mock(async (f: TFile) => disk.get(f.path) ?? ""),
 			modify: mock(async (f: TFile, text: string) => void disk.set(f.path, text)),
-			getMarkdownFiles: mock(() => [...files.values()]),
-			getFiles: mock(() => [...files.values()]),
+			create: mock(async (p: string, text: string) => {
+				if (disk.has(p)) throw new Error("File already exists.");
+				disk.set(p, text);
+				return addFile(p, Date.now());
+			}),
+			createFolder: mock(async () => undefined),
+			getMarkdownFiles: mock(() => [...files.values()].filter((f) => disk.has(f.path))),
+			getFiles: mock(() => [...files.values()].filter((f) => disk.has(f.path))),
 			getName: mock().mockReturnValue("Test Vault"),
 		},
 		fileManager: { trashFile: mock().mockResolvedValue(undefined) },
@@ -93,11 +132,8 @@ export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map
 	engine.setLiveBoundCheck((p: string) => live.isBound(p));
 	engine.setCrdtLiveCheck(() => true);
 	engine.setReady();
-	const copies: string[] = [];
-	engine.writeDriftConflictCopy = async (p: string, text: string) => {
-		copies.push(text);
-		return `${p}.copy`;
-	};
+	// The real one, bound: tests wrap it to fail or to hold it back.
+	engine.writeDriftConflictCopy = engine.writeDriftConflictCopy.bind(engine);
 	/** Disk now, and whether the engine's baseline vouches for exactly it. */
 	const diskSynced = (path = [...disk.keys()][0]) => {
 		const now = disk.get(path) as string;

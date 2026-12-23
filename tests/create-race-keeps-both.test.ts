@@ -332,6 +332,15 @@ describe("the app closes before the copy is written", () => {
 			end();
 		},
 	);
+	test("typed until it is the server's text, not saved yet: no copy", async () => {
+		const d = notLoaded();
+		const editor = { read: () => `${MINE}more\n`, show: () => {} };
+		d.engine.undecidedEditors.set(d.id, new Set([editor]));
+		await d.reg.applyRemoteUpdate(d.id, stateOf(`${MINE}more\n`), 0);
+		expect(await d.engine.settleUndecided(d.id)).toBe(true);
+		expect(d.copies).toEqual([]);
+		expect(d.disk.get(P)).toBe(`${MINE}more\n`);
+	});
 	test("deleted by another device: its text is kept in a copy", async () => {
 		const d = await nextStart();
 		d.engine.crdt.hasUndeliveredOps = () => false;
@@ -585,14 +594,14 @@ describe("the app closes before the copy is written", () => {
 		const keep = d.engine.writeDriftConflictCopy;
 		const { open, end } = openEditors(d);
 		let first = true;
-		d.engine.writeDriftConflictCopy = async (p: string, text: string, into?: string) => {
+		d.engine.writeDriftConflictCopy = async (...a: any[]) => {
 			if (first) pane.type(0, "typed ");
 			first = false;
-			return keep(p, text, into);
+			return keep(...a);
 		};
 		const pane = open(P);
-		await settle();
-		expect(d.copies.at(-1)).toBe(`typed ${MINE}`);
+		for (let i = 0; i < 100 && !pane.isLive(); i++) await settle(10);
+		expect(d.copies).toEqual([`typed ${MINE}`]);
 		expect([pane.isLive(), pane.text()]).toEqual([true, API]);
 		pane.close();
 		end();
@@ -1050,10 +1059,9 @@ describe("review of the first version", () => {
 		const P = "Race/Fill.md";
 		const d = fmVault({ [P]: MINE }, inSession());
 		const [copying, go] = [signal(), signal()];
-		const files = new Map<string, string>();
-		d.engine.writeDriftConflictCopy = async (p: string, text: string, into?: string) => {
-			const at = into ?? `${p}.${files.size}`;
-			files.set(at, text);
+		const keep = d.engine.writeDriftConflictCopy;
+		d.engine.writeDriftConflictCopy = async (...a: any[]) => {
+			const at = await keep(...a);
 			copying.fire();
 			await go.done;
 			return at;
@@ -1064,7 +1072,7 @@ describe("review of the first version", () => {
 		go.fire();
 		await write;
 		expect(d.disk.get(P)).toBe(API);
-		expect([...files.values()]).toEqual([`${MINE}template filled\n`]);
+		expect(d.copies).toEqual([`${MINE}template filled\n`]);
 	});
 
 	test("the same on an Obsidian without vault.process", async () => {
@@ -1200,12 +1208,20 @@ describe("review of the first version", () => {
 
 	test("an idle note with a write waiting is not closed under it", async () => {
 		const d = await waiting("Idle");
+		// Only a note the server has in full may be closed at all.
+		const entry = (d.reg as any).entries.get(d.ID);
+		entry.provider.isFullySynced = () => true;
 		const two = d.push("two\n");
+		for (let i = 0; i < 100 && !entry.flushWaiting; i++) await settle(5);
+		expect(entry.flushWaiting).toBe(true);
 		const closed = d.one.then(() => d.engine.hibernateIfIdle(d.PATH, d.ID));
 		d.slow.fire();
 		await Promise.all([closed, two]);
 		await settle();
 		expect(d.disk.get(d.PATH)).toBe("base\none\ntwo\n");
+		expect(d.reg.hasDoc(d.ID)).toBe(true);
+		d.engine.hibernateIfIdle(d.PATH, d.ID); // nothing waits any more
+		expect(d.reg.hasDoc(d.ID)).toBe(false);
 		await d.reg.destroyAll();
 	});
 
