@@ -8,6 +8,7 @@ import { EditorState, type TransactionSpec } from "@codemirror/state";
 import * as Y from "yjs";
 import { LiveBindingValue, setLiveBindingCoordinator } from "../src/crdt/live/live-binding";
 import { seedContentInto } from "../src/crdt/note-seed";
+import { toB64 } from "../src/crdt/wire";
 import type { UndecidedEditor } from "../src/sync";
 import { fnv1a } from "../src/sync";
 import { fmVault } from "./helpers/first-sync-fm";
@@ -73,6 +74,56 @@ test("the first load could not be written: their next edit does not delete their
 	expect(await d.reg.projectedText(id)).toBe("# Raced\n\napi-content\napi-later\n");
 	expect(d.disk.get(P)).toBe("# Raced\n\napi-content\napi-later\n");
 	expect(new Set(d.copies)).toEqual(new Set([MINE]));
+	await d.reg.destroyAll();
+});
+
+test("a push already past its gate when the note becomes undecided takes nothing in", async () => {
+	const d = fmVault({ [P]: MINE }, Date.now() + 60_000);
+	const id = d.ids.get(P) as string;
+	d.engine.writeDriftConflictCopy = async () => {
+		throw new Error("disk full");
+	};
+	await d.reg.applyRemoteUpdate(id, serverNote("# Raced\n\napi-content\n").first).catch(() => {});
+	expect(d.engine.isLoadUndecided(id)).toBe(true);
+	expect(await d.reg.applyLocalEdit(id, `${MINE}more\n`)).toBeNull();
+	expect(await d.reg.projectedText(id)).toBe("# Raced\n\napi-content\n");
+	await d.reg.destroyAll();
+});
+
+test("the server's text is loaded after a push that read the file already, not under it", async () => {
+	const base = "one\ntwo\nthree\n";
+	const d = fmVault({ [P]: `${base}mine\n` });
+	const id = d.ids.get(P) as string;
+	d.engine.importSyncState({ [P]: { hash: fnv1a(base), crdtHead: "h" } });
+	const doc = new Y.Doc();
+	seedContentInto(doc, doc.getText("content"), base, false);
+	doc.getText("content").insert(0, "theirs\n");
+	const b64 = toB64(Y.encodeStateAsUpdate(doc));
+	d.engine.setCrdtPorts({ docState: async () => ({ b64, head: "h2", gen: 0 }) });
+	d.engine.rememberDiscoveryBase(P, base);
+	// The push holds the file's text and has not reached the doc yet.
+	const ingest = d.reg.applyLocalEdit.bind(d.reg);
+	let go = () => {};
+	const reached = new Promise<void>((entered) => {
+		d.reg.applyLocalEdit = async (...a) => {
+			entered();
+			await new Promise<void>((r) => {
+				go = r;
+			});
+			return ingest(...a);
+		};
+	});
+	const push = d.engine.pushFile(d.files.get(P), true);
+	await reached;
+	d.reg.applyLocalEdit = ingest;
+	const load = d.engine.loadServerState(id);
+	await Promise.race([load, tick(300)]); // all the time it needs to go first
+	go();
+	await Promise.all([push, load]);
+	await tick(30);
+	const text = await d.reg.projectedText(id);
+	expect(text).toBe(`theirs\n${base}mine\n`);
+	expect(d.disk.get(P)).toBe(text);
 	await d.reg.destroyAll();
 });
 
