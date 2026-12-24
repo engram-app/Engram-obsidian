@@ -25,6 +25,11 @@ function setup(
 		failCopy?: boolean;
 		onCopy?: (disk: Map<string, string>) => void;
 		path?: string;
+		/** The usual order: the upsert for the new path has not run yet. */
+		upsertFirst?: boolean;
+		onRead?: (path: string) => void;
+		onTrash?: (disk: Map<string, string>) => void;
+		copies?: number;
 	} = {},
 ) {
 	const from = opts.path ?? "Old.md";
@@ -33,6 +38,7 @@ function setup(
 		[from, old],
 		[to, opts.at ?? SYNCED],
 	]);
+	let made = 0;
 	const files = new Map([...disk.keys()].map((p) => [p, new TFile(p)]));
 	const at = (p: string) => files.get(p) ?? null;
 	const app = {
@@ -44,23 +50,35 @@ function setup(
 			getFileByPath: at,
 			getAbstractFileByPath: at,
 			cachedRead: async (f: TFile) => disk.get(f.path) ?? "",
-			read: async (f: TFile) => disk.get(f.path) ?? "",
+			read: async (f: TFile) => {
+				const text = disk.get(f.path) ?? "";
+				opts.onRead?.(f.path);
+				return text;
+			},
 			rename: async () => {
 				throw new Error("Destination file already exists!");
 			},
 			create: async (p: string, text: string) => {
-				if (opts.failCopy) throw new Error("ENOSPC: no space left on device");
+				if (opts.failCopy || made++ >= (opts.copies ?? Infinity))
+					throw new Error("ENOSPC: no space left on device");
 				disk.set(p, text);
 				files.set(p, new TFile(p));
 				opts.onCopy?.(disk);
 				return files.get(p);
 			},
 			createFolder: async () => {},
+			modify: async (f: TFile, text: string) => void disk.set(f.path, text),
+			process: async (f: TFile, fn: (t: string) => string) => {
+				const next = fn(disk.get(f.path) ?? "");
+				disk.set(f.path, next);
+				return next;
+			},
 		},
 		fileManager: {
 			trashFile: async (f: TFile) => {
 				files.delete(f.path);
 				disk.delete(f.path);
+				opts.onTrash?.(disk);
 				await engine.handleDelete(f);
 			},
 		},
@@ -68,7 +86,13 @@ function setup(
 	} as any;
 	engine = new SyncEngine(
 		app,
-		{} as unknown as EngramApi,
+		{
+			getManifest: async () => ({
+				notes: [{ id: ID, path: to, content_hash: "x" }],
+				attachments: [],
+				folders: [],
+			}),
+		} as unknown as EngramApi,
 		{ ...DEFAULT_SETTINGS, vaultId: "v1", debounceMs: 60_000 },
 		mock().mockResolvedValue(undefined),
 	);
@@ -82,20 +106,35 @@ function setup(
 	engine.setCrdtEnrollment({ enroll: () => {}, reset: () => {} } as any);
 	const ids = new NoteIdMap();
 	ids.seed({ [from]: ID });
-	ids.set(to, ID);
+	if (!opts.upsertFirst) ids.set(to, ID);
 	engine.setNoteIdMap(ids);
 	(engine as any).syncState.set(from, { hash: fnv1a(SYNCED), seq: 3 });
+	const upsert = () =>
+		engine.handleStreamEvent({
+			event_type: "upsert",
+			kind: "note",
+			id: ID,
+			path: to,
+			timestamp: 2,
+			updated_at: "2026-01-01T00:00:02Z",
+		} as any);
+	const manifestPass = () =>
+		(engine as any).reconcileFromManifest({
+			notes: [{ id: ID, path: to, content_hash: "x" }],
+			attachments: [],
+			folders: [],
+		});
 	const oldLeg = () =>
 		engine.handleStreamEvent({
 			event_type: "delete",
-			kind: from.endsWith(".md") ? "note" : "attachment",
+			kind: "note",
 			id: ID,
 			path: from,
 			timestamp: 3,
 			updated_at: "2026-01-01T00:00:03Z",
 		} as any);
 	const copies = () => [...disk].filter(([p]) => p !== from && p !== to);
-	return { disk, copies, oldLeg, removeDoc, from, to };
+	return { disk, copies, oldLeg, upsert, manifestPass, removeDoc, ids, opts };
 }
 
 describe("a rename's old file with an unsynced edit", () => {
@@ -146,5 +185,108 @@ describe("a rename's old file with an unsynced edit", () => {
 		await h.oldLeg();
 		expect(h.disk.has("Old.md")).toBe(false);
 		expect(h.copies().map(([, text]) => text)).toContain(LATER);
+	});
+
+	test("a kept file survives the next manifest pass, is not pushed, and is retried", async () => {
+		const h = setup(EDITED, { failCopy: true });
+		await h.oldLeg();
+		await h.manifestPass();
+		expect(h.disk.get("Old.md")).toBe(EDITED);
+		expect(await (engine as any).pushFile(new TFile("Old.md"))).toBe(false);
+		const card = () => (engine as any).issues.get("Old.md")?.category;
+		expect(card()).toBe("copy_failed");
+		expect((engine as any).issues.get("New.md")).toBeUndefined();
+
+		h.opts.failCopy = false;
+		await engine.retryStuckMoves();
+		expect(h.disk.has("Old.md")).toBe(false);
+		expect(h.copies().map(([, text]) => text)).toEqual([EDITED]);
+		expect(card()).toBeUndefined();
+	});
+
+	test("a later edit whose copy fails stays through a manifest pass", async () => {
+		const LATER = `${EDITED}typed during the copy\n`;
+		const h = setup(EDITED, { copies: 1, onCopy: (disk) => disk.set("Old.md", LATER) });
+		await h.oldLeg();
+		await h.manifestPass();
+		expect(h.disk.get("Old.md")).toBe(LATER);
+	});
+
+	test("a vault switch during the trash leaves the file and the new vault's row", async () => {
+		const h = setup(SYNCED, {
+			onRead: (p) => {
+				if (p !== "Old.md" || switchedVault) return;
+				switchedVault = true;
+				engine.resetForVaultChange();
+				(engine as any).syncState.set("Old.md", { hash: 7 });
+			},
+		});
+		let switchedVault = false;
+		await h.oldLeg();
+		expect(h.disk.get("Old.md")).toBe(SYNCED);
+		expect((engine as any).syncState.get("Old.md")?.hash).toBe(7);
+	});
+
+	test("a canvas that differs only in formatting makes no copy", async () => {
+		const canvas = { nodes: [], edges: [] };
+		const h = setup(JSON.stringify(canvas, null, 2), {
+			path: "Old.canvas",
+			at: JSON.stringify(canvas),
+			docText: "",
+		});
+		await h.oldLeg();
+		expect(h.disk.has("Old.canvas")).toBe(false);
+		expect(h.copies()).toEqual([]);
+	});
+});
+
+describe("the upsert for the new path arrives first, as the server sends it", () => {
+	test("the edit is kept, then the old file is trashed", async () => {
+		const h = setup(EDITED, { upsertFirst: true });
+		await h.upsert();
+		await h.oldLeg();
+		expect(h.disk.has("Old.md")).toBe(false);
+		expect(h.disk.get("New.md")).toBe(SYNCED);
+		expect(h.copies().map(([, text]) => text)).toEqual([EDITED]);
+	});
+
+	test("synced text makes no copy, also when the new path has its own row", async () => {
+		const h = setup(SYNCED, {
+			upsertFirst: true,
+			at: "newer server text\n",
+			docText: "newer server text\n",
+		});
+		(engine as any).syncState.set("New.md", { hash: 99, seq: 4 });
+		await h.upsert();
+		await h.oldLeg();
+		expect([...h.disk.keys()]).toEqual(["New.md"]);
+	});
+
+	test("the file stays through both events and a manifest pass when no copy can be made", async () => {
+		const h = setup(EDITED, { upsertFirst: true, failCopy: true });
+		await h.upsert();
+		await h.oldLeg();
+		await h.manifestPass();
+		expect(h.disk.get("Old.md")).toBe(EDITED);
+	});
+
+	test("an empty file at the new path still takes the old file's text", async () => {
+		const h = setup(EDITED, { upsertFirst: true, at: "", docText: "" });
+		await h.upsert();
+		await h.oldLeg();
+		expect([...h.disk.values()]).toContain(EDITED);
+		expect(h.disk.has("Old.md")).toBe(false);
+	});
+
+	test("text written to the new path during the trash does not cost the edit", async () => {
+		const h = setup(EDITED, {
+			upsertFirst: true,
+			at: "",
+			docText: "",
+			onTrash: (disk) => disk.set("New.md", "server text\n"),
+		});
+		await h.upsert();
+		expect(h.disk.get("New.md")).toBe("server text\n");
+		expect(h.copies().map(([, text]) => text)).toEqual([EDITED]);
 	});
 });

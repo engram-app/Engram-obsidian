@@ -89,6 +89,14 @@ import {
 	UnsafeInboundPathError,
 } from "./inbound-path-guard";
 
+/** Where a note lives now, seen from its old file. `synced`: what this device
+ *  last synced at the old path, when its bookkeeping has moved already. */
+interface MovedNote {
+	path: string;
+	noteId: string;
+	synced?: { text?: string; hash?: number };
+}
+
 /** A `stuckMoves` entry: the persisted shape keyed by `from`, plus whether it
  *  was restored from disk (checked against the file at its first retry). */
 type StuckRecord = Omit<StuckMove, "from"> & { restored?: boolean };
@@ -1650,13 +1658,12 @@ export class SyncEngine {
 	 *  hash need not be the text on disk, so this can copy a synced note; it
 	 *  never loses an edit. Returns the text that is safe (for `trashKeeping`),
 	 *  or null when it could not be kept or the vault switched.
-	 *  `movedTo`: where the note lives now, when `file` is its old copy. Text
-	 *  the note holds there is safe too, and a copy goes beside it. */
+	 *  `movedTo`: where the note lives now, when `file` is its old copy. */
 	private async keepUnsyncedText(
 		path: string,
 		file: TFile,
 		switched: () => boolean,
-		movedTo?: { path: string; noteId: string },
+		movedTo?: MovedNote,
 	): Promise<string | null> {
 		let disk: string;
 		try {
@@ -1665,40 +1672,86 @@ export class SyncEngine {
 			rlog().warn("pull", `Kept ${noteRef(path)}, it cannot be read: ${errMsg(e, path)}`);
 			return null;
 		}
+		return (await this.keepText(path, disk, switched, movedTo)) ? disk : null;
+	}
+
+	/** `keepUnsyncedText` for text already read from `path`. Text the moved note
+	 *  holds is safe too, and a copy goes beside it. */
+	private async keepText(
+		path: string,
+		disk: string,
+		switched: () => boolean,
+		movedTo?: MovedNote,
+	): Promise<boolean> {
 		// The switch cleared the synced rows, so any text would read as unsynced
 		// and its copy would be uploaded to the new vault.
-		if (switched()) return null;
+		if (switched()) return false;
+		const hash = fnv1a(disk);
 		const syncedAt = (p: string) =>
-			this.baseStore?.get(p)?.content === disk || this.syncState.get(p)?.hash === fnv1a(disk);
+			this.baseStore?.get(p)?.content === disk || this.syncState.get(p)?.hash === hash;
 		const synced =
 			disk === "" ||
 			syncedAt(path) ||
 			(movedTo !== undefined &&
-				(syncedAt(movedTo.path) || (await this.noteHolds(movedTo, disk))));
-		if (switched()) return null;
-		const kept =
+				(syncedAt(movedTo.path) ||
+					movedTo.synced?.text === disk ||
+					movedTo.synced?.hash === hash ||
+					(await this.noteHolds(movedTo, disk))));
+		if (switched()) return false;
+		return (
 			synced ||
-			(await this.keepConflictCopy(
+			this.keepConflictCopy(
 				movedTo?.path ?? path,
 				disk,
 				"renamed-away file has unsynced text",
-			));
-		return kept ? disk : null;
+				path,
+			)
+		);
 	}
 
-	/** True when the note's file, or its CRDT doc, holds exactly `text`. An
-	 *  unreadable one answers false: the caller then keeps a copy. */
-	private async noteHolds(
-		note: { path: string; noteId: string },
-		text: string,
-	): Promise<boolean> {
+	/** True when the note's file, or its CRDT doc, holds `text`. An unreadable
+	 *  one answers false: the caller then keeps a copy. */
+	private async noteHolds(note: MovedNote, text: string): Promise<boolean> {
+		const holds = (t: string | undefined) =>
+			t === text || (t !== undefined && this.isCanvasPath(note.path) && sameCanvas(t, text));
 		const file = this.app.vault.getFileByPath(note.path);
 		try {
-			if (file && (await this.app.vault.read(file)) === text) return true;
-			return (await this.crdt?.projectedText(note.noteId)) === text;
+			if (file && holds(await this.app.vault.read(file))) return true;
+			return holds(await this.crdt?.projectedText(note.noteId));
 		} catch {
 			return false;
 		}
+	}
+
+	/** The note at `file`'s path `from` lives at `note.path` now, where a file
+	 *  already is: keep what only the old file holds, then `trash` it. True when
+	 *  the old file is gone. When its text cannot be kept the file stays, as a
+	 *  stuck move: with an id-less row a manifest pass reads it as deleted on
+	 *  the server, and with neither a push uploads it as a second note. */
+	private async putAwayOldCopy(
+		from: string,
+		file: TFile,
+		note: MovedNote,
+		switched: () => boolean,
+		trash: (text: string) => Promise<void>,
+	): Promise<boolean> {
+		try {
+			const text = await this.keepUnsyncedText(from, file, switched, note);
+			if (switched()) return false;
+			if (text !== null) {
+				await trash(text);
+				return !switched();
+			}
+		} catch (e) {
+			this.files.clearMarker(from, "renamedAway");
+			rlog().warn("pull", `Old copy not put away (${noteRef(from)}): ${errMsg(e, from)}`);
+		}
+		if (switched()) return false;
+		if (!this.app.vault.getFileByPath(from)) return true;
+		await this.noteStuck(from, note.noteId, note.path);
+		if (switched()) return false;
+		this.dropPath(from);
+		return false;
 	}
 
 	async reconcileNoteIdMapFromManifest(): Promise<number> {
@@ -4561,20 +4614,28 @@ export class SyncEngine {
 
 	/** Keep `text` beside `path` as a conflict copy (the keep-both of the
 	 *  load gate's open editor, or of a disk edit no merge can take), once: typing
-	 *  on in it goes into the same copy. False when it is kept nowhere. */
+	 *  on in it goes into the same copy. False when it is kept nowhere.
+	 *  `heldAt`: the file that holds the text, when that is not `path`. */
 	async keepConflictCopy(
 		path: string,
 		text: string,
 		why = "load gate: open editor diverged from the server",
+		heldAt = path,
 	): Promise<boolean> {
 		const normalized = normalizePath(path);
-		return this.keepBoth(normalized, why, () => this.keepHeldText(normalized, text));
+		return this.keepBoth(
+			normalized,
+			why,
+			() => this.keepHeldText(normalized, text),
+			normalizePath(heldAt),
+		);
 	}
 
 	private async keepBoth(
 		normalized: string,
 		why: string,
 		keep: () => Promise<string>,
+		heldAt = normalized,
 	): Promise<boolean> {
 		try {
 			const copy = await keep();
@@ -4588,7 +4649,7 @@ export class SyncEngine {
 				"conflict",
 				`${why}: keep-both copy failed for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
 			);
-			this.reportCopyFailed(normalized, e);
+			this.reportCopyFailed(heldAt, e);
 			return false;
 		}
 	}
@@ -7395,15 +7456,22 @@ export class SyncEngine {
 	 *  `dropBase` is false only for attachments, which have no merge base.
 	 *  `seq` is the server tombstone's, when known (`serverTombstones`).
 	 *  `kept` is the text already known to be safe (`keepUnsyncedText`): an edit
-	 *  saved since goes to a copy at `kept.copyAt` first. */
+	 *  saved since goes to a copy at `kept.copyAt` first. Does nothing more once
+	 *  `kept.switched`. */
 	private async applyRemoteRemoval(
 		file: TAbstractFile,
-		opts?: { dropBase?: boolean; seq?: number; kept?: { text: string; copyAt: string } },
+		opts?: {
+			dropBase?: boolean;
+			seq?: number;
+			kept?: { text: string; copyAt: string; switched: () => boolean };
+		},
 	): Promise<void> {
 		const normalized = normalizePath(file.path);
 		this.noteServerTombstone(normalized, opts?.seq);
 		if (opts?.kept && file instanceof TFile) {
-			await this.trashKeeping(file, opts.kept.text, opts.kept.copyAt);
+			const { text, copyAt, switched } = opts.kept;
+			await this.trashKeeping(file, text, copyAt, switched);
+			if (switched()) return;
 		} else {
 			await this.trashRemotelyDeleted(file);
 			await this.removeEmptyFolders(normalized);
@@ -8978,12 +9046,13 @@ export class SyncEngine {
 		if (this.stuckMoves.delete(normalizePath(path))) this.persistGateJournalSoon();
 	}
 
-	/** Drop the "could not move" Sync Center card a stuck attachment raised at
-	 *  the retry cap (`resolveStuckAttachment`), once its record is done with:
-	 *  it must not outlive the file. Only stuck moves record `conflict`. */
+	/** Drop the Sync Center card of a stuck file once its record is done with:
+	 *  it must not outlive the file. `conflict` is an attachment's at the retry
+	 *  cap (`resolveStuckAttachment`), `copy_failed` a note's (`keepText`). */
 	private clearStuckIssue(path: string): void {
 		const p = normalizePath(path);
-		if (this.issues.get(p)?.category === "conflict") this.issues.clear(p);
+		const card = this.issues.get(p)?.category;
+		if (card === "conflict" || card === "copy_failed") this.issues.clear(p);
 	}
 
 	private stuckRetry: Promise<void> | null = null;
@@ -9000,7 +9069,10 @@ export class SyncEngine {
 	private async resolveStuckMoves(): Promise<void> {
 		for (const [from, rec] of [...this.stuckMoves]) {
 			try {
-				if (await this.resolveStuckMove(from, rec)) this.stuckMoves.delete(from);
+				if (await this.resolveStuckMove(from, rec)) {
+					this.stuckMoves.delete(from);
+					this.clearStuckIssue(from);
+				}
 			} catch (e) {
 				rlog().warn(
 					"pull",
@@ -14100,16 +14172,9 @@ export class SyncEngine {
 						return;
 					}
 				}
-				// Attachments: binary read as text matches no recorded hash.
-				const checkText = existing !== null && !this.isBinaryPath(normalized);
 				const switched = this.vaultFence();
-				const movedTo = { path: normalizePath(relocatedPath), noteId: roomId as string };
-				// Read before the base below leaves this path.
-				const text = checkText
-					? await this.keepUnsyncedText(normalized, existing, switched, movedTo)
-					: null;
-				if (switched()) return;
-				if (existing && !(checkText && text === null)) {
+				const to = normalizePath(relocatedPath);
+				const trash = async (text?: string) => {
 					// Carry the merge base to the note's new home BEFORE trashing the
 					// old file. This is the only point that knows both paths: the
 					// vault delete event this trash fires reaches `handleDelete`
@@ -14118,7 +14183,7 @@ export class SyncEngine {
 					// new path and the next divergence resolves by writing a conflict
 					// copy -- the same failure the mover's own base carry exists to
 					// prevent, one branch over.
-					this.baseStore?.rename(normalized, normalizePath(relocatedPath));
+					this.baseStore?.rename(normalized, to);
 					// Carry "this is a rename's old leg" across the trash boundary.
 					// applyRemoteRemoval fires a vault delete event, and handleDelete
 					// cannot otherwise tell it apart from a note genuinely dying — so
@@ -14128,17 +14193,25 @@ export class SyncEngine {
 					// revive a destroyed Y.Doc), which is the live half of the
 					// 2026-08-18 "rename lands, then typing stops syncing" report.
 					this.files.mark(normalized, "renamedAway", ECHO_COOLDOWN_MS);
-					await this.applyRemoteRemoval(existing, {
+					await this.applyRemoteRemoval(existing as TFile, {
 						seq: event.seq,
-						kept: text === null ? undefined : { text, copyAt: movedTo.path },
+						kept: text === undefined ? undefined : { text, copyAt: to, switched },
 					});
+				};
+				let gone = true;
+				// Attachments: binary read as text matches no recorded hash.
+				if (existing && this.isBinaryPath(normalized)) await trash();
+				else if (existing) {
+					const note = { path: to, noteId: roomId as string };
+					gone = await this.putAwayOldCopy(normalized, existing, note, switched, trash);
 				}
+				if (switched()) return;
 				// Only clear a stale old-path→id mapping if one still points at the
 				// relocated room; leave the id's room mapping (new path) intact.
 				if (this.noteIdMap?.get(normalized) === roomId) this.noteIdMap.delete(normalized);
 				rlog().info(
 					"ws",
-					`Delete is rename old-leg (id relocated to ${noteRef(relocatedPath)}); old path trashed, room preserved: ${noteRef(normalized)}`,
+					`Delete is rename old-leg (id relocated to ${noteRef(relocatedPath)}); old path ${gone ? "trashed" : "kept"}, room preserved: ${noteRef(normalized)}`,
 				);
 				return;
 			}
@@ -14651,6 +14724,19 @@ export class SyncEngine {
 	 *  note that reuses the same id in the new one. */
 	private lastRelocationTs = this.track(["vault", "destroy"], new Map<string, number>());
 
+	/** True when a file at `path` holds more than whitespace. An unreadable one
+	 *  answers false: the caller then writes the note there, and losing the body
+	 *  is the worse failure. */
+	private async holdsContent(path: string): Promise<boolean> {
+		const file = this.app.vault.getAbstractFileByPath(path);
+		if (!(file instanceof TFile)) return false;
+		try {
+			return (await this.app.vault.cachedRead(file)).trim() !== "";
+		} catch {
+			return false;
+		}
+	}
+
 	private async moveIfIdRelocated(id: string, newPath: string, eventTs?: number): Promise<void> {
 		// A refused server path is not followed: the note stays where it is.
 		// Checked before any re-key, since the rename below would be refused
@@ -14753,6 +14839,12 @@ export class SyncEngine {
 			this.pendingOrphanSweep.add(normalizePath(priorPath));
 			return;
 		}
+		// What this device last synced at the old path. The moves below drop it
+		// when the new path already has a row or base of its own.
+		const synced = {
+			text: this.baseStore?.get(normalizePath(priorPath))?.content,
+			hash: this.syncState.get(normalizePath(priorPath))?.hash,
+		};
 		this.noteIdMap?.rename(priorPath, newPath);
 		// Carry the merge base WITH the note, exactly as the local rename leg does
 		// (`handleRename` → `baseStore.rename` + `dropPath(dropBase: false)`).
@@ -14855,7 +14947,29 @@ export class SyncEngine {
 			// still flush the content we read; a failed read means no local
 			// content — fall through to the caller's isSynced-gated
 			// materializeRelocated backstop.
+			const from = normalizePath(priorPath);
+			const note = { path: normalizePath(newPath), noteId: id, synced };
+			const redirectLeaves = () => {
+				const newFile = this.app.vault.getAbstractFileByPath(note.path);
+				if (!(newFile instanceof TFile)) return;
+				for (const leaf of leavesToRedirect) void leaf.openFile(newFile);
+			};
 			try {
+				// The note already has its text at the new path, so the old file's
+				// is not flushed there: an edit that never synced is only here
+				// (#840).
+				if (await this.holdsContent(note.path)) {
+					const gone = await this.putAwayOldCopy(from, oldFile, note, switched, (text) =>
+						this.trashKeeping(oldFile, text, note.path, switched),
+					);
+					if (switched()) return;
+					rlog().info(
+						"pull",
+						`Id-keyed move: ${noteRef(newPath)} already holds content, old file ${gone ? "trashed" : "kept"}: ${noteRef(priorPath)} (id=${id})`,
+					);
+					if (gone) redirectLeaves();
+					return;
+				}
 				// Read before trashing — the content must be captured while the
 				// file still exists at its old location.
 				const content = await this.app.vault.cachedRead(oldFile);
@@ -14886,15 +15000,6 @@ export class SyncEngine {
 				// "Exists" is not "has content". Yielding to a non-empty target keeps
 				// the original protection intact.
 				const existingAtNew = this.app.vault.getAbstractFileByPath(normalizePath(newPath));
-				let existingBody: string | null = null;
-				if (existingAtNew instanceof TFile) {
-					try {
-						existingBody = await this.app.vault.cachedRead(existingAtNew);
-					} catch {
-						// Unreadable — treat as "holds nothing worth keeping" so the
-						// flush proceeds. Losing the body is the worse failure.
-					}
-				}
 				if (existingAtNew && !(existingAtNew instanceof TFile)) {
 					// A folder squatting the note path: not ours to overwrite, and
 					// flushFromCrdt would fail on it. Same skip as before.
@@ -14902,7 +15007,9 @@ export class SyncEngine {
 						"pull",
 						`Id-keyed move: skipping disk flush for ${noteRef(newPath)} — a non-file already occupies the path`,
 					);
-				} else if (existingBody !== null && existingBody.trim() !== "") {
+				} else if (await this.holdsContent(note.path)) {
+					// Written since the check above, so the old file is gone already.
+					await this.keepText(from, content, switched, note);
 					rlog().info(
 						"pull",
 						`Id-keyed move: skipping stale disk flush for ${noteRef(newPath)} — already holds content (a concurrent flush won the race)`,
@@ -14918,12 +15025,7 @@ export class SyncEngine {
 				// leaf reference was captured before the trash on purpose (see
 				// above) — re-deriving "which leaf was on oldFile" here would find
 				// nothing, because Obsidian has typically already reassigned it.
-				if (leavesToRedirect.length > 0) {
-					const newFile = this.app.vault.getAbstractFileByPath(normalizePath(newPath));
-					if (newFile instanceof TFile) {
-						for (const leaf of leavesToRedirect) void leaf.openFile(newFile);
-					}
-				}
+				redirectLeaves();
 			} catch (e) {
 				rlog().warn(
 					"pull",
