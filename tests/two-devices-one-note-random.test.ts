@@ -13,7 +13,6 @@
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { merge3 } from "../src/crdt/lca-merge";
-import { reconcileColdStart } from "../src/sync";
 import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick } from "./helpers/room-device";
 import { waitFor } from "./helpers/wait-for";
@@ -176,6 +175,8 @@ interface Variant {
 	 *  does not know the note, so no text is recorded for the file. `plain`: one
 	 *  edit per side, on different lines. */
 	kind: "one" | "several" | "hash 0" | "plain";
+	/** Obsidian closes and opens again before the first news. */
+	restart?: true;
 }
 
 /** Both devices move, swap and edit paragraphs of one note, one of them offline.
@@ -276,13 +277,7 @@ async function moves(seed: number, how: Variant) {
 		await tick(upTo(3) * 4);
 	};
 
-	const startup = () =>
-		reconcileColdStart(
-			{ path: PATH, noteId: a.id, diskContent: early, reread: async () => a.disk.get(PATH)! },
-			a.reg,
-			() => {},
-		);
-	if (how.start !== "none") await startup();
+	if (how.start !== "none") await a.startup();
 	// Startup's push runs before the socket has joined.
 	if (how.start === "push") await a.engine.pushFile(a.app.vault.getFileByPath(PATH), true);
 	// Saved while Obsidian runs, still offline.
@@ -291,6 +286,10 @@ async function moves(seed: number, how: Variant) {
 			await a.save(PATH, t);
 			await tick(25);
 		}
+	if (how.restart) {
+		await a.restart();
+		await a.startup();
+	}
 	await editor(0);
 	if (how.first === "update") {
 		const whole = how.kind !== "several" || upTo(2) === 0;
@@ -363,7 +362,7 @@ async function moves(seed: number, how: Variant) {
 }
 
 const nameOf = (v: Variant) =>
-	`${v.start}/${v.first}/${v.open ? "open" : "closed"}${v.kind === "one" ? "" : `/${v.kind}`}`;
+	`${v.start}/${v.first}/${v.open ? "open" : "closed"}${v.kind === "one" ? "" : `/${v.kind}`}${v.restart ? "/restart" : ""}`;
 const VARIANTS = (["one", "several", "hash 0", "plain"] as const)
 	.flatMap((kind) =>
 		(["none", "check", "push"] as const).flatMap((start) =>
@@ -374,6 +373,7 @@ const VARIANTS = (["one", "several", "hash 0", "plain"] as const)
 			),
 		),
 	)
+	.flatMap((v): Variant[] => (v.start === "none" || v.open ? [v] : [v, { ...v, restart: true }]))
 	.filter((v) => !process.env.ONLY || nameOf(v) === process.env.ONLY);
 
 for (const v of VARIANTS)

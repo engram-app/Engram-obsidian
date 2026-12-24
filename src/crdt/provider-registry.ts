@@ -74,16 +74,17 @@ function projectNoteDoc(doc: Y.Doc): string {
 
 /** IndexedDB key, in the doc's own store, of the note's merge base. */
 const MERGE_BASE_KEY = "merge-base";
+/** IndexedDB key, same store: the doc's state from before a file edit that is not
+ *  yet checked against the server's changes (`EarlyEdits`). */
+const EARLY_EDIT_KEY = "early-edit";
 /** The note's lineage generation (`notes.crdt_generation`, wire `gen`), kept
  *  in the doc's own IndexedDB database so it is cleared together with the doc
  *  state and can never outlive it (docs/context/crdt-lineage-generation.md).
  *  A missing record is generation 0. */
 const GEN_KEY = "lineage-gen";
-/** Mark a non-resident note's stored base invalid when it does not hash to
- *  `hash`, in one IndexedDB transaction on y-indexeddb's `custom` store,
- *  without loading the doc. A missing database is never created: the
- *  upgrade is aborted. Best effort; any failure leaves the record as it is. */
-function invalidateStoredBase(dbName: string, hash: number): Promise<void> {
+/** Change the record store of a doc that is not loaded, in one transaction.
+ *  Best effort; a doc that has no store gets none. */
+function editStored(dbName: string, change: (store: IDBObjectStore) => void): Promise<void> {
 	return new Promise((resolve) => {
 		let req: IDBOpenDBRequest;
 		try {
@@ -107,28 +108,36 @@ function invalidateStoredBase(dbName: string, hash: number): Promise<void> {
 					return;
 				}
 				const tx = db.transaction("custom", "readwrite");
-				const store = tx.objectStore("custom");
-				const get = store.get(MERGE_BASE_KEY);
-				get.onsuccess = () => {
-					try {
-						const raw: unknown = get.result;
-						const rec: unknown = typeof raw === "string" ? JSON.parse(raw) : null;
-						const text = (rec as { text?: unknown } | null)?.text;
-						if (typeof text === "string" && fnv1a(text) !== hash) {
-							store.put(
-								JSON.stringify({ text: null, invalid: true }),
-								MERGE_BASE_KEY,
-							);
-						}
-					} catch {
-						// unreadable record: leave it; loadMergeBase ignores it
-					}
-				};
+				change(tx.objectStore("custom"));
 				tx.oncomplete = done;
 				tx.onerror = done;
 				tx.onabort = done;
 			} catch {
 				done();
+			}
+		};
+	});
+}
+
+const forgetEarlyEdit = (store: IDBObjectStore) => void store.delete(EARLY_EDIT_KEY);
+
+/** Mark a non-resident note's stored base invalid when it does not hash to
+ *  `hash`, in one IndexedDB transaction on y-indexeddb's `custom` store,
+ *  without loading the doc. A missing database is never created: the
+ *  upgrade is aborted. Best effort; any failure leaves the record as it is. */
+function invalidateStoredBase(dbName: string, hash: number): Promise<void> {
+	return editStored(dbName, (store) => {
+		const get = store.get(MERGE_BASE_KEY);
+		get.onsuccess = () => {
+			try {
+				const raw: unknown = get.result;
+				const rec: unknown = typeof raw === "string" ? JSON.parse(raw) : null;
+				const text = (rec as { text?: unknown } | null)?.text;
+				if (typeof text === "string" && fnv1a(text) !== hash) {
+					store.put(JSON.stringify({ text: null, invalid: true }), MERGE_BASE_KEY);
+				}
+			} catch {
+				// unreadable record: leave it; loadMergeBase ignores it
 			}
 		};
 	});
@@ -305,6 +314,8 @@ interface Entry {
 	mergeBaseLoaded: boolean;
 	/** The in-flight write of `mergeBase`; awaited before the store closes. */
 	mergeBaseWrite: Promise<void> | null;
+	/** The same for `EARLY_EDIT_KEY`. */
+	earlyEditWrite: Promise<void> | null;
 	/** Snapshot (state vector + delete set) of state the server is known to
 	 *  hold: the last `crdt_doc_update` ack (#1493), advanced by every remote
 	 *  merge into a doc that held nothing beyond it. PERSISTED in the doc's own
@@ -801,6 +812,7 @@ export class ProviderRegistry {
 			agreedSinceLoad: false,
 			hiddenAtLoad: new Set(),
 			mergeBaseWrite: null,
+			earlyEditWrite: null,
 			pendingFlush: null,
 			flushWaiting: false,
 			firstLoadOpen: false,
@@ -879,6 +891,7 @@ export class ProviderRegistry {
 			// The base first: a confirmation asks what the loaded doc holds.
 			await this.loadMergeBase(noteId, entry);
 			await this.loadAcked(noteId, entry);
+			await this.loadEarlyEdit(noteId, entry);
 			entry.loaded = true;
 			if (entry.lifetime.active) this.opts.onLoaded?.(noteId);
 		});
@@ -2449,7 +2462,38 @@ export class ProviderRegistry {
 	}
 
 	/** File edits taken in before this device had the server's changes. */
-	private readonly earlyEdits = new EarlyEdits();
+	private readonly earlyEdits = new EarlyEdits((noteId, before) => {
+		const e = this.entries.get(noteId);
+		if (!e) {
+			if (!before) void editStored(this.storeName(noteId), forgetEarlyEdit);
+			return;
+		}
+		// A failed write: a restart then does not check this edit, as before.
+		const write = (
+			before
+				? e.persistence.set(EARLY_EDIT_KEY, before.slice().buffer)
+				: e.persistence.del(EARLY_EDIT_KEY)
+		).then(
+			() => undefined,
+			(err: unknown) => this.opts.onPersistError?.(noteId, err),
+		);
+		const prior = e.earlyEditWrite;
+		e.earlyEditWrite = prior ? prior.then(() => write) : write;
+	});
+
+	/** Take up a check that an earlier session left open. Not when the server has
+	 *  all of the doc: then there is nothing left to check. */
+	private async loadEarlyEdit(noteId: string, e: Entry): Promise<void> {
+		if (e.kind !== "note" || this.earlyEdits.has(noteId)) return;
+		try {
+			const saved: unknown = await e.persistence.get(EARLY_EDIT_KEY);
+			if (!(saved instanceof ArrayBuffer) || !e.lifetime.active) return;
+			if (e.localSinceAck) this.earlyEdits.resume(noteId, new Uint8Array(saved), e.doc);
+			else await e.persistence.del(EARLY_EDIT_KEY);
+		} catch (err) {
+			this.opts.onPersistError?.(noteId, err);
+		}
+	}
 	/** This device has seen every server change since it last connected. */
 	private caughtUp = false;
 
@@ -2724,6 +2768,7 @@ export class ProviderRegistry {
 		e.doc.destroy();
 		await markWrite;
 		await e.mergeBaseWrite?.catch(() => undefined);
+		await e.earlyEditWrite;
 		if (clearData) await e.persistence.clearData();
 		await e.persistence.destroy();
 	}

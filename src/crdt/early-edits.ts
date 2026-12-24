@@ -9,7 +9,8 @@
  * is kept until the device has caught up, and each server change is checked: did
  * the two sides mix (`mixed`)? Then the local text gets a copy.
  *
- * In memory only: an edit from an earlier session is not checked.
+ * That state is saved beside the doc (`save`), so an edit from an earlier session
+ * is checked too: the doc has it, and its row may read as synced (#818).
  */
 import * as Y from "yjs";
 import { CONTENT_KEY, frontmatterOf, rawFrontmatterOf } from "./frontmatter-codec";
@@ -105,13 +106,37 @@ function propertiesClash(base: Y.Doc, mine: Y.Doc, theirs: Y.Doc, now: Y.Doc): b
 	return clash((d) => frontmatterOf(d).values) || clash(rawFrontmatterOf);
 }
 
+/** What `doc` has that `before`, an older state of it, does not. Through a doc's
+ *  `update` event: the difference of the two states would hold every deletion
+ *  `doc` ever had, not only the ones made since. */
+function madeSince(before: Uint8Array, doc: Y.Doc): Uint8Array[] {
+	const old = docOf([before]);
+	const since: Uint8Array[] = [];
+	old.on("update", (u: Uint8Array) => since.push(u));
+	Y.applyUpdate(old, Y.encodeStateAsUpdate(doc));
+	return since;
+}
+
 export class EarlyEdits {
 	private readonly edits = new Map<string, EarlyEdit>();
+
+	/** `save`: keep a note's `before` across a restart; null forgets it. */
+	constructor(
+		private readonly save: (noteId: string, before: Uint8Array | null) => void = () => {},
+	) {}
+
+	/** The doc was loaded from its store, with a `before` that was saved for it. */
+	resume(noteId: string, before: Uint8Array, doc: Y.Doc): void {
+		if (this.edits.has(noteId)) return;
+		this.edits.set(noteId, { before, ours: madeSince(before, doc), theirs: [] });
+	}
 
 	/** Call right before a file edit goes into `doc`. */
 	start(noteId: string, doc: Y.Doc): void {
 		if (this.edits.has(noteId)) return; // this one is checked together with the last
-		this.edits.set(noteId, { before: Y.encodeStateAsUpdate(doc), ours: [], theirs: [] });
+		const before = Y.encodeStateAsUpdate(doc);
+		this.edits.set(noteId, { before, ours: [], theirs: [] });
+		this.save(noteId, before);
 	}
 
 	has(noteId: string): boolean {
@@ -151,7 +176,7 @@ export class EarlyEdits {
 	 *  top of both is not in either (`docOf`). */
 	mixed(noteId: string): Y.Doc | null {
 		const edit = this.edits.get(noteId);
-		if (!edit || edit.theirs.length === 0) return null;
+		if (!edit || edit.theirs.length === 0 || edit.ours.length === 0) return null;
 		const ours = Y.mergeUpdates(edit.ours);
 		let guessed = false;
 		const news = edit.theirs.flatMap(({ raw, news }) => {
@@ -184,19 +209,21 @@ export class EarlyEdits {
 			return mine;
 		// More may come in another part: it is checked on top of this one.
 		Object.assign(edit, { before: known, theirs: [] });
+		this.save(noteId, known);
 		return null;
 	}
 
 	drop(noteId: string): void {
-		this.edits.delete(noteId);
+		if (this.edits.delete(noteId)) this.save(noteId, null);
 	}
 
+	/** The docs are unloaded; what was saved stays. */
 	clear(): void {
 		this.edits.clear();
 	}
 
 	/** Forget the edits of every note but `waiting`. */
 	keepOnly(waiting: (noteId: string) => boolean): void {
-		for (const id of [...this.edits.keys()]) if (!waiting(id)) this.edits.delete(id);
+		for (const id of [...this.edits.keys()]) if (!waiting(id)) this.drop(id);
 	}
 }

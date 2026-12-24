@@ -6,7 +6,6 @@ import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { merge3 } from "../src/crdt/lca-merge";
 import { decideLoadedReconcile } from "../src/crdt/live/live-binding-decisions";
-import { reconcileColdStart } from "../src/sync";
 import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick } from "./helpers/room-device";
 import { waitFor } from "./helpers/wait-for";
@@ -26,21 +25,9 @@ async function two(base: string, mine: string, theirs: string) {
 		a.reg.enroll(a.id, "test");
 		await tick(150);
 	};
-	/** The startup check of main.ts. */
-	const startup = () =>
-		reconcileColdStart(
-			{
-				path: PATH,
-				noteId: a.id,
-				diskContent: mine,
-				reread: async () => a.disk.get(PATH) as string,
-			},
-			a.reg,
-			() => {},
-		);
 	const update = () => a.engine.applyPushedNoteUpdate(a.id, Y.encodeStateAsUpdate(a.server), "h");
 	const copies = () => [...a.disk].filter(([p]) => p !== PATH).map(([, t]) => t);
-	return { a, b, meet, startup, update, copies };
+	return { a, b, meet, startup: a.startup, update, copies };
 }
 
 const L = "one\ntwo\nthree\nfour\nfive\n";
@@ -357,8 +344,7 @@ test("the update comes in two parts: the second is checked too", async () => {
 test("an edit the doc took in before a restart is copied, not merged unchecked", async () => {
 	const t = await two(MOVED.base, MOVED.mine, MOVED.theirs);
 	await t.startup();
-	(t.a.reg as any).earlyEdits.clear(); // what a restart forgets
-	(t.a.reg as any).takenIn.clear();
+	await t.a.restart();
 	await t.a.row(MOVED.theirs, "s2", 2);
 	await t.meet();
 	expect(t.copies()).toEqual([MOVED.mine]);
@@ -383,8 +369,7 @@ test("both sides add one line, and the doc took it in before a restart: a copy",
 	const [mine, theirs] = [`${MINE}same\n`, `${THEIRS}same\n`];
 	const t = await two(L, mine, theirs);
 	await t.startup();
-	(t.a.reg as any).earlyEdits.clear();
-	(t.a.reg as any).takenIn.clear();
+	await t.a.restart();
 	await t.a.row(theirs, "s2", 2);
 	await t.meet();
 	expect(t.copies()).toEqual([mine]);
