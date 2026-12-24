@@ -66,7 +66,9 @@ A confirmation proves only what the **doc** holds, and a loaded doc can lack the
 
 A doc with no stored server mark (written before the mark existed) cannot count its older work by live replies, so once its live edits are all stored it is sent whole once (`onUnsettled`), or its handshake settles it.
 
-`keepUnconfirmedText` is the one question before the server's word removes a note's file: live delete, catch-up delete, the manifest delete pass, a rename's old copy, the orphan sweep, a refused create. A new path that trashes a note must call it.
+`keepUnconfirmedText` is the one question before the server's word removes a note's file: live delete, catch-up delete, the manifest delete pass, a refused create. A new path that trashes a note must call it. When the note lives on elsewhere (a rename's old copy, the orphan sweep) `keepText` asks instead: a matching hash counts as synced only without the mark, and text the moved note's doc took in is safe.
+
+Three questions, one answer each: does the doc or a copy have the file's text (`isKeptElsewhere`), does the server have it (`unconfirmed`), did a loaded doc lose it (`holdsText`).
 
 The mark is written with the row, so it costs no extra `data.json` save, and a crash loses mark and baseline together: disk then differs from the old baseline and the copy is kept. A memory-only version of this mark was tried first and lost edits across a restart. The registry's resend list is stored apart from the row and can be lost on its own, so marked rows are added to it on rejoin.
 
