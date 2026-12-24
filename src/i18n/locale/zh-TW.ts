@@ -59,7 +59,6 @@ const zhTW: Dict = {
 	"Build output": "建置輸出",
 	"Can't reach the server — retrying automatically.": "無法連線伺服器，正在自動重試。",
 	Cancel: "取消",
-	"Cargo cache": "Cargo 快取",
 	Change: "變更",
 	"Change vault": "變更儲存庫",
 	"Check again": "重新檢查",
@@ -75,7 +74,6 @@ const zhTW: Dict = {
 	"Click to sync": "點擊以同步",
 	Close: "關閉",
 	"Cloud server": "雲端伺服器",
-	"CocoaPods dependencies": "CocoaPods 依賴",
 	"Code copied!": "驗證碼已複製！",
 	"Comparing your vault with the cloud…": "正在比較您的儲存庫與雲端…",
 	Complete: "完成",
@@ -106,7 +104,6 @@ const zhTW: Dict = {
 	"Custom patterns": "自訂規則",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"每日 AI 搜尋次數已達上限。免費搜尋次數在 Obsidian、網頁應用程式和 MCP 之間共享。升級以獲得無限次數。",
-	"Dart tool cache": "Dart 工具快取",
 	"Debug (verbose)": "偵錯 (詳細)",
 	"Delete all local files, then download from remote": "刪除所有本地檔案，然後從遠端下載",
 	"Delete all on remote, then upload local files": "刪除遠端所有檔案，然後上傳本地檔案",
@@ -125,7 +122,6 @@ const zhTW: Dict = {
 	"Disconnect (clear login)": "斷線 (清除登入)",
 	Disconnected: "已斷線",
 	Dismiss: "關閉",
-	"Distribution build output": "發佈建置輸出",
 	Documentation: "文件",
 	Done: "完成",
 	"Download everything": "下載所有內容",
@@ -134,6 +130,8 @@ const zhTW: Dict = {
 	Downloading: "正在下載",
 	"Downloading {count}.": "下載中 {count}.",
 	"Engram Cloud": "Engram 雲端",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		"Engram 同步：{folder} 中的新筆記未上傳，因為 {file} 顯示一個工具建立了此資料夾。若要同步這些筆記，請在「進階」設定中選擇「強制同步」。",
 	"Engram Sync: pulled {count} changes": "Engram 同步：已同步 {count} 項變更",
 	"Engram Sync: pulled {count} files from server": "Engram 同步：已從伺服器讀取 {count} 個檔案",
 	"Engram Sync: pulled {pulled}": "Engram 同步：已下載 {pulled}",
@@ -274,11 +272,9 @@ const zhTW: Dict = {
 		'無法將前置區塊中的鍵 "{key}" 解析為 YAML。',
 	"Frontmatter needs a fix": "Frontmatter 需要修正",
 	"Generate new code": "重新生成驗證碼",
-	"Generic cache directory": "常見快取目錄",
 	"Getting set up": "開始設定",
 	"Getting started…": "正在開始…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Gradle 建置快取",
 	"How do you feel about Engram?": "您對 Engram 的感受如何？",
 	Idea: "建議",
 	"If this plugin saves you time, consider supporting development.":
@@ -320,7 +316,6 @@ const zhTW: Dict = {
 		"這裡的新檔案不會上傳：{file} 顯示是由工具建立的資料夾。已同步的檔案將繼續同步。",
 	"New here? Watch the setup video": "第一次使用？觀看設定影片",
 	"New vault": "新儲存庫",
-	"Next.js build output": "Next.js 建置輸出",
 	"No activity yet. Push or pull to see entries here.":
 		"尚未有任何活動。推送或拉取以查看這裡的記錄。",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -332,7 +327,6 @@ const zhTW: Dict = {
 	"No vault is selected. Pick a vault in Engram settings.":
 		"尚未選擇儲存庫。在 Engram 設定中選擇一個儲存庫。",
 	"No vaults found — first sync will create one": "未找到任何知識庫 — 首次同步會建立一個",
-	"Node.js dependencies": "Node.js 依賴",
 	"Not configured": "未配置",
 	"Not connected yet. Click to open settings and link this vault.":
 		"尚未連接。點擊以開啟設定並連結此儲存庫。",
@@ -399,7 +393,6 @@ const zhTW: Dict = {
 	Pulled: "已拉取",
 	"Push entire vault": "完整同步儲存庫",
 	Pushed: "已推送",
-	"Python bytecode cache": "Python 位元組碼快取",
 	"Python virtual environment": "Python 虛擬環境",
 	"Read it": "閱讀內容",
 	"Real-time sync": "即時同步",
@@ -419,7 +412,6 @@ const zhTW: Dict = {
 	"Review and accept": "檢閱並同意",
 	"Run in background": "在背景執行",
 	"Run your own Engram server": "運行您自己的 Engram 伺服器",
-	"Rust/Java build output": "Rust/Java 建置輸出",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"安全選項：合併兩邊，不會刪除任何內容。",
 	Save: "儲存",

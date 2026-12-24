@@ -72,7 +72,6 @@ const ru: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Не удается связаться с сервером — повторная попытка.",
 	Cancel: "Отменить",
-	"Cargo cache": "Кэш Cargo",
 	Change: "Изменить",
 	"Change vault": "Изменить хранилище",
 	"Check again": "Проверьте ещё раз",
@@ -88,7 +87,6 @@ const ru: Dict = {
 	"Click to sync": "Нажмите для синхронизации",
 	Close: "Закрыть",
 	"Cloud server": "Облачный сервер",
-	"CocoaPods dependencies": "Зависимости CocoaPods",
 	"Code copied!": "Код скопирован!",
 	"Comparing your vault with the cloud…": "Сравнение вашего хранилища с облаком…",
 	Complete: "Завершено",
@@ -124,7 +122,6 @@ const ru: Dict = {
 	"Custom patterns": "Пользовательские правила",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Предел ежедневных запросов к ИИ превышен. Бесплатные запросы распределены между Obsidian, веб-приложением и MCP. Обновите подписку для неограниченного доступа.",
-	"Dart tool cache": "Кэш инструментов Dart",
 	"Debug (verbose)": "Отладка (подробная)",
 	"Delete all local files, then download from remote":
 		"Удалить все локальные файлы, затем загрузить из удалённого хранилища",
@@ -166,7 +163,6 @@ const ru: Dict = {
 	"Disconnect (clear login)": "Отключить (очистить данные для входа)",
 	Disconnected: "Отключено",
 	Dismiss: "Закрыть",
-	"Distribution build output": "Результаты сборки для распространения",
 	Documentation: "Документация",
 	Done: "Готово",
 	"Download everything": "Скачать всё",
@@ -186,6 +182,8 @@ const ru: Dict = {
 		other: "Загрузка {count}.",
 	},
 	"Engram Cloud": "Облако Engram",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram Синхронизация: новые заметки в {folder} не загружены, потому что {file} показывает, что инструмент создал эту папку. Чтобы синхронизировать их, выберите "Синхронизировать, несмотря ни на что" в расширенных настройках.',
 	"Engram Sync: pulled {count} changes": {
 		one: "Engram Sync: получено {count} изменение",
 		few: "Engram Sync: получено {count} изменения",
@@ -378,11 +376,9 @@ const ru: Dict = {
 		'Ключ в заголовке "{key}" не удалось обработать как YAML.',
 	"Frontmatter needs a fix": "Необходимо исправить метаданные",
 	"Generate new code": "Сгенерировать новый код",
-	"Generic cache directory": "Каталог общего кэша",
 	"Getting set up": "Начало работы",
 	"Getting started…": "Начало работы…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Кэш сборки Gradle",
 	"How do you feel about Engram?": "Что вы думаете о Engram?",
 	Idea: "Предложение",
 	"If this plugin saves you time, consider supporting development.":
@@ -425,7 +421,6 @@ const ru: Dict = {
 		"Новые файлы здесь не загружаются: {file} показывает, что эта папка создана инструментом. Файлы, которые уже синхронизированы, продолжают синхронизироваться.",
 	"New here? Watch the setup video": "Вы здесь впервые? Посмотрите видеоинструкцию",
 	"New vault": "Новое хранилище",
-	"Next.js build output": "Результаты сборки Next.js",
 	"No activity yet. Push or pull to see entries here.":
 		"Пока нет активности. Отправьте или получите данные, чтобы увидеть записи здесь.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -438,7 +433,6 @@ const ru: Dict = {
 		"Хранилище не выбрано. Выберите хранилище в настройках Engram.",
 	"No vaults found — first sync will create one":
 		"Хранилища не найдены — первая синхронизация создаст одно",
-	"Node.js dependencies": "Зависимости Node.js",
 	"Not configured": "Не настроено",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Пока не подключено. Нажмите, чтобы открыть настройки и связать это хранилище.",
@@ -511,7 +505,6 @@ const ru: Dict = {
 	Pulled: "Получено",
 	"Push entire vault": "Отправить всё хранилище",
 	Pushed: "Отправлено",
-	"Python bytecode cache": "Кэш байт-кода Python",
 	"Python virtual environment": "Виртуальное окружение Python",
 	"Read it": "Прочитать",
 	"Real-time sync": "Синхронизация в реальном времени",
@@ -533,7 +526,6 @@ const ru: Dict = {
 	"Review and accept": "Ознакомиться и принять",
 	"Run in background": "Работа в фоновом режиме",
 	"Run your own Engram server": "Запустите собственный сервер Engram",
-	"Rust/Java build output": "Результаты сборки Rust/Java",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Безопасный вариант: объединяет обе стороны, ничего не удаляется.",
 	Save: "Сохранить",

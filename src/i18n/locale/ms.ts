@@ -67,7 +67,6 @@ const ms: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Tidak dapat mencapai pelayan — cuba semula secara automatik.",
 	Cancel: "Batalkan",
-	"Cargo cache": "Cache Cargo",
 	Change: "Tukar",
 	"Change vault": "Tukar peti nota",
 	"Check again": "Semak sekali lagi",
@@ -83,7 +82,6 @@ const ms: Dict = {
 	"Click to sync": "Klik untuk menyegerakkan",
 	Close: "Tutup",
 	"Cloud server": "Pelayan awan",
-	"CocoaPods dependencies": "Ketergantungan CocoaPods",
 	"Code copied!": "Kod telah disalin!",
 	"Comparing your vault with the cloud…": "Membandingkan peti nota anda dengan awan…",
 	Complete: "Selesai",
@@ -117,7 +115,6 @@ const ms: Dict = {
 	"Custom patterns": "Corak khusus",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Had carian AI harian telah dicapai. Carian percuma dikongsi merentasi Obsidian, aplikasi web dan MCP. Tingkatkan untuk carian tanpa had.",
-	"Dart tool cache": "Cache alat Dart",
 	"Debug (verbose)": "Debug (terperinci)",
 	"Delete all local files, then download from remote":
 		"Padam semua fail tempatan, kemudian muat turun dari jauh",
@@ -140,7 +137,6 @@ const ms: Dict = {
 	"Disconnect (clear login)": "Putuskan sambungan (hapus log masuk)",
 	Disconnected: "Terputus",
 	Dismiss: "Tutup",
-	"Distribution build output": "Output binaan pengedaran",
 	Documentation: "Dokumentasi",
 	Done: "Selesai",
 	"Download everything": "Muat turun semua",
@@ -150,6 +146,8 @@ const ms: Dict = {
 	Downloading: "Memuat turun",
 	"Downloading {count}.": "Memukimkan {count}.",
 	"Engram Cloud": "Awan Engram",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		"Engram Segerakkan: nota baharu dalam {folder} tidak dimuat naik, kerana {file} menunjukkan bahawa alat mencipta folder ini. Untuk menyegerakkannya, pilih Segerakkan tetap dalam tetapan Lanjutan.",
 	"Engram Sync: pulled {count} changes": "Engram Segerakkan: telah mengambil {count} perubahan",
 	"Engram Sync: pulled {count} files from server":
 		"Engram Segerakkan: telah mengambil {count} fail daripada pelayan",
@@ -296,11 +294,9 @@ const ms: Dict = {
 		'Kunci frontmatter "{key}" tidak dapat ditafsir sebagai YAML.',
 	"Frontmatter needs a fix": "Frontmatter memerlukan pembetulan",
 	"Generate new code": "Jana kod baharu",
-	"Generic cache directory": "Direktori cache umum",
 	"Getting set up": "Memulakan",
 	"Getting started…": "Memulakan…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Cache binaan Gradle",
 	"How do you feel about Engram?": "Bagaimana pendapat anda tentang Engram?",
 	Idea: "Idea",
 	"If this plugin saves you time, consider supporting development.":
@@ -343,7 +339,6 @@ const ms: Dict = {
 		"Fail baharu di sini tidak dimuat naik: {file} menunjukkan bahawa alat mencipta folder ini. Fail yang sudah disegerakkan akan terus disegerakkan.",
 	"New here? Watch the setup video": "Baru di sini? Tonton video panduan",
 	"New vault": "Peti nota baharu",
-	"Next.js build output": "Output binaan Next.js",
 	"No activity yet. Push or pull to see entries here.":
 		"Tiada aktiviti setakat ini. Tekan atau tarik untuk melihat entri di sini.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -356,7 +351,6 @@ const ms: Dict = {
 		"Tiada peti nota dipilih. Pilih peti nota dalam tetapan Engram.",
 	"No vaults found — first sync will create one":
 		"Tiada peti nota ditemui — sync pertama akan mencipta satu",
-	"Node.js dependencies": "Ketergantungan Node.js",
 	"Not configured": "Belum dikonfigurasikan",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Belum disambungkan. Klik untuk membuka tetapan dan pautkan peti nota ini.",
@@ -430,7 +424,6 @@ const ms: Dict = {
 	Pulled: "Ditarik",
 	"Push entire vault": "Hantar keseluruhan peti nota",
 	Pushed: "Ditolak",
-	"Python bytecode cache": "Cache bytecode Python",
 	"Python virtual environment": "Persekitaran maya Python",
 	"Read it": "Baca ia",
 	"Real-time sync": "Sync masa nyata",
@@ -452,7 +445,6 @@ const ms: Dict = {
 	"Review and accept": "Semak dan terima",
 	"Run in background": "Jalankan di latar belakang",
 	"Run your own Engram server": "Jalankan pelayan Engram anda sendiri",
-	"Rust/Java build output": "Output binaan Rust/Java",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Pilihan selamat: menggabungkan kedua-dua, tiada yang dipadam.",
 	Save: "Simpan",

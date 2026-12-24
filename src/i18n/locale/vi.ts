@@ -66,7 +66,6 @@ const vi: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Không thể kết nối với máy chủ — đang thử lại tự động.",
 	Cancel: "Hủy bỏ",
-	"Cargo cache": "Bộ nhớ đệm Cargo",
 	Change: "Thay đổi",
 	"Change vault": "Thay đổi kho lưu trữ",
 	"Check again": "Kiểm tra lại",
@@ -82,7 +81,6 @@ const vi: Dict = {
 	"Click to sync": "Nhấp để đồng bộ hóa",
 	Close: "Đóng",
 	"Cloud server": "Máy chủ đám mây",
-	"CocoaPods dependencies": "Các thư viện CocoaPods",
 	"Code copied!": "Đã sao chép mã!",
 	"Comparing your vault with the cloud…": "Đang so sánh kho lưu trữ của bạn với đám mây…",
 	Complete: "Hoàn tất",
@@ -116,7 +114,6 @@ const vi: Dict = {
 	"Custom patterns": "Mẫu tùy chỉnh",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Giới hạn tìm kiếm AI hàng ngày đã đạt. Số lượt tìm kiếm miễn phí được chia sẻ giữa Obsidian, ứng dụng web và MCP. Nâng cấp để có số lượt không giới hạn.",
-	"Dart tool cache": "Bộ nhớ đệm công cụ Dart",
 	"Debug (verbose)": "Gỡ lỗi (chi tiết)",
 	"Delete all local files, then download from remote":
 		"Xóa tất cả các tệp cục bộ, sau đó tải xuống từ máy chủ",
@@ -139,7 +136,6 @@ const vi: Dict = {
 	"Disconnect (clear login)": "Ngắt kết nối (xóa thông tin đăng nhập)",
 	Disconnected: "Đã ngắt kết nối",
 	Dismiss: "Đóng",
-	"Distribution build output": "Đầu ra biên dịch phân phối",
 	Documentation: "Tài liệu",
 	Done: "Hoàn thành",
 	"Download everything": "Tải xuống tất cả",
@@ -149,6 +145,8 @@ const vi: Dict = {
 	Downloading: "Đang tải xuống",
 	"Downloading {count}.": "Đang tải xuống {count}.",
 	"Engram Cloud": "Engram Cloud",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram Đồng bộ hóa: các ghi chú mới trong {folder} chưa được tải lên, vì {file} cho biết một công cụ đã tạo thư mục này. Để đồng bộ hóa chúng, hãy chọn "Đồng bộ hóa dù sao" trong cài đặt nâng cao.',
 	"Engram Sync: pulled {count} changes": "Engram Sync: đã tải {count} thay đổi",
 	"Engram Sync: pulled {count} files from server": "Engram Sync: đã tải {count} tệp từ máy chủ",
 	"Engram Sync: pulled {pulled}": "Engram Sync: đã tải {pulled}",
@@ -294,11 +292,9 @@ const vi: Dict = {
 		'Không thể phân tích khóa frontmatter "{key}" thành YAML.',
 	"Frontmatter needs a fix": "Cần sửa phần frontmatter",
 	"Generate new code": "Tạo mã mới",
-	"Generic cache directory": "Thư mục bộ nhớ đệm chung",
 	"Getting set up": "Thiết lập",
 	"Getting started…": "Bắt đầu…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Bộ nhớ đệm Gradle",
 	"How do you feel about Engram?": "Bạn cảm thấy thế nào về Engram?",
 	Idea: "Ý tưởng",
 	"If this plugin saves you time, consider supporting development.":
@@ -341,7 +337,6 @@ const vi: Dict = {
 		"Các tệp mới ở đây không được tải lên: {file} cho biết một công cụ đã tạo thư mục này. Các tệp đã đồng bộ hóa vẫn tiếp tục đồng bộ hóa.",
 	"New here? Watch the setup video": "Bạn mới bắt đầu? Xem video hướng dẫn",
 	"New vault": "Kho lưu trữ mới",
-	"Next.js build output": "Đầu ra biên dịch Next.js",
 	"No activity yet. Push or pull to see entries here.":
 		"Chưa có hoạt động nào. Nhấn nút đẩy hoặc kéo để xem các mục ở đây.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -354,7 +349,6 @@ const vi: Dict = {
 		"Chưa chọn kho lưu trữ. Chọn một kho lưu trữ trong phần Engram.",
 	"No vaults found — first sync will create one":
 		"Không tìm thấy kho lưu trữ nào — lần đồng bộ hóa đầu tiên sẽ tạo một kho",
-	"Node.js dependencies": "Các thư viện Node.js",
 	"Not configured": "Chưa được cấu hình",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Chưa kết nối. Nhấp để mở cài đặt và liên kết kho lưu trữ này.",
@@ -427,7 +421,6 @@ const vi: Dict = {
 	Pulled: "Đã kéo",
 	"Push entire vault": "Đẩy toàn bộ kho lưu trữ",
 	Pushed: "Đã đẩy",
-	"Python bytecode cache": "Bộ nhớ đệm bytecode Python",
 	"Python virtual environment": "Môi trường ảo Python",
 	"Read it": "Đọc nó",
 	"Real-time sync": "Đồng bộ hóa theo thời gian thực",
@@ -449,7 +442,6 @@ const vi: Dict = {
 	"Review and accept": "Xem xét và chấp nhận",
 	"Run in background": "Chạy trong nền",
 	"Run your own Engram server": "Chạy máy chủ Engram của riêng bạn",
-	"Rust/Java build output": "Đầu ra biên dịch Rust/Java",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Lựa chọn an toàn: kết hợp cả hai, không có gì bị xóa.",
 	Save: "Lưu",

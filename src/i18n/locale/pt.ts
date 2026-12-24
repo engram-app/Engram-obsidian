@@ -71,7 +71,6 @@ const pt: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Não é possível contactar o servidor — a tentar novamente automaticamente.",
 	Cancel: "Cancelar",
-	"Cargo cache": "Cache do Cargo",
 	Change: "Alterar",
 	"Change vault": "Alterar cofre",
 	"Check again": "Verificar novamente",
@@ -87,7 +86,6 @@ const pt: Dict = {
 	"Click to sync": "Clique para sincronizar",
 	Close: "Fechar",
 	"Cloud server": "Servidor na nuvem",
-	"CocoaPods dependencies": "Dependências do CocoaPods",
 	"Code copied!": "Código copiado!",
 	"Comparing your vault with the cloud…": "A comparar o seu cofre com a nuvem…",
 	Complete: "Concluído",
@@ -123,7 +121,6 @@ const pt: Dict = {
 	"Custom patterns": "Padrões personalizados",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Limite diário de pesquisas por IA atingido. As pesquisas gratuitas são partilhadas entre o Obsidian, a aplicação web e o MCP. Faça uma atualização para ter pesquisas ilimitadas.",
-	"Dart tool cache": "Cache das ferramentas Dart",
 	"Debug (verbose)": "Debug (detalhado)",
 	"Delete all local files, then download from remote":
 		"Apague todos os ficheiros locais e, em seguida, descarregue do remoto",
@@ -161,7 +158,6 @@ const pt: Dict = {
 	"Disconnect (clear login)": "Desconectar (limpar login)",
 	Disconnected: "Desconectado",
 	Dismiss: "Fechar",
-	"Distribution build output": "Resultado da compilação para distribuição",
 	Documentation: "Documentação",
 	Done: "Concluído",
 	"Download everything": "Descarregar tudo",
@@ -179,6 +175,8 @@ const pt: Dict = {
 		other: "A descarregar {count}.",
 	},
 	"Engram Cloud": "Engram Nuvem",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram Sincronização: as novas notas em {folder} não estão a ser carregadas, porque {file} indica que uma ferramenta criou esta pasta. Para sincronizá-las, escolha "Sincronizar mesmo assim" nas definições avançadas.',
 	"Engram Sync: pulled {count} changes": {
 		one: "Engram Sincronização: transferidos {count} alteração",
 		many: "Engram Sincronização: transferidos {count} de alterações",
@@ -360,11 +358,9 @@ const pt: Dict = {
 		'A chave de frontmatter "{key}" não pôde ser interpretada como YAML.',
 	"Frontmatter needs a fix": "O frontmatter precisa de correção",
 	"Generate new code": "Gerar novo código",
-	"Generic cache directory": "Diretório de cache genérico",
 	"Getting set up": "A iniciar a configuração",
 	"Getting started…": "A iniciar…",
 	"GitHub Sponsors": "GitHub Patrocinadores",
-	"Gradle build cache": "Cache de construção Gradle",
 	"How do you feel about Engram?": "O que pensa de Engram?",
 	Idea: "Ideia",
 	"If this plugin saves you time, consider supporting development.":
@@ -407,7 +403,6 @@ const pt: Dict = {
 		"Os novos ficheiros aqui não são enviados: {file} indica que uma ferramenta criou esta pasta. Os ficheiros já sincronizados continuam a sincronizar.",
 	"New here? Watch the setup video": "Novo por aqui? Veja o vídeo de configuração",
 	"New vault": "Novo cofre",
-	"Next.js build output": "Resultado da compilação Next.js",
 	"No activity yet. Push or pull to see entries here.":
 		"Ainda não há atividade. Envie ou receba para ver as entradas aqui.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -420,7 +415,6 @@ const pt: Dict = {
 		"Nenhum cofre está selecionado. Escolha um cofre nas Engram definições.",
 	"No vaults found — first sync will create one":
 		"Nenhum cofre encontrado — a primeira sincronização irá criar um",
-	"Node.js dependencies": "Dependências Node.js",
 	"Not configured": "Não configurado",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Ainda não está conectado. Clique para abrir as definições e ligar este cofre.",
@@ -493,7 +487,6 @@ const pt: Dict = {
 	Pulled: "Recebido",
 	"Push entire vault": "Enviar todo o cofre",
 	Pushed: "Enviado",
-	"Python bytecode cache": "Cache de bytecode Python",
 	"Python virtual environment": "Ambiente virtual Python",
 	"Read it": "Ler",
 	"Real-time sync": "Sincronização em tempo real",
@@ -514,7 +507,6 @@ const pt: Dict = {
 	"Review and accept": "Rever e aceitar",
 	"Run in background": "Executar em segundo plano",
 	"Run your own Engram server": "Execute o seu próprio servidor Engram",
-	"Rust/Java build output": "Saída da construção Rust/Java",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Escolha segura: combina ambos os lados, nada é apagado.",
 	Save: "Guardar",

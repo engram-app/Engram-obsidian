@@ -69,7 +69,6 @@ const id: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Tidak dapat terhubung ke server — mencoba lagi secara otomatis.",
 	Cancel: "Batal",
-	"Cargo cache": "Cache Cargo",
 	Change: "Ubah",
 	"Change vault": "Ganti Vault",
 	"Check again": "Periksa kembali",
@@ -85,7 +84,6 @@ const id: Dict = {
 	"Click to sync": "Klik untuk sinkronisasi",
 	Close: "Tutup",
 	"Cloud server": "Server cloud",
-	"CocoaPods dependencies": "Dependensi CocoaPods",
 	"Code copied!": "Kode telah disalin!",
 	"Comparing your vault with the cloud…": "Membandingkan Vault Anda dengan cloud…",
 	Complete: "Selesai",
@@ -121,7 +119,6 @@ const id: Dict = {
 	"Custom patterns": "Pola khusus",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Batas pencarian AI harian telah tercapai. Pencarian gratis dibagi antara Obsidian, aplikasi web, dan MCP. Tingkatkan untuk pencarian tanpa batas.",
-	"Dart tool cache": "Cache alat Dart",
 	"Debug (verbose)": "Debug (rinci)",
 	"Delete all local files, then download from remote":
 		"Hapus semua file lokal, lalu unduh dari jarak jauh",
@@ -144,7 +141,6 @@ const id: Dict = {
 	"Disconnect (clear login)": "Putuskan koneksi (hapus login)",
 	Disconnected: "Terputus",
 	Dismiss: "Tutup",
-	"Distribution build output": "Output build distribusi",
 	Documentation: "Dokumentasi",
 	Done: "Selesai",
 	"Download everything": "Unduh semuanya",
@@ -154,6 +150,8 @@ const id: Dict = {
 	Downloading: "Mengunduh",
 	"Downloading {count}.": "Mengunduh {count}.",
 	"Engram Cloud": "Cloud Engram",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		"Engram Sinkronisasi: catatan baru di {folder} tidak diunggah, karena {file} menunjukkan bahwa alat membuat folder ini. Untuk menyinkronkannya, pilih Sinkronisasi tetap di pengaturan Lanjutan.",
 	"Engram Sync: pulled {count} changes": "Engram Sinkronisasi: {count} perubahan telah diambil",
 	"Engram Sync: pulled {count} files from server":
 		"Engram Sinkronisasi: menarik {count} berkas dari server",
@@ -299,11 +297,9 @@ const id: Dict = {
 		'Kunci frontmatter "{key}" tidak dapat diuraikan sebagai YAML.',
 	"Frontmatter needs a fix": "Frontmatter memerlukan perbaikan",
 	"Generate new code": "Hasilkan kode baru",
-	"Generic cache directory": "Direktori cache umum",
 	"Getting set up": "Proses pengaturan",
 	"Getting started…": "Memulai…",
 	"GitHub Sponsors": "GitHub Sponsor",
-	"Gradle build cache": "Cache build Gradle",
 	"How do you feel about Engram?": "Bagaimana pendapat Anda tentang Engram?",
 	Idea: "Ide",
 	"If this plugin saves you time, consider supporting development.":
@@ -346,7 +342,6 @@ const id: Dict = {
 		"File baru di sini tidak diunggah: {file} menunjukkan bahwa alat membuat folder ini. File yang sudah disinkronkan tetap disinkronkan.",
 	"New here? Watch the setup video": "Baru di sini? Tonton video pengaturan",
 	"New vault": "Vault baru",
-	"Next.js build output": "Output build Next.js",
 	"No activity yet. Push or pull to see entries here.":
 		"Belum ada aktivitas. Dorong atau tarik untuk melihat entri di sini.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -359,7 +354,6 @@ const id: Dict = {
 		"Tidak ada Vault yang dipilih. Pilih Vault di pengaturan Engram.",
 	"No vaults found — first sync will create one":
 		"Tidak ada Vault yang ditemukan — sinkronisasi pertama akan membuatnya",
-	"Node.js dependencies": "Dependensi Node.js",
 	"Not configured": "Belum dikonfigurasi",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Belum terhubung. Klik untuk membuka pengaturan dan menghubungkan Vault ini.",
@@ -432,7 +426,6 @@ const id: Dict = {
 	Pulled: "Ditarik",
 	"Push entire vault": "Kirim seluruh Vault",
 	Pushed: "Didorong",
-	"Python bytecode cache": "Cache bytecode Python",
 	"Python virtual environment": "Lingkungan virtual Python",
 	"Read it": "Baca",
 	"Real-time sync": "Sinkronisasi waktu nyata",
@@ -454,7 +447,6 @@ const id: Dict = {
 	"Review and accept": "Tinjau dan terima",
 	"Run in background": "Jalankan di latar belakang",
 	"Run your own Engram server": "Jalankan server Engram Anda sendiri",
-	"Rust/Java build output": "Output build Rust/Java",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Pilihan aman: menggabungkan keduanya, tidak ada yang dihapus.",
 	Save: "Simpan",

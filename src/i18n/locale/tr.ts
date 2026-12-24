@@ -66,7 +66,6 @@ const tr: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Sunucuya ulaşılamıyor — otomatik olarak tekrar deneniyor.",
 	Cancel: "İptal",
-	"Cargo cache": "Cargo önbelleği",
 	Change: "Değiştir",
 	"Change vault": "Kasa değiştir",
 	"Check again": "Tekrar kontrol et",
@@ -82,7 +81,6 @@ const tr: Dict = {
 	"Click to sync": "Senkronize etmek için tıklayın",
 	Close: "Kapat",
 	"Cloud server": "Bulut sunucusu",
-	"CocoaPods dependencies": "CocoaPods bağımlılıkları",
 	"Code copied!": "Kod kopyalandı!",
 	"Comparing your vault with the cloud…": "Kasanızı bulutla karşılaştırıyoruz…",
 	Complete: "Tamamlandı",
@@ -117,7 +115,6 @@ const tr: Dict = {
 	"Custom patterns": "Özel kalıplar",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Günlük yapay zeka arama limiti aşıldı. Ücretsiz aramalar Obsidian, web uygulaması ve MCP arasında paylaşılır. Sınırsız kullanım için yükseltin.",
-	"Dart tool cache": "Dart araç önbelleği",
 	"Debug (verbose)": "Hata ayıklama (ayrıntılı)",
 	"Delete all local files, then download from remote":
 		"Tüm yerel dosyaları silin, ardından uzaktan indirin",
@@ -151,7 +148,6 @@ const tr: Dict = {
 	"Disconnect (clear login)": "Bağlantıyı kes (girişi temizle)",
 	Disconnected: "Bağlantı kesildi",
 	Dismiss: "Tamam",
-	"Distribution build output": "Dağıtım derleme çıktıları",
 	Documentation: "Belgeler",
 	Done: "Tamam",
 	"Download everything": "Her şeyi indir",
@@ -164,6 +160,8 @@ const tr: Dict = {
 	Downloading: "İndirme",
 	"Downloading {count}.": { one: "İndiriliyor {count}.", other: "İndiriliyor {count}." },
 	"Engram Cloud": "Engram Bulut",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram Senkronizasyonu: {folder} içindeki yeni notlar yüklenmiyor, çünkü {file}, bu klasörün bir araç tarafından oluşturulduğunu gösteriyor. Bunları senkronize etmek için, Gelişmiş ayarlar bölümünde "Yine de senkronize et" seçeneğini seçin.',
 	"Engram Sync: pulled {count} changes": {
 		one: "Engram Senkronizasyon: {count} değişiklik indirildi",
 		other: "Engram Senkronizasyon: {count} değişiklik indirildi",
@@ -332,11 +330,9 @@ const tr: Dict = {
 		'Ön bilgi anahtarı "{key}" YAML olarak çözülemedi.',
 	"Frontmatter needs a fix": "Başlık bölümünde düzeltme gerekiyor",
 	"Generate new code": "Yeni kod oluştur",
-	"Generic cache directory": "Genel önbellek dizini",
 	"Getting set up": "Kurulum",
 	"Getting started…": "Başlangıç...",
 	"GitHub Sponsors": "GitHub Sponsorlar",
-	"Gradle build cache": "Gradle derleme önbelleği",
 	"How do you feel about Engram?": "Engram hakkında ne düşünüyorsunuz?",
 	Idea: "Öneri",
 	"If this plugin saves you time, consider supporting development.":
@@ -379,7 +375,6 @@ const tr: Dict = {
 		"Bu klasördeki yeni dosyalar yüklenmiyor: {file}, bu klasörün bir araç tarafından oluşturulduğunu gösteriyor. Zaten senkronize edilmiş dosyalar senkronize olmaya devam edecek.",
 	"New here? Watch the setup video": "Yeni misiniz? Kurulum videosunu izleyin",
 	"New vault": "Yeni kasa",
-	"Next.js build output": "Next.js derleme çıktıları",
 	"No activity yet. Push or pull to see entries here.":
 		"Henüz bir etkinlik yok. Girişleri görmek için gönder veya al.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -392,7 +387,6 @@ const tr: Dict = {
 		"Kasa seçilmedi. Engram ayarlarından bir kasa seçin.",
 	"No vaults found — first sync will create one":
 		"Kasa bulunamadı — ilk senkronizasyon bir kasa oluşturacaktır",
-	"Node.js dependencies": "Node.js bağımlılıkları",
 	"Not configured": "Yapılandırılmamış",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Henüz bağlanmadı. Ayarları açmak ve bu kasayı bağlamak için tıklayın.",
@@ -463,7 +457,6 @@ const tr: Dict = {
 	Pulled: "Alındı",
 	"Push entire vault": "Tüm kasayı gönder",
 	Pushed: "Gönderildi",
-	"Python bytecode cache": "Python bayt kodu önbelleği",
 	"Python virtual environment": "Python sanal ortamı",
 	"Read it": "Okuyun",
 	"Real-time sync": "Gerçek zamanlı senkronizasyon",
@@ -485,7 +478,6 @@ const tr: Dict = {
 	"Review and accept": "Gözden geçirin ve kabul edin",
 	"Run in background": "Arka planda çalıştır",
 	"Run your own Engram server": "Kendi Engram sunucunuzu çalıştırın",
-	"Rust/Java build output": "Rust/Java derleme çıktıları",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Güvenli seçenek: Her iki tarafı da birleştirir, hiçbir şey silinmez.",
 	Save: "Kaydet",
