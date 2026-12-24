@@ -27,9 +27,9 @@ export const MINE = "folder note mine LOCAL";
 export const THEIRS = "folder note theirs LOCAL";
 export const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const live: ProviderRegistry[] = [];
+const registries: ProviderRegistry[] = [];
 afterEach(async () => {
-	for (const reg of live.splice(0)) await reg.destroyAll();
+	for (const reg of registries.splice(0)) await reg.destroyAll();
 });
 
 let runs = 0;
@@ -130,6 +130,8 @@ export async function device(
 	} as any;
 
 	const net = { up: true };
+	/** An open editor takes this over (./open-editor.ts). */
+	const live = { isBound: (_path: string) => false };
 	const map = new NoteIdMap();
 	map.set(at, id);
 	engine = new SyncEngine(
@@ -144,7 +146,7 @@ export async function device(
 		noteIdMap: map,
 		syncEngine: engine,
 		canSendLive: () => true,
-		isBound: () => false,
+		isBound: (p: string) => live.isBound(p),
 		onBoundUpdate: () => {},
 		// The server's room: applies what it gets, answers a syncStep1 with its
 		// own syncStep2 and syncStep1, as y_ex does.
@@ -168,11 +170,11 @@ export async function device(
 		},
 	} as any);
 	const reg = wiring.manager as ProviderRegistry;
-	live.push(reg);
+	registries.push(reg);
 	engine.setCrdtManager(reg);
 	engine.setCrdtEnrollment(wiring.enrollment);
 	engine.setNoteIdMap(map);
-	engine.setLiveBoundCheck(() => false);
+	engine.setLiveBoundCheck((p: string) => live.isBound(p));
 	engine.setCrdtLiveCheck(() => net.up);
 	engine.setReady();
 	const row = (content: string, hash: string, seq: number) =>
@@ -201,6 +203,9 @@ export async function device(
 	}
 	return {
 		id,
+		app,
+		map,
+		live,
 		engine: engine as any,
 		reg,
 		disk,

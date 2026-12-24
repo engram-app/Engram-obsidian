@@ -3327,6 +3327,7 @@ export default class EngramSyncPlugin extends Plugin {
 							isLoadUndecided: (id) => this.syncEngine.isLoadUndecided(id),
 							openUndecided: (id, editor) =>
 								this.syncEngine.openUndecided(id, editor),
+							keepFileEdit: (id) => this.syncEngine.keepFileEdit(id),
 							loadMergeBase: (path, server) =>
 								this.syncEngine.loadMergeBase(path, server),
 							keepConflictCopy: (path, text) =>

@@ -43,6 +43,7 @@ type WiringSyncEngine = Pick<
 			| "settleUndecided"
 			| "serverHoldsNote"
 			| "editAwaitsServer"
+			| "serverChanged"
 			| "baselineDiffers"
 		>
 	>;
@@ -424,6 +425,11 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		loadUndecided: (noteId) =>
 			syncEngine.isLoadUndecided?.(noteId) === true ||
 			syncEngine.editAwaitsServer?.(noteId) === true,
+		serverChanged: (noteId) => {
+			if (syncEngine.serverChanged?.(noteId) !== true) return false;
+			const path = noteIdMap.pathForId(noteId);
+			return path === null || !deps.isBound(path); // an open note's room has it live
+		},
 		baselineDiffers: (noteId, text) => {
 			const path = noteIdMap.pathForId(noteId);
 			return path !== null && syncEngine.baselineDiffers?.(path, text) === true;

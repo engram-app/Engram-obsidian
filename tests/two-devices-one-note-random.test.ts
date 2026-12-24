@@ -11,7 +11,10 @@
  * at the start, as after Obsidian opened.
  */
 import { expect, test } from "bun:test";
+import * as Y from "yjs";
 import { merge3 } from "../src/crdt/lca-merge";
+import { reconcileColdStart } from "../src/sync";
+import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick } from "./helpers/room-device";
 import { waitFor } from "./helpers/wait-for";
 
@@ -66,7 +69,10 @@ async function scenario(seed: number) {
 	const online = async (d: Device) => {
 		up.set(d, true);
 		d.connect(true);
-		if (r() < 0.6) await row(d);
+		const news = r() < 0.6;
+		if (news) await row(d);
+		// The end of a complete catch-up.
+		if (news) d.reg.markCaughtUp?.((id: string) => d.engine.serverChanged(id));
 		await d.engine.flushQueue();
 	};
 
@@ -155,9 +161,21 @@ test("no edit is lost or doubled, and no text is copied twice", async () => {
 	expect(failed).toEqual([]);
 }, 600_000);
 
-/** Both devices move, swap and edit paragraphs of one note, one of them offline;
- *  the row reaches it before the update. More runs: `MOVES=300`. */
-async function moves(seed: number) {
+/** What the offline device did with its file's edit before the server's news.
+ *  `none`: nothing. `check`: Obsidian started, and the startup check took it into
+ *  the doc. `push`: that, and the startup push, which records it as synced. */
+type Start = "none" | "check" | "push";
+interface Variant {
+	start: Start;
+	/** What brings the other device's edit first. */
+	first: "row" | "update";
+	/** Open the note in an editor for a while, and type in it or not. */
+	open: boolean;
+}
+
+/** Both devices move, swap and edit paragraphs of one note, one of them offline.
+ *  More runs: `MOVES=300`; one variant: `ONLY=check/row/closed`. */
+async function moves(seed: number, how: Variant) {
 	const r = rng(seed + 100_000);
 	const upTo = (n: number) => Math.floor(r() * n);
 	const word = () => ["ocean", "zipper", "candle", "ladder", "summer", "needle"][upTo(6)];
@@ -166,9 +184,9 @@ async function moves(seed: number) {
 	const change = (tag: string) => {
 		const list = [...base];
 		for (let n = 1 + upTo(3); n > 0; n--) {
-			const [at, to, how] = [upTo(list.length), upTo(list.length), upTo(4)];
-			if (how < 2) list.splice(to, 0, ...list.splice(at, 1));
-			else if (how === 2) [list[at], list[to]] = [list[to] as string, list[at] as string];
+			const [at, to, what] = [upTo(list.length), upTo(list.length), upTo(4)];
+			if (what < 2) list.splice(to, 0, ...list.splice(at, 1));
+			else if (what === 2) [list[at], list[to]] = [list[to] as string, list[at] as string];
 			else list[at] = `${list[at]} <${tag}${n}>`;
 		}
 		return `${list.join(gap)}\n`;
@@ -188,25 +206,72 @@ async function moves(seed: number) {
 	await b.save(PATH, theirs);
 	await waitFor(() => a.text() === theirs, "sent by the other device");
 	a.server.on("update", (u: Uint8Array) => void b.engine.applyPushedNoteUpdate(b.id, u, "h"));
-	await a.row(a.text(), "s2", 2);
+
+	// Where the editor opens and closes, among the steps below.
+	const [opens, closes] = [upTo(4), upTo(3)];
+	const { open, end } = openEditors(a as any);
+	let pane: ReturnType<typeof open> | null = null;
+	let typed = "";
+	const editor = async (step: number) => {
+		if (!how.open) return;
+		if (step === opens) {
+			pane = open(PATH);
+			if (upTo(2) === 0) await tick(upTo(12));
+			if (upTo(2) === 0) {
+				typed = "<typed>";
+				pane.type(pane.text().length, typed);
+				if (upTo(2) === 0) pane.save();
+			}
+		}
+		if (pane && step === opens + 1 + closes) {
+			pane.close();
+			pane = null;
+		}
+		await tick(upTo(3) * 4);
+	};
+
+	const startup = () =>
+		reconcileColdStart(
+			{ path: PATH, noteId: a.id, diskContent: mine, reread: async () => a.disk.get(PATH)! },
+			a.reg,
+			() => {},
+		);
+	if (how.start !== "none") await startup();
+	// Startup's push runs before the socket has joined.
+	if (how.start === "push") await a.engine.pushFile(a.app.vault.getFileByPath(PATH), true);
+	await editor(0);
+	const update = () => a.engine.applyPushedNoteUpdate(a.id, Y.encodeStateAsUpdate(a.server), "h");
+	if (how.first === "update") {
+		await update();
+		await editor(1);
+	}
+	await a.row(theirs, "s2", 2);
+	await editor(how.first === "update" ? 2 : 1);
 	a.connect(true);
 	a.reg.enroll(a.id, "test");
+	for (const step of [2, 3, 4, 5, 6]) await editor(step);
+	pane = null;
 	// A run that never settles is judged as it is, and fails.
 	await waitFor(
 		() => a.disk.get(PATH) === a.text() && b.disk.get(PATH) === a.text(),
 		"settled",
 	).catch(() => {});
 	await tick(40 + readMs * 5);
+	end();
 
-	const want = merge3(text, mine, theirs);
 	const [got, copies] = [a.disk.get(PATH) as string, copiesOf(a)];
-	const kept = copies.includes(mine);
+	// Typing goes on top of the merge, wherever the last line went.
+	const plainOf = (t: string) => t.replaceAll("<typed>", "");
+	const want = merge3(text, mine, theirs);
+	const kept = copies.some((c) => plainOf(c) === mine);
 	const bad: string[] = [];
 	if (got !== a.text() || got !== b.disk.get(PATH)) bad.push("DIFFERS");
-	if (!kept && !(want.clean && got === want.text)) bad.push("WRONG");
+	if (!kept && !(want.clean && plainOf(got) === want.text)) bad.push("WRONG");
+	if (typed && times([got, ...copies].join("\n"), typed) === 0) bad.push("TYPED");
+	if (typed && times(got, typed) > 1) bad.push("TYPED2");
 	// Not by `merge3`: each paragraph is there once, with the words added to it.
 	if (!kept) {
-		const lines = got.split("\n");
+		const lines = plainOf(got).split("\n");
 		const plain = lines.map((l) => l.replace(/ <\w\d>/g, ""));
 		for (const p of base) {
 			const n = plain.filter((l) => l === p).length;
@@ -214,27 +279,39 @@ async function moves(seed: number) {
 			if (n > 1) bad.push("DOUBLED");
 		}
 		for (const l of `${mine}${theirs}`.split("\n"))
-			for (const word of l.match(/<\w\d>/g) ?? [])
-				if (!lines.some((g) => g.includes(word) && g.startsWith(l.slice(0, 5))))
+			for (const w of l.match(/<\w\d>/g) ?? [])
+				if (!lines.some((g) => g.includes(w) && g.startsWith(l.slice(0, 5))))
 					bad.push("AWAY");
 	}
 	await a.reg.destroyAll();
 	await b.reg.destroyAll();
-	return { bad, copies: copies.length, text, mine, theirs, got };
+	return { bad, copies: copies.length, text, mine, theirs, got, all: copies };
 }
 
-test("paragraphs moved on both sides: the three-way merge, or a copy", async () => {
-	const runs = Number(process.env.MOVES ?? 25);
-	const kinds: Record<string, number> = {};
-	const failed: string[] = [];
-	let copies = 0;
-	for (let seed = FROM; seed < FROM + runs; seed++) {
-		const o = await moves(seed);
-		copies += o.copies;
-		for (const k of new Set(o.bad)) kinds[k] = (kinds[k] ?? 0) + 1;
-		if (o.bad.length) failed.push(`seed ${seed}: ${JSON.stringify(o)}`);
-	}
-	if (process.env.MOVES)
-		process.stderr.write(`#MOV ${JSON.stringify({ runs, kinds, copies })}\n`);
-	expect(failed).toEqual([]);
-}, 600_000);
+const nameOf = (v: Variant) => `${v.start}/${v.first}/${v.open ? "open" : "closed"}`;
+const VARIANTS = (["none", "check", "push"] as const)
+	.flatMap((start) =>
+		(["row", "update"] as const).flatMap((first) =>
+			[false, true].map((open): Variant => ({ start, first, open })),
+		),
+	)
+	.filter((v) => !process.env.ONLY || nameOf(v) === process.env.ONLY);
+
+for (const v of VARIANTS)
+	test(`paragraphs moved on both sides, ${nameOf(v)}: the three-way merge, or a copy`, async () => {
+		const runs = Number(process.env.MOVES ?? 8);
+		const kinds: Record<string, number> = {};
+		const failed: string[] = [];
+		let copies = 0;
+		for (let seed = FROM; seed < FROM + runs; seed++) {
+			const o = await moves(seed, v);
+			copies += o.copies;
+			for (const k of new Set(o.bad)) kinds[k] = (kinds[k] ?? 0) + 1;
+			if (o.bad.length) failed.push(`seed ${seed}: ${JSON.stringify(o)}`);
+		}
+		if (process.env.MOVES)
+			process.stderr.write(
+				`#MOV ${nameOf(v)} ${JSON.stringify({ runs, wrong: failed.length, kinds, copies })}\n`,
+			);
+		expect(failed).toEqual([]);
+	}, 600_000);

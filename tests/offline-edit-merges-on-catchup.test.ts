@@ -396,10 +396,10 @@ for (const overlap of [false, true])
 				text: d.text(),
 			});
 			expect(text).toContain("THEIRS");
-			// The rename can hide the row: then the update comes with no row, and mixes.
-			const merged = !overlap || text?.includes("mine") === true;
-			expect(text?.includes("mine")).toBe(merged);
-			expect(Object.values(rest)).toEqual(merged ? [] : [mine]);
+			// The rename can hide the row: then the update meets the edit in the doc,
+			// and that is checked as well.
+			if (!overlap) expect(text).toContain("mine");
+			expect(Object.values(rest)).toEqual(overlap ? [mine] : []);
 		}
 	}, 30_000);
 

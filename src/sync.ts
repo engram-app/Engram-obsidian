@@ -36,7 +36,7 @@ import {
 	sameNoteText,
 	splitFrontmatter,
 } from "./crdt/frontmatter-codec";
-import { merge3, mergeInDoubt } from "./crdt/lca-merge";
+import { mergeSure } from "./crdt/lca-merge";
 import { toLf } from "./crdt/line-endings";
 import { holdsAllOf, holdsInOnePiece } from "./crdt/live/live-binding-decisions";
 import type { NoteIdMap } from "./crdt/note-id-map";
@@ -3212,7 +3212,13 @@ export class SyncEngine {
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return false;
 		if (!this.needsColdReconcile(normalized, disk)) return false;
 		if (this.isUnsyncedNewFile(normalized)) return true; // the server never had this text
-		if (noteId && this.editAwaitsServer(noteId)) return true; // the doc never had it
+		// A bound editor's text is in the doc, once its question is answered.
+		const bound = noteId && this.isLiveBound(normalized) && !this.fileEdits.has(noteId);
+		if (noteId && !bound && !(await this.isKeptElsewhere(noteId, disk))) {
+			// Taken in by an earlier session, perhaps: then the doc still reads so.
+			const doc = await this.crdt?.projectedText?.(noteId).catch(() => null);
+			if (doc == null || !sameNoteText(doc, disk)) return true;
+		}
 		if (!noteId || typeof this.crdt?.hasUndeliveredOps !== "function") return true;
 		if (!this.crdt.hasUndeliveredOps(noteId)) return false;
 		// Project FIRST: it awaits hydration (and the persisted ack load). An
@@ -3622,17 +3628,68 @@ export class SyncEngine {
 		const drifted =
 			this.needsColdReconcile(at, disk) || (changed && !own && !this.syncState.has(at));
 		if (!drifted) return "write";
-		const copy = noteId ? this.copiedDisk.get(noteId) : undefined;
-		const copied = copy?.hash === fnv1a(disk);
-		if (copied && (await this.copyHolds(copy.path, disk).catch(() => false))) return "write";
+		// Copied, but the copy is gone or changed: it needs another.
+		const copied = noteId ? this.copiedDisk.get(noteId)?.hash === fnv1a(disk) : false;
+		if (noteId && (await this.isKeptElsewhere(noteId, disk))) return "write";
 		if (noteId && !copied) {
-			if (this.crdt?.hasTakenIn?.(noteId, disk) !== false) return "write";
 			// An open editor's save is in the doc already; another program's is not.
-			if (this.isLiveBound(at) && this.crdt.holdsEditorSave(noteId, disk)) return "write";
+			if (this.isLiveBound(at) && this.crdt?.holdsEditorSave(noteId, disk)) return "write";
 		}
 		return (await this.takeInLateEdit(at, file, copied ? null : noteId, disk))
 			? "again"
 			: "leave";
+	}
+
+	/** THE question about a file that is not at its baseline: does the doc or a
+	 *  copy have its text `disk` too? When not, the file is its only place, and
+	 *  neither a write, nor an editor that shows the doc's text and saves it, nor
+	 *  a delete may take it away. */
+	private async isKeptElsewhere(noteId: string, disk: string): Promise<boolean> {
+		const copy = this.copiedDisk.get(noteId);
+		if (copy?.hash === fnv1a(disk)) return this.copyHolds(copy.path, disk).catch(() => false);
+		return this.crdt?.hasTakenIn?.(noteId, disk) !== false;
+	}
+
+	/** An editor of this note is about to show the doc's text, which Obsidian then
+	 *  saves over the file. Put an edit that is only in the file into the doc
+	 *  first, or into a copy. Returns the file's text when there was one, null
+	 *  when there was none, false when it could not be kept: do not bind yet. */
+	keepFileEdit(noteId: string): Promise<string | null | false> {
+		const run = withTimeout(this.keepFileEditNow(noteId), DISK_LIMIT_MS).catch((e) => {
+			rlog().warn("crdt", `file edit not kept on open: ${errMsg(e)}`);
+			return false as const;
+		});
+		this.fileEdits.set(noteId, run);
+		void run.then((kept) => {
+			if (kept !== false && this.fileEdits.get(noteId) === run) this.fileEdits.delete(noteId);
+		});
+		return run;
+	}
+
+	/** Notes whose editor is asking, or was refused (`keepFileEdit`). */
+	private readonly fileEdits = this.track(
+		["vault", "destroy"],
+		new Map<string, Promise<string | null | false>>(),
+	);
+
+	private async keepFileEditNow(noteId: string): Promise<string | null | false> {
+		const path = this.noteIdMap?.pathForId(noteId);
+		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
+		if (!file || !this.crdt) return null;
+		// Asked before a save of the editor can record a text the doc lacks.
+		const read = this.app.vault.cachedRead(file);
+		const recorded = this.syncState.get(normalizePath(file.path))?.hash ?? 0;
+		const disk = await read;
+		const at = normalizePath(file.path);
+		if (disk.trim() === "" || recorded === 0 || recorded === fnv1a(disk)) return null;
+		if (this.isLoadUndecided(noteId) || (await this.isKeptElsewhere(noteId, disk))) return null;
+		// The first load merges the file itself (`resolveDriftOnLoad`).
+		if (!(await this.crdt.hadHistory(noteId))) return null;
+		// It waits no longer. What the server sends now meets it in the doc, and is
+		// checked there (`EarlyEdits`).
+		const staged = this.pendingConvergence.get(noteId);
+		if (staged) staged.edit = false;
+		return (await this.captureDiskDriftBeforeRemote(at, noteId)) ? disk : false;
 	}
 
 	/** Bring such an edit into the doc, or into a copy when it does not merge.
@@ -3970,11 +4027,23 @@ export class SyncEngine {
 	 *  today, so it must never surface as an error to the vault event. */
 	private async recordLiveBoundBaseline(file: TFile): Promise<void> {
 		try {
-			this.recordCrdtBaseline(
-				normalizePath(file.path),
-				await this.app.vault.cachedRead(file),
-				{ mergeBase: "if-doc-holds" },
-			);
+			// This save may hold an edit the doc has not taken in yet.
+			const noteId = this.noteIdMap?.get(normalizePath(file.path));
+			const waits = noteId && (await this.fileEdits.get(noteId)) === false;
+			const disk = await this.app.vault.cachedRead(file);
+			const normalized = normalizePath(file.path);
+			// Closed before the editor was bound: what was typed is only in the file.
+			if (
+				noteId &&
+				!this.isLiveBound(normalized) &&
+				(waits || this.crdt?.holdsEditorSave?.(noteId, disk) === false)
+			) {
+				this.fileEdits.delete(noteId);
+				this.handleModify(file);
+				return;
+			}
+			if (waits) return; // the editor asks again
+			this.recordCrdtBaseline(normalized, disk, { mergeBase: "if-doc-holds" });
 		} catch (e) {
 			devLog().log(
 				"crdt",
@@ -7027,15 +7096,17 @@ export class SyncEngine {
 		seq?: number,
 		edit = false,
 	): void {
+		const before = this.pendingConvergence.get(noteId);
 		this.pendingConvergence.set(noteId, {
 			path,
 			serverHash,
 			content,
 			version,
 			seq,
-			at: this.time.now(),
-			// A newer row brings no text to merge into: the edit goes on waiting.
-			edit: edit || this.editAwaitsServer(noteId),
+			// A newer row brings no text to merge into: the edit goes on waiting,
+			// and not longer for it.
+			at: before?.edit ? before.at : this.time.now(),
+			edit: edit || before?.edit === true,
 		});
 	}
 
@@ -7043,6 +7114,11 @@ export class SyncEngine {
 	 *  server's text is in the doc (#835). Until then it goes into no doc. */
 	editAwaitsServer(noteId: string): boolean {
 		return this.pendingConvergence.get(noteId)?.edit === true;
+	}
+
+	/** The server has a change of this note that is not in its doc yet. */
+	serverChanged(noteId: string): boolean {
+		return this.pendingConvergence.has(noteId);
 	}
 
 	/** Can an edit in the file wait for the server's text, to be merged with it?
@@ -7056,16 +7132,13 @@ export class SyncEngine {
 	): Promise<boolean> {
 		if (this.isUnsyncedNewFile(normalized)) return false; // the settle step decides
 		try {
-			let base = await this.crdt?.mergeBaseOf(noteId);
+			let base = await this.crdt?.mergeBaseOf(noteId, disk);
 			if (base === undefined) base = this.provableBase(normalized, server);
 			if (base === null) return false;
-			const sides = [toLf(base), toLf(disk), keepDiskFrontmatter(server, base)] as const;
-			const { text, clean } = merge3(...sides);
-			return (
-				clean &&
-				!mergeInDoubt(...sides, text) &&
-				!exceedsCrdtNoteLimit(text, MAX_CRDT_NOTE_BYTES)
-			);
+			const text = mergeSure(toLf(base), toLf(disk), keepDiskFrontmatter(server, base));
+			// Opened meanwhile: the editor has brought the edit into the doc.
+			if (text === null || this.isLiveBound(normalized)) return false;
+			return !exceedsCrdtNoteLimit(text, MAX_CRDT_NOTE_BYTES);
 		} catch (e) {
 			rlog().warn(
 				"crdt",
@@ -11964,6 +12037,8 @@ export class SyncEngine {
 					if (!pass.complete) complete = false;
 					if (pass.fromGenesis) fromGenesis = true;
 				} while (this.seqReplayAgain);
+				if (complete && !opts.enumerateOnly && passEpoch === this.catchupEpoch)
+					this.crdt?.markCaughtUp?.((id) => this.serverChanged(id));
 				if (complete && passEpoch === this.catchupEpoch && this.catchupPending) {
 					this.catchupPending = false;
 					this.catchupMisses = 0;
@@ -13049,6 +13124,7 @@ export class SyncEngine {
 
 	/** Free the doc a waiting edit was merged into, once the file has it too. */
 	private freeMergedDoc(noteId: string): void {
+		this.crdt?.dropEarlyEdit?.(noteId);
 		const path = this.noteIdMap?.pathForId(noteId);
 		if (path && !this.isLiveBound(normalizePath(path))) this.crdt?.freeStored?.(noteId);
 	}
@@ -16837,10 +16913,10 @@ export class SyncEngine {
 	 *  divergence, against the merge base (the text this device last synced):
 	 *  - disk at the base, or equal to the server: null, the caller writes the
 	 *    server's text as before;
-	 *  - a clean `merge3(base, disk, server)`: the merged text is written and
+	 *  - a sure merge (`mergeSure`): the merged text is written and
 	 *    pushed, and the queued edit follows the note to its new path. When
 	 *    only the path moved on the server, the merge IS the local edit;
-	 *  - overlapping edits: null (the server's text is written) after the local
+	 *  - no sure merge: null (the server's text is written) after the local
 	 *    text is kept beside it as a conflict copy.
 	 *  No base text: the synced hash decides, but only a MATCH counts as "the
 	 *  server is unchanged". A CRDT note's recorded hash need not equal the
@@ -16860,8 +16936,7 @@ export class SyncEngine {
 		let merged: string | null = null;
 		if (baseText !== undefined) {
 			if (disk === baseText) return null;
-			const m = merge3(baseText, disk, serverText);
-			if (m.clean) merged = m.text;
+			merged = mergeSure(baseText, disk, serverText);
 		} else {
 			const row = this.syncState.get(to) ?? this.syncState.get(from);
 			if (row === undefined || row.hash === fnv1a(disk)) return null;

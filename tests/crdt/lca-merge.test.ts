@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { merge3, mergeDiskOntoDoc, mergeInDoubt } from "../../src/crdt/lca-merge";
+import { keptBothSides, merge3, mergeDiskOntoDoc, mergeSure } from "../../src/crdt/lca-merge";
 
 describe("mergeDiskOntoDoc", () => {
 	test("applies a disk-side edit that the doc has not seen", () => {
@@ -321,7 +321,7 @@ for (const [what, base, mine, theirs, wrong] of [
 		"- <A2> <B3> p3 summer ocean <A1>\n",
 	],
 ] as const)
-	test(`mergeInDoubt: ${what}`, () => {
+	test(`mergeSure refuses: ${what}`, () => {
 		const [b, m, t] = [base, mine, theirs].map((l) => `${l.join("\n")}\n`) as [
 			string,
 			string,
@@ -330,7 +330,7 @@ for (const [what, base, mine, theirs, wrong] of [
 		const { text, clean } = merge3(b, m, t);
 		expect(clean).toBe(true);
 		expect(text).toContain(wrong);
-		expect(mergeInDoubt(b, m, t, text)).toBe(true);
+		expect(mergeSure(b, m, t)).toBeNull();
 	});
 
 for (const [what, base, mine, theirs] of [
@@ -345,8 +345,23 @@ for (const [what, base, mine, theirs] of [
 	["the same line added on both sides", "a\nb\n", "a\nb\nc\n", "a\nb\nc\n"],
 	["each side adds a line of its own", "a\nb\n", "a\nb\nx\n", "y\na\nb\n"],
 ] as const)
-	test(`mergeInDoubt: no doubt about ${what}`, () => {
+	test(`mergeSure takes: ${what}`, () => {
 		const { text, clean } = merge3(base, mine, theirs);
 		expect(clean).toBe(true);
-		expect(mergeInDoubt(base, mine, theirs, text)).toBe(false);
+		expect(mergeSure(base, mine, theirs)).toBe(text);
+	});
+
+for (const [what, now, base, mine, theirs, kept] of [
+	["the merge of the texts", "a X\nb\nc Y\n", "a\nb\nc\n", "a X\nb\nc\n", "a\nb\nc Y\n", true],
+	["both sides' additions, in the doc's order", "a<1><2>\n", "a\n", "a<2>\n", "a<1>\n", true],
+	["a new line in one side's rewrite", "x\nnew\ny\n", "a\nb\n", "a\nnew\nb\n", "x\ny\n", true],
+	["a new line cut up", "x\nn\new\ny\n", "a\nb\n", "a\nnew\nb\n", "x\ny\n", false],
+	["words of two rewrites mixed", "kite tree\n", "a dog\n", "kite sun\n", "blue tree\n", false],
+	["later changes, on two rewrites", null, "a dog\n", "kite sun\n", "blue tree\n", false],
+	["later changes, on two additions", null, "a\n", "a<2>\n", "a<1>\n", true],
+	// Both moved "p"; `theirs` still shows it at its old place as well.
+	["a line both moved, twice", "b\np\nc\np\n", "p\nb\nc\n", "b\np\nc\n", "p\nb\nc\np\n", false],
+] as const)
+	test(`keptBothSides: ${what} is ${kept ? "fine" : "a mix"}`, () => {
+		expect(keptBothSides(base, mine, theirs, now)).toBe(kept);
 	});

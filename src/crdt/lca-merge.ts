@@ -232,6 +232,17 @@ export function merge3(base: string, local: string, remote: string): LcaMergeRes
 
 const linesOf = (text: string) => text.split("\n").filter((l) => l.trim() !== "");
 
+type Count = Map<string, number>;
+
+function countOf(lines: string[]): Count {
+	const n: Count = new Map();
+	for (const l of lines) n.set(l, (n.get(l) ?? 0) + 1);
+	return n;
+}
+
+const moreIn = (now: Count, a: Count, b: Count) =>
+	[...now].some(([l, n]) => n > Math.max(1, a.get(l) ?? 0, b.get(l) ?? 0));
+
 /** Did `line` become another line, not an edited one: most of its text gone? */
 function rewritten(line: string, now: string): boolean {
 	const gone = editsFrom(line, now, "char").reduce((n, e) => n + e.end - e.start, 0);
@@ -246,7 +257,7 @@ function rewritten(line: string, now: string): boolean {
  *    edited (a side that also dropped a line may have edited that one): the
  *    words may have gone to another line.
  *  Texts in LF. */
-export function mergeInDoubt(base: string, local: string, remote: string, merged: string): boolean {
+function mergeInDoubt(base: string, local: string, remote: string, merged: string): boolean {
 	if (local === remote) return false; // one edit, made twice
 	const [was, mine, theirs, now] = [
 		linesOf(base),
@@ -254,15 +265,10 @@ export function mergeInDoubt(base: string, local: string, remote: string, merged
 		linesOf(remote),
 		linesOf(merged),
 	];
-	const count = (lines: string[]) => {
-		const n = new Map<string, number>();
-		for (const l of lines) n.set(l, (n.get(l) ?? 0) + 1);
-		return n;
-	};
-	const [b, m, t, x] = [count(was), count(mine), count(theirs), count(now)];
+	const [b, m, t, x] = [was, mine, theirs, now].map(countOf) as [Count, Count, Count, Count];
 	const addedTwice = [...m.keys()].filter((l) => !b.has(l) && t.has(l) && x.get(l) === 1).length;
 	if (now.length > mine.length + theirs.length - was.length - addedTwice) return true;
-	for (const [l, n] of x) if (n > Math.max(1, m.get(l) ?? 0, t.get(l) ?? 0)) return true;
+	if (moreIn(x, m, t)) return true;
 	const mixed = now.filter((l) => !m.has(l) && !t.has(l));
 	const used = (side: string[]) => side.filter((l) => !b.has(l) && !x.has(l));
 	if (mixed.length === 0) return false;
@@ -274,6 +280,61 @@ export function mergeInDoubt(base: string, local: string, remote: string, merged
 		if (f === undefined || o === undefined || r === undefined) return true;
 		return rewritten(f, o) || rewritten(f, r) || merge3(f, o, r).text !== l;
 	});
+}
+
+/** THE merge of a local text with the server's, both made from `base`: null when
+ *  they overlap, or when a clean merge may not be what both meant
+ *  (`mergeInDoubt`). The local text then needs a copy. All three in LF. */
+export function mergeSure(base: string, local: string, remote: string): string | null {
+	const { text, clean } = merge3(base, local, remote);
+	return clean && !mergeInDoubt(base, local, remote, text) ? text : null;
+}
+
+/** Does `now`, a doc that took in both sides as concurrent changes, hold what both
+ *  meant? Yes when it reads as the merge of the texts (`mergeSure`), or when the
+ *  order is all that is open: both only added text, or one side only whole lines.
+ *  `now` null: the doc has later changes as well; only the two sides are judged. */
+export function keptBothSides(
+	base: string,
+	local: string,
+	remote: string,
+	now: string | null,
+): boolean {
+	if (local === base || remote === base) return true;
+	const sure = mergeSure(base, local, remote);
+	if (now === null) return sure !== null || bothOnlyAdd(base, local, remote);
+	const counts = [now, base, local].map((t) => countOf(linesOf(t))) as [Count, Count, Count];
+	// A doc's changes do not say what both sides deleted. A paragraph that both
+	// moved is then still at its old place in `remote`, and `sure` has it twice.
+	if (sure === now) return !moreIn(...counts);
+	return (
+		bothOnlyAdd(base, local, remote) ||
+		addsLinesTo(base, local, remote, now) ||
+		addsLinesTo(base, remote, local, now)
+	);
+}
+
+/** Did both sides only add text, and not the same text? Concurrent inserts stay
+ *  whole in a doc. */
+function bothOnlyAdd(base: string, local: string, remote: string): boolean {
+	if (Math.max(base.length, local.length, remote.length) > CHAR_MERGE_MAX) return false;
+	const [mine, theirs] = [editsFrom(base, local, "char"), editsFrom(base, remote, "char")];
+	return (
+		[...mine, ...theirs].every((e) => e.start === e.end) &&
+		!mine.some((m) => theirs.some((t) => m.text.includes(t.text) || t.text.includes(m.text)))
+	);
+}
+
+/** Is `now` made of `other`'s lines and the new ones `side` put between those of
+ *  `base`, each of them whole? */
+function addsLinesTo(base: string, side: string, other: string, now: string): boolean {
+	const edits = editsFrom(base, side, "line");
+	if (!edits.every((e) => e.start === e.end && e.text.endsWith("\n"))) return false;
+	const added = edits.flatMap((e) => linesOf(e.text));
+	const has = countOf(linesOf(other));
+	if (added.some((l) => has.has(l))) return false;
+	const [want, got] = [[...linesOf(other), ...added].sort(), linesOf(now).sort()];
+	return want.length === got.length && want.every((l, i) => l === got[i]);
 }
 
 /** The text `disk` holds that `doc` lacks, line by line, in order: what a
