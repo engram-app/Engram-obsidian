@@ -667,6 +667,7 @@ describe("SyncEngine.applySyncChange (apply behavior)", () => {
 		const existingFile = new TFile(path);
 		(mockApp.vault.getFileByPath as jest.Mock).mockReturnValue(existingFile);
 		mockApp.vault.cachedRead.mockResolvedValue("# Delete Me\n");
+		mockApp.vault.read.mockResolvedValueOnce("# Delete Me\n"); // the same file
 
 		await engine.applySyncChange(
 			syncNoteEntry({ id: "id-crdt", seq: 9, path, deleted: true, version: 2 }),

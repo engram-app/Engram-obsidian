@@ -1102,11 +1102,7 @@ export class ProviderRegistry {
 			if (sameNoteMeaning(this.project(e), diskContent)) return diskContent;
 			return this.keepBoth(noteId, e, diskContent);
 		}
-		const base = history
-			? echo === "echo"
-				? diskContent
-				: this.mergeBaseFor(noteId, e)
-			: null;
+		const base = history ? (echo === "echo" ? diskContent : this.diskBaseFor(noteId, e)) : null;
 		if (base !== null && e.kind === "note") {
 			if (this.mergeDiskFrom(noteId, e, base, diskContent)) {
 				return this.writeBack(noteId, e, diskContent);
@@ -1182,7 +1178,8 @@ export class ProviderRegistry {
 		const merged = mergeSure(b, d, c);
 		if (merged === null) return false;
 		this.seedFromDisk(noteId, e, merged, docHasHistory(e.doc, e.kind));
-		this.markTakenIn(noteId, disk);
+		const whole = sameNoteMeaning(this.project(e), merged);
+		this.markTakenIn(noteId, disk, whole ? disk : undefined);
 		return true;
 	}
 
@@ -1483,17 +1480,25 @@ export class ProviderRegistry {
 	hasTakenIn(noteId: string, disk: string): boolean {
 		const e = this.entries.get(noteId);
 		const hash = fnv1a(disk);
-		if (this.takenIn.get(noteId) === hash || e?.mergeBase === disk) return true;
+		if (this.takenIn.get(noteId)?.hash === hash || e?.mergeBase === disk) return true;
 		return e?.localHead === hash && Date.now() - e.localHeadAt <= ECHO_COOLDOWN_MS;
 	}
 
 	/** Per note, the hash of the disk text last merged into the doc since the
-	 *  baseline moved. Text kept in a copy is not in here: the copy can be edited
+	 *  baseline moved, and the text when the doc holds all of it. Text kept in a copy is not in here: the copy can be edited
 	 *  or deleted, so the engine reads it again (`copiedDisk`). */
-	private readonly takenIn = new Map<string, number>();
+	private readonly takenIn = new Map<string, { hash: number; text?: string }>();
 
-	private markTakenIn(noteId: string, disk: string): void {
-		if (!this.removed.has(noteId)) this.takenIn.set(noteId, fnv1a(disk));
+	private markTakenIn(noteId: string, disk: string, text?: string): void {
+		if (!this.removed.has(noteId)) this.takenIn.set(noteId, { hash: fnv1a(disk), text });
+	}
+
+	/** What the file's next edit is made from: the text the doc took in last, when
+	 *  no row records it yet (the startup check). From the older base its lines
+	 *  would come in a second time. */
+	private diskBaseFor(noteId: string, e: Entry): string | null {
+		const base = this.mergeBaseFor(noteId, e);
+		return base === null ? null : (this.takenIn.get(noteId)?.text ?? base);
 	}
 
 	/** Take in disk text the doc has never seen, when the doc already holds a
@@ -1511,7 +1516,7 @@ export class ProviderRegistry {
 		// An editor's old text (`takeEditorEcho`, past its window) is no edit of
 		// the base: keep both.
 		const stale = e.localHead === fnv1a(disk);
-		const base = stale || this.baseIsStale(noteId, e) ? null : this.mergeBaseFor(noteId, e);
+		const base = stale || this.baseIsStale(noteId, e) ? null : this.diskBaseFor(noteId, e);
 		adoptHiddenKeys(e.doc, disk, hiddenKeys(e.doc), DISK);
 		if (base === null) return "clash";
 		// Properties the codec cannot read (a key still being typed) never reach

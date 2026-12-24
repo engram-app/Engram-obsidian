@@ -407,7 +407,7 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			// A closed note's first server state: disk may hold input the load
 			// gate held, so the write merges it in (or keeps a copy), never over it.
 			const loaded = firstLoad && !deps.isBound(path) ? noteId : undefined;
-			return (await syncEngine.flushFromCrdt(path, content, loaded)) === false
+			return (await syncEngine.flushFromCrdt(path, content, loaded, noteId)) === false
 				? false
 				: undefined;
 		},

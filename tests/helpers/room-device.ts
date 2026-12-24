@@ -35,10 +35,25 @@ afterEach(async () => {
 let runs = 0;
 
 /** The state a server holds for a note created with `text`. */
-function genesisOf(text: string): Uint8Array {
+export function genesisOf(text: string): Uint8Array {
 	const doc = new Y.Doc();
 	seedContentInto(doc, doc.getText(CONTENT_KEY), text, false);
 	return Y.encodeStateAsUpdate(doc);
+}
+
+/** The server's room: `server` applies a frame, and answers a syncStep1 with its
+ *  own syncStep2 and syncStep1, as y_ex does. */
+export function roomReplies(server: Y.Doc, b64: string): string[] {
+	const dec = decoding.createDecoder(fromB64(b64));
+	decoding.readVarUint(dec);
+	const reply = encoding.createEncoder();
+	encoding.writeVarUint(reply, 0);
+	const step = syncProtocol.readSyncMessage(dec, reply, server, "client");
+	if (step !== syncProtocol.messageYjsSyncStep1) return [];
+	const step1 = encoding.createEncoder();
+	encoding.writeVarUint(step1, 0);
+	syncProtocol.writeSyncStep1(step1, server);
+	return [reply, step1].map((frame) => toB64(encoding.toUint8Array(frame)));
 }
 
 /** A device with one synced, closed note, and the server that holds it.
@@ -148,24 +163,11 @@ export async function device(
 		canSendLive: () => true,
 		isBound: (p: string) => live.isBound(p),
 		onBoundUpdate: () => {},
-		// The server's room: applies what it gets, answers a syncStep1 with its
-		// own syncStep2 and syncStep1, as y_ex does.
 		sendCrdt: (docId: string, b64: string) => {
 			if (!net.up) return false;
 			if (docId !== id) return true;
-			const dec = decoding.createDecoder(fromB64(b64));
-			decoding.readVarUint(dec);
-			const reply = encoding.createEncoder();
-			encoding.writeVarUint(reply, 0);
-			const step = syncProtocol.readSyncMessage(dec, reply, server, "client");
-			if (step !== syncProtocol.messageYjsSyncStep1) return true;
-			const step1 = encoding.createEncoder();
-			encoding.writeVarUint(step1, 0);
-			syncProtocol.writeSyncStep1(step1, server);
-			for (const frame of [reply, step1]) {
-				const out = toB64(encoding.toUint8Array(frame));
+			for (const out of roomReplies(server, b64))
 				setTimeout(() => net.up && wiring.onCrdtMessage(id, out, 0), 1);
-			}
 			return true;
 		},
 	} as any);
