@@ -26,7 +26,6 @@ function makeFakePlugin(over: Record<string, unknown> = {}) {
 		openPreviewModal: { close: mock() },
 		syncEngine: {
 			setSyncBlocked: mock(),
-			dropHeldDeletes: mock(),
 			getLastSync: mock().mockReturnValue(""),
 			resetForVaultChange: mock().mockResolvedValue(undefined),
 		},
@@ -82,7 +81,6 @@ describe("healDeadVault", () => {
 		const { fake, heal } = makeFakePlugin({
 			syncEngine: {
 				setSyncBlocked: mock(),
-				dropHeldDeletes: mock(),
 				getLastSync: mock().mockReturnValue(""),
 				resetForVaultChange: mock().mockRejectedValue(new Error("indexeddb gone")),
 			},

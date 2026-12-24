@@ -1643,9 +1643,7 @@ export default class EngramSyncPlugin extends Plugin {
 				`Active vault ${vaultId} no longer exists server-side — clearing and reopening the picker`,
 			);
 			// Or the channel reconnects to the dead vault's topics forever.
-			this.noteStream?.disconnect();
-			// Its queued changes (held deletes too) address a vault that is gone.
-			this.syncEngine.dropHeldDeletes("vault_deleted", vaultId);
+			this.dropNoteStream();
 			// Every note_id in the map addresses a vault that no longer exists.
 			// Nulling the id alone would carry the map into whichever vault the
 			// picker lands on next (#1409 review). Awaited before the save, so
@@ -2282,6 +2280,16 @@ export default class EngramSyncPlugin extends Plugin {
 		});
 	}
 
+	/** Close the live channel for good: the next `setupNoteStream` builds a new
+	 *  one even for the same vault, and a connect still in flight gives up. */
+	private dropNoteStream(): void {
+		this.channelEpoch++;
+		this.noteStream?.disconnect();
+		this.noteStream = null;
+		this.liveConnected = false;
+		this.everConnected = false;
+	}
+
 	/**
 	 * Clear all persisted login state and drop back to the unlinked state so the
 	 * user can re-link. Used by both the auto-heal path (the server definitively
@@ -2304,10 +2312,7 @@ export default class EngramSyncPlugin extends Plugin {
 		await this.discardVaultScopedState(this.settings.vaultId ?? null);
 		this.api.setAuthProvider(null);
 		this.replaceAuthProvider(null);
-		this.noteStream?.disconnect();
-		this.noteStream = null;
-		this.liveConnected = false;
-		this.everConnected = false;
+		this.dropNoteStream();
 		// An open preview modal is now waiting on an enumeration that can never
 		// succeed — flip it to the sign-in error instead of letting it spin out
 		// the 8s enumerate budget and blame the connection.
@@ -3101,7 +3106,11 @@ export default class EngramSyncPlugin extends Plugin {
 				// server node may still have cached.
 				channel.onVaultDeleted = () => {
 					const gone = channel.getVaultId();
-					if (gone) void this.unlinkDeletedVault(gone);
+					if (!gone) return;
+					// Dropped on the server's word alone. An unlisted vault may be one
+					// this login lost access to: its deletes stay held for 7 days.
+					this.syncEngine.dropHeldDeletes("vault_deleted", gone);
+					void this.unlinkDeletedVault(gone);
 				};
 
 				// A device that was offline during the delete learns it here.

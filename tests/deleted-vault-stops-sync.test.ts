@@ -9,6 +9,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { isRetryableJoinReason, NoteChannel } from "../src/channel";
 import EngramSyncPlugin from "../src/main";
+import { channelConnectionKey } from "../src/sync-fingerprint";
 
 function refusedChannel(current = "v1") {
 	const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
@@ -80,8 +81,10 @@ describe("unlinking a vault that is gone", () => {
 		const { p, calls } = plugin(async () => [{ id: "other" }]);
 		await p.unlinkVaultIfGone();
 		expect(p.settings.vaultId).toBeNull();
-		expect(calls).toEqual(["disconnect", "drop", "block", "picker"]);
-		expect(p.syncEngine.dropHeldDeletes).toHaveBeenCalledWith("vault_deleted", "v1");
+		expect(calls).toEqual(["disconnect", "block", "picker"]);
+		// An unlisted vault may be one this login lost access to: its queued
+		// deletes stay held, for when it is picked again.
+		expect(p.syncEngine.dropHeldDeletes).not.toHaveBeenCalled();
 	});
 
 	test("both topics refused at once: one check, one picker", async () => {
@@ -129,4 +132,41 @@ describe("unlinking a vault that is gone", () => {
 		await p.unlinkVaultIfGone();
 		expect(calls.filter((c) => c === "picker")).toHaveLength(1);
 	});
+});
+
+// The unlink used to leave the closed channel in place, and picking the same
+// vault again (restored from trash) reused it: live sync stayed off.
+test.each(["v1", "v2"])("picking %s after v1 was unlinked connects again", async (pick) => {
+	const p = Object.assign(Object.create(EngramSyncPlugin.prototype), {
+		settings: { apiUrl: "http://x", apiKey: "k", vaultId: "v1", remoteVaultName: "V" },
+		healingVault: false,
+		unloaded: false,
+		deviceId: "d",
+		channelEpoch: 1,
+		api: { setVaultId: mock() },
+		noteStream: { disconnect: mock() },
+		everConnected: true,
+		liveConnected: false,
+		openPreviewModal: null,
+		syncEngine: {
+			setSyncBlocked: mock(),
+			getLastSync: () => "",
+			resetForVaultChange: mock(async () => {}),
+			updateSettings: mock(),
+			setCrdtJoinRejected: mock(),
+			setCrdtPorts: mock(),
+			getStatus: () => ({}),
+			folderOps: { onSyncStatus: mock() },
+		},
+		savePluginData: mock(async () => {}),
+		doSyncWithFirstSyncCheck: mock(async () => {}),
+		connectChannel: mock(),
+		updateStatusBar: mock(),
+	});
+	p.liveChannelKey = p.crdtStackKey = channelConnectionKey(p.settings);
+	await p.unlinkDeletedVault("v1");
+	expect(p.channelEpoch).toBe(2); // a connect in flight for v1 gives up
+	await p.switchVault(pick);
+	p.setupNoteStream();
+	expect(p.connectChannel).toHaveBeenCalledTimes(1);
 });
