@@ -17,7 +17,7 @@ import type { EngramApi } from "../src/api";
 import type { GenesisOutcome } from "../src/channel";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import type { ProviderRegistry as CrdtManager } from "../src/crdt/provider-registry";
-import { makeCrdtOpSend, NotesCapGate } from "../src/crdt-op-dispatch";
+import { makeCrdtOpSend, NOTES_CAP_HOLD_MS, NotesCapGate } from "../src/crdt-op-dispatch";
 import { type CrdtOp, CrdtOpQueue, type DropReason } from "../src/crdt-op-queue";
 import { LimitExceededError } from "../src/limit-error";
 import { destroyRemoteLog, initRemoteLog } from "../src/remote-log";
@@ -26,8 +26,10 @@ import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
 import { fakeProcess } from "./helpers/fake-process";
 
+const folderOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+
 /** A fake server behind a flapping socket. */
-function fakeServer(initialCap = Number.POSITIVE_INFINITY) {
+function fakeServer(initialCap = Number.POSITIVE_INFINITY, foldersCap = Number.POSITIVE_INFINITY) {
 	let notesCap = initialCap;
 	const created = new Map<string, string>(); // docId -> path
 	const state = { up: false, createCalls: 0 };
@@ -48,6 +50,13 @@ function fakeServer(initialCap = Number.POSITIVE_INFINITY) {
 			if (created.size >= notesCap) {
 				throw new Error(
 					`request failed: ${JSON.stringify({ reason: "notes_cap_reached", limit: notesCap })}`,
+				);
+			}
+			const folders = new Set([...created.values()].map(folderOf).filter(Boolean));
+			const folder = folderOf(path);
+			if (folder && !folders.has(folder) && folders.size >= foldersCap) {
+				throw new Error(
+					`request failed: ${JSON.stringify({ reason: "folders_cap_reached", limit: foldersCap })}`,
 				);
 			}
 			created.set(docId, path);
@@ -123,9 +132,15 @@ const crdtStub = (): Partial<CrdtManager> => ({
 /** Engine + queue wired exactly the way main.ts wires them. */
 function harness(
 	paths: string[],
-	opts: { mtime?: number; api?: EngramApi; notesCap?: number; capGate?: NotesCapGate } = {},
+	opts: {
+		mtime?: number;
+		api?: EngramApi;
+		notesCap?: number;
+		foldersCap?: number;
+		capGate?: NotesCapGate;
+	} = {},
 ) {
-	const server = fakeServer(opts.notesCap);
+	const server = fakeServer(opts.notesCap, opts.foldersCap);
 	const { app, files } = makeVault(paths, opts.mtime);
 	const time = new ManualTimeProvider(5000);
 	const engine = new SyncEngine(
@@ -382,6 +397,69 @@ describe("(e) self-heal telemetry carries counts, never paths", () => {
 	});
 });
 
+describe("vault at the plan folder cap", () => {
+	const spread = (folders: number) =>
+		Array.from({ length: folders }, (_, i) => [`F${i}/a.md`, `F${i}/b.md`]).flat();
+
+	test("notes in folders the server has still go; the rest wait without a retry each", async () => {
+		const told: string[] = [];
+		const gate = new NotesCapGate(
+			() => 0,
+			(reason) => told.push(reason),
+		);
+		const h = harness([...spread(100), "root.md"], { foldersCap: 3, capGate: gate });
+		await h.join();
+		await h.engine.pushModifiedFiles();
+		for (let i = 0; i < 10; i++) {
+			h.advance(30_000);
+			await h.queue.tick();
+		}
+		await h.engine.pushModifiedFiles();
+		await h.engine.pushModifiedFiles();
+
+		const paths = [...h.server.paths()];
+		expect(new Set(paths.map(folderOf).filter(Boolean)).size).toBe(3);
+		expect(paths).toHaveLength(7); // both notes of each folder, and the root one
+		// 7 accepted + at most maxConcurrentPushes (5) refusals in flight.
+		expect(h.server.state.createCalls).toBeLessThanOrEqual(12);
+		expect(told).toEqual(["folders_cap_reached"]);
+		expect(gate.isCapClosed()).toBe(false);
+	});
+
+	test("a hold ends by itself, on a freed folder, and on a plan change, not on a freed note", () => {
+		let now = 0;
+		const gate = new NotesCapGate(() => now);
+		gate.hasFolder = (folder) => folder === "Known";
+		const trip = () => gate.trip("folders_cap_reached");
+		trip();
+		expect(["New", "Known", ""].map((f) => gate.holdsFolder(f))).toEqual([true, false, false]);
+		now = NOTES_CAP_HOLD_MS;
+		expect(gate.holdsFolder("New")).toBe(false);
+		for (const reopen of [() => gate.folderFreed(), () => gate.reset()]) {
+			trip();
+			gate.open();
+			expect(gate.holdsFolder("New")).toBe(true);
+			reopen();
+			expect(gate.holdsFolder("New")).toBe(false);
+		}
+	});
+
+	test("a refused empty folder holds empty folders alone", () => {
+		// A server from before the limit covered every folder says this too, and
+		// still takes notes in new folders.
+		const told: string[] = [];
+		const gate = new NotesCapGate(
+			() => 0,
+			(reason) => told.push(reason),
+		);
+		gate.trip("folder_limit", "Ideas");
+		gate.trip("folder_limit", "Plans");
+		expect(gate.holdsEmptyFolder("New")).toBe(true);
+		expect(gate.holdsFolder("New")).toBe(false);
+		expect(told).toEqual(["folder_limit"]);
+	});
+});
+
 describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 	test("creates past the cap stop after the first refusal instead of retrying per note", async () => {
 		const gate = new NotesCapGate(() => 0);
@@ -549,7 +627,7 @@ describe("note cap gate: lifecycle and every create path (round-3 review)", () =
 	test("a REST cap refusal (markdown over the CRDT size cap) trips the shared gate too", async () => {
 		const gate = new NotesCapGate(() => 0);
 		const pushNote = mock(async () => {
-			throw new LimitExceededError("notes_cap_reached", null, "notes_cap", 1, 1);
+			throw new LimitExceededError("notes_cap_exceeded", null, "notes_cap", 1, 1);
 		});
 		const h = harness(["Big/a.md", "Big/b.md", "Big/c.md"], {
 			api: makeApi({ pushNote }),
@@ -569,5 +647,245 @@ describe("note cap gate: lifecycle and every create path (round-3 review)", () =
 		// At most the concurrent first wave; the second sweep sends nothing.
 		expect(pushNote.mock.calls.length).toBe(calls);
 		expect(calls).toBeLessThanOrEqual(3);
+	});
+});
+
+describe("vault at the plan folder cap: releasing the hold", () => {
+	const refused402 = () =>
+		new LimitExceededError("folders_cap_exceeded", "u", "folders_cap", 3, 3);
+	const plan = (tier: string, t: number) =>
+		({
+			tier,
+			attachmentsTextOnly: false,
+			maxFileBytes: 1_000_000,
+			attachmentBytesCap: null,
+			updatedAt: t,
+		}) as any;
+
+	test("a file refused for its folder goes once there is room", async () => {
+		let room = false;
+		const pushAttachment = mock(async () => {
+			if (!room) throw refused402();
+			return { attachment: {} };
+		});
+		let now = 0;
+		const gate = new NotesCapGate(() => now);
+		const h = harness(["New/pic.png"], { api: makeApi({ pushAttachment }), capGate: gate });
+		await h.join();
+		h.engine.applyPlanState(plan("free", 0));
+		await h.engine.pushModifiedFiles();
+		room = true;
+		now += 24 * 3600_000;
+		gate.open();
+		h.engine.applyPlanState(plan("pro", 1));
+		await h.engine.waitForCapResync();
+		await h.engine.pushModifiedFiles();
+		await h.engine.selfHealSweep();
+		expect(pushAttachment.mock.calls.length).toBe(2);
+	});
+
+	test.each([
+		["an accepted folder delete", (e: any) => e.deleteFolderNow("Old")],
+		[
+			"a folder delete the server reports",
+			(e: any) =>
+				e.applyFolderChange({ id: "f1", parent_id: null, name: "Old", deleted: true }),
+		],
+	])("a refused file waits in the hold, and %s sends it", async (_, free) => {
+		let room = false;
+		const pushAttachment = mock(async () => {
+			if (!room) throw refused402();
+			return { attachment: {} };
+		});
+		const gate = new NotesCapGate(() => 0);
+		const h = harness(["New/pic.png"], {
+			api: makeApi({ pushAttachment, deleteFolder: mock(async () => ({})) }),
+			capGate: gate,
+		});
+		await h.join();
+		for (let i = 0; i < 3; i++) {
+			await h.engine.pushModifiedFiles();
+			await h.engine.flushQueue();
+		}
+		expect(pushAttachment.mock.calls.length).toBe(1);
+		expect(h.engine.issues.get("New/pic.png")?.category).toBe("folder_limit");
+
+		room = true;
+		h.engine.explicitFolders = {
+			has: (f: string) => f === "Old",
+			covers: (f: string) => f === "Old",
+			delete: async () => {},
+		} as any;
+		await free(h.engine);
+		// The delete starts the sweep itself.
+		while ((h.engine as any).pushModifiedInFlight) await (h.engine as any).pushModifiedInFlight;
+		expect(pushAttachment.mock.calls.length).toBe(2);
+		expect(h.engine.issues.get("New/pic.png")).toBeUndefined();
+	});
+
+	test("a REST note refused for its folder holds the others", async () => {
+		const pushNote = mock(async () => {
+			throw refused402();
+		});
+		const told: string[] = [];
+		const gate = new NotesCapGate(
+			() => 0,
+			(r) => told.push(r),
+		);
+		const h = harness(["Big/a.md", "Big/b.md", "Big/c.md"], {
+			api: makeApi({ pushNote }),
+			capGate: gate,
+		});
+		const huge = "x".repeat(4 * 1024 * 1024 + 1);
+		h.app.vault.read.mockImplementation(async () => huge);
+		h.app.vault.cachedRead.mockImplementation(async () => huge);
+		await h.join();
+		for (let i = 0; i < 5; i++) await h.engine.pushModifiedFiles();
+		expect(pushNote.mock.calls.length).toBeLessThanOrEqual(3);
+		expect(told).toEqual(["folders_cap_exceeded"]);
+	});
+
+	test("an upgrade sends the held notes at once", async () => {
+		const gate = new NotesCapGate(() => 0);
+		const h = harness(["A/1.md", "B/1.md", "C/1.md"], { foldersCap: 1, capGate: gate });
+		await h.join();
+		h.engine.applyPlanState(plan("free", 0));
+		await h.engine.pushModifiedFiles();
+		h.server.channel.crdtCreate = async (id, path) => {
+			h.server.created.set(id, path);
+			return { docId: id, seeded: false, genesisOutcome: null };
+		};
+		h.engine.applyPlanState(plan("pro", 1));
+		await h.engine.waitForCapResync();
+		expect(h.server.created.size).toBe(3);
+	});
+
+	test("a note in a folder only the server's list knows is not starved", async () => {
+		let now = 0;
+		const gate = new NotesCapGate(() => now);
+		const newOnes = Array.from({ length: 30 }, (_, i) => `N${i}/a.md`);
+		const h = harness([...newOnes, "Daily/today.md"], { capGate: gate });
+		// The server row for Daily outlives its last note; the manifest lists it.
+		h.engine.learnFolders([{ id: "f1", parent_id: null, name: "Daily" }]);
+		h.server.channel.crdtCreate = async (id, path) => {
+			if (!path.startsWith("Daily/"))
+				throw new Error(
+					`request failed: ${JSON.stringify({ reason: "folders_cap_reached", limit: 1 })}`,
+				);
+			h.server.created.set(id, path);
+			return { docId: id, seeded: false, genesisOutcome: null };
+		};
+		await h.join();
+		for (let day = 0; day < 200; day++) {
+			await h.engine.pushModifiedFiles();
+			now += NOTES_CAP_HOLD_MS;
+		}
+		expect([...h.server.paths()]).toEqual(["Daily/today.md"]);
+	});
+
+	test("a folder the server gets after the refusal is not held", async () => {
+		const gate = new NotesCapGate(() => 0);
+		const h = harness(["A/1.md", "B/1.md"], { foldersCap: 1, capGate: gate });
+		await h.join();
+		await h.engine.pushModifiedFiles();
+		expect(h.engine.capBlocksCreate("C/x.md")).toBe(true);
+		// Another device's note lands in C.
+		(h.engine as any).stampSyncedRow("C/remote.md", { hash: 1, version: 1, serverNote: true });
+		expect(h.engine.capBlocksCreate("C/x.md")).toBe(false);
+	});
+
+	test("deleting notes neither ends the hold nor tells again", async () => {
+		const told: string[] = [];
+		const gate = new NotesCapGate(
+			() => 0,
+			(r) => told.push(r),
+		);
+		const h = harness(["A/1.md", "B/1.md", "C/1.md"], { foldersCap: 1, capGate: gate });
+		await h.join();
+		await h.engine.pushModifiedFiles();
+		const send = makeCrdtOpSend({
+			channel: () => h.server.channel as any,
+			onCreated: () => {},
+			onTerminal: () => {},
+			capGate: gate,
+		});
+		for (let i = 0; i < 5; i++) {
+			await send({
+				id: `d${i}`,
+				kind: "delete",
+				docId: `x${i}`,
+				payload: {},
+				enqueuedAt: 0,
+				attempts: 0,
+			} as any);
+			await h.engine.pushModifiedFiles();
+		}
+		expect(told.length).toBe(1);
+	});
+
+	test("a refusal from the old vault does not hold the new one", async () => {
+		const told: string[] = [];
+		const gate = new NotesCapGate(
+			() => 0,
+			(r) => told.push(r),
+		);
+		let vault = "v1";
+		let fail!: (e: Error) => void;
+		const send = makeCrdtOpSend({
+			channel: () =>
+				({
+					crdtCreate: () =>
+						new Promise((_, rej) => {
+							fail = rej;
+						}),
+					crdtDeleteAcked: async () => ({ doc_id: "" }),
+				}) as any,
+			currentVaultId: () => vault,
+			onCreated: () => {},
+			onTerminal: () => {},
+			capGate: gate,
+		});
+		const p = send({
+			id: "a",
+			kind: "create",
+			docId: "a",
+			payload: { path: "N/a.md" },
+			enqueuedAt: 0,
+			attempts: 0,
+		} as any);
+		await Promise.resolve();
+		await Promise.resolve();
+		vault = "v2";
+		gate.reset();
+		fail(new Error('request failed: {"reason":"folders_cap_reached","limit":3}'));
+		await p;
+		expect(gate.holdsFolder("Anything")).toBe(false);
+	});
+
+	test("folders that cannot fit do not starve one that can", async () => {
+		let now = 0;
+		const gate = new NotesCapGate(() => now);
+		const deep = Array.from({ length: 6 }, (_, i) => `D${i}/x/y/a.md`);
+		const h = harness([...deep, "One/a.md"], { capGate: gate });
+		const rows = new Set<string>();
+		h.server.channel.crdtCreate = async (id, path) => {
+			const parts = path.split("/").slice(0, -1);
+			const need = parts
+				.map((_, i) => parts.slice(0, i + 1).join("/"))
+				.filter((p) => !rows.has(p));
+			if (rows.size + need.length > 2)
+				throw new Error(
+					`request failed: ${JSON.stringify({ reason: "folders_cap_reached", limit: 2 })}`,
+				);
+			for (const n of need) rows.add(n);
+			h.server.created.set(id, path);
+			return { docId: id, seeded: false, genesisOutcome: null };
+		};
+		await h.join();
+		for (let i = 0; i < 200; i++) {
+			await h.engine.pushModifiedFiles();
+			now += NOTES_CAP_HOLD_MS;
+		}
+		expect([...h.server.paths()]).toEqual(["One/a.md"]);
 	});
 });

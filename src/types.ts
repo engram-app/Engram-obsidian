@@ -551,6 +551,8 @@ export type SyncIssueCategory =
 	| "name_taken"
 	| "needs_pro"
 	| "quota"
+	/** Its folder would be one more than the plan allows. Held, then re-sent. */
+	| "folder_limit"
 	| "frontmatter"
 	| "blob_missing"
 	| "other";

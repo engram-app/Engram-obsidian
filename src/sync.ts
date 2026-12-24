@@ -49,14 +49,21 @@ import {
 	crdtOpRetryAfterMs,
 	type GenesisFrame,
 	isNameTaken,
-	LIMIT_REASONS,
 	type NotesCapGate,
+	planLimitOf,
 	TERMINAL_REASONS,
 } from "./crdt-op-dispatch";
 import type { CrdtOp } from "./crdt-op-queue";
 import { devLog } from "./dev-log";
 import { ECHO_COOLDOWN_MS } from "./echo-window";
-import { errMsg, isAlreadyGone, isHttpStatus, rateLimitOf, statusOf } from "./error-util";
+import {
+	errMsg,
+	errorBody,
+	isAlreadyGone,
+	isHttpStatus,
+	rateLimitOf,
+	statusOf,
+} from "./error-util";
 import type { ExplicitFolders } from "./explicit-folders";
 import {
 	BINARY_EXTENSIONS,
@@ -79,6 +86,7 @@ import {
 	movedBy,
 	parentFolder,
 	type StuckMove,
+	withAncestors,
 } from "./folder-ops";
 import { cleanFolderPath, movedPath } from "./folder-path";
 import {
@@ -88,6 +96,14 @@ import {
 	inboundPathProblem,
 	UnsafeInboundPathError,
 } from "./inbound-path-guard";
+
+/** Where a note lives now, seen from its old file. `synced`: what this device
+ *  last synced at the old path, when its bookkeeping has moved already. */
+interface MovedNote {
+	path: string;
+	noteId: string;
+	synced?: { text?: string; hash?: number };
+}
 
 /** A `stuckMoves` entry: the persisted shape keyed by `from`, plus whether it
  *  was restored from disk (checked against the file at its first retry). */
@@ -742,6 +758,12 @@ export type GateEvent =
 	| { op: "folder-create"; path: string; moved?: boolean }
 	| { op: "rename"; oldPath: string; path: string };
 
+/** Why `POST /folders` refused a folder (the `code` of a 422), or null. */
+function folderRefusalOf(e: unknown): string | null {
+	const code = isHttpStatus(e, 422) ? errorBody(e).code : null;
+	return typeof code === "string" ? code : null;
+}
+
 /** Re-key every path in `set` at or under folder `from` to the same place
  *  under `to`. */
 function rekeyUnder(set: Set<string>, from: string, to: string): void {
@@ -1231,7 +1253,13 @@ export class SyncEngine {
 					}
 				: null;
 		}
-		if ("capGate" in ports) this.notesCapGate = ports.capGate ?? null;
+		if ("capGate" in ports) {
+			this.notesCapGate = ports.capGate ?? null;
+			if (this.notesCapGate) {
+				this.notesCapGate.hasFolder = (folder) => this.serverHasFolder(folder);
+				this.notesCapGate.onFolderRefused = (folder) => this.markFolderRefused(folder);
+			}
+		}
 		if ("live" in ports) this.crdtLive = ports.live ?? null;
 		if ("liveBound" in ports) this.isLiveBound = ports.liveBound ?? (() => false);
 		if ("viewed" in ports) this.isViewed = ports.viewed ?? (() => false);
@@ -1653,11 +1681,13 @@ export class SyncEngine {
 	 *  unless this device already synced that text there. A CRDT note's recorded
 	 *  hash need not be the text on disk, so this can copy a synced note; it
 	 *  never loses an edit. Returns the text that is safe (for `trashKeeping`),
-	 *  or null when it could not be kept or the vault switched. */
+	 *  or null when it could not be kept or the vault switched.
+	 *  `movedTo`: where the note lives now, when `file` is its old copy. */
 	private async keepUnsyncedText(
 		path: string,
 		file: TFile,
 		switched: () => boolean,
+		movedTo?: MovedNote,
 	): Promise<string | null> {
 		let disk: string;
 		try {
@@ -1666,17 +1696,86 @@ export class SyncEngine {
 			rlog().warn("pull", `Kept ${noteRef(path)}, it cannot be read: ${errMsg(e, path)}`);
 			return null;
 		}
+		return (await this.keepText(path, disk, switched, movedTo)) ? disk : null;
+	}
+
+	/** `keepUnsyncedText` for text already read from `path`. Text the moved note
+	 *  holds is safe too, and a copy goes beside it. */
+	private async keepText(
+		path: string,
+		disk: string,
+		switched: () => boolean,
+		movedTo?: MovedNote,
+	): Promise<boolean> {
 		// The switch cleared the synced rows, so any text would read as unsynced
 		// and its copy would be uploaded to the new vault.
-		if (switched()) return null;
+		if (switched()) return false;
+		const hash = fnv1a(disk);
+		const syncedAt = (p: string) =>
+			this.baseStore?.get(p)?.content === disk || this.syncState.get(p)?.hash === hash;
 		const synced =
 			disk === "" ||
-			this.baseStore?.get(path)?.content === disk ||
-			this.syncState.get(path)?.hash === fnv1a(disk);
-		const kept =
+			syncedAt(path) ||
+			(movedTo !== undefined &&
+				(syncedAt(movedTo.path) ||
+					movedTo.synced?.text === disk ||
+					movedTo.synced?.hash === hash ||
+					(await this.noteHolds(movedTo, disk))));
+		if (switched()) return false;
+		return (
 			synced ||
-			(await this.keepConflictCopy(path, disk, "renamed-away file has unsynced text"));
-		return kept ? disk : null;
+			this.keepConflictCopy(
+				movedTo?.path ?? path,
+				disk,
+				"renamed-away file has unsynced text",
+				path,
+			)
+		);
+	}
+
+	/** True when the note's file, or its CRDT doc, holds `text`. An unreadable
+	 *  one answers false: the caller then keeps a copy. */
+	private async noteHolds(note: MovedNote, text: string): Promise<boolean> {
+		const holds = (t: string | undefined) =>
+			t === text || (t !== undefined && this.isCanvasPath(note.path) && sameCanvas(t, text));
+		const file = this.app.vault.getFileByPath(note.path);
+		try {
+			if (file && holds(await this.app.vault.read(file))) return true;
+			return holds(await this.crdt?.projectedText(note.noteId));
+		} catch {
+			return false;
+		}
+	}
+
+	/** The note at `file`'s path `from` lives at `note.path` now, where a file
+	 *  already is: keep what only the old file holds, then `trash` it. True when
+	 *  the old file is gone. When its text cannot be kept the file stays, as a
+	 *  stuck move: with an id-less row a manifest pass reads it as deleted on
+	 *  the server, and with neither a push uploads it as a second note. */
+	private async putAwayOldCopy(
+		from: string,
+		file: TFile,
+		note: MovedNote,
+		switched: () => boolean,
+		trash: (text: string) => Promise<void>,
+	): Promise<boolean> {
+		try {
+			const text = await this.keepUnsyncedText(from, file, switched, note);
+			if (switched()) return false;
+			if (text !== null) {
+				await trash(text);
+				return !switched();
+			}
+		} catch (e) {
+			this.files.clearMarker(from, "renamedAway");
+			rlog().warn("pull", `Old copy not put away (${noteRef(from)}): ${errMsg(e, from)}`);
+		}
+		if (switched()) return false;
+		if (!this.app.vault.getFileByPath(from)) return true;
+		await this.noteStuck(from, note.noteId, note.path);
+		if (switched()) return false;
+		this.dropPath(from);
+		return false;
 	}
 
 	async reconcileNoteIdMapFromManifest(): Promise<number> {
@@ -2304,7 +2403,71 @@ export class SyncEngine {
 	 *  A blocked untracked file stays untracked, so a sweep re-pushes it once
 	 *  the gate reopens. */
 	capBlocksCreate(path: string): boolean {
-		return !!this.notesCapGate?.isClosed() && !this.isTracked(path);
+		return this.createHeld(path, !!this.notesCapGate?.isClosed());
+	}
+
+	/** Whether a row-adding create for `path` waits: `closed`, or the folder cap
+	 *  holds the folder it is in. */
+	private createHeld(path: string, closed: boolean): boolean {
+		return (closed && !this.isTracked(path)) || this.folderHeld(path);
+	}
+
+	/** Whether the folder cap holds `path`, a note or a file: its folder would
+	 *  be a new one. A synced file is never held, moving it is not capped. */
+	private folderHeld(path: string): boolean {
+		return !!this.notesCapGate?.holdsFolder(parentFolder(path)) && !this.isTracked(path);
+	}
+
+	/** Every folder around a synced file. Only grows, but for a refusal. */
+	private readonly rowFolders = this.track(["vault"], new Set<string>());
+
+	/** Folders the server refused to make, the one refused longest ago first,
+	 *  with what this device knew of each then: a source that still said it was
+	 *  there was wrong, and is not believed until it changes. */
+	private readonly refusedFolders = this.track(
+		["vault"],
+		new Map<string, { id: string | null | undefined; listed: boolean }>(),
+	);
+
+	/** Whether the server has `folder`, as far as this device knows: around a
+	 *  synced file, on the explicit list, or in the server's folder index. */
+	private serverHasFolder(folder: string): boolean {
+		if (this.rowFolders.has(folder)) return true;
+		const refused = this.refusedFolders.get(folder);
+		if (!refused?.listed && this.explicitFolders?.covers(folder)) return true;
+		const id = this.folderOps.index.idFor(folder);
+		return id !== undefined && id !== refused?.id;
+	}
+
+	private markFolderRefused(folder: string): void {
+		this.rowFolders.delete(folder);
+		this.refusedFolders.delete(folder); // to the back of the line
+		this.refusedFolders.set(folder, {
+			id: this.folderOps.index.idFor(folder),
+			listed: this.explicitFolders?.covers(folder) ?? false,
+		});
+	}
+
+	/** The server has `folder`: something in it synced, or it was made. */
+	private folderLanded(folder: string): void {
+		if (this.rowFolders.has(folder)) return;
+		for (const p of withAncestors(folder)) {
+			this.rowFolders.add(p);
+			if (this.refusedFolders.delete(p)) this.notesCapGate?.folderAccepted();
+		}
+	}
+
+	/** The server freed a folder: send what the folder cap held, now. */
+	private folderFreed(): void {
+		if (this.notesCapGate?.folderFreed()) void this.runSelfHealSweep("folder deleted");
+	}
+
+	/** Hold what a plan-limit refusal covers. `folder` is the one the server
+	 *  would have had to make. False when `reason` is no plan limit. */
+	private tripPlanLimit(reason: string | null | undefined, folder: string): boolean {
+		if (!reason || !planLimitOf(reason)) return false;
+		this.notesCapGate?.trip(reason, folder);
+		return true;
 	}
 
 	/** A queued `crdt_create` for `path` waits while this device's own folder
@@ -2332,19 +2495,19 @@ export class SyncEngine {
 	 *  backoff's probe (its ack reopens bulk resends), and holding it let one
 	 *  bad note in the vault delay every new note for up to 10 min. */
 	private capHoldsNote(path: string): boolean {
-		return !!this.notesCapGate?.isCapClosed() && !this.isTracked(path);
+		return this.createHeld(path, !!this.notesCapGate?.isCapClosed());
 	}
 
 	/** Whether a BULK push (sweep, startup push) must hold `f`: the gate is
 	 *  closed and `f` would go out as a row-adding `crdt_create`. Attachments
-	 *  and REST-routed notes (canvas, oversized md) are not held; REST notes
-	 *  still meet the cap inside pushFile. */
+	 *  and REST-routed notes (canvas, oversized md) are held by the folder cap
+	 *  alone; REST notes still meet the note cap inside pushFile. */
 	private bulkCreateHeld(f: TFile): boolean {
 		const held =
-			!!this.notesCapGate?.isClosed() &&
-			!this.isTracked(f.path) &&
-			this.isCrdtEligible(f) &&
-			f.stat.size <= MAX_CRDT_NOTE_BYTES;
+			this.folderHeld(f.path) ||
+			(this.capBlocksCreate(f.path) &&
+				this.isCrdtEligible(f) &&
+				f.stat.size <= MAX_CRDT_NOTE_BYTES);
 		if (held) this.sweepWhenNamedHoldEnds(this.notesCapGate?.namedWaitMs());
 		return held;
 	}
@@ -3821,6 +3984,7 @@ export class SyncEngine {
 
 	private noteRowWrite(path: string): void {
 		this.rowWrittenAt.set(path, ++this.rowWriteSeq);
+		if (this.isTracked(path)) this.folderLanded(parentFolder(path));
 	}
 
 	/** Can the server PROVE it still holds the bytes we last uploaded for
@@ -4646,20 +4810,28 @@ export class SyncEngine {
 
 	/** Keep `text` beside `path` as a conflict copy (the keep-both of the
 	 *  load gate's open editor, or of a disk edit no merge can take), once: typing
-	 *  on in it goes into the same copy. False when it is kept nowhere. */
+	 *  on in it goes into the same copy. False when it is kept nowhere.
+	 *  `heldAt`: the file that holds the text, when that is not `path`. */
 	async keepConflictCopy(
 		path: string,
 		text: string,
 		why = "load gate: open editor diverged from the server",
+		heldAt = path,
 	): Promise<boolean> {
 		const normalized = normalizePath(path);
-		return this.keepBoth(normalized, why, () => this.keepHeldText(normalized, text));
+		return this.keepBoth(
+			normalized,
+			why,
+			() => this.keepHeldText(normalized, text),
+			normalizePath(heldAt),
+		);
 	}
 
 	private async keepBoth(
 		normalized: string,
 		why: string,
 		keep: () => Promise<string>,
+		heldAt = normalized,
 	): Promise<boolean> {
 		try {
 			const copy = await keep();
@@ -4673,7 +4845,7 @@ export class SyncEngine {
 				"conflict",
 				`${why}: keep-both copy failed for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
 			);
-			this.reportCopyFailed(normalized, e);
+			this.reportCopyFailed(heldAt, e);
 			return false;
 		}
 	}
@@ -5605,6 +5777,7 @@ export class SyncEngine {
 		// maps were missing from it (#1409); adding a field no longer requires
 		// remembering that this method exists.
 		this.sweep("vault");
+		this.notesCapGate?.resetFolders();
 		// The REST-replay gate describes the OLD vault's queue and server paths.
 		this.catchupPending = false;
 		this.catchupMisses = 0;
@@ -5655,7 +5828,7 @@ export class SyncEngine {
 	 *  active server vault inside the SyncPreviewModal so the next sync starts
 	 *  from a clean slate (lastSync empty, no stale per-file hashes). */
 	async resetForVaultChange(): Promise<void> {
-		this.notesCapGate?.reset(); // the cap belonged to the old vault's account
+		this.notesCapGate?.reset(); // the caps belonged to the old vault and its account
 		this.syncStateVaultId = this.settings.vaultId ?? null;
 		await this.wipePerVaultState();
 		devLog().log(
@@ -6084,14 +6257,21 @@ export class SyncEngine {
 
 	/** Those of `paths` that may become explicit folders on the server: not
 	 *  ignored, not machine-made, and not holding only files that do not sync
-	 *  (an unlisted dependency tree looks like that). `emptyOnly` also leaves
-	 *  out folders the server learns of through their notes. */
+	 *  (an unlisted dependency tree looks like that). A new file a plan cap
+	 *  holds back counts as one that does not sync: it makes its folder itself
+	 *  once it goes. `emptyOnly` also leaves out folders the server learns of
+	 *  through their notes. */
 	private uploadableFolders(
 		paths: Iterable<string>,
 		emptyOnly = false,
 		folderAt: (path: string) => unknown = (p) => this.app.vault.getAbstractFileByPath(p),
 	): string[] {
-		const contents = folderContents((f) => this.isSyncable(f) && !this.skipsUpload(f.path));
+		const contents = folderContents(
+			(f) =>
+				this.isSyncable(f) &&
+				!this.skipsUpload(f.path) &&
+				!(this.isBinaryFile(f) ? this.folderHeld(f.path) : this.capHoldsNote(f.path)),
+		);
 		return [...paths].filter((p) => {
 			if (this.shouldIgnore(p) || this.machineFolder(p)) return false;
 			const folder = folderAt(p);
@@ -7522,15 +7702,28 @@ export class SyncEngine {
 	 *  now-empty parent folders, and drop its sync/merge-base state. This
 	 *  four-line block existed verbatim at three sites plus partial variants.
 	 *  `dropBase` is false only for attachments, which have no merge base.
-	 *  `seq` is the server tombstone's, when known (`serverTombstones`). */
+	 *  `seq` is the server tombstone's, when known (`serverTombstones`).
+	 *  `kept` is the text already known to be safe (`keepUnsyncedText`): an edit
+	 *  saved since goes to a copy at `kept.copyAt` first. Does nothing more once
+	 *  `kept.switched`. */
 	private async applyRemoteRemoval(
 		file: TAbstractFile,
-		opts?: { dropBase?: boolean; seq?: number },
+		opts?: {
+			dropBase?: boolean;
+			seq?: number;
+			kept?: { text: string; copyAt: string; switched: () => boolean };
+		},
 	): Promise<void> {
 		const normalized = normalizePath(file.path);
 		this.noteServerTombstone(normalized, opts?.seq);
-		await this.trashRemotelyDeleted(file);
-		await this.removeEmptyFolders(normalized);
+		if (opts?.kept && file instanceof TFile) {
+			const { text, copyAt, switched } = opts.kept;
+			await this.trashKeeping(file, text, copyAt, switched);
+			if (switched()) return;
+		} else {
+			await this.trashRemotelyDeleted(file);
+			await this.removeEmptyFolders(normalized);
+		}
 		this.dropPath(normalized, opts);
 		this.heldCopies.delete(normalized); // a note made here again is another note
 	}
@@ -8730,6 +8923,7 @@ export class SyncEngine {
 			// Folder delete stays per note until the deletes overhaul (parked).
 			index.remove(change.id);
 			this.persistGateJournalSoon();
+			this.folderFreed();
 			return;
 		}
 		const { from, to } = at ?? this.folderMovePaths(change);
@@ -9071,7 +9265,9 @@ export class SyncEngine {
 		const file = this.app.vault.getFileByPath?.(from);
 		if (!file || (!id && !this.isBinaryFile(file))) return;
 		try {
+			const switched = this.vaultFence();
 			const hash = await this.stuckHash(file);
+			if (switched()) return;
 			this.stuckMoves.set(normalizePath(from), {
 				id,
 				...(id === null ? { to: normalizePath(to) } : {}),
@@ -9101,12 +9297,13 @@ export class SyncEngine {
 		if (this.stuckMoves.delete(normalizePath(path))) this.persistGateJournalSoon();
 	}
 
-	/** Drop the "could not move" Sync Center card a stuck attachment raised at
-	 *  the retry cap (`resolveStuckAttachment`), once its record is done with:
-	 *  it must not outlive the file. Only stuck moves record `conflict`. */
+	/** Drop the Sync Center card of a stuck file once its record is done with:
+	 *  it must not outlive the file. `conflict` is an attachment's at the retry
+	 *  cap (`resolveStuckAttachment`), `copy_failed` a note's (`keepText`). */
 	private clearStuckIssue(path: string): void {
 		const p = normalizePath(path);
-		if (this.issues.get(p)?.category === "conflict") this.issues.clear(p);
+		const card = this.issues.get(p)?.category;
+		if (card === "conflict" || card === "copy_failed") this.issues.clear(p);
 	}
 
 	private stuckRetry: Promise<void> | null = null;
@@ -9123,7 +9320,10 @@ export class SyncEngine {
 	private async resolveStuckMoves(): Promise<void> {
 		for (const [from, rec] of [...this.stuckMoves]) {
 			try {
-				if (await this.resolveStuckMove(from, rec)) this.stuckMoves.delete(from);
+				if (await this.resolveStuckMove(from, rec)) {
+					this.stuckMoves.delete(from);
+					this.clearStuckIssue(from);
+				}
 			} catch (e) {
 				rlog().warn(
 					"pull",
@@ -9163,13 +9363,15 @@ export class SyncEngine {
 				"pull",
 				`Stuck move gave up after ${rec.tries} tries: ${noteRef(from)} -> ${noteRef(to)}, keeping it as a conflict copy`,
 			);
-			await this.writeDriftConflictCopy(to, text);
+			await this.keepHeldText(to, text);
 			await this.trashKeeping(file, text, to);
 			return true;
 		}
 		const same = at instanceof TFile && (await this.app.vault.read(at)) === text;
 		if (!same) {
-			const copy = await this.writeDriftConflictCopy(to, text);
+			// The copy already made for this text, when an earlier try made one:
+			// the trash below can fail on every retry.
+			const copy = await this.keepHeldText(to, text);
 			rlog().warn(
 				"pull",
 				`Stuck move: ${noteRef(to)} is taken, kept the old file as ${noteRef(copy)}`,
@@ -9741,6 +9943,13 @@ export class SyncEngine {
 				owe(paths.slice(i));
 				return { landed };
 			}
+			// At the folder cap each would be refused: `seedEmptyFolders` sends
+			// them once the hold ends.
+			if (this.notesCapGate?.foldersHeld()) {
+				const go = paths.slice(i).filter((p) => !this.notesCapGate?.holdsEmptyFolder(p));
+				paths.splice(i, paths.length - i, ...go);
+				if (go.length === 0) break;
+			}
 			const batched = !this.folderBatchMissing && paths.length - i > 1;
 			const taken = paths.slice(i, i + (batched ? MAX_BATCH_FOLDERS : 1));
 			const chunk = taken.filter(stays);
@@ -9755,8 +9964,9 @@ export class SyncEngine {
 			try {
 				let ok = chunk;
 				let unsent = 0;
+				let capped = false;
 				if (batched) {
-					({ ok, unsent } = await this.postFolderBatch(chunk, switched));
+					({ ok, unsent, capped } = await this.postFolderBatch(chunk, switched));
 					// Old backend: what the probe did not cover goes one by one.
 					i -= unsent;
 				} else {
@@ -9771,8 +9981,10 @@ export class SyncEngine {
 				const accepted = new Set(ok);
 				for (const p of answered) {
 					this.failedFolderCreates.delete(p);
-					if (accepted.has(p)) this.refusedFolderCreates.delete(p);
-					else this.refusedFolderCreates.add(p);
+					if (accepted.has(p)) {
+						this.refusedFolderCreates.delete(p);
+						this.folderLanded(p);
+					} else if (!capped) this.refusedFolderCreates.add(p);
 				}
 				// A folder made again at the same path since is queued: it stays.
 				const here = (p: string) => stays(p) || this.queuedFolderCreates.has(p);
@@ -9800,11 +10012,12 @@ export class SyncEngine {
 				// A 422 is the server refusing the name for good: never retried.
 				const c = categorizeError(e);
 				const terminal = c.terminal || c.status === 422;
+				const capped = this.tripPlanLimit(folderRefusalOf(e), head);
 				const failed = limited ? [...chunk, ...paths.slice(i)] : chunk;
 				if (terminal) {
 					for (const p of failed) {
 						this.failedFolderCreates.delete(p);
-						if (c.status === 422) this.refusedFolderCreates.add(p);
+						if (c.status === 422 && !capped) this.refusedFolderCreates.add(p);
 					}
 				} else owe(failed);
 				if (limited) return { landed, limited };
@@ -9826,36 +10039,61 @@ export class SyncEngine {
 	 *  A 422 on the probe also proves the vault exists: that one folder is
 	 *  refused for good, the rest still go singly. No probe once the vault
 	 *  switched: the api targets the CURRENT vault, so it would create the
-	 *  old vault's folder in the new one. */
+	 *  old vault's folder in the new one.
+	 *
+	 *  `capped`: the folder limit refused some, so none of the refused is
+	 *  refused for good. */
 	private async postFolderBatch(
 		chunk: string[],
 		switched: () => boolean,
-	): Promise<{ ok: string[]; unsent: number }> {
+	): Promise<{ ok: string[]; unsent: number; capped: boolean }> {
 		try {
 			// `rejected`: inputs the server stored nothing for (they sanitize to
 			// the root), terminal like a single create's 422.
 			const resp = await this.api.createFolders(chunk);
-			const rejected = new Set(resp?.rejected ?? []);
-			return { ok: chunk.filter((p) => !rejected.has(p)), unsent: 0 };
+			const refused = resp?.rejected ?? [];
+			const rejected = new Set(refused);
+			const ok = chunk.filter((p) => !rejected.has(p));
+			const last = refused[refused.length - 1];
+			const capped = last !== undefined && !switched() && (await this.isFolderCapped(last));
+			return { ok, unsent: 0, capped };
 		} catch (e) {
 			const first = chunk[0];
 			if (first === undefined || !isHttpStatus(e, 404) || switched()) throw e;
 			let ok = [first];
+			let capped = false;
 			try {
 				const resp = await this.api.createFolder(first);
 				if (!switched()) this.learnFolderChain(resp?.folders);
 			} catch (probe) {
 				if (!isHttpStatus(probe, 422)) throw probe;
 				ok = [];
+				if (!switched()) capped = this.tripPlanLimit(folderRefusalOf(probe), first);
 				rlog().warn(
 					"push",
 					`createFolder("${noteRef(first)}") refused: ${errMsg(probe, first)}`,
 				);
 			}
-			if (switched()) return { ok, unsent: chunk.length - 1 };
+			if (switched()) return { ok, unsent: chunk.length - 1, capped };
 			this.folderBatchMissing = true;
 			rlog().info("push", "POST /folders/batch missing (older backend): creating singly");
-			return { ok, unsent: chunk.length - 1 };
+			return { ok, unsent: chunk.length - 1, capped };
+		}
+	}
+
+	/** A batch reply names the folders it rejected, not why. The server lists
+	 *  the ones over the folder limit last, so a single create of the last tells
+	 *  whether the limit was reached. True also when it cannot tell: unlike a
+	 *  refusal for good, that is asked again. */
+	private async isFolderCapped(last: string): Promise<boolean> {
+		if (!this.notesCapGate) return false;
+		const switched = this.vaultFence();
+		try {
+			await this.api.createFolder(last);
+			return true;
+		} catch (e) {
+			if (switched()) return false;
+			return this.tripPlanLimit(folderRefusalOf(e), last) || !isHttpStatus(e, 422);
 		}
 	}
 
@@ -9968,10 +10206,12 @@ export class SyncEngine {
 		}
 
 		const write = this.beginFolderWrite(key, false);
+		const switched = this.vaultFence();
 		try {
 			await this.api.deleteFolder(path);
 			this.failedFolderDeletes.delete(key);
 			this.endFolderWrite(write, true);
+			if (!switched()) this.folderFreed();
 		} catch (e) {
 			this.endFolderWrite(write, false);
 			// The server still lists the marker; remember it so the next pull does
@@ -10002,6 +10242,7 @@ export class SyncEngine {
 			if (this.explicitFolders?.has(path)) continue; // already tracked
 			if (this.droppedExplicitFolders.has(path)) continue; // the server just dropped it
 			if (this.refusedFolderCreates.has(path)) continue; // the server said no
+			if (this.notesCapGate?.holdsEmptyFolder(path)) continue; // no room for it yet
 			if (this.isCreatingFolder(path)) continue; // about to be sent
 			untracked.set(path, f);
 		}
@@ -10032,7 +10273,7 @@ export class SyncEngine {
 		// it goes back.
 		const kept = new Set<string>();
 		const keep = (path: string) => {
-			for (let p = path; p && !kept.has(p); p = parentFolder(p)) kept.add(p);
+			for (const p of withAncestors(path)) kept.add(p);
 		};
 		for (const [p, holds] of checked) if (holds) keep(p);
 		for (const p of this.droppedExplicitFolders) {
@@ -10154,17 +10395,18 @@ export class SyncEngine {
 					lastFailedAt: now,
 					attempts: 1,
 				});
-				if (issueDisposition(gate.category) === "informational") {
-					this.attachmentLimitedThisBatch += 1;
-				} else {
-					this.failuresThisBatch += 1;
-					this.firstFailureMessageThisBatch ??= gate.message;
-					this.firstFailureCategoryThisBatch ??= gate.category;
-				}
+				this.tallyIssue(gate.category, gate.message);
 				devLog().log("push", `skip (pre-gate ${gate.category}): ${file.path}`);
 				report?.({ kind: "refused" });
 				return false;
 			}
+		}
+		// Held by the folder cap, like a note: untracked, so a sweep sends it
+		// once the hold ends.
+		if (this.isBinaryFile(file) && this.folderHeld(file.path)) {
+			devLog().log("push", `hold (folder limit): ${file.path}`);
+			report?.({ kind: "refused" });
+			return false;
 		}
 
 		// Echo FILTER for notes, ABOVE the push slot (#426). Materialising a pulled
@@ -10825,11 +11067,10 @@ export class SyncEngine {
 							report?.({ kind: "refused" });
 							return false;
 						}
-						// Plan note cap: close the shared gate so no other create is
+						// A plan cap: close the shared gate so no other create it covers is
 						// sent, and do NOT enqueue a retry. Each queued retry used to
 						// rediscover the cap on its own (prod 2026-10-17 retry storm).
-						if (createReason && LIMIT_REASONS.has(createReason)) {
-							this.notesCapGate?.trip(createReason);
+						if (this.tripPlanLimit(createReason, parentFolder(pushedPath))) {
 							// Not under an id from an earlier session: the server may have
 							// deleted that note, and the mark would keep the id
 							// (`resendUnprovenNotes` gives an unmarked note a fresh one).
@@ -10917,27 +11158,19 @@ export class SyncEngine {
 					});
 					return false;
 				}
-				let resp: Awaited<ReturnType<EngramApi["pushNote"]>>;
-				try {
-					const ctime = fileTimes(file).ctime;
-					resp =
-						ctime === undefined
-							? await this.api.pushNote(pushedPath, content, mtime)
-							: await this.api.pushNote(
-									pushedPath,
-									content,
-									mtime,
-									undefined,
-									undefined,
-									undefined,
-									ctime,
-								);
-				} catch (e) {
-					if (e instanceof LimitExceededError && LIMIT_REASONS.has(e.reason)) {
-						this.notesCapGate?.trip(e.reason);
-					}
-					throw e;
-				}
+				const ctime = fileTimes(file).ctime;
+				const resp =
+					ctime === undefined
+						? await this.api.pushNote(pushedPath, content, mtime)
+						: await this.api.pushNote(
+								pushedPath,
+								content,
+								mtime,
+								undefined,
+								undefined,
+								undefined,
+								ctime,
+							);
 				if (switched()) return false;
 				if ("conflict" in resp) {
 					// Unconditional push (no version) never conflicts server-side; guard
@@ -11031,6 +11264,11 @@ export class SyncEngine {
 			this.goOnline();
 		} catch (e) {
 			report?.({ kind: "failed", error: e });
+			if (e instanceof LimitExceededError && planLimitOf(e.reason)) {
+				// The caps belong to the vault it was sent to.
+				if (switched()) return false;
+				this.tripPlanLimit(e.reason, parentFolder(pushedPath));
+			}
 			const msg = errMsg(e, file.path);
 			const classified = categorizeError(e);
 			// Attachments only: a note's queue entry carries crdt/noteId fields
@@ -11052,9 +11290,12 @@ export class SyncEngine {
 			}
 			// Plan-limit 402s (needs_pro, quota) are expected Free-tier outcomes,
 			// not programming errors — don't pollute the dev console. Gate by
-			// disposition so both informational reasons stay quiet; other
-			// categories keep the error log for triage.
-			if (issueDisposition(classified.category) !== "informational") {
+			// disposition so both informational reasons stay quiet, and the folder
+			// limit with them; other categories keep the error log for triage.
+			if (
+				issueDisposition(classified.category) !== "informational" &&
+				classified.category !== "folder_limit"
+			) {
 				// biome-ignore lint/suspicious/noConsole: error boundary
 				console.error("Engram Sync: failed to push %s", file.path, e);
 			}
@@ -11074,18 +11315,16 @@ export class SyncEngine {
 				lastFailedAt: now,
 				attempts: 1,
 			});
+			if (classified.category === "folder_limit") {
+				// Held, not failed: the self-heal sweep sends the untracked file
+				// once the hold ends.
+				rlog().info("push", `Held at the folder limit: ${noteRef(file.path)}`);
+				return false;
+			}
 			const attempts = this.issues.get(file.path)?.attempts ?? 1;
-			if (issueDisposition(classified.category) === "informational") {
-				// Plan-limit skip (needs_pro, quota): tally as "skipped", not failed.
-				// Drives the batched session toast (drained by pushAll /
-				// pushModifiedFiles) and the progress "skipped" count.
-				this.attachmentLimitedThisBatch += 1;
-			} else if (!(isHttpStatus(e, 426) && isUpgradeRequired())) {
-				// Tally for the batched "N files failed to sync" Notice. Not while
-				// the version floor refuses us: the update banner owns that.
-				this.failuresThisBatch += 1;
-				this.firstFailureMessageThisBatch ??= classified.userMessage;
-				this.firstFailureCategoryThisBatch ??= classified.category;
+			// Not while the version floor refuses us: the update banner owns that.
+			if (!(isHttpStatus(e, 426) && isUpgradeRequired())) {
+				this.tallyIssue(classified.category, classified.userMessage);
 			}
 			devLog().log("error", `push failed: ${file.path} — ${msg} (${classified.category})`);
 			rlog().error(
@@ -11146,6 +11385,22 @@ export class SyncEngine {
 			this.emitStatus();
 		}
 		return success;
+	}
+
+	/** Count a refused or failed file for the batch's one Notice. A plan-limit
+	 *  skip (needs_pro, quota) counts as skipped: it drives the session toast
+	 *  (drained by pushAll / pushModifiedFiles) and the progress count. The
+	 *  rest count for "N files failed to sync", but for the folder limit: the
+	 *  gate tells about that one. */
+	private tallyIssue(category: SyncIssueCategory, userMessage: string): void {
+		if (category === "folder_limit") return;
+		if (issueDisposition(category) === "informational") {
+			this.attachmentLimitedThisBatch += 1;
+			return;
+		}
+		this.failuresThisBatch += 1;
+		this.firstFailureMessageThisBatch ??= userMessage;
+		this.firstFailureCategoryThisBatch ??= category;
 	}
 
 	/** True iff the issue store already has a parked *informational* entry for this
@@ -11440,9 +11695,9 @@ export class SyncEngine {
 		this.planState = next;
 		this.onPlanStatePersist?.(next);
 		if (tierChanged && this.notesCapGate) {
-			// The note cap moved with the tier. Upload what the gate held now,
+			// The caps moved with the tier. Upload what the gate held now,
 			// not after the 10 min hold plus the next sweep tick.
-			const held = this.notesCapGate.isClosed();
+			const held = this.notesCapGate.isClosed() || this.notesCapGate.foldersHeld();
 			this.notesCapGate.reset();
 			// Skipped (idle) if a push is mid-flight: the periodic sweep then
 			// picks the held files up, since the gate is already open.
@@ -14245,7 +14500,8 @@ export class SyncEngine {
 				// Trash it like a normal delete: trashRemotelyDeleted marks
 				// remotelyDeleted so this device's own vault-delete event is
 				// echo-suppressed and never re-pushed. A rename changes no content,
-				// so the bytes are preserved at the new path — no drift keep-both copy.
+				// but this device may have: an edit that never synced is only in the
+				// old file, so it goes to a conflict copy first (#840).
 				const existing = this.app.vault.getFileByPath(normalized);
 				// The id has moved to `relocatedPath`. If nothing is there yet, this
 				// file IS the note -- move it rather than destroying it and leaving
@@ -14270,7 +14526,9 @@ export class SyncEngine {
 						return;
 					}
 				}
-				if (existing) {
+				const switched = this.vaultFence();
+				const to = normalizePath(relocatedPath);
+				const trash = async (text?: string) => {
 					// Carry the merge base to the note's new home BEFORE trashing the
 					// old file. This is the only point that knows both paths: the
 					// vault delete event this trash fires reaches `handleDelete`
@@ -14279,7 +14537,7 @@ export class SyncEngine {
 					// new path and the next divergence resolves by writing a conflict
 					// copy -- the same failure the mover's own base carry exists to
 					// prevent, one branch over.
-					this.baseStore?.rename(normalized, normalizePath(relocatedPath));
+					this.baseStore?.rename(normalized, to);
 					// Carry "this is a rename's old leg" across the trash boundary.
 					// applyRemoteRemoval fires a vault delete event, and handleDelete
 					// cannot otherwise tell it apart from a note genuinely dying — so
@@ -14289,14 +14547,25 @@ export class SyncEngine {
 					// revive a destroyed Y.Doc), which is the live half of the
 					// 2026-08-18 "rename lands, then typing stops syncing" report.
 					this.files.mark(normalized, "renamedAway", ECHO_COOLDOWN_MS);
-					await this.applyRemoteRemoval(existing, { seq: event.seq });
+					await this.applyRemoteRemoval(existing as TFile, {
+						seq: event.seq,
+						kept: text === undefined ? undefined : { text, copyAt: to, switched },
+					});
+				};
+				let gone = true;
+				// Attachments: binary read as text matches no recorded hash.
+				if (existing && this.isBinaryPath(normalized)) await trash();
+				else if (existing) {
+					const note = { path: to, noteId: roomId as string };
+					gone = await this.putAwayOldCopy(normalized, existing, note, switched, trash);
 				}
+				if (switched()) return;
 				// Only clear a stale old-path→id mapping if one still points at the
 				// relocated room; leave the id's room mapping (new path) intact.
 				if (this.noteIdMap?.get(normalized) === roomId) this.noteIdMap.delete(normalized);
 				rlog().info(
 					"ws",
-					`Delete is rename old-leg (id relocated to ${noteRef(relocatedPath)}); old path trashed, room preserved: ${noteRef(normalized)}`,
+					`Delete is rename old-leg (id relocated to ${noteRef(relocatedPath)}); old path ${gone ? "trashed" : "kept"}, room preserved: ${noteRef(normalized)}`,
 				);
 				return;
 			}
@@ -14809,6 +15078,19 @@ export class SyncEngine {
 	 *  note that reuses the same id in the new one. */
 	private lastRelocationTs = this.track(["vault", "destroy"], new Map<string, number>());
 
+	/** True when a file at `path` holds more than whitespace. An unreadable one
+	 *  answers false: the caller then writes the note there, and losing the body
+	 *  is the worse failure. */
+	private async holdsContent(path: string): Promise<boolean> {
+		const file = this.app.vault.getAbstractFileByPath(path);
+		if (!(file instanceof TFile)) return false;
+		try {
+			return (await this.app.vault.cachedRead(file)).trim() !== "";
+		} catch {
+			return false;
+		}
+	}
+
 	private async moveIfIdRelocated(id: string, newPath: string, eventTs?: number): Promise<void> {
 		// A refused server path is not followed: the note stays where it is.
 		// Checked before any re-key, since the rename below would be refused
@@ -14911,6 +15193,12 @@ export class SyncEngine {
 			this.pendingOrphanSweep.add(normalizePath(priorPath));
 			return;
 		}
+		// What this device last synced at the old path. The moves below drop it
+		// when the new path already has a row or base of its own.
+		const synced = {
+			text: this.baseStore?.get(normalizePath(priorPath))?.content,
+			hash: this.syncState.get(normalizePath(priorPath))?.hash,
+		};
 		this.noteIdMap?.rename(priorPath, newPath);
 		// Carry the merge base WITH the note, exactly as the local rename leg does
 		// (`handleRename` → `baseStore.rename` + `dropPath(dropBase: false)`).
@@ -15013,7 +15301,29 @@ export class SyncEngine {
 			// still flush the content we read; a failed read means no local
 			// content — fall through to the caller's isSynced-gated
 			// materializeRelocated backstop.
+			const from = normalizePath(priorPath);
+			const note = { path: normalizePath(newPath), noteId: id, synced };
+			const redirectLeaves = () => {
+				const newFile = this.app.vault.getAbstractFileByPath(note.path);
+				if (!(newFile instanceof TFile)) return;
+				for (const leaf of leavesToRedirect) void leaf.openFile(newFile);
+			};
 			try {
+				// The note already has its text at the new path, so the old file's
+				// is not flushed there: an edit that never synced is only here
+				// (#840).
+				if (await this.holdsContent(note.path)) {
+					const gone = await this.putAwayOldCopy(from, oldFile, note, switched, (text) =>
+						this.trashKeeping(oldFile, text, note.path, switched),
+					);
+					if (switched()) return;
+					rlog().info(
+						"pull",
+						`Id-keyed move: ${noteRef(newPath)} already holds content, old file ${gone ? "trashed" : "kept"}: ${noteRef(priorPath)} (id=${id})`,
+					);
+					if (gone) redirectLeaves();
+					return;
+				}
 				// Read before trashing — the content must be captured while the
 				// file still exists at its old location.
 				const content = await this.app.vault.cachedRead(oldFile);
@@ -15022,6 +15332,9 @@ export class SyncEngine {
 				} catch {
 					// Already gone — the concurrent tombstone won the race.
 				}
+				// Before the flush, which can write the doc's own text instead of this
+				// one, or record this one as synced though the server never got it.
+				await this.keepText(from, content, switched, note);
 				// CREATE-ONLY GUARD (final review CRITICAL-1): the cachedRead/
 				// trashFile awaits above are a suspend window. flushFromCrdt's
 				// modify-if-exists semantics would overwrite content a CONCURRENT
@@ -15044,15 +15357,6 @@ export class SyncEngine {
 				// "Exists" is not "has content". Yielding to a non-empty target keeps
 				// the original protection intact.
 				const existingAtNew = this.app.vault.getAbstractFileByPath(normalizePath(newPath));
-				let existingBody: string | null = null;
-				if (existingAtNew instanceof TFile) {
-					try {
-						existingBody = await this.app.vault.cachedRead(existingAtNew);
-					} catch {
-						// Unreadable — treat as "holds nothing worth keeping" so the
-						// flush proceeds. Losing the body is the worse failure.
-					}
-				}
 				if (existingAtNew && !(existingAtNew instanceof TFile)) {
 					// A folder squatting the note path: not ours to overwrite, and
 					// flushFromCrdt would fail on it. Same skip as before.
@@ -15060,7 +15364,7 @@ export class SyncEngine {
 						"pull",
 						`Id-keyed move: skipping disk flush for ${noteRef(newPath)} — a non-file already occupies the path`,
 					);
-				} else if (existingBody !== null && existingBody.trim() !== "") {
+				} else if (await this.holdsContent(note.path)) {
 					rlog().info(
 						"pull",
 						`Id-keyed move: skipping stale disk flush for ${noteRef(newPath)} — already holds content (a concurrent flush won the race)`,
@@ -15076,12 +15380,7 @@ export class SyncEngine {
 				// leaf reference was captured before the trash on purpose (see
 				// above) — re-deriving "which leaf was on oldFile" here would find
 				// nothing, because Obsidian has typically already reassigned it.
-				if (leavesToRedirect.length > 0) {
-					const newFile = this.app.vault.getAbstractFileByPath(normalizePath(newPath));
-					if (newFile instanceof TFile) {
-						for (const leaf of leavesToRedirect) void leaf.openFile(newFile);
-					}
-				}
+				redirectLeaves();
 			} catch (e) {
 				rlog().warn(
 					"pull",
@@ -17521,6 +17820,7 @@ export class SyncEngine {
 					this.failedFolderDeletes.delete(cleanFolderPath(name));
 					await this.explicitFolders.delete(name);
 					this.endFolderWrite(write, true);
+					if (!switched()) this.folderFreed();
 					reportFolderDeleteCleared(this.failedFolderDeletes.size);
 				} catch (e) {
 					this.endFolderWrite(write, false);
@@ -17637,10 +17937,10 @@ export class SyncEngine {
 	 *  switch. */
 	private droppedExplicitFolders = this.track(["vault", "destroy"], new Set<string>());
 
-	/** Folders the server refused for good (a plan's folder limit, a name it
-	 *  does not take). `seedEmptyFolders` runs on every catch-up and would send
-	 *  all of them again. Until a restart, a vault switch or a create that
-	 *  lands: the limit can lift. */
+	/** Folders the server refused for good (a name it does not take).
+	 *  `seedEmptyFolders` runs on every catch-up and would send all of them
+	 *  again. Until a restart, a vault switch or a create that lands. The
+	 *  folder limit lifts, so it holds them in the gate instead. */
 	private refusedFolderCreates = this.track(["vault", "destroy"], new Set<string>());
 
 	/** Apply the pending batch-rename leaves against the fresh list: skipped
@@ -18140,18 +18440,22 @@ export class SyncEngine {
 	 *  crdt_create is still pending in the op queue is left to the queue: the
 	 *  queue delivers it, and if it ever DROPS it the file is still untracked,
 	 *  so the next sweep picks it up. Pushing it here too would double every
-	 *  create on exactly the slow uplink that held them. */
+	 *  create on exactly the slow uplink that held them.
+	 *
+	 *  Files whose folder the server refused go last, the one refused longest
+	 *  ago first: each folder hold ends with room for a few tries, and the same
+	 *  few in front would starve one that fits. */
 	private pushCandidates(sinceMs: number): TFile[] {
-		return this.app.vault.getFiles().filter((f: TFile) => {
+		const files = this.app.vault.getFiles().filter((f: TFile) => {
 			if (!this.isSyncable(f) || this.skipsUpload(f.path)) return false;
 			if (!this.isTracked(f.path)) {
 				// The server deleted this path after the row we held, and the file
 				// was not touched since: a copy the delete failed to remove, never a
 				// new file. Uploading it re-creates what the server deleted.
 				if (this.isServerDeletedCopy(f)) return false;
-				// At the note cap, or under the create backoff, an untracked file
-				// that would go out as a crdt_create is held: skip it here, before
-				// pushFile reads it. Attachments and REST-routed notes are not.
+				// At a plan cap, or under the create backoff, an untracked file
+				// may be held (`bulkCreateHeld`): skip it here, before pushFile
+				// reads it.
 				if (this.bulkCreateHeld(f)) return false;
 				const id = this.noteIdMap?.get(f.path);
 				return !(id && this.crdtHasPendingOp?.(id));
@@ -18166,6 +18470,10 @@ export class SyncEngine {
 			}
 			return f.stat.mtime > sinceMs;
 		});
+		if (this.refusedFolders.size === 0) return files;
+		const turn = new Map([...this.refusedFolders.keys()].map((folder, i) => [folder, i + 1]));
+		const turnOf = (f: TFile) => turn.get(parentFolder(f.path)) ?? 0;
+		return files.sort((a, b) => turnOf(a) - turnOf(b));
 	}
 
 	/** Files modified before this are the startup push's job (it runs
@@ -18966,13 +19274,7 @@ export class SyncEngine {
 			lastFailedAt: now,
 			attempts: 1,
 		});
-		if (issueDisposition(classified.category) === "informational") {
-			this.attachmentLimitedThisBatch += 1;
-		} else {
-			this.failuresThisBatch += 1;
-			this.firstFailureMessageThisBatch ??= classified.userMessage;
-			this.firstFailureCategoryThisBatch ??= classified.category;
-		}
+		this.tallyIssue(classified.category, classified.userMessage);
 		await this.queue.dequeue(entry);
 	}
 
@@ -19065,6 +19367,14 @@ export class SyncEngine {
 		this.emitStatus();
 	}
 
+	/** The folder cap holds this queued upload: leave it to the self-heal sweep,
+	 *  which sends the untracked file once the hold ends. */
+	private async dequeueFolderHeld(entry: QueueEntry): Promise<boolean> {
+		if (!this.folderHeld(normalizePath(entry.path))) return false;
+		await this.queue.dequeue(entry);
+		return true;
+	}
+
 	/** Decide the fate of a queue entry whose flush just failed, and act on it.
 	 *  runFlushQueue's legacy note/attachment catch routes here (the crdt drain
 	 *  branch stopped making HTTP calls in Phase E3). Terminal
@@ -19079,6 +19389,12 @@ export class SyncEngine {
 		// entry exactly as it was (no attempt bump, no issue). It drains after
 		// the refusal clears, like the rest of the held queue.
 		if (isHttpStatus(e, 426) && isUpgradeRequired()) return "retry";
+		if (
+			e instanceof LimitExceededError &&
+			this.entryVaultId(entry) === (this.settings.vaultId ?? undefined)
+		) {
+			this.tripPlanLimit(e.reason, parentFolder(normalizePath(entry.path)));
+		}
 		const classified = categorizeError(e);
 		// Rate limited: the server is shedding load, not refusing this entry.
 		// Wait what it asked for and keep the attempt count, so a busy server
@@ -19626,6 +19942,7 @@ export class SyncEngine {
 							});
 							continue;
 						}
+						if (await this.dequeueFolderHeld(entry)) continue;
 						const read = await this.app.vault.readBinary(file);
 						bytes = read;
 						content = () => arrayBufferToBase64(read);
@@ -19771,6 +20088,7 @@ export class SyncEngine {
 							flushed++;
 							continue;
 						}
+						if (!entry.crdt && (await this.dequeueFolderHeld(entry))) continue;
 						content = await this.app.vault.cachedRead(file);
 						mtime = msToSeconds(file.stat.mtime);
 						replayCtime = fileTimes(file).ctime;

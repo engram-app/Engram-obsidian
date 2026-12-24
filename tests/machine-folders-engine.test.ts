@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { TFile, TFolder } from "obsidian";
 import type { EngramApi } from "../src/api";
+import { NotesCapGate } from "../src/crdt-op-dispatch";
 import { ExplicitFolders } from "../src/explicit-folders";
 import { fnv1a, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
@@ -157,6 +158,17 @@ describe("live folder creates", () => {
 		add("Trip/plan.md");
 		await done;
 		expect(sent).toEqual(["Trip"]);
+	});
+
+	test("at the note limit, a new folder whose notes wait is not uploaded", async () => {
+		const gate = new NotesCapGate(() => 0);
+		engine.setCrdtPorts({ capGate: gate });
+		gate.trip("notes_cap_reached");
+		const done = Promise.all(["Trip", "Pics", "Ideas"].map(create));
+		add("Trip/plan.md");
+		add("Pics/a.png");
+		await done;
+		expect(sent.sort()).toEqual(["Ideas", "Pics"]);
 	});
 
 	test("a folder created in node_modules is not uploaded, even empty", async () => {
@@ -520,4 +532,63 @@ describe("a folder kept on disk is not posted back", () => {
 		await engine.seedEmptyFolders();
 		expect(sent).toEqual(["Old"]);
 	});
+});
+
+test("an empty folder refused at the limit goes after an upgrade", async () => {
+	const plan = (tier: string, t: number) =>
+		({
+			tier,
+			attachmentsTextOnly: false,
+			maxFileBytes: 1,
+			attachmentBytesCap: null,
+			updatedAt: t,
+		}) as any;
+	engine.setCrdtPorts({ capGate: new NotesCapGate(() => 0) });
+	engine.applyPlanState(plan("free", 0));
+	(engine as any).api.createFolder = async (f: string) => {
+		sent.push(f);
+		throw { status: 422, json: { error: "x", code: "folder_limit" } };
+	};
+	await create("Ideas");
+	engine.applyPlanState(plan("pro", 1));
+	await engine.waitForCapResync();
+	await engine.seedEmptyFolders();
+	expect(sent).toEqual(["Ideas", "Ideas"]);
+});
+
+test("a vault change found by the backstop drops the folder hold", async () => {
+	const gate = new NotesCapGate(() => 0);
+	engine.setCrdtPorts({ capGate: gate });
+	engine.setSyncStateVaultId("old");
+	(engine as any).settings.vaultId = "new";
+	gate.trip("folders_cap_reached");
+	await (engine as any).invalidateIfVaultChanged();
+	expect(gate.holdsFolder("X")).toBe(false);
+});
+
+test("a batch rejected at the limit asks why once, and waits for a freed folder", async () => {
+	const gate = new NotesCapGate(() => 0);
+	engine.setCrdtPorts({ capGate: gate });
+	const batches: string[][] = [];
+	(engine as any).api.createFolders = async (folders: string[]) => {
+		batches.push(folders);
+		return { folders: [], rejected: folders.slice(1) };
+	};
+	(engine as any).api.createFolder = async (f: string) => {
+		sent.push(f);
+		throw { status: 422, json: { error: "x", code: "folder_limit" } };
+	};
+	const make = () =>
+		(engine as any).sendFolderCreates(
+			(engine as any).explicitFolders,
+			["A", "B", "C"],
+			new Map(["A", "B", "C"].map((f) => [f, f])),
+			false,
+		);
+	expect((await make()).landed).toEqual(["A"]);
+	expect(sent).toEqual(["C"]);
+	expect((engine as any).refusedFolderCreates.size).toBe(0);
+	expect(["A", "B"].map((f) => gate.holdsEmptyFolder(f))).toEqual([false, true]);
+	gate.folderFreed();
+	expect(gate.holdsEmptyFolder("B")).toBe(false);
 });

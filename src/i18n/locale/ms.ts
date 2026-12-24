@@ -286,6 +286,11 @@ const ms: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Selesai dengan beberapa ralat. Buka log sync untuk melihat apa yang gagal.",
 	"First sync, this may take a moment.": "Sync pertama, ini mungkin mengambil masa.",
+	"Folder limit reached": "Had folder telah dicapai",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"Had folder telah dicapai. Folder kosong baharu kekal pada peranti ini. Padam folder atau tingkatkan.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"Had folder telah dicapai. Nota dan fail dalam folder baharu kekal pada peranti ini. Padam folder atau tingkatkan.",
 	Free: "Percuma",
 	"From {path}": "Daripada {path}",
 	"Frontmatter could not be parsed": "Frontmatter tidak dapat diproses",
@@ -549,6 +554,8 @@ const ms: Dict = {
 		"Peti nota berubah semasa memuatkan. Tutup dan cuba lagi.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Fail-fail ini adalah betul. Setiap kad di bawah menyatakan mengapa ia tidak disegerakkan.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"Fail-fail ini berada dalam folder baharu. Ia kekal pada peranti ini dan akan disegerakkan apabila terdapat ruang. Padam folder atau tingkatkan.",
 	"They came from:": "Ia datang daripada:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Akaun ini ditangguhkan, jadi nota tidak dihantar atau diterima. Perubahan yang dibuat pada peranti ini kekal di sini. Hubungi {email} untuk memulihkannya. Proses sync akan berterusan secara automatik setelah ia dipulihkan.",

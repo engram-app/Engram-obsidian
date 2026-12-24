@@ -351,6 +351,11 @@ const es: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Finalizado con algunos errores. Abre el registro de sincronización para ver qué falló.",
 	"First sync, this may take a moment.": "Primer sincronización, esto puede tardar un momento.",
+	"Folder limit reached": "Límite de carpetas alcanzado",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"Límite de carpetas alcanzado. Carpetas vacías nuevas permanecen en este dispositivo. Elimina carpetas o actualiza.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"Límite de carpetas alcanzado. Notas y archivos en carpetas nuevas permanecen en este dispositivo. Elimina carpetas o actualiza.",
 	Free: "Gratuito",
 	"From {path}": "Desde {path}",
 	"Frontmatter could not be parsed": "No se pudo analizar el frontmatter",
@@ -618,6 +623,8 @@ const es: Dict = {
 		"La bóveda cambió mientras se cargaba. Cierra esto e inténtalo de nuevo.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Estos archivos están bien. Cada tarjeta a continuación explica por qué no se sincronizaron.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"Estos archivos están en carpetas nuevas. Permanecen en este dispositivo y se sincronizan cuando haya espacio. Elimina carpetas o actualiza.",
 	"They came from:": "Provienen de:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Esta cuenta está pausada, por lo que las notas no se están enviando ni recibiendo. Los cambios realizados en este dispositivo permanecen aquí. Contacta a {email} para que la reactiven. La sincronización se reanudará automáticamente cuando se reactive.",

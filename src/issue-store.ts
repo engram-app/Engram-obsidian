@@ -8,6 +8,9 @@ import { formatBytes } from "./plan-usage";
 import type { ParseReason, SyncIssue, SyncIssueCategory } from "./types";
 import { isUpgradeRequired } from "./upgrade-required";
 
+/** What a folder-limit 402 is saved as (`LimitExceededError`). */
+const FOLDER_LIMIT_MESSAGE = "Engram limit: folders_cap_exceeded";
+
 /** Persistent store of sync failures keyed by file path.
  *
  *  Lives across plugin reloads so the user always sees "what's broken and why"
@@ -93,7 +96,14 @@ export class IssueStore {
 		if (!Array.isArray(data)) return;
 		for (const raw of data) {
 			if (!isPersistedIssue(raw)) continue;
-			this.issues.set(raw.path, raw);
+			// 1.47 and older saved a folder-limit refusal as `needs_pro`, which
+			// is never sent again.
+			this.issues.set(
+				raw.path,
+				raw.category === "needs_pro" && raw.message === FOLDER_LIMIT_MESSAGE
+					? { ...raw, category: "folder_limit" }
+					: raw,
+			);
 		}
 	}
 }
@@ -154,6 +164,8 @@ export function limitReasonToCategory(reason: string): SyncIssueCategory {
 			return "quota";
 		case "file_too_large":
 			return "too_large";
+		case "folders_cap_exceeded":
+			return "folder_limit";
 		// Note/vault-cap 402s come from POST /api/notes, not the attachment path.
 		// Map them to the neutral `other` bucket so they aren't rendered as the
 		// attachment-flavored needs_pro surface nor counted in the attachment skip
@@ -367,6 +379,13 @@ export function remediation(
 				title: t("File type not accepted"),
 				hint: t(
 					"The server does not accept this type of file. It will retry if the file changes.",
+				),
+			};
+		case "folder_limit":
+			return {
+				title: t("Folder limit reached"),
+				hint: t(
+					"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.",
 				),
 			};
 		case "auth":
