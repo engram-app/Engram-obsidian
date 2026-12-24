@@ -2854,10 +2854,18 @@ export class SyncEngine {
 	}
 
 	/** Is the text recorded for `path` another one than `content`? False when no
-	 *  text is recorded (hash 0). */
+	 *  text is recorded (hash 0): who must know that asks `baselineUnknown`. */
 	baselineDiffers(path: string, content: string): boolean {
 		const hash = this.syncState.get(normalizePath(path))?.hash ?? 0;
 		return hash !== 0 && hash !== fnv1a(content);
+	}
+
+	/** A row that records no text (hash 0: the server did not know the note, or only
+	 *  its head came in). Nothing then shows that the merge base is what the file was
+	 *  made from: after a restore of the vault folder it can be newer, and a merge
+	 *  would read the other device's text as deleted here. */
+	private baselineUnknown(path: string): boolean {
+		return this.syncState.get(normalizePath(path))?.hash === 0;
 	}
 
 	/** True only when this path has a recorded CRDT baseline that disagrees
@@ -3687,10 +3695,12 @@ export class SyncEngine {
 		if (!file || !this.crdt) return null;
 		// Asked before a save of the editor can record a text the doc lacks.
 		const read = this.app.vault.cachedRead(file);
-		const recorded = this.syncState.get(normalizePath(file.path))?.hash ?? 0;
+		const recorded = this.syncState.get(normalizePath(file.path))?.hash;
 		const disk = await read;
 		const at = normalizePath(file.path);
-		if (disk.trim() === "" || recorded === 0 || recorded === fnv1a(disk)) return null;
+		// No row: nothing tells an edit from a first sync. A row with hash 0 is no
+		// such case (`needsColdReconcile`): its file may well hold an edit.
+		if (disk.trim() === "" || recorded === undefined || recorded === fnv1a(disk)) return null;
 		if (this.isLoadUndecided(noteId) || (await this.isKeptElsewhere(noteId, disk))) return null;
 		// The first load merges the file itself (`resolveDriftOnLoad`).
 		if (!(await this.crdt.hadHistory(noteId))) return null;
@@ -3698,6 +3708,13 @@ export class SyncEngine {
 		// checked there (`EarlyEdits`).
 		const staged = this.pendingConvergence.get(noteId);
 		if (staged) staged.edit = false;
+		// A note the server never had holds no other device's text to lose.
+		if (this.baselineUnknown(at) && !this.awaitsUpload(at)) {
+			if (sameNoteText(await this.crdt.projectedText(noteId), disk)) return null;
+			return (await this.keepConflictCopy(at, disk, "no recorded text to merge from"))
+				? disk
+				: false;
+		}
 		// It rereads the file: a save of what was typed meanwhile may be in as well.
 		let text = disk;
 		const kept = await this.captureDiskDriftBeforeRemote(at, noteId, (taken) => {
@@ -7246,6 +7263,7 @@ export class SyncEngine {
 		server: string,
 	): Promise<boolean> {
 		if (this.isUnsyncedNewFile(normalized)) return false; // the settle step decides
+		if (this.baselineUnknown(normalized)) return false;
 		try {
 			let base = await this.crdt?.mergeBaseOf(noteId, disk);
 			if (base === undefined) base = this.provableBase(normalized, server);

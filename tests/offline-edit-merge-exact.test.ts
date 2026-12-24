@@ -191,6 +191,22 @@ test("text saved while the write of the merge runs is judged by the same base ch
 	expect(await a.reg.takeInUnderFlush(a.id, mine)).toBe("clash");
 });
 
+for (const how of ["row", "open"])
+	test(`restored to a state with recorded hash 0, ${how}: the other device's text stays`, async () => {
+		const { a, body, mine } = await restoredFolder();
+		(a.app.vault.getFileByPath(PATH) as any).stat = { ctime: 1, mtime: 1, size: 1 };
+		a.engine.clearPushedBaselineForId(a.id);
+		body.insert(body.length, "five\n");
+		if (how === "row") await a.row(a.text(), "s3", 3);
+		else expect(await a.engine.keepFileEdit(a.id)).toBe(mine);
+		expect(copies(a)).toEqual([mine]);
+		a.connect(true);
+		a.reg.enroll(a.id, "test");
+		await tick(120);
+		expect(a.text()).toBe("one\ntwo\nthree WORK\nfour\nfive\n");
+		expect(copies(a)).toEqual([mine]);
+	});
+
 test("an overlap the row shows is copied at once, before the server answers", async () => {
 	const { early } = await rowFirst(
 		LINES,
