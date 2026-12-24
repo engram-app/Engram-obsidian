@@ -5929,11 +5929,18 @@ export class SyncEngine {
 	 *  vault switch. Saved with the gate journal (`exportGateJournal`). */
 	private owedUploads = this.track(["vault", "destroy"], new Set<string>());
 
-	/** Owed uploads no sweep would make after a restart: not landed yet, and in
-	 *  a folder this device otherwise skips. */
+	/** Owed uploads no sweep would make after a restart. */
 	private unsentOwedUploads(): string[] {
-		return [...this.owedUploads].filter(
-			(p) => !this.isTracked(p) && this.machineFolder(p) !== null && this.hasFile(p),
+		return [...this.owedUploads].filter((p) => this.isUnsentOwedUpload(p));
+	}
+
+	/** Owed, not landed yet, and in a folder this device otherwise skips. */
+	private isUnsentOwedUpload(p: string): boolean {
+		return (
+			this.owedUploads.has(p) &&
+			!this.isTracked(p) &&
+			this.machineFolder(p) !== null &&
+			this.hasFile(p)
 		);
 	}
 
@@ -9240,7 +9247,10 @@ export class SyncEngine {
 		// existed have no row, so their first rename leaves the old server path
 		// behind until a pull reconciles it — safe-direction, self-healing.
 		const hadOldEvidence = this.syncState.has(normalizePath(oldPath));
-		if (this.isTracked(normalizePath(oldPath))) this.owedUploads.add(normalizePath(newPath));
+		// A debt not paid yet moves along: the old path was never tracked then.
+		const from = normalizePath(oldPath);
+		const to = normalizePath(newPath);
+		if (this.owedUploads.delete(from) || this.isTracked(from)) this.owedUploads.add(to);
 		// One vault for the send and the re-queue (see deleteSyncedPath).
 		const renameVaultId = this.settings.vaultId ?? undefined;
 		// Engram#2523 S4: move the attachment row instead of deleting it and
@@ -9256,13 +9266,13 @@ export class SyncEngine {
 			const moved = await this.moveAttachmentRow(oldPath, newPath);
 			if (moved === "moved") return false;
 			oldLegGone = moved === "gone";
-			// On disk before the old path goes: closed between the two, the next
-			// session would skip the file here and the server would have no copy.
-			if (this.unsentOwedUploads().includes(normalizePath(newPath))) {
-				await this.saveData({}).catch((e) => {
-					rlog().warn("push", `Owed upload not saved: ${errMsg(e, newPath)}`);
-				});
-			}
+		}
+		// On disk before the old path goes: closed between the two, the next
+		// session would skip the file here and the server would have no copy.
+		if (isBinary && this.isUnsentOwedUpload(to)) {
+			await this.saveData({}).catch((e) => {
+				rlog().warn("push", `Owed upload not saved: ${errMsg(e, newPath)}`);
+			});
 		}
 		if (!this.shouldIgnore(oldPath) && !oldLegGone) {
 			try {
@@ -9826,6 +9836,23 @@ export class SyncEngine {
 	private folderSeedNotBefore = 0;
 	private folderSeedStreak = 0;
 
+	/** Folders `seedEmptyFolders` may send, as Obsidian shows them now. */
+	private seedableFolders(): string[] {
+		const untracked = new Map<string, TFolder>();
+		const loaded = this.app.vault.getAllLoadedFiles?.() ?? [];
+		for (const f of loaded) {
+			if (!(f instanceof TFolder)) continue;
+			const path = normalizePath(f.path);
+			if (!path || path === "/") continue; // vault root
+			if (this.explicitFolders?.has(path)) continue; // already tracked
+			if (this.droppedExplicitFolders.has(path)) continue; // the server just dropped it
+			if (this.refusedFolderCreates.has(path)) continue; // the server said no
+			if (this.isCreatingFolder(path)) continue; // about to be sent
+			untracked.set(path, f);
+		}
+		return this.uploadableFolders(untracked.keys(), true, (p) => untracked.get(p));
+	}
+
 	/** First-sync seeding: POST an explicit marker for every local folder whose
 	 *  subtree holds NO file. The server derives a folder only from notes pushed
 	 *  into it, so an empty one would otherwise never appear in the web UI. A
@@ -9842,19 +9869,17 @@ export class SyncEngine {
 		// cooldown each pass re-POSTs every untracked folder into the limiter.
 		if (this.time.now() < this.folderSeedNotBefore) return;
 
-		const untracked = new Map<string, TFolder>();
-		const loaded = this.app.vault.getAllLoadedFiles?.() ?? [];
-		for (const f of loaded) {
-			if (!(f instanceof TFolder)) continue;
-			const path = normalizePath(f.path);
-			if (!path || path === "/") continue; // vault root
-			if (this.explicitFolders.has(path)) continue; // already tracked
-			if (this.droppedExplicitFolders.has(path)) continue; // the server just dropped it
-			if (this.refusedFolderCreates.has(path)) continue; // the server said no
-			if (this.isCreatingFolder(path)) continue; // about to be sent
-			untracked.set(path, f);
-		}
-		const paths = this.uploadableFolders(untracked.keys(), true, (p) => untracked.get(p));
+		const checked = new Map<string, boolean>();
+		for (const p of this.seedableFolders()) checked.set(p, await this.hasHiddenFiles(p));
+		if (checked.size === 0) return;
+		// `removeEmptyFolders` keeps a folder for its hidden files, so one the
+		// server deleted still looks empty here: neither it nor a folder around
+		// it goes back.
+		const kept = [...checked].filter(([, holds]) => holds).map(([p]) => `${p}/`);
+		// Listed again: the disk reads let events in.
+		const paths = this.seedableFolders().filter(
+			(p) => checked.has(p) && !kept.some((k) => k.startsWith(`${p}/`)),
+		);
 		if (paths.length === 0) return;
 
 		const { landed, limited } = await this.createFoldersNow(paths, { retryOnPoll: false });
@@ -17383,19 +17408,19 @@ export class SyncEngine {
 	}
 
 	/** Obsidian leaves dotfiles and some links out of its index, so a folder it
-	 *  shows as empty can still hold files. True for a machine-made folder, even
-	 *  one the user chose to sync, and when the disk lists anything but OS junk
-	 *  or cannot be read. */
-	private async mayHoldHiddenFiles(folder: string): Promise<boolean> {
-		if (machineFolderOf(folder, (p) => this.hasFile(p))) return true;
+	 *  shows as empty can still hold files. True when the disk lists anything
+	 *  but OS junk that Obsidian does not show, or cannot be read. */
+	private async hasHiddenFiles(folder: string): Promise<boolean> {
 		try {
 			const { files, folders } = await this.app.vault.adapter.list(folder);
+			const unseen = (p: string) =>
+				this.app.vault.getAbstractFileByPath(normalizePath(p)) === null;
 			return (
-				folders.length > 0 ||
-				files.some((f) => !OS_JUNK_FILES.has(f.slice(f.lastIndexOf("/") + 1)))
+				folders.some(unseen) ||
+				files.some((f) => !OS_JUNK_FILES.has(f.slice(f.lastIndexOf("/") + 1)) && unseen(f))
 			);
 		} catch (e) {
-			rlog().warn("sync", `Empty folder kept, disk unreadable: ${errMsg(e, folder)}`);
+			rlog().warn("sync", `Folder left alone, disk unreadable: ${errMsg(e, folder)}`);
 			return true;
 		}
 	}
@@ -17410,7 +17435,9 @@ export class SyncEngine {
 			const existing = this.app.vault.getAbstractFileByPath(folder);
 			if (!(existing instanceof TFolder)) break;
 			if (existing.children.length > 0) break;
-			if (await this.mayHoldHiddenFiles(folder)) break;
+			// Machine-made: kept, even one the user chose to sync.
+			if (machineFolderOf(folder, (p) => this.hasFile(p))) break;
+			if (await this.hasHiddenFiles(folder)) break;
 
 			// User has marked this folder as intentionally empty (created in the
 			// web app or via Obsidian's New folder). Don't strip it; the marker
@@ -17427,7 +17454,11 @@ export class SyncEngine {
 			// user's, like an explicit one.
 			if (this.owesFolderCreate(folder)) break;
 
-			await this.trashInVault(existing);
+			// Last, with no await before the trash: a file can land, or the folder
+			// be renamed, during the ones above, and the trash would take it along.
+			const now = this.app.vault.getAbstractFileByPath(folder);
+			if (!(now instanceof TFolder) || now.children.length > 0) break;
+			await this.trashInVault(now);
 			this.movedAwayFolders.delete(folder);
 			this.droppedExplicitFolders.delete(folder);
 

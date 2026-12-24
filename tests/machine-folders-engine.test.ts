@@ -321,6 +321,58 @@ describe("a folder that only looks empty is never trashed", () => {
 });
 
 describe("folder creates the server did not take", () => {
+	// A listing that takes long enough for something else to happen.
+	const slowDisk = () => {
+		(engine as any).app.vault.adapter.list = async () => {
+			await wait(5);
+			return { files: [], folders: [] };
+		};
+	};
+
+	test("a note that lands while the disk is listed is not trashed", async () => {
+		add("Ideas/");
+		await engine.explicitFolders?.add("Ideas");
+		slowDisk();
+		const run = internals().syncExplicitFolders();
+		await wait(2);
+		add("Ideas/new.md");
+		await run;
+		expect(trashed).toEqual([]);
+	});
+
+	test("a folder renamed while the disk is listed is not trashed", async () => {
+		const ideas = add("Ideas/");
+		await engine.explicitFolders?.add("Ideas");
+		slowDisk();
+		const run = internals().syncExplicitFolders();
+		await wait(2);
+		nodes.delete("Ideas");
+		ideas.path = "Plans";
+		nodes.set("Plans", ideas);
+		await run;
+		expect(trashed).toEqual([]);
+	});
+
+	test("a folder kept for hidden files is not posted back, nor its parent", async () => {
+		add("Old/Ideas/");
+		add("Fresh/Sub/");
+		hidden["Old/Ideas"] = ["Old/Ideas/.gitkeep"];
+		await internals().removeEmptyFolders("Old/Ideas/a.md");
+		expect(trashed).toEqual([]);
+		await engine.seedEmptyFolders();
+		expect(sent.sort()).toEqual(["Fresh", "Fresh/Sub"]);
+	});
+
+	test("a folder deleted while the disk is listed is not posted", async () => {
+		add("Ideas/");
+		slowDisk();
+		const run = engine.seedEmptyFolders();
+		await wait(2);
+		remove("Ideas");
+		await run;
+		expect(sent).toEqual([]);
+	});
+
 	test("a create owed since an outage is judged again", async () => {
 		add("deps/a/index.js");
 		add("app/node_modules/x/");
@@ -370,6 +422,39 @@ test("an upload owed for a moved attachment survives a restart", async () => {
 	await (next as any).replayGateJournal();
 	next.destroy();
 	expect(pushed).toEqual(["app/node_modules/pic.png"]);
+});
+
+test("two journaled renames still upload the attachment", async () => {
+	track("pic.png");
+	internals().moveAttachmentRow = async () => "failed";
+	(engine as any).pushFileBulk = async (f: TFile) => {
+		pushed.push(f.path);
+		return true;
+	};
+	engine.setSyncBlocked(true);
+	await engine.handleRename(add("app/node_modules/pic.png"), "pic.png");
+	remove("app/node_modules/pic.png");
+	await engine.handleRename(add("app/node_modules/logo.png"), "app/node_modules/pic.png");
+	engine.setSyncBlocked(false);
+	await internals().replayGateJournal();
+	expect(pushed).toEqual(["app/node_modules/logo.png"]);
+});
+
+test("an owed upload that failed follows a second rename, and is saved", async () => {
+	track("pic.png");
+	internals().moveAttachmentRow = async () => "failed";
+	internals().pushFile = async () => false;
+	await engine.handleRename(add("app/node_modules/pic.png"), "pic.png");
+	await wait(30);
+	remove("app/node_modules/pic.png");
+	saved = [];
+	await engine.handleRename(add("app/node_modules/logo.png"), "app/node_modules/pic.png");
+	expect(JSON.stringify(saved)).toContain("app/node_modules/logo.png");
+	expect(
+		internals()
+			.pushCandidates(0)
+			.map((f) => f.path),
+	).toEqual(["app/node_modules/logo.png"]);
 });
 
 test("a note held back by a nearby file is announced once per folder", async () => {
