@@ -351,8 +351,11 @@ const it: Dict = {
 		"Completata con alcuni errori. Apri il registro di sincronizzazione per vedere cosa è fallito.",
 	"First sync, this may take a moment.":
 		"Prima sincronizzazione, potrebbe richiedere un momento.",
-	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
-		"Limite di cartelle raggiunto. Le note nelle nuove cartelle restano su questo dispositivo. Elimina cartelle o passa a un piano superiore.",
+	"Folder limit reached": "Limite di cartelle raggiunto",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"Limite di cartelle raggiunto. Le nuove cartelle vuote rimangono su questo dispositivo. Elimina cartelle o effettua l'upgrade.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"Limite di cartelle raggiunto. Note e file in nuove cartelle rimangono su questo dispositivo. Elimina cartelle o effettua l'upgrade.",
 	Free: "Gratuito",
 	"From {path}": "Da {path}",
 	"Frontmatter could not be parsed": "Impossibile analizzare il frontmatter",
@@ -620,6 +623,8 @@ const it: Dict = {
 		"Il Vault è cambiato durante il caricamento. Chiudi e riprova.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Questi file sono corretti. Ogni scheda qui sotto spiega perché non sono stati sincronizzati.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"Questi file sono in nuove cartelle. Rimangono su questo dispositivo e vengono sincronizzati quando c'è spazio. Elimina cartelle o effettua l'upgrade.",
 	"They came from:": "Provengono da:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Questo accounto è in pausa, quindi le note non vengono inviate o ricevute. Le modifiche effettuate su questo dispositivo rimangono qui. Contatta {email} per riattivarlo. La sincronizzazione riprenderà automaticamente quando sarà attivo.",

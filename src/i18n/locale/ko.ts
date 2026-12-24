@@ -280,8 +280,11 @@ const ko: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"오류와 함께 완료되었습니다. 실패 원인을 보려면 동기화 로그를 확인하세요.",
 	"First sync, this may take a moment.": "첫 번째 동기화, 잠시 시간이 걸릴 수 있습니다.",
-	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
-		"폴더 한도에 도달했습니다. 새 폴더의 노트는 이 기기에만 남습니다. 폴더를 삭제하거나 업그레이드하세요.",
+	"Folder limit reached": "폴더 제한에 도달했습니다",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"폴더 제한에 도달했습니다. 새 빈 폴더는 기기에 남아 있습니다. 폴더를 삭제하거나 업그레이드하세요.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"폴더 제한에 도달했습니다. 새 폴더의 노트와 파일은 기기에 남아 있습니다. 폴더를 삭제하거나 업그레이드하세요.",
 	Free: "무료",
 	"From {path}": "{path}에서 가져옴",
 	"Frontmatter could not be parsed": "frontmatter 분석 실패",
@@ -539,6 +542,8 @@ const ko: Dict = {
 		"로드 중 보관함이 변경되었습니다. 닫고 다시 시도하세요.",
 	"These files are fine. Each card below says why they did not sync.":
 		"이 파일들은 문제가 없습니다. 아래 각 항목에서 동기화되지 않은 이유를 확인하세요.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"이 파일들은 새 폴더에 있습니다. 기기에 남아 있으며, 공간이 생기면 동기화됩니다. 폴더를 삭제하거나 업그레이드하세요.",
 	"They came from:": "다음 위치에서 가져옴:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"이 계정은 일시 중지되어 노트를 보내거나 받을 수 없습니다. 이 기기에서 변경한 내용은 여기에만 저장됩니다. 복구를 원하시면 {email}에게 문의하세요. 계정이 복구되면 자동으로 동기화가 재개됩니다.",

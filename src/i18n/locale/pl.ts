@@ -367,8 +367,11 @@ const pl: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Zakończono z błędami. Otwórz dziennik synchronizacji, aby zobaczyć, co się nie udało.",
 	"First sync, this may take a moment.": "Pierwsza synchronizacja, może to potrwać chwilę.",
-	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
-		"Osiągnięto limit folderów. Notatki w nowych folderach pozostają na tym urządzeniu. Usuń foldery lub przejdź na wyższy plan.",
+	"Folder limit reached": "Osiągnięto limit folderów",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"Osiągnięto limit folderów. Nowe, puste foldery pozostają na tym urządzeniu. Usuń foldery lub rozszerz.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"Osiągnięto limit folderów. Notatki i pliki w nowych folderach pozostają na tym urządzeniu. Usuń foldery lub rozszerz.",
 	Free: "Bezpłatny",
 	"From {path}": "Z {path}",
 	"Frontmatter could not be parsed": "Nie można przetworzyć nagłówka",
@@ -636,6 +639,8 @@ const pl: Dict = {
 		"Sejf został zmieniony podczas ładowania. Zamknij to okno i spróbuj ponownie.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Te pliki są w porządku. Każda karta poniżej wyjaśnia, dlaczego nie zostały zsynchronizowane.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"Te pliki są w nowych folderach. Pozostają na tym urządzeniu i zostaną zsynchronizowane, gdy będzie miejsce. Usuń foldery lub rozszerz.",
 	"They came from:": "Pochodzą z:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"To konto jest wstrzymane, więc notatki nie są wysyłane ani odbierane. Zmiany wprowadzone na tym urządzeniu pozostają tutaj. Skontaktuj się z {email}, aby przywrócić synchronizację. Synchronizacja zostanie wznowiona automatycznie, gdy konto zostanie odblokowane.",

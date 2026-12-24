@@ -326,8 +326,11 @@ const de: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Beendet mit Fehlern. Öffne das Synchronprotokoll, um zu sehen, was fehlgeschlagen ist.",
 	"First sync, this may take a moment.": "Erste Synchronisierung, das kann einen Moment dauern.",
-	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
-		"Ordnerlimit erreicht. Notizen in neuen Ordnern bleiben auf diesem Gerät. Lösche Ordner oder führe ein Upgrade durch.",
+	"Folder limit reached": "Ordnerlimit erreicht",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"Ordnerlimit erreicht. Neue, leere Ordner bleiben auf diesem Gerät. Lösche Ordner oder erweitere.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"Ordnerlimit erreicht. Notizen und Dateien in neuen Ordnern bleiben auf diesem Gerät. Lösche Ordner oder erweitere.",
 	Free: "Kostenlos",
 	"From {path}": "Von {path}",
 	"Frontmatter could not be parsed": "Frontmatter konnte nicht analysiert werden",
@@ -592,6 +595,8 @@ const de: Dict = {
 		"Der Vault hat sich während des Ladens geändert. Schließe das Fenster und versuche es erneut.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Diese Dateien sind in Ordnung. Jede Karte unten erklärt, warum sie nicht synchronisiert wurden.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"Diese Dateien befinden sich in neuen Ordnern. Sie bleiben auf diesem Gerät und werden synchronisiert, sobald Platz vorhanden ist. Lösche Ordner oder erweitere.",
 	"They came from:": "Sie stammen von:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Dieses Konto ist pausiert, daher werden keine Notizen gesendet oder empfangen. Änderungen, die du auf diesem Gerät vornimmst, bleiben hier. Kontaktiere {email}, um es wieder zu aktivieren. Die Synchronisierung wird automatisch fortgesetzt, sobald dies geschehen ist.",

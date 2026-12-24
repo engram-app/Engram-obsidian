@@ -284,8 +284,11 @@ const vi: Dict = {
 		"Hoàn thành với một số lỗi. Mở nhật ký đồng bộ hóa để xem những gì đã thất bại.",
 	"First sync, this may take a moment.":
 		"Lần đồng bộ hóa đầu tiên, có thể mất một chút thời gian.",
-	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
-		"Đã đạt giới hạn thư mục. Ghi chú trong thư mục mới sẽ ở lại trên thiết bị này. Hãy xóa thư mục hoặc nâng cấp.",
+	"Folder limit reached": "Đã đạt giới hạn thư mục",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"Đã đạt giới hạn thư mục. Các thư mục trống mới vẫn ở thiết bị này. Xóa thư mục hoặc nâng cấp.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"Đã đạt giới hạn thư mục. Ghi chú và tệp trong các thư mục mới vẫn ở thiết bị này. Xóa thư mục hoặc nâng cấp.",
 	Free: "Miễn phí",
 	"From {path}": "Từ {path}",
 	"Frontmatter could not be parsed": "Không thể phân tích frontmatter",
@@ -547,6 +550,8 @@ const vi: Dict = {
 		"Kho lưu trữ đã thay đổi trong quá trình tải. Đóng lại và thử lại.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Các tệp này không có vấn đề gì. Mỗi mục bên dưới giải thích lý do tại sao chúng không được đồng bộ hóa.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"Các tệp này nằm trong các thư mục mới. Chúng vẫn ở thiết bị này và sẽ được đồng bộ hóa khi có đủ dung lượng. Xóa thư mục hoặc nâng cấp.",
 	"They came from:": "Chúng đến từ:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Tài khoản này đang bị tạm dừng, vì vậy ghi chú không được gửi hoặc nhận. Các thay đổi bạn thực hiện trên thiết bị này sẽ chỉ lưu ở đây. Liên hệ {email} để khôi phục lại. Đồng bộ hóa sẽ tự động tiếp tục khi tài khoản được kích hoạt.",

@@ -263,8 +263,11 @@ const zh: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"完成，但有错误。打开同步日志查看失败原因。",
 	"First sync, this may take a moment.": "首次同步，可能需要一些时间。",
-	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
-		"已达到文件夹数量上限。新文件夹中的笔记会保留在此设备上。请删除文件夹或升级。",
+	"Folder limit reached": "文件夹数量已达上限",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"文件夹数量已达上限。新的空文件夹保留在本地。删除文件夹或升级。",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"文件夹数量已达上限。新文件夹中的笔记和文件保留在本地。删除文件夹或升级。",
 	Free: "免费",
 	"From {path}": "来自 {path}",
 	"Frontmatter could not be parsed": "无法解析前置信息",
@@ -508,6 +511,8 @@ const zh: Dict = {
 		"加载时仓库发生变化。请关闭并重试。",
 	"These files are fine. Each card below says why they did not sync.":
 		"这些文件没问题。下方卡片说明了未同步的原因。",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"这些文件在新的文件夹中。它们保留在本地，并在有空间时同步。删除文件夹或升级。",
 	"They came from:": "它们来自：",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"此账户已暂停，因此笔记不会发送或接收。在此设备上进行的更改将保留在此处。联系 {email} 以恢复。恢复后，同步会自动继续。",
