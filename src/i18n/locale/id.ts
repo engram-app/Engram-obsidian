@@ -289,6 +289,8 @@ const id: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Selesai dengan beberapa kesalahan. Buka log sinkronisasi untuk melihat apa yang gagal.",
 	"First sync, this may take a moment.": "Sinkronisasi pertama, ini mungkin memerlukan waktu.",
+	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
+		"Batas folder tercapai. Catatan di folder baru tetap di perangkat ini. Hapus folder atau tingkatkan paket.",
 	Free: "Gratis",
 	"From {path}": "Dari {path}",
 	"Frontmatter could not be parsed": "Frontmatter tidak dapat diproses",

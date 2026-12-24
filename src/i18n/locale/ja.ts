@@ -284,6 +284,8 @@ const ja: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"一部のエラーで完了しました。エラーの詳細については、同期ログをご確認ください。",
 	"First sync, this may take a moment.": "初回同期のため、しばらく時間がかかる場合があります。",
+	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
+		"フォルダ数の上限に達しました。新しいフォルダ内のノートはこのデバイスにのみ残ります。フォルダを削除するか、アップグレードしてください。",
 	Free: "無料",
 	"From {path}": "{path} から",
 	"Frontmatter could not be parsed": "フロントマターを解析できませんでした",

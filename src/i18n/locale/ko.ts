@@ -280,6 +280,8 @@ const ko: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"오류와 함께 완료되었습니다. 실패 원인을 보려면 동기화 로그를 확인하세요.",
 	"First sync, this may take a moment.": "첫 번째 동기화, 잠시 시간이 걸릴 수 있습니다.",
+	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
+		"폴더 한도에 도달했습니다. 새 폴더의 노트는 이 기기에만 남습니다. 폴더를 삭제하거나 업그레이드하세요.",
 	Free: "무료",
 	"From {path}": "{path}에서 가져옴",
 	"Frontmatter could not be parsed": "frontmatter 분석 실패",

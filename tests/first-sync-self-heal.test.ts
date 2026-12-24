@@ -17,7 +17,7 @@ import type { EngramApi } from "../src/api";
 import type { GenesisOutcome } from "../src/channel";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import type { ProviderRegistry as CrdtManager } from "../src/crdt/provider-registry";
-import { makeCrdtOpSend, NotesCapGate } from "../src/crdt-op-dispatch";
+import { makeCrdtOpSend, NOTES_CAP_HOLD_MS, NotesCapGate } from "../src/crdt-op-dispatch";
 import { type CrdtOp, CrdtOpQueue, type DropReason } from "../src/crdt-op-queue";
 import { LimitExceededError } from "../src/limit-error";
 import { destroyRemoteLog, initRemoteLog } from "../src/remote-log";
@@ -26,8 +26,10 @@ import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
 import { fakeProcess } from "./helpers/fake-process";
 
+const folderOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+
 /** A fake server behind a flapping socket. */
-function fakeServer(initialCap = Number.POSITIVE_INFINITY) {
+function fakeServer(initialCap = Number.POSITIVE_INFINITY, foldersCap = Number.POSITIVE_INFINITY) {
 	let notesCap = initialCap;
 	const created = new Map<string, string>(); // docId -> path
 	const state = { up: false, createCalls: 0 };
@@ -48,6 +50,13 @@ function fakeServer(initialCap = Number.POSITIVE_INFINITY) {
 			if (created.size >= notesCap) {
 				throw new Error(
 					`request failed: ${JSON.stringify({ reason: "notes_cap_reached", limit: notesCap })}`,
+				);
+			}
+			const folders = new Set([...created.values()].map(folderOf).filter(Boolean));
+			const folder = folderOf(path);
+			if (folder && !folders.has(folder) && folders.size >= foldersCap) {
+				throw new Error(
+					`request failed: ${JSON.stringify({ reason: "folders_cap_reached", limit: foldersCap })}`,
 				);
 			}
 			created.set(docId, path);
@@ -123,9 +132,15 @@ const crdtStub = (): Partial<CrdtManager> => ({
 /** Engine + queue wired exactly the way main.ts wires them. */
 function harness(
 	paths: string[],
-	opts: { mtime?: number; api?: EngramApi; notesCap?: number; capGate?: NotesCapGate } = {},
+	opts: {
+		mtime?: number;
+		api?: EngramApi;
+		notesCap?: number;
+		foldersCap?: number;
+		capGate?: NotesCapGate;
+	} = {},
 ) {
-	const server = fakeServer(opts.notesCap);
+	const server = fakeServer(opts.notesCap, opts.foldersCap);
 	const { app, files } = makeVault(paths, opts.mtime);
 	const time = new ManualTimeProvider(5000);
 	const engine = new SyncEngine(
@@ -378,6 +393,52 @@ describe("(e) self-heal telemetry carries counts, never paths", () => {
 		for (const e of sent) {
 			expect(e.message).not.toContain("Secret");
 			expect(e.message).not.toContain("Divorce");
+		}
+	});
+});
+
+describe("vault at the plan folder cap", () => {
+	const spread = (folders: number) =>
+		Array.from({ length: folders }, (_, i) => [`F${i}/a.md`, `F${i}/b.md`]).flat();
+
+	test("notes in folders the server has still go; the rest wait without a retry each", async () => {
+		const told: string[] = [];
+		const gate = new NotesCapGate(
+			() => 0,
+			(reason) => told.push(reason),
+		);
+		const h = harness([...spread(100), "root.md"], { foldersCap: 3, capGate: gate });
+		await h.join();
+		await h.engine.pushModifiedFiles();
+		for (let i = 0; i < 10; i++) {
+			h.advance(30_000);
+			await h.queue.tick();
+		}
+		await h.engine.pushModifiedFiles();
+		await h.engine.pushModifiedFiles();
+
+		const paths = [...h.server.paths()];
+		expect(new Set(paths.map(folderOf).filter(Boolean)).size).toBe(3);
+		expect(paths).toHaveLength(7); // both notes of each folder, and the root one
+		// 7 accepted + at most maxConcurrentPushes (5) refusals in flight.
+		expect(h.server.state.createCalls).toBeLessThanOrEqual(12);
+		expect(told).toEqual(["folders_cap_reached"]);
+		expect(gate.isCapClosed()).toBe(false);
+	});
+
+	test("a hold ends by itself, on a freed note, and on a plan change", () => {
+		let now = 0;
+		const gate = new NotesCapGate(() => now);
+		gate.serverFolders = () => new Set(["Known"]);
+		const trip = () => gate.trip("folders_cap_reached");
+		trip();
+		expect(["New", "Known", ""].map((f) => gate.holdsFolder(f))).toEqual([true, false, false]);
+		now = NOTES_CAP_HOLD_MS;
+		expect(gate.holdsFolder("New")).toBe(false);
+		for (const reopen of [() => gate.open(), () => gate.reset()]) {
+			trip();
+			reopen();
+			expect(gate.holdsFolder("New")).toBe(false);
 		}
 	});
 });

@@ -322,6 +322,8 @@ const tr: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Bazı hatalarla tamamlandı. Hangi işlemlerin başarısız olduğunu görmek için senkronizasyon günlüğünü açın.",
 	"First sync, this may take a moment.": "İlk senkronizasyon, bu biraz zaman alabilir.",
+	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
+		"Klasör sınırına ulaşıldı. Yeni klasörlerdeki notlar bu cihazda kalır. Klasör silin veya planınızı yükseltin.",
 	Free: "Ücretsiz",
 	"From {path}": "{path} üzerinden",
 	"Frontmatter could not be parsed": "Başlık bölümü işlenemedi",

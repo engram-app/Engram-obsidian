@@ -286,6 +286,8 @@ const ms: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Selesai dengan beberapa ralat. Buka log sync untuk melihat apa yang gagal.",
 	"First sync, this may take a moment.": "Sync pertama, ini mungkin mengambil masa.",
+	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
+		"Had folder dicapai. Nota dalam folder baharu kekal pada peranti ini. Padam folder atau naik taraf.",
 	Free: "Percuma",
 	"From {path}": "Daripada {path}",
 	"Frontmatter could not be parsed": "Frontmatter tidak dapat diproses",

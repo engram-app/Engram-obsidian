@@ -27,6 +27,13 @@ function table(): Record<string, string> {
 		notes_cap_exceeded: t("Note limit reached. Upgrade to keep adding notes."),
 		// CRDT channel variant of the note-cap reject (crdt_channel.ex): same copy.
 		notes_cap_reached: t("Note limit reached. Upgrade to keep adding notes."),
+		// A new folder past the plan's folder limit: 402 and socket variants.
+		folders_cap_exceeded: t(
+			"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.",
+		),
+		folders_cap_reached: t(
+			"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.",
+		),
 		// Do NOT name a tier here. `vaults_cap` is per-tier (Free 1, Starter 10,
 		// Pro unlimited), so hardcoding "Free" told a Starter user at 10 vaults
 		// that their Free plan allowed 10. The web app hit the same bug and fixed

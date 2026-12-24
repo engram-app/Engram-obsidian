@@ -1227,7 +1227,10 @@ export class SyncEngine {
 					}
 				: null;
 		}
-		if ("capGate" in ports) this.notesCapGate = ports.capGate ?? null;
+		if ("capGate" in ports) {
+			this.notesCapGate = ports.capGate ?? null;
+			if (this.notesCapGate) this.notesCapGate.serverFolders = () => this.serverFolders();
+		}
 		if ("live" in ports) this.crdtLive = ports.live ?? null;
 		if ("liveBound" in ports) this.isLiveBound = ports.liveBound ?? (() => false);
 		if ("viewed" in ports) this.isViewed = ports.viewed ?? (() => false);
@@ -2298,7 +2301,26 @@ export class SyncEngine {
 	 *  A blocked untracked file stays untracked, so a sweep re-pushes it once
 	 *  the gate reopens. */
 	capBlocksCreate(path: string): boolean {
-		return !!this.notesCapGate?.isClosed() && !this.isTracked(path);
+		return this.createHeld(path, !!this.notesCapGate?.isClosed());
+	}
+
+	/** Whether a row-adding create for `path` waits: `closed`, or the folder cap
+	 *  holds the folder it is in. */
+	private createHeld(path: string, closed: boolean): boolean {
+		if (!closed && !this.notesCapGate?.holdsFolder(parentFolder(path))) return false;
+		return !this.isTracked(path);
+	}
+
+	/** The folders the server has, as far as this device knows: every folder
+	 *  around a synced file, and the explicit ones. */
+	private serverFolders(): Set<string> {
+		const known = new Set<string>();
+		const add = (folder: string) => {
+			for (let p = folder; p && !known.has(p); p = parentFolder(p)) known.add(p);
+		};
+		for (const p of this.syncState.keys()) if (this.isTracked(p)) add(parentFolder(p));
+		for (const p of this.explicitFolders?.all() ?? []) add(p);
+		return known;
 	}
 
 	/** A queued `crdt_create` for `path` waits while this device's own folder
@@ -2326,7 +2348,7 @@ export class SyncEngine {
 	 *  backoff's probe (its ack reopens bulk resends), and holding it let one
 	 *  bad note in the vault delay every new note for up to 10 min. */
 	private capHoldsNote(path: string): boolean {
-		return !!this.notesCapGate?.isCapClosed() && !this.isTracked(path);
+		return this.createHeld(path, !!this.notesCapGate?.isCapClosed());
 	}
 
 	/** Whether a BULK push (sweep, startup push) must hold `f`: the gate is
@@ -2335,8 +2357,7 @@ export class SyncEngine {
 	 *  still meet the cap inside pushFile. */
 	private bulkCreateHeld(f: TFile): boolean {
 		const held =
-			!!this.notesCapGate?.isClosed() &&
-			!this.isTracked(f.path) &&
+			this.capBlocksCreate(f.path) &&
 			this.isCrdtEligible(f) &&
 			f.stat.size <= MAX_CRDT_NOTE_BYTES;
 		if (held) this.sweepWhenNamedHoldEnds(this.notesCapGate?.namedWaitMs());
@@ -5973,14 +5994,21 @@ export class SyncEngine {
 
 	/** Those of `paths` that may become explicit folders on the server: not
 	 *  ignored, not machine-made, and not holding only files that do not sync
-	 *  (an unlisted dependency tree looks like that). `emptyOnly` also leaves
-	 *  out folders the server learns of through their notes. */
+	 *  (an unlisted dependency tree looks like that). A new note a plan cap
+	 *  holds back counts as one that does not sync: it makes its folder itself
+	 *  once it goes. `emptyOnly` also leaves out folders the server learns of
+	 *  through their notes. */
 	private uploadableFolders(
 		paths: Iterable<string>,
 		emptyOnly = false,
 		folderAt: (path: string) => unknown = (p) => this.app.vault.getAbstractFileByPath(p),
 	): string[] {
-		const contents = folderContents((f) => this.isSyncable(f) && !this.skipsUpload(f.path));
+		const contents = folderContents(
+			(f) =>
+				this.isSyncable(f) &&
+				!this.skipsUpload(f.path) &&
+				(this.isBinaryFile(f) || !this.capHoldsNote(f.path)),
+		);
 		return [...paths].filter((p) => {
 			if (this.shouldIgnore(p) || this.machineFolder(p)) return false;
 			const folder = folderAt(p);

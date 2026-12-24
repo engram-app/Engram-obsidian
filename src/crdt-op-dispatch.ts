@@ -68,7 +68,10 @@ export function isNameTaken(reason: string | null | undefined): boolean {
 /** Server reasons that are TRANSIENT plan limits: the user can clear them (free
  *  a note, upgrade). Retry (bounded) AND surface to the user, never drop after
  *  one attempt like a terminal reason. */
-export const LIMIT_REASONS: ReadonlySet<string> = new Set(["notes_cap_reached"]);
+export const LIMIT_REASONS: ReadonlySet<string> = new Set([
+	"notes_cap_reached",
+	"folders_cap_reached",
+]);
 
 /** How long one notes_cap_reached reject pauses EVERY create. */
 export const NOTES_CAP_HOLD_MS = 10 * 60 * 1000;
@@ -103,6 +106,10 @@ export const CREATE_BACKOFF_MAX_MS = 10 * 60 * 1000;
  * create_failed, a note that always times out) can never escalate it. The
  * first acked create reopens it. A single push of a note the user just
  * created or edited is never held (`isCapClosed`): it is the probe.
+ *
+ * And the FOLDER cap: a note refused because its folder would be a new one
+ * holds only notes in folders the server does not have (`holdsFolder`). Every
+ * other new note still goes.
  */
 export class NotesCapGate {
 	private closedUntil = 0;
@@ -114,6 +121,12 @@ export class NotesCapGate {
 	private windowEscalated = false;
 	/** End of a hold whose length the SERVER named (`retry_after_ms`). */
 	private namedUntil = 0;
+	private foldersUntil = 0;
+	private foldersNotified = false;
+	private foldersThen: ReadonlySet<string> = new Set();
+	/** The folders the server has, ancestors included. Read once per folder-cap
+	 *  refusal. Set by the engine. */
+	serverFolders: () => ReadonlySet<string> = () => new Set();
 
 	constructor(
 		private readonly now: () => number,
@@ -182,7 +195,20 @@ export class NotesCapGate {
 		this.windowIds.clear();
 	}
 
+	/** Held by the folder cap: a note in `folder` would need a new folder. */
+	holdsFolder(folder: string): boolean {
+		return folder !== "" && this.now() < this.foldersUntil && !this.foldersThen.has(folder);
+	}
+
 	trip(reason: string): void {
+		if (reason === "folders_cap_reached") {
+			this.foldersUntil = this.now() + this.holdMs;
+			this.foldersThen = this.serverFolders();
+			if (this.foldersNotified) return;
+			this.foldersNotified = true;
+			this.onTrip?.(reason);
+			return;
+		}
 		this.closedUntil = this.now() + this.holdMs;
 		if (this.notified) return;
 		this.notified = true;
@@ -192,11 +218,12 @@ export class NotesCapGate {
 	open(): void {
 		this.closedUntil = 0;
 		this.notified = false;
+		this.foldersUntil = 0;
+		this.foldersNotified = false;
 	}
 
 	reset(): void {
-		this.closedUntil = 0;
-		this.notified = false;
+		this.open();
 		this.createAcked();
 	}
 }

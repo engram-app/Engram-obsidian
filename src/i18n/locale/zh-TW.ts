@@ -264,6 +264,8 @@ const zhTW: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"已完成，但有部分錯誤。開啟同步記錄以查看失敗的原因。",
 	"First sync, this may take a moment.": "首次同步，可能需要一些時間。",
+	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
+		"已達到資料夾數量上限。新資料夾中的筆記會保留在此裝置上。請刪除資料夾或升級。",
 	Free: "免费",
 	"From {path}": "來自 {path}",
 	"Frontmatter could not be parsed": "無法解析 Frontmatter",

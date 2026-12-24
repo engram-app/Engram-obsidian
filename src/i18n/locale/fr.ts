@@ -348,6 +348,8 @@ const fr: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Terminé avec quelques erreurs. Ouvre le journal de synchronisation pour voir ce qui a échoué.",
 	"First sync, this may take a moment.": "Première synchronisation, cela peut prendre un moment.",
+	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
+		"Limite de dossiers atteinte. Les notes des nouveaux dossiers restent sur cet appareil. Supprime des dossiers ou passe à un abonnement supérieur.",
 	Free: "Gratuit",
 	"From {path}": "Provenant de {path}",
 	"Frontmatter could not be parsed": "Le frontmatter n'a pas pu être analysé",

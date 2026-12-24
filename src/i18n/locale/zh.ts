@@ -263,6 +263,8 @@ const zh: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"完成，但有错误。打开同步日志查看失败原因。",
 	"First sync, this may take a moment.": "首次同步，可能需要一些时间。",
+	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
+		"已达到文件夹数量上限。新文件夹中的笔记会保留在此设备上。请删除文件夹或升级。",
 	Free: "免费",
 	"From {path}": "来自 {path}",
 	"Frontmatter could not be parsed": "无法解析前置信息",

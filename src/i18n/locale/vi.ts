@@ -284,6 +284,8 @@ const vi: Dict = {
 		"Hoàn thành với một số lỗi. Mở nhật ký đồng bộ hóa để xem những gì đã thất bại.",
 	"First sync, this may take a moment.":
 		"Lần đồng bộ hóa đầu tiên, có thể mất một chút thời gian.",
+	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
+		"Đã đạt giới hạn thư mục. Ghi chú trong thư mục mới sẽ ở lại trên thiết bị này. Hãy xóa thư mục hoặc nâng cấp.",
 	Free: "Miễn phí",
 	"From {path}": "Từ {path}",
 	"Frontmatter could not be parsed": "Không thể phân tích frontmatter",

@@ -901,10 +901,16 @@ export default class EngramSyncPlugin extends Plugin {
 			() => Date.now(),
 			(reason) => {
 				notifyLimitExceeded(
-					new LimitExceededError(reason, null, "notes_cap", null, null),
+					new LimitExceededError(
+						reason,
+						null,
+						reason === "folders_cap_reached" ? "folders_cap" : "notes_cap",
+						null,
+						null,
+					),
 					offersUpgrades(this.settings),
 				);
-				rlog().warn("crdt", `plan note cap reached (${reason}), creates paused`);
+				rlog().warn("crdt", `plan cap reached (${reason}), creates paused`);
 			},
 		);
 		this.crdtOpQueue = new CrdtOpQueue({

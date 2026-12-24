@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { TFile, TFolder } from "obsidian";
 import type { EngramApi } from "../src/api";
+import { NotesCapGate } from "../src/crdt-op-dispatch";
 import { ExplicitFolders } from "../src/explicit-folders";
 import { fnv1a, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
@@ -157,6 +158,17 @@ describe("live folder creates", () => {
 		add("Trip/plan.md");
 		await done;
 		expect(sent).toEqual(["Trip"]);
+	});
+
+	test("at the note limit, a new folder whose notes wait is not uploaded", async () => {
+		const gate = new NotesCapGate(() => 0);
+		engine.setCrdtPorts({ capGate: gate });
+		gate.trip("notes_cap_reached");
+		const done = Promise.all(["Trip", "Pics", "Ideas"].map(create));
+		add("Trip/plan.md");
+		add("Pics/a.png");
+		await done;
+		expect(sent.sort()).toEqual(["Ideas", "Pics"]);
 	});
 
 	test("a folder created in node_modules is not uploaded, even empty", async () => {

@@ -368,6 +368,8 @@ const ru: Dict = {
 		"Завершено с ошибками. Откройте журнал синхронизации, чтобы узнать, что не удалось.",
 	"First sync, this may take a moment.":
 		"Первая синхронизация, это может занять некоторое время.",
+	"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.":
+		"Достигнут лимит папок. Заметки в новых папках остаются на этом устройстве. Удалите папки или перейдите на более высокий тариф.",
 	Free: "Бесплатно",
 	"From {path}": "Из {path}",
 	"Frontmatter could not be parsed": "Не удалось обработать метаданные",
