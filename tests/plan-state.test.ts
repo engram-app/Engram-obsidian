@@ -22,6 +22,13 @@ const pro: PlanState = {
 };
 
 describe("attachmentCapabilityGained", () => {
+	test("more storage is a gain; the same, less, or an unknown previous plan is not", () => {
+		const cap = (attachmentBytesCap: number | null) => ({ ...pro, attachmentBytesCap });
+		expect(attachmentCapabilityGained(cap(1), cap(10))).toBe(true);
+		expect(attachmentCapabilityGained(cap(10), cap(null))).toBe(true);
+		expect(attachmentCapabilityGained(cap(10), cap(10))).toBe(false);
+		expect(attachmentCapabilityGained(cap(null), cap(10))).toBe(false);
+	});
 	test("free → pro gains capability", () => {
 		expect(attachmentCapabilityGained(free, pro)).toBe(true);
 	});

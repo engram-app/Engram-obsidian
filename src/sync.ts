@@ -170,6 +170,7 @@ import type {
 	QueueEntry,
 	ReconcileResult,
 	SyncChange,
+	SyncIssue,
 	SyncIssueCategory,
 	SyncLogEntry,
 	SyncOp,
@@ -453,6 +454,8 @@ function countFolders(paths: Iterable<string>): number {
  *  delete-then-recreate window: within it the server won't have a live row for
  *  this id anyway (delete-wins), so honoring the local tombstone is exact. */
 const RECENT_DELETE_COOLDOWN_MS = 60_000;
+/** How long bulk uploads trust the last "storage full" answer. */
+const STORAGE_FULL_HOLD_MS = 10 * 60_000;
 /** Retry for an armed sweep that found a pull or push running (`sweepAfter`);
  *  the op queue's tick interval. */
 const BLOCKED_SWEEP_RETRY_MS = 5_000;
@@ -2581,7 +2584,34 @@ export class SyncEngine {
 		serverAttachmentHashes?: Map<string, string>,
 	): Promise<boolean> {
 		if (this.bulkCreateHeld(file)) return Promise.resolve(false);
+		// A file with a standing refusal goes to pushFile, which keeps its reason.
+		if (this.isBinaryFile(file) && !this.hasStandingRefusal(file, bypassPlanSkip)) {
+			// The connection went mid-sweep: every other upload would fail too.
+			// Not a forced one: held unread, a file the server already has would
+			// be sent again by the drain.
+			if (this.offline && !force) return this.holdUpload(file);
+			// Only a file the server never had: an unchanged one needs no room.
+			if (
+				!bypassPlanSkip &&
+				!this.isTracked(file.path) &&
+				!serverAttachmentHashes?.has(normalizePath(file.path)) &&
+				this.storageFullFor(file)
+			) {
+				this.parkOverQuota(file);
+				return Promise.resolve(false);
+			}
+		}
 		return this.pushFile(file, force, bypassPlanSkip, serverAttachmentHashes);
+	}
+
+	/** `pushFile` refuses this file by itself, and records or keeps the reason. */
+	private hasStandingRefusal(file: TFile, bypassPlanSkip: boolean): boolean {
+		return (
+			this.stuckMoves.has(normalizePath(file.path)) ||
+			this.isParked(file) ||
+			(!bypassPlanSkip &&
+				(this.hasInformationalIssue(file) || this.preGateAttachment(file) !== null))
+		);
 	}
 
 	/** In-flight re-sweep started by a plan change (test hook). */
@@ -4160,6 +4190,8 @@ export class SyncEngine {
 		/** The caller records the matching merge base itself (`recordCrdtBaseline`). */
 		withBase = false,
 	): void {
+		// The server has this file: the storage hold's label is moot.
+		if (this.issues.get(path)?.unsent) this.issues.clear(path);
 		const before = this.syncState.get(path)?.hash;
 		// A recorded hash ends a deliberate clear (`unbanked`).
 		const row = this.syncState.get(path);
@@ -5970,6 +6002,7 @@ export class SyncEngine {
 	 *  active server vault inside the SyncPreviewModal so the next sync starts
 	 *  from a clean slate (lastSync empty, no stale per-file hashes). */
 	async resetForVaultChange(): Promise<void> {
+		this.storageFull = null;
 		this.notesCapGate?.reset(); // the caps belonged to the old vault and its account
 		this.syncStateVaultId = this.settings.vaultId ?? null;
 		await this.wipePerVaultState();
@@ -5992,6 +6025,7 @@ export class SyncEngine {
 	 *  swap can be detected and its destructive reconcile refused. */
 	bumpAuthGeneration(): void {
 		this.authGeneration++;
+		this.storageFull = null;
 		this.notesCapGate?.reset(); // a different identity has its own cap
 	}
 
@@ -10514,7 +10548,7 @@ export class SyncEngine {
 		// backend. The issue stays in the Sync Center until the user upgrades or
 		// dismisses it. This is what makes the batched toast quiet on the next
 		// sync — there's nothing left to fail, so the count is 0.
-		if (!bypassPlanSkip && this.isBinaryFile(file) && this.hasInformationalIssue(file.path)) {
+		if (!bypassPlanSkip && this.isBinaryFile(file) && this.hasInformationalIssue(file)) {
 			devLog().log("push", `skip (plan-informational): ${file.path}`);
 			report?.({ kind: "refused" });
 			return false;
@@ -10733,6 +10767,13 @@ export class SyncEngine {
 					route,
 				);
 				if (switched()) return false;
+				// A file the server never had fit, so there is room again.
+				if (
+					existing === undefined &&
+					!serverAttachmentHashes?.has(np) &&
+					this.storageFullFor(file)
+				)
+					this.storageFull = null;
 				// MERGE: a bare `set` here dropped the serverHash this path needs
 				// on the NEXT forced push, which is what kept force permanently
 				// unable to prove convergence.
@@ -11481,6 +11522,7 @@ export class SyncEngine {
 				lastFailedAt: now,
 				attempts: 1,
 			});
+			if (classified.category === "quota") this.noteStorageFull(file);
 			if (classified.category === "folder_limit") {
 				// Held, not failed: the self-heal sweep sends the untracked file
 				// once the hold ends.
@@ -11573,12 +11615,10 @@ export class SyncEngine {
 	 *  path (e.g. backend returned 402 attachments_disabled or 402 storage-quota on a
 	 *  prior push). Used to short-circuit re-push attempts without hitting the
 	 *  network — survives plugin reloads because the issue store is persisted. */
-	private hasInformationalIssue(path: string): boolean {
-		for (const issue of this.issues.all()) {
-			if (issue.path === path && issueDisposition(issue.category) === "informational")
-				return true;
-		}
-		return false;
+	private hasInformationalIssue(file: TFile): boolean {
+		const issue = this.issues.get(file.path);
+		if (!issue || issueDisposition(issue.category) !== "informational") return false;
+		return !issue.unsent || this.storageFullFor(file) !== null;
 	}
 
 	/** True iff `file` is parked under a permanent refusal (too_large,
@@ -11901,9 +11941,10 @@ export class SyncEngine {
 			.all()
 			.filter((i) => issueDisposition(i.category) === "informational");
 		if (skipped.length === 0) return;
+		this.storageFull = null; // the storage may have grown: ask once more
 		for (const issue of skipped) {
 			const file = this.app.vault.getAbstractFileByPath(normalizePath(issue.path));
-			if (file instanceof TFile) {
+			if (file instanceof TFile && !this.storageFullFor(file)) {
 				await this.pushFile(file, /* force */ true, /* bypassPlanSkip */ true);
 			}
 		}
@@ -19584,6 +19625,42 @@ export class SyncEngine {
 	 *  (2026-12-23: 1,898 refused uploads from one first sync). */
 	private uploadHoldUntil = 0;
 
+	/** The last upload the account's storage had no room for. A bulk caller does
+	 *  not send a file at least that big again until `until`: each would be
+	 *  refused too (3,349 refusals from one device, 2026-10-26). A single user
+	 *  event still goes out, as the probe. */
+	private storageFull: { size: number; until: number; issue: SyncIssue } | null = null;
+
+	private noteStorageFull(file: TFile): void {
+		const issue = this.issues.get(file.path);
+		if (issue?.category !== "quota") return;
+		const size = Math.min(file.stat.size, this.storageFullFor(file)?.size ?? file.stat.size);
+		this.storageFull = { size, until: this.time.now() + STORAGE_FULL_HOLD_MS, issue };
+	}
+
+	private storageFullFor(file: TFile): { size: number; issue: SyncIssue } | null {
+		const full = this.storageFull;
+		if (!full || full.until <= this.time.now() || file.stat.size < full.size) return null;
+		return full;
+	}
+
+	/** List `file` as over the storage limit, as the server's refusal would. */
+	private parkOverQuota(file: TFile): void {
+		const full = this.storageFullFor(file);
+		if (!full || this.issues.get(file.path)?.category === "quota") return;
+		const now = Date.now();
+		this.issues.record({
+			...full.issue,
+			unsent: true,
+			path: file.path,
+			parkedAt: this.parkStamp(file),
+			firstFailedAt: now,
+			lastFailedAt: now,
+			attempts: 1,
+		});
+		this.tallyIssue("quota", full.issue.message);
+	}
+
 	private uploadEntry(file: TFile, force = false): QueueEntry {
 		return {
 			path: file.path,
@@ -19603,7 +19680,10 @@ export class SyncEngine {
 	/** Queue `file` unread for when the hold ends. False: not pushed. */
 	private async holdUpload(file: TFile, force = false): Promise<false> {
 		await this.queue.enqueue({
-			...this.uploadEntry(file, force),
+			...this.uploadEntry(
+				file,
+				force || this.queue.get(file.path, this.settings.vaultId ?? undefined)?.forced,
+			),
 			priority: this.priorityForPath(file.path),
 			nextAttemptAt: this.uploadHoldUntil,
 		});
@@ -19722,6 +19802,13 @@ export class SyncEngine {
 		if (entry.crdt && entry.noteId)
 			this.openRoomPooled(entry.path, entry.noteId, "undelivered");
 		await this.recordTerminalIssue(entry, classified);
+		if (
+			classified.category === "quota" &&
+			this.entryVaultId(entry) === (this.settings.vaultId ?? undefined)
+		) {
+			const file = this.app.vault.getFileByPath(entry.path);
+			if (file) this.noteStorageFull(file);
+		}
 		return "parked";
 	}
 
@@ -19917,7 +20004,8 @@ export class SyncEngine {
 					rlog().warn("queue", `backoff retry flush failed: ${errMsg(e)}`);
 				});
 			},
-			Math.max(0, due - this.time.now()),
+			// Past due right after a drain: something held it, so do not spin.
+			due > this.time.now() ? due - this.time.now() : BLOCKED_SWEEP_RETRY_MS,
 		);
 	}
 
@@ -20234,6 +20322,14 @@ export class SyncEngine {
 							continue;
 						}
 						if (await this.dequeueFolderHeld(entry)) continue;
+						if (
+							!this.isTracked(normalizePath(entry.path)) &&
+							this.storageFullFor(file)
+						) {
+							this.parkOverQuota(file);
+							await this.queue.dequeue(entry);
+							continue;
+						}
 						const read = await this.app.vault.readBinary(file);
 						bytes = read;
 						content = () => arrayBufferToBase64(read);

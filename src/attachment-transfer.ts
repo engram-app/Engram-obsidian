@@ -59,7 +59,7 @@ import {
 	sealSegment,
 	uuidBytes,
 } from "./direct-transfer-core/segments";
-import { errorBody, statusOf } from "./error-util";
+import { errorBody, isVaultNotFound, statusOf } from "./error-util";
 import { LimitExceededError, parseLimitExceededError } from "./limit-error";
 import { noteRef } from "./note-ref";
 import { rlog } from "./remote-log";
@@ -119,6 +119,8 @@ const failureOf = (e: unknown): Failure => ({ status: statusOf(e), error: errorB
  *  fallback already decided are never fallback-worthy. */
 function fallbackWorthy(e: unknown): boolean {
 	if (e instanceof LimitExceededError || e instanceof DirectFallback) return false;
+	// The server route is in the same vault: it can only refuse the bytes again.
+	if (isVaultNotFound(e)) return false;
 	return fallbackWorthyFailure(failureOf(e));
 }
 

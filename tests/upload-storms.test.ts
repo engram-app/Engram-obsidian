@@ -13,6 +13,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TFile } from "obsidian";
 import type { EngramApi } from "../src/api";
+import { AttachmentTransfer } from "../src/attachment-transfer";
+import { LimitExceededError } from "../src/limit-error";
 import { destroyRemoteLog } from "../src/remote-log";
 import { SyncEngine } from "../src/sync";
 import { ManualTimeProvider } from "../src/time-provider";
@@ -401,4 +403,371 @@ describe("the queue stays in its vault", () => {
 		expect(h.api.pushNote).toHaveBeenCalledTimes(1);
 		expect(e.syncState.get("N.txt")).toBeUndefined();
 	});
+});
+
+const DOWN = new Error("net::ERR_INTERNET_DISCONNECTED");
+const FULL = () => new LimitExceededError("attachments_quota_exceeded", null, null, 1, 1);
+
+describe("a lost connection", () => {
+	test("the sweep stops sending; every file still arrives after the reconnect", async () => {
+		let down = true;
+		const h = harness((n) => (down && n > 5 ? DOWN : null));
+
+		await h.engine.pushModifiedFiles();
+
+		expect(h.stored.size).toBe(5);
+		expect(h.sent.length).toBeLessThanOrEqual(5 + 10);
+		expect(h.engine.queue.all().length).toBe(FILES - 5);
+
+		down = false;
+		// The health check brings the plugin back, and that drains the queue.
+		for (let i = 0; i < 5; i++) {
+			h.time.advance(120_000);
+			await tick(1000);
+		}
+		await h.engine.flushQueue();
+		expect(h.stored.size).toBe(FILES);
+		expect(h.engine.queue.all()).toEqual([]);
+	});
+});
+
+describe("full attachment storage", () => {
+	const issues = (h: ReturnType<typeof harness>) =>
+		h.engine.issues.all().filter((i) => i.category === "quota").length;
+
+	test("the sweep stops sending, and every file is still listed as over the limit", async () => {
+		const h = harness((n) => (n > 5 ? FULL() : null));
+		await h.engine.pushModifiedFiles();
+		expect(h.sent.length).toBeLessThanOrEqual(5 + 10);
+		expect(issues(h)).toBe(FILES - 5);
+	});
+
+	test("a smaller file than the refused one is still tried", async () => {
+		const h = harness(() => FULL());
+		const small = h.files.get("Assets/59.png");
+		if (!small) throw new Error("no file");
+		small.stat.size = 1;
+		await h.engine.pushModifiedFiles();
+		expect(h.sent).toContain("Assets/59.png");
+	});
+
+	test("a file the server already has is never listed as over the limit", async () => {
+		let full = false;
+		const h = harness(() => (full ? FULL() : null));
+		await h.engine.pushModifiedFiles();
+		expect(h.stored.size).toBe(FILES);
+
+		full = true;
+		const added = new TFile("Assets/00-new.png", 1000);
+		const synced = [...h.files];
+		h.files.clear();
+		for (const [p, f] of [[added.path, added] as const, ...synced]) h.files.set(p, f);
+		// A touched but unchanged file is a candidate of the same sweep.
+		for (const f of h.files.values()) f.stat.mtime = Date.now() + 60_000;
+		await h.engine.pushModifiedFiles();
+		await h.engine.pushModifiedFiles();
+		expect(h.engine.issues.all().map((i) => i.path)).toEqual([added.path]);
+	});
+
+	test("an upgrade sends every file that was held", async () => {
+		let full = true;
+		const h = harness(() => (full ? FULL() : null));
+		await h.engine.pushModifiedFiles();
+		full = false;
+		await h.engine.resyncSkippedAttachments();
+		expect(h.stored.size).toBe(FILES);
+	});
+});
+
+test("a file refused because its vault is gone is not sent a second time", async () => {
+	const routes: string[] = [];
+	const transfer = new AttachmentTransfer(async (_method: string, path: string) => {
+		routes.push(path);
+		throw VAULT_GONE;
+	});
+	const e = await transfer
+		.upload("Assets/0.png", new Uint8Array([1, 2, 3]).buffer, "image/png", 1)
+		.catch((x: unknown) => x);
+	// Not a DirectFallback, which would send the bytes again via the server.
+	expect(e).toBe(VAULT_GONE);
+	expect(routes).toHaveLength(1);
+});
+
+// A hold must never decide more than the server did (review of #864).
+const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const plan = (tier: any, cap: number) => ({
+	tier,
+	attachmentsTextOnly: false,
+	maxFileBytes: 1e9,
+	attachmentBytesCap: cap,
+	updatedAt: 1,
+});
+const _quota = (h: any) => h.engine.issues.all().filter((i: any) => i.category === "quota").length;
+const quotaIssues = (h: any) => h.engine.issues.all().filter((i: any) => i.category === "quota");
+const park = (h: any, p: string, category: string) =>
+	h.engine.issues.record({
+		path: p,
+		kind: "attachment",
+		category,
+		message: "x",
+		status: 415,
+		parkedAt: h.engine.parkStamp(h.files.get(p)),
+		firstFailedAt: 1,
+		lastFailedAt: 1,
+		attempts: 1,
+	});
+
+test("offline mid-sweep: parked files are not re-sent on reconnect", async () => {
+	let down = true;
+	const h = harness((n) => (down && n > 2 ? DOWN : FULL()));
+	// 0..19 new; 20..59 already refused for good (quota)
+	for (let i = 20; i < 40; i++) park(h, `Assets/${i}.png`, "quota");
+	for (let i = 40; i < 60; i++) park(h, `Assets/${i}.png`, "unsupported");
+	(h.engine as any).noteStorageFull = () => {};
+	await h.engine.pushModifiedFiles();
+	const _parkedQueued = h.engine.queue
+		.all()
+		.filter((e) => Number(e.path.match(/\d+/)![0]) >= 20).length;
+	down = false;
+	h.sent.length = 0;
+	for (let i = 0; i < 5; i++) {
+		h.time.advance(120_000);
+		await settle();
+	}
+	await h.engine.flushQueue();
+	const again = h.sent.filter((p) => Number(p.match(/\d+/)![0]) >= 20).length;
+	expect(again).toBe(0);
+});
+
+test("a real plan upgrade (applyPlanState free->starter) sends what was held", async () => {
+	let full = true;
+	const h = harness(() => (full ? FULL() : null));
+	h.engine.hydratePlanState(plan("free", 1 << 30) as any);
+	await h.engine.pushModifiedFiles();
+	full = false;
+	h.engine.applyPlanState(plan("starter", 10 * (1 << 30)) as any);
+	await settle();
+	for (let i = 0; i < 5; i++) {
+		h.time.advance(700_000);
+		await settle();
+		await h.engine.selfHealSweep();
+	}
+	expect(h.stored.size).toBe(FILES);
+});
+
+test("new files added right after the upgrade are sent", async () => {
+	let full = true;
+	const h = harness(() => (full ? FULL() : null));
+	h.engine.hydratePlanState(plan("free", 1 << 30) as any);
+	await h.engine.pushModifiedFiles();
+	full = false;
+	h.engine.applyPlanState(plan("starter", 10 * (1 << 30)) as any);
+	await settle();
+	for (let i = 0; i < 20; i++) h.files.set(`New/${i}.png`, new TFile(`New/${i}.png`, 1000));
+	for (let i = 0; i < 5; i++) {
+		await h.engine.pushModifiedFiles();
+		h.time.advance(700_000);
+		await settle();
+	}
+	const n = [...h.stored].filter((p) => p.startsWith("New/")).length;
+	expect(n).toBe(20);
+});
+
+test("room freed: a success clears the hold; new files are sent", async () => {
+	let full = true;
+	const h = harness(() => (full ? FULL() : null));
+	await h.engine.pushModifiedFiles();
+	full = false; // user deleted attachments on another device
+	const probe = new TFile("probe.png", 5000);
+	h.files.set("probe.png", probe);
+	expect(await (h.engine as any).pushFile(probe)).toBe(true); // a user event goes out and lands
+	for (let i = 0; i < 20; i++) h.files.set(`New/${i}.png`, new TFile(`New/${i}.png`, 1000));
+	for (let i = 0; i < 5; i++) {
+		await h.engine.pushModifiedFiles();
+		h.time.advance(700_000);
+		await settle();
+	}
+	const n = [...h.stored].filter((p) => p.startsWith("New/")).length;
+	expect(n).toBe(20);
+});
+
+test("push-all from a second device: files the server has are not listed", async () => {
+	const h = harness(() => null);
+	const has = new Set(Array.from({ length: 50 }, (_, i) => `Assets/${i + 10}.png`));
+	const orig = h.api.pushAttachment;
+	h.api.pushAttachment = mock(async (p: string, ...a: any[]) => {
+		if (has.has(p)) return orig(p, ...a); // same path, same bytes: 200 even over quota
+		h.sent.push(p);
+		await Promise.resolve();
+		throw FULL();
+	});
+	h.api.checkAuth = mock(async () => ({ ok: true }));
+	h.api.getManifest = mock(async () => ({
+		notes: [],
+		attachments: [...has].map((p) => ({ path: p, content_hash: `h-${p}` })),
+	}));
+	await h.engine.pushAll();
+	const wrong = h.engine.issues
+		.all()
+		.filter((i) => i.category === "quota" && has.has(i.path)).length;
+	expect(wrong).toBe(0);
+});
+
+test("a queue drain into full storage stops too", async () => {
+	let mode: any = LIMITED;
+	const h = harness((n) => (n > 5 ? mode : null));
+	await h.engine.pushModifiedFiles(); // 429: the rest is queued
+	mode = FULL();
+	h.sent.length = 0;
+	h.time.advance(60_000);
+	await settle();
+	await h.engine.flushQueue();
+	expect(h.sent.length).toBeLessThanOrEqual(10);
+});
+
+test("a standing park or pre-gate keeps its own reason", async () => {
+	const h = harness(() => FULL());
+	h.engine.hydratePlanState({ ...plan("free", 1), maxFileBytes: 2000 } as any);
+	h.files.get("Assets/50.png")!.stat.size = 5000; // too large for the plan
+	park(h, "Assets/51.png", "unsupported");
+	await h.engine.pushModifiedFiles();
+	expect(h.engine.issues.get("Assets/50.png")?.category).toBe("too_large");
+	expect(h.engine.issues.get("Assets/51.png")?.category).toBe("unsupported");
+});
+
+test("an offline-held upload under a pending folder op does not spin", async () => {
+	const h = harness((n) => (n > 5 ? DOWN : null));
+	await h.engine.pushModifiedFiles();
+	const e = h.engine as any;
+	e.underPendingFolderOp = () => true;
+	let runs = 0;
+	const orig = e.runFlushQueue.bind(e);
+	e.runFlushQueue = () => {
+		runs++;
+		return orig();
+	};
+	// keep network-failed entries out: only the held ones
+	for (const q of h.engine.queue.all())
+		if (q.attempts || q.nextAttemptAt === undefined) h.engine.queue.cancel(q.path, "v1");
+	e.goOnline();
+	for (let i = 0; i < 200; i++) {
+		await settle(0);
+		h.time.advance(0);
+	}
+	expect(runs).toBeLessThan(10);
+});
+
+test("an offline hold keeps a queued forced flag", async () => {
+	const h = harness(() => null);
+	await h.engine.pushModifiedFiles();
+	const f = h.files.get("Assets/0.png")!;
+	const e = h.engine as any;
+	await h.engine.queue.enqueue({ ...e.uploadEntry(f, true) });
+	e.offline = true;
+	await e.pushFileBulk(f);
+	expect(h.engine.queue.get("Assets/0.png", "v1")?.forced).toBe(true);
+});
+
+test("room freed from another device: files never sent go out after the hold", async () => {
+	let full = true;
+	const h = harness(() => (full ? FULL() : null));
+	await h.engine.pushModifiedFiles();
+	for (let i = 0; i < 20; i++) h.files.set(`New/${i}.png`, new TFile(`New/${i}.png`, 1000));
+	full = false; // attachments deleted on the web
+	for (let i = 0; i < 5; i++) {
+		await h.engine.pushModifiedFiles();
+		h.time.advance(700_000);
+		await settle();
+	}
+	const n = [...h.stored].filter((p) => p.startsWith("New/")).length;
+	expect(n).toBe(20);
+});
+
+test("held files that fit go out while bigger ones are still refused", async () => {
+	let room = 0;
+	const h = harness(() => null);
+	const orig = h.api.pushAttachment;
+	h.api.pushAttachment = mock(async (p: string, ...a: any[]) => {
+		if (h.files.get(p)!.stat.size <= room) return orig(p, ...a);
+		h.sent.push(p);
+		await Promise.resolve();
+		throw FULL();
+	});
+	for (const f of h.files.values()) f.stat.size = 1000;
+	await h.engine.pushModifiedFiles();
+	const unsent = quotaIssues(h).filter((i: any) => i.unsent).length;
+	expect(unsent).toBeGreaterThan(0);
+	room = 1_000_000;
+	const small = [...h.files];
+	h.files.clear();
+	for (let b = 0; b < 200; b++) {
+		const f = new TFile(`Big/${b}.mov`, 1);
+		f.stat.size = 5_000_000;
+		h.files.set(f.path, f);
+	}
+	for (const [p, f] of small) h.files.set(p, f);
+	h.time.advance(601_000);
+	await settle();
+	await h.engine.pushModifiedFiles();
+	expect(h.stored.size).toBe(unsent);
+});
+
+test("a held file the pull finds on the server loses its over-limit label", async () => {
+	const h = harness(() => FULL());
+	await h.engine.pushModifiedFiles();
+	const path = quotaIssues(h).find((i: any) => i.unsent)!.path;
+	const file = h.files.get(path)!;
+	const bytes = await (h.engine as any).app.vault.readBinary(file);
+	file.stat.size = bytes.byteLength;
+	const change = {
+		path,
+		content_hash: "h1",
+		mime_type: "image/png",
+		size_bytes: bytes.byteLength,
+		mtime: 1,
+		updated_at: "2026-01-01T00:00:00Z",
+		deleted: false,
+	};
+	await h.engine.applyAttachmentChange(change as any, undefined, bytes);
+	expect(h.engine.issues.get(path)).toBeUndefined();
+});
+
+test("re-sending files the server has does not end the storage hold", async () => {
+	const h = harness(() => null);
+	const has = new Set(Array.from({ length: 30 }, (_, i) => `Assets/${i * 2}.png`));
+	const orig = h.api.pushAttachment;
+	let refused = 0;
+	h.api.pushAttachment = mock(async (p: string, ...a: any[]) => {
+		if (has.has(p)) return orig(p, ...a);
+		refused++;
+		await Promise.resolve();
+		throw FULL();
+	});
+	h.api.checkAuth = mock(async () => ({ ok: true }));
+	h.api.getManifest = mock(async () => ({
+		notes: [],
+		attachments: [...has].map((p) => ({ path: p, content_hash: `h-${p}` })),
+	}));
+	await h.engine.pushAll();
+	expect(refused).toBeLessThanOrEqual(10);
+});
+
+test("a storage refusal answered after an account switch holds nothing there", async () => {
+	const h = harness(() => FULL());
+	await h.engine.queue.enqueue({
+		path: "Assets/0.png",
+		action: "upsert",
+		kind: "attachment",
+		mtime: 1,
+		timestamp: 1,
+		vaultId: "v1",
+	} as any);
+	h.api.pushAttachment = mock(async () => {
+		h.settings.vaultId = "v2";
+		h.engine.bumpAuthGeneration();
+		await h.engine.resetForVaultChange();
+		throw FULL();
+	});
+	await h.engine.flushQueue();
+	expect((h.engine as any).storageFull).toBeNull();
 });
