@@ -476,7 +476,12 @@ test("an edit written while the delete is being decided is in the copy", async (
 });
 
 test("remote text the doc lost is not merged back in as a local edit", async () => {
-	for (const by of ["startup", "push"] as const) {
+	for (const [by, start] of [
+		["startup", "online"],
+		["push", "online"],
+		["startup", "offline"],
+		["push", "offline"],
+	] as const) {
 		let n = await setup();
 		await n.stopSaving("doc");
 		await n.remoteEdit("REMOTE ");
@@ -486,15 +491,44 @@ test("remote text the doc lost is not merged back in as a local edit", async () 
 		else await n.push();
 		await settle();
 		n = await n.restart();
+		if (start === "offline") {
+			n.net.mode = "refused";
+			n.registry.setConnected(false);
+			await n.registry.projectedText(n.map.get(PATH) as string); // the doc is loaded
+			await settle();
+		}
 		if ((n.engine as any).needsColdReconcile(PATH, n.disk.get(PATH))) await n.coldEdit();
+		await settle();
 		await n.rejoin();
 		await n.serverSync();
 		await n.sweep();
 		await settle();
 		const texts = { disk: n.disk.get(PATH), server: n.serverText(), copies: n.copies() };
 		const all = `REMOTE ${START} T1.`;
-		expect({ by, ...texts }).toEqual({ by, disk: all, server: all, copies: [] });
+		expect({ by, start, ...texts }).toEqual({
+			by,
+			start,
+			disk: all,
+			server: all,
+			copies: [],
+		});
 	}
+});
+
+test("an edit over a doc that lost its last write goes out with no rejoin", async () => {
+	let n = await setup();
+	await n.stopSaving("doc");
+	await n.remoteEdit("REMOTE ");
+	n = await n.restart();
+	n.append(" T1.");
+	await n.coldEdit();
+	await settle();
+	const all = `REMOTE ${START} T1.`;
+	expect({ disk: n.disk.get(PATH), server: n.serverText(), copies: n.copies() }).toEqual({
+		disk: all,
+		server: all,
+		copies: [],
+	});
 });
 
 test("upgrade, doc store gone: text the server has in other bytes leaves no copy", async () => {

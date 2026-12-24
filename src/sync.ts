@@ -4671,9 +4671,7 @@ export class SyncEngine {
 		// The codec re-formats a canvas: the same one is not a conflict.
 		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return false;
 		const unsent = own !== undefined ? disk !== own : this.isUnsyncedNewFile(normalized);
-		// Line endings or YAML formatting only: the write keeps disk's YAML.
-		if (!unsent)
-			return this.needsColdReconcile(normalized, disk) && !sameNoteMeaning(disk, server);
+		if (!unsent) return this.needsColdReconcile(normalized, disk);
 		return (
 			!this.flushingHash.get(normalized)?.has(fnv1a(disk)) &&
 			disk.trim() !== "" &&
