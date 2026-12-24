@@ -34,6 +34,21 @@ afterEach(async () => {
 
 let runs = 0;
 
+/** Put a client's sync frame into the server's `doc`; the frames that go back.
+ *  A syncStep1 gets a syncStep2 and a syncStep1, as y_ex answers. */
+export function roomAnswer(doc: Y.Doc, b64: string): string[] {
+	const dec = decoding.createDecoder(fromB64(b64));
+	decoding.readVarUint(dec);
+	const reply = encoding.createEncoder();
+	encoding.writeVarUint(reply, 0);
+	const step = syncProtocol.readSyncMessage(dec, reply, doc, "client");
+	if (step !== syncProtocol.messageYjsSyncStep1) return [];
+	const step1 = encoding.createEncoder();
+	encoding.writeVarUint(step1, 0);
+	syncProtocol.writeSyncStep1(step1, doc);
+	return [reply, step1].map((frame) => toB64(encoding.toUint8Array(frame)));
+}
+
 /** The state a server holds for a note created with `text`. */
 function genesisOf(text: string): Uint8Array {
 	const doc = new Y.Doc();
@@ -148,25 +163,12 @@ export async function device(
 		canSendLive: () => true,
 		isBound: (p: string) => live.isBound(p),
 		onBoundUpdate: () => {},
-		// The server's room: applies what it gets, answers a syncStep1 with its
-		// own syncStep2 and syncStep1, as y_ex does.
 		sendCrdt: (docId: string, b64: string, _gen: number, onStored: () => void) => {
 			if (!net.up) return false;
 			setTimeout(() => net.up && onStored(), 1); // the reply to the frame itself
 			if (docId !== id) return true;
-			const dec = decoding.createDecoder(fromB64(b64));
-			decoding.readVarUint(dec);
-			const reply = encoding.createEncoder();
-			encoding.writeVarUint(reply, 0);
-			const step = syncProtocol.readSyncMessage(dec, reply, server, "client");
-			if (step !== syncProtocol.messageYjsSyncStep1) return true;
-			const step1 = encoding.createEncoder();
-			encoding.writeVarUint(step1, 0);
-			syncProtocol.writeSyncStep1(step1, server);
-			for (const frame of [reply, step1]) {
-				const out = toB64(encoding.toUint8Array(frame));
+			for (const out of roomAnswer(server, b64))
 				setTimeout(() => net.up && wiring.onCrdtMessage(id, out, 0), 1);
-			}
 			return true;
 		},
 	} as any);
