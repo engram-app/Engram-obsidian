@@ -20,6 +20,8 @@ const zh: Dict = {
 	"A frontmatter key could not be parsed as YAML.": "无法将 YAML 格式解析为键值对。",
 	"A note with that name already exists: {path}": "已存在同名笔记：{path}",
 	"A temporary server problem — retrying automatically.": "临时服务器问题，正在自动重试。",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"该文件夹是由工具创建的。它同步是因为您选择了同步它。",
 	"AI / MCP setup guide": "AI / MCP 设置指南",
 	"AI searches": "AI 搜索",
 	"API key": "API 密钥",
@@ -310,6 +312,10 @@ const zh: Dict = {
 	"Name already taken": "名称已存在",
 	"Needs attention ({count})": "需要注意 ({count})",
 	"Network unavailable": "网络不可用",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"此处的新的文件不会上传：只有工具会使用此文件夹名称。已同步的文件将继续同步。",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"此处的新的文件不会上传：{file} 显示该文件夹是由工具创建的。已同步的文件将继续同步。",
 	"New here? Watch the setup video": "首次使用？观看设置视频",
 	"New vault": "新仓库",
 	"Next.js build output": "Next.js 构建输出",
@@ -447,6 +453,7 @@ const zh: Dict = {
 	"Sign-in expired": "登录已过期",
 	"Sign-in required to load vaults": "登录后才能加载知识库",
 	"Signed in as {email}": "已登录：{email}",
+	"Skip new files": "跳过新的文件",
 	Skipped: "已跳过",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"某些文件可能原本就位于那里。打开该文件夹检查它们，并将任何文件移回其应在的位置。Engram 不会更改它们。",
@@ -460,6 +467,7 @@ const zh: Dict = {
 	"Switch vault": "切换仓库",
 	"Switched to {mode}.": "已切换到 {mode}。",
 	Sync: "同步",
+	"Sync anyway": "强制同步",
 	"Sync complete": "同步完成",
 	"Sync failed": "同步失败",
 	"Sync in progress...": "正在同步...",

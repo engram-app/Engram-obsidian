@@ -26,6 +26,8 @@ const it: Dict = {
 	"A note with that name already exists: {path}": "Esiste già una nota con quel nome: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Un problema temporaneo del server — riprova automaticamente.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Uno strumento ha creato questa cartella. Si sincronizza perché hai scelto di sincronizzarla.",
 	"AI / MCP setup guide": "Guida all'installazione AI / MCP",
 	"AI searches": "Ricerche AI",
 	"API key": "Chiave API",
@@ -400,6 +402,10 @@ const it: Dict = {
 	"Name already taken": "Nome già utilizzato",
 	"Needs attention ({count})": "Richiede attenzione ({count})",
 	"Network unavailable": "Rete non disponibile",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"I nuovi file qui non vengono caricati: solo gli strumenti utilizzano questo nome di cartella. I file già sincronizzati continuano a sincronizzarsi.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"I nuovi file qui non vengono caricati: {file} indica che uno strumento ha creato questa cartella. I file già sincronizzati continuano a sincronizzarsi.",
 	"New here? Watch the setup video": "Sei nuovo qui? Guarda il video di configurazione",
 	"New vault": "Nuovo Vault",
 	"Next.js build output": "Output della build Next.js",
@@ -556,6 +562,7 @@ const it: Dict = {
 	"Sign-in expired": "Sessione scaduta",
 	"Sign-in required to load vaults": "Richiede l'accesso per caricare gli archivi",
 	"Signed in as {email}": "Accesso come {email}",
+	"Skip new files": "Salta i nuovi file",
 	Skipped: "Saltato",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Alcuni potrebbero essere originali spostati lì. Apri la cartella per controllarli e spostali dove devono essere. Engram non li modificherà.",
@@ -569,6 +576,7 @@ const it: Dict = {
 	"Switch vault": "Passa a un altro Vault",
 	"Switched to {mode}.": "Passato a {mode}.",
 	Sync: "Sincronizza",
+	"Sync anyway": "Sincronizza comunque",
 	"Sync complete": "Sincronizzazione completata",
 	"Sync failed": "Sincronizzazione fallita",
 	"Sync in progress...": "Sincronizzazione in corso...",

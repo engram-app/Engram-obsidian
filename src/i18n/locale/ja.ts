@@ -22,6 +22,8 @@ const ja: Dict = {
 	"A note with that name already exists: {path}": "同じ名前のノートが既に存在します: {path}",
 	"A temporary server problem — retrying automatically.":
 		"一時的なサーバーの問題です。自動的に再試行します。",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"ツールがこのフォルダを作成しました。選択したため、同期されます。",
 	"AI / MCP setup guide": "AI / MCP 設定ガイド",
 	"AI searches": "AI検索",
 	"API key": "APIキー",
@@ -334,6 +336,10 @@ const ja: Dict = {
 	"Name already taken": "その名前は既に使用されています",
 	"Needs attention ({count})": "注意が必要です ({count})",
 	"Network unavailable": "ネットワークに接続できません",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"ここにある新しいファイルはアップロードされません: このフォルダ名はツールのみが使用します。すでに同期されているファイルは引き続き同期されます。",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"ここにある新しいファイルはアップロードされません:{file}は、ツールが作成したフォルダであることを示しています。すでに同期されているファイルは引き続き同期されます。",
 	"New here? Watch the setup video": "初めての方はこちら。セットアップ動画をご覧ください",
 	"New vault": "新しい保管庫",
 	"Next.js build output": "Next.jsビルド出力",
@@ -482,6 +488,7 @@ const ja: Dict = {
 	"Sign-in expired": "ログインセッションが切れました",
 	"Sign-in required to load vaults": "保管庫を読み込むにはサインインが必要です",
 	"Signed in as {email}": "{email} としてサインインしました",
+	"Skip new files": "新しいファイルをスキップ",
 	Skipped: "スキップ",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"一部は、移動された元のファイルである可能性があります。フォルダを開いて確認し、必要に応じて元の場所に移動してください。Engram は変更しません。",
@@ -495,6 +502,7 @@ const ja: Dict = {
 	"Switch vault": "保管庫を切り替え",
 	"Switched to {mode}.": "{mode} に切り替えました。",
 	Sync: "同期",
+	"Sync anyway": "同期を実行",
 	"Sync complete": "同期完了",
 	"Sync failed": "同期に失敗しました",
 	"Sync in progress...": "同期処理中...",

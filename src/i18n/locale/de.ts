@@ -23,6 +23,8 @@ const de: Dict = {
 		"Eine Notiz mit diesem Namen existiert bereits: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Ein vorübergehendes Serverproblem – wird automatisch erneut versucht.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Ein Tool hat diesen Ordner erstellt. Er wird synchronisiert, weil du dies gewählt hast.",
 	"AI / MCP setup guide": "Anleitung zur AI / MCP-Einrichtung",
 	"AI searches": "KI-Suchen",
 	"API key": "API-Schlüssel",
@@ -375,6 +377,10 @@ const de: Dict = {
 	"Name already taken": "Name bereits vergeben",
 	"Needs attention ({count})": "Benötigt Aufmerksamkeit ({count})",
 	"Network unavailable": "Netzwerk nicht verfügbar",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Neue Dateien hier werden nicht hochgeladen: Nur Tools verwenden diesen Ordnernamen. Bereits synchronisierte Dateien bleiben synchron.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Neue Dateien hier werden nicht hochgeladen: {file} zeigt, dass ein Tool diesen Ordner erstellt hat. Bereits synchronisierte Dateien bleiben synchron.",
 	"New here? Watch the setup video": "Neu hier? Sieh dir das Einrichtungs-Video an",
 	"New vault": "Neues Vault",
 	"Next.js build output": "Next.js-Build-Ausgabe",
@@ -528,6 +534,7 @@ const de: Dict = {
 	"Sign-in expired": "Anmeldung abgelaufen",
 	"Sign-in required to load vaults": "Anmeldung erforderlich, um Vaults zu laden",
 	"Signed in as {email}": "Angemeldet als {email}",
+	"Skip new files": "Neue Dateien überspringen",
 	Skipped: "Übersprungen",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Einige könnten Originale sein, die dorthin verschoben wurden. Öffne den Ordner, um sie zu prüfen und verschiebe sie gegebenenfalls zurück an ihren ursprünglichen Ort. Engram ändert sie nicht.",
@@ -541,6 +548,7 @@ const de: Dict = {
 	"Switch vault": "Vault wechseln",
 	"Switched to {mode}.": "Umgestellt auf {mode}.",
 	Sync: "Synchronisieren",
+	"Sync anyway": "Trotzdem synchronisieren",
 	"Sync complete": "Synchronisierung abgeschlossen",
 	"Sync failed": "Synchronisierung fehlgeschlagen",
 	"Sync in progress...": "Synchronisierung läuft...",

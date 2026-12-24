@@ -26,6 +26,8 @@ const ptBR: Dict = {
 	"A note with that name already exists: {path}": "Uma nota com esse nome já existe: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Um problema temporário no servidor — tentando novamente automaticamente.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Uma ferramenta criou esta pasta. Ela sincroniza porque você escolheu sincronizá-la.",
 	"AI / MCP setup guide": "Guia de configuração de IA / MCP",
 	"AI searches": "Pesquisas de IA",
 	"API key": "Chave de API",
@@ -399,6 +401,10 @@ const ptBR: Dict = {
 	"Name already taken": "Nome já utilizado",
 	"Needs attention ({count})": "Precisa de atenção ({count})",
 	"Network unavailable": "Rede indisponível",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Arquivos novos aqui não são enviados: apenas ferramentas usam este nome de pasta. Arquivos já sincronizados continuam sendo sincronizados.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Arquivos novos aqui não são enviados: {file} indica que uma ferramenta criou esta pasta. Arquivos já sincronizados continuam sendo sincronizados.",
 	"New here? Watch the setup video": "Novo por aqui? Assista ao vídeo de configuração",
 	"New vault": "Novo cofre",
 	"Next.js build output": "Saída da compilação Next.js",
@@ -554,6 +560,7 @@ const ptBR: Dict = {
 	"Sign-in expired": "Sessão expirada",
 	"Sign-in required to load vaults": "É necessário fazer login para carregar os cofres",
 	"Signed in as {email}": "Logado como {email}",
+	"Skip new files": "Ignorar arquivos novos",
 	Skipped: "Ignorado",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Alguns podem ser originais que foram movidos para lá. Abra a pasta para verificá-los e mova qualquer um de volta para onde pertencem. Engram não os alterará.",
@@ -567,6 +574,7 @@ const ptBR: Dict = {
 	"Switch vault": "Trocar de cofre",
 	"Switched to {mode}.": "Alterado para {mode}.",
 	Sync: "Sincronizar",
+	"Sync anyway": "Sincronizar mesmo assim",
 	"Sync complete": "Sincronização completa",
 	"Sync failed": "Sincronização falhou",
 	"Sync in progress...": "Sincronização em andamento...",

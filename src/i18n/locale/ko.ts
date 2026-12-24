@@ -21,6 +21,8 @@ const ko: Dict = {
 	"A note with that name already exists: {path}": "해당 이름의 노트가 이미 존재합니다: {path}",
 	"A temporary server problem — retrying automatically.":
 		"일시적인 서버 문제 - 자동으로 재시도 중입니다.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"이 폴더는 도구에 의해 생성되었습니다. 사용자가 동기화를 선택했기 때문에 동기화됩니다.",
 	"AI / MCP setup guide": "AI / MCP 설정 가이드",
 	"AI searches": "AI 검색",
 	"API key": "API 키",
@@ -330,6 +332,10 @@ const ko: Dict = {
 	"Name already taken": "이름이 이미 사용되었습니다",
 	"Needs attention ({count})": "확인 필요 ({count})",
 	"Network unavailable": "네트워크 연결 안됨",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"여기의 새 파일은 업로드되지 않습니다: 이 폴더 이름은 도구에서만 사용합니다. 이미 동기화된 파일은 계속 동기화됩니다.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"여기의 새 파일은 업로드되지 않습니다: {file}은 이 폴더가 도구에 의해 생성되었음을 나타냅니다. 이미 동기화된 파일은 계속 동기화됩니다.",
 	"New here? Watch the setup video": "처음이신가요? 설정 안내 영상을 보세요",
 	"New vault": "새 보관함",
 	"Next.js build output": "Next.js 빌드 결과",
@@ -475,6 +481,7 @@ const ko: Dict = {
 	"Sign-in expired": "로그인 만료",
 	"Sign-in required to load vaults": "보관함을 로드하려면 로그인 필요합니다",
 	"Signed in as {email}": "{email}으로 로그인됨",
+	"Skip new files": "새 파일 건너뛰기",
 	Skipped: "건너뜀",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"일부는 이동된 원본 파일일 수 있습니다. 폴더를 열어 확인하고, 필요한 파일을 원래 위치로 옮기세요. Engram은 파일을 변경하지 않습니다.",
@@ -488,6 +495,7 @@ const ko: Dict = {
 	"Switch vault": "보관함 변경",
 	"Switched to {mode}.": "{mode}으로 전환했습니다.",
 	Sync: "동기화",
+	"Sync anyway": "그래도 동기화",
 	"Sync complete": "동기화 완료",
 	"Sync failed": "동기화 실패",
 	"Sync in progress...": "동기화 진행 중...",

@@ -26,6 +26,8 @@ const fr: Dict = {
 	"A note with that name already exists: {path}": "Une note avec ce nom existe déjà : {path}",
 	"A temporary server problem — retrying automatically.":
 		"Un problème temporaire du serveur — nouvelle tentative automatique.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Un outil a créé ce dossier. Il se synchronise parce que tu as choisi de le synchroniser.",
 	"AI / MCP setup guide": "Guide de configuration IA / MCP",
 	"AI searches": "Recherches IA",
 	"API key": "Clé API",
@@ -398,6 +400,10 @@ const fr: Dict = {
 	"Name already taken": "Ce nom est déjà utilisé",
 	"Needs attention ({count})": "Nécessite ton attention ({count})",
 	"Network unavailable": "Réseau indisponible",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Les nouveaux fichiers ici ne sont pas téléchargés : seuls les outils utilisent ce nom de dossier. Les fichiers déjà synchronisés continuent de l'être.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Les nouveaux fichiers ici ne sont pas téléchargés : {file} indique qu'un outil a créé ce dossier. Les fichiers déjà synchronisés continuent de l'être.",
 	"New here? Watch the setup video": "Nouveau ici ? Regarde la vidéo d'installation",
 	"New vault": "Nouveau coffre",
 	"Next.js build output": "Sortie de build Next.js",
@@ -554,6 +560,7 @@ const fr: Dict = {
 	"Sign-in expired": "Session expirée",
 	"Sign-in required to load vaults": "Connexion requise pour charger les coffres",
 	"Signed in as {email}": "Connecté en tant que {email}",
+	"Skip new files": "Ignorer les nouveaux fichiers",
 	Skipped: "Ignoré",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Certains peuvent être des originaux qui ont été déplacés. Ouvre le dossier pour les vérifier et déplace ceux qui ne sont pas à leur place. Engram ne les modifiera pas.",
@@ -567,6 +574,7 @@ const fr: Dict = {
 	"Switch vault": "Changer de coffre",
 	"Switched to {mode}.": "Passé à {mode}.",
 	Sync: "Synchroniser",
+	"Sync anyway": "Synchroniser quand même",
 	"Sync complete": "Synchronisation terminée",
 	"Sync failed": "Synchronisation échouée",
 	"Sync in progress...": "Synchronisation en cours...",

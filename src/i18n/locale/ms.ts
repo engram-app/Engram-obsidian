@@ -22,6 +22,8 @@ const ms: Dict = {
 	"A note with that name already exists: {path}": "Nota dengan nama itu sudah wujud: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Masalah pelayan sementara — cuba semula secara automatik.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Alat mencipta folder ini. Ia disegerakkan kerana anda memilih untuk menyegerakkannya.",
 	"AI / MCP setup guide": "Panduan persediaan AI / MCP",
 	"AI searches": "Carian AI",
 	"API key": "Kunci API",
@@ -335,6 +337,10 @@ const ms: Dict = {
 	"Name already taken": "Nama sudah digunakan",
 	"Needs attention ({count})": "Perlu perhatian ({count})",
 	"Network unavailable": "Rangkaian tidak tersedia",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Fail baharu di sini tidak dimuat naik: hanya alat yang menggunakan nama folder ini. Fail yang sudah disegerakkan akan terus disegerakkan.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Fail baharu di sini tidak dimuat naik: {file} menunjukkan bahawa alat mencipta folder ini. Fail yang sudah disegerakkan akan terus disegerakkan.",
 	"New here? Watch the setup video": "Baru di sini? Tonton video panduan",
 	"New vault": "Peti nota baharu",
 	"Next.js build output": "Output binaan Next.js",
@@ -487,6 +493,7 @@ const ms: Dict = {
 	"Sign-in expired": "Sesi telah tamat",
 	"Sign-in required to load vaults": "Sediakan log masuk untuk memuatkan peti nota",
 	"Signed in as {email}": "Log masuk sebagai {email}",
+	"Skip new files": "Lewati fail baharu",
 	Skipped: "Dilewatkan",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Sesetengah mungkin adalah fail asal yang telah dipindahkan ke sana. Buka folder untuk menyemak dan pindahkan mana-mana fail kembali ke tempat yang sepatutnya. Engram tidak akan mengubahnya.",
@@ -500,6 +507,7 @@ const ms: Dict = {
 	"Switch vault": "Tukar peti nota",
 	"Switched to {mode}.": "Beralih ke {mode}.",
 	Sync: "Segerakkan",
+	"Sync anyway": "Segerakkan juga",
 	"Sync complete": "Sync selesai",
 	"Sync failed": "Kegagalan penyegerakan",
 	"Sync in progress...": "Proses sync sedang berjalan...",

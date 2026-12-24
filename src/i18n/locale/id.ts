@@ -23,6 +23,8 @@ const id: Dict = {
 		"Catatan dengan nama tersebut sudah ada: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Masalah server sementara — mencoba lagi secara otomatis.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Alat membuat folder ini. Folder ini disinkronkan karena Anda memilih untuk menyinkronkannya.",
 	"AI / MCP setup guide": "Panduan pengaturan AI / MCP",
 	"AI searches": "Pencarian AI",
 	"API key": "Kunci API",
@@ -338,6 +340,10 @@ const id: Dict = {
 	"Name already taken": "Nama sudah digunakan",
 	"Needs attention ({count})": "Membutuhkan perhatian ({count})",
 	"Network unavailable": "Jaringan tidak tersedia",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"File baru di sini tidak diunggah: hanya alat yang menggunakan nama folder ini. File yang sudah disinkronkan tetap disinkronkan.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"File baru di sini tidak diunggah: {file} menunjukkan bahwa alat membuat folder ini. File yang sudah disinkronkan tetap disinkronkan.",
 	"New here? Watch the setup video": "Baru di sini? Tonton video pengaturan",
 	"New vault": "Vault baru",
 	"Next.js build output": "Output build Next.js",
@@ -490,6 +496,7 @@ const id: Dict = {
 	"Sign-in expired": "Sesi Anda telah berakhir",
 	"Sign-in required to load vaults": "Login diperlukan untuk memuat Vault",
 	"Signed in as {email}": "Masuk sebagai {email}",
+	"Skip new files": "Lewati file baru",
 	Skipped: "Dilewati",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Beberapa mungkin adalah file asli yang dipindahkan ke sana. Buka folder untuk memeriksanya dan pindahkan kembali ke tempat yang seharusnya. Engram tidak akan mengubahnya.",
@@ -503,6 +510,7 @@ const id: Dict = {
 	"Switch vault": "Ganti Vault",
 	"Switched to {mode}.": "Beralih ke {mode}.",
 	Sync: "Sinkronisasi",
+	"Sync anyway": "Sinkronisasi tetap",
 	"Sync complete": "Sinkronisasi selesai",
 	"Sync failed": "Sinkronisasi gagal",
 	"Sync in progress...": "Sinkronisasi sedang berlangsung...",

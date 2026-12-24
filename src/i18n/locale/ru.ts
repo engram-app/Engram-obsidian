@@ -27,6 +27,8 @@ const ru: Dict = {
 	"A note with that name already exists: {path}": "Заметка с таким именем уже существует: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Временная проблема с сервером — повторная попытка.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Эта папка создана инструментом. Она синхронизируется, потому что вы выбрали синхронизацию.",
 	"AI / MCP setup guide": "Руководство по настройке ИИ / MCP",
 	"AI searches": "Поиск по ИИ",
 	"API key": "Ключ API",
@@ -417,6 +419,10 @@ const ru: Dict = {
 	"Name already taken": "Имя уже занято",
 	"Needs attention ({count})": "Требует внимания ({count})",
 	"Network unavailable": "Сеть недоступна",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Новые файлы здесь не загружаются: только инструменты используют это название папки. Файлы, которые уже синхронизированы, продолжают синхронизироваться.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Новые файлы здесь не загружаются: {file} показывает, что эта папка создана инструментом. Файлы, которые уже синхронизированы, продолжают синхронизироваться.",
 	"New here? Watch the setup video": "Вы здесь впервые? Посмотрите видеоинструкцию",
 	"New vault": "Новое хранилище",
 	"Next.js build output": "Результаты сборки Next.js",
@@ -574,6 +580,7 @@ const ru: Dict = {
 	"Sign-in expired": "Сеанс работы завершён",
 	"Sign-in required to load vaults": "Для загрузки хранилищ требуется авторизация",
 	"Signed in as {email}": "Вошли как {email}",
+	"Skip new files": "Пропустить новые файлы",
 	Skipped: "Пропущено",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Некоторые из них могут быть оригинальными файлами, которые были перемещены туда. Откройте папку, чтобы проверить их и переместить обратно, если это необходимо. Engram не изменит их.",
@@ -587,6 +594,7 @@ const ru: Dict = {
 	"Switch vault": "Переключить хранилище",
 	"Switched to {mode}.": "Переключено на {mode}.",
 	Sync: "Синхронизировать",
+	"Sync anyway": "Синхронизировать всё равно",
 	"Sync complete": "Синхронизация завершена",
 	"Sync failed": "Синхронизация не удалась",
 	"Sync in progress...": "Синхронизация в процессе...",

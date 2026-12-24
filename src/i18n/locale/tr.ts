@@ -22,6 +22,8 @@ const tr: Dict = {
 	"A note with that name already exists: {path}": "Aynı isimde bir not zaten var: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Geçici bir sunucu sorunu — otomatik olarak tekrar deneniyor.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Bu klasör bir araç tarafından oluşturuldu. Senkronize etmeyi seçtiğiniz için senkronize oluyor.",
 	"AI / MCP setup guide": "Yapay zeka / MCP kurulum kılavuzu",
 	"AI searches": "Yapay zeka aramaları",
 	"API key": "API anahtarı",
@@ -371,6 +373,10 @@ const tr: Dict = {
 	"Name already taken": "İsim zaten kullanılıyor",
 	"Needs attention ({count})": "Dikkat gerektiriyor ({count})",
 	"Network unavailable": "Ağ bağlantısı yok",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Bu klasördeki yeni dosyalar yüklenmiyor: yalnızca araçlar bu klasör adını kullanır. Zaten senkronize edilmiş dosyalar senkronize olmaya devam edecek.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Bu klasördeki yeni dosyalar yüklenmiyor: {file}, bu klasörün bir araç tarafından oluşturulduğunu gösteriyor. Zaten senkronize edilmiş dosyalar senkronize olmaya devam edecek.",
 	"New here? Watch the setup video": "Yeni misiniz? Kurulum videosunu izleyin",
 	"New vault": "Yeni kasa",
 	"Next.js build output": "Next.js derleme çıktıları",
@@ -524,6 +530,7 @@ const tr: Dict = {
 	"Sign-in expired": "Oturum sona erdi",
 	"Sign-in required to load vaults": "Kasaları yüklemek için giriş yapmanız gerekir",
 	"Signed in as {email}": "{email} olarak giriş yapıldı",
+	"Skip new files": "Yeni dosyaları atla",
 	Skipped: "Atlandı",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Bazıları oraya taşınmış olabilir. Onları kontrol etmek için klasörü açın ve gerekliyse geri taşıyın. Engram bunları değiştirmeyecektir.",
@@ -537,6 +544,7 @@ const tr: Dict = {
 	"Switch vault": "Kasa değiştir",
 	"Switched to {mode}.": "{mode} konumuna geçildi.",
 	Sync: "Senkronizasyon",
+	"Sync anyway": "Yine de senkronize et",
 	"Sync complete": "Senkronizasyon tamamlandı",
 	"Sync failed": "Senkronizasyon başarısız oldu",
 	"Sync in progress...": "Senkronizasyon devam ediyor...",

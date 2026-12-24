@@ -27,6 +27,8 @@ const pl: Dict = {
 	"A note with that name already exists: {path}": "Notatka o tej nazwie już istnieje: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Tymczasowy problem z serwerem — ponawiam próbę automatycznie.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Narzędzie utworzyło ten folder. Synchronizuje się, ponieważ wybrałeś synchronizację tego folderu.",
 	"AI / MCP setup guide": "Przewodnik konfiguracji AI / MCP",
 	"AI searches": "Wyszukiwanie AI",
 	"API key": "Klucz API",
@@ -416,6 +418,10 @@ const pl: Dict = {
 	"Name already taken": "Ta nazwa jest już zajęta",
 	"Needs attention ({count})": "Wymaga uwagi ({count})",
 	"Network unavailable": "Brak połączenia z siecią",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Nowe pliki tutaj nie są przesyłane: tylko narzędzia używają tej nazwy folderu. Pliki już zsynchronizowane nadal są synchronizowane.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Nowe pliki tutaj nie są przesyłane: {file} wskazuje, że narzędzie utworzyło ten folder. Pliki już zsynchronizowane nadal są synchronizowane.",
 	"New here? Watch the setup video": "Jesteś tu pierwszy raz? Obejrzyj film instruktażowy",
 	"New vault": "Nowy sejf",
 	"Next.js build output": "Wynik kompilacji Next.js",
@@ -572,6 +578,7 @@ const pl: Dict = {
 	"Sign-in expired": "Sesja wygasła",
 	"Sign-in required to load vaults": "Logowanie wymagane do ładowania sejfów",
 	"Signed in as {email}": "Zalogowany jako {email}",
+	"Skip new files": "Pomiń nowe pliki",
 	Skipped: "Pominięto",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Niektóre mogą być oryginalnymi plikami, które zostały przeniesione tam. Otwórz folder, aby je sprawdzić i przenieś te, które powinny być w innym miejscu. Engram nie modyfikuje ich.",
@@ -585,6 +592,7 @@ const pl: Dict = {
 	"Switch vault": "Zmień sejf",
 	"Switched to {mode}.": "Przełączono na {mode}.",
 	Sync: "Synchronizacja",
+	"Sync anyway": "Synchronizuj i tak",
 	"Sync complete": "Synchronizacja zakończona",
 	"Sync failed": "Synchronizacja nie powiodła się",
 	"Sync in progress...": "Synchronizacja w toku...",

@@ -22,6 +22,8 @@ const vi: Dict = {
 	"A note with that name already exists: {path}": "Một ghi chú với tên đó đã tồn tại: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Một vấn đề tạm thời với máy chủ — đang thử lại tự động.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Một công cụ đã tạo thư mục này. Nó đồng bộ hóa vì bạn đã chọn đồng bộ hóa nó.",
 	"AI / MCP setup guide": "Hướng dẫn thiết lập AI / MCP",
 	"AI searches": "Tìm kiếm AI",
 	"API key": "Khóa API",
@@ -333,6 +335,10 @@ const vi: Dict = {
 	"Name already taken": "Tên đã được sử dụng",
 	"Needs attention ({count})": "Cần xử lý ({count})",
 	"Network unavailable": "Mạng không khả dụng",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Các tệp mới ở đây không được tải lên: chỉ các công cụ sử dụng tên thư mục này. Các tệp đã đồng bộ hóa vẫn tiếp tục đồng bộ hóa.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Các tệp mới ở đây không được tải lên: {file} cho biết một công cụ đã tạo thư mục này. Các tệp đã đồng bộ hóa vẫn tiếp tục đồng bộ hóa.",
 	"New here? Watch the setup video": "Bạn mới bắt đầu? Xem video hướng dẫn",
 	"New vault": "Kho lưu trữ mới",
 	"Next.js build output": "Đầu ra biên dịch Next.js",
@@ -484,6 +490,7 @@ const vi: Dict = {
 	"Sign-in expired": "Phiên đăng nhập đã hết hạn",
 	"Sign-in required to load vaults": "Đăng nhập là cần thiết để tải kho lưu trữ",
 	"Signed in as {email}": "Đã đăng nhập với tư cách {email}",
+	"Skip new files": "Bỏ qua các tệp mới",
 	Skipped: "Bỏ qua",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Một số có thể là bản gốc đã được chuyển đến đó. Mở thư mục để kiểm tra chúng và di chuyển bất kỳ tệp nào về đúng vị trí. Engram sẽ không thay đổi chúng.",
@@ -497,6 +504,7 @@ const vi: Dict = {
 	"Switch vault": "Chuyển đổi kho lưu trữ",
 	"Switched to {mode}.": "Đã chuyển sang {mode}.",
 	Sync: "Đồng bộ hóa",
+	"Sync anyway": "Đồng bộ hóa anyway",
 	"Sync complete": "Đã hoàn thành đồng bộ hóa",
 	"Sync failed": "Đồng bộ hóa thất bại",
 	"Sync in progress...": "Đang đồng bộ hóa...",

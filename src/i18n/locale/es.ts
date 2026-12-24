@@ -26,6 +26,8 @@ const es: Dict = {
 	"A note with that name already exists: {path}": "Ya existe una nota con ese nombre: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Un problema temporal del servidor, se está reintentando automáticamente.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Una herramienta creó esta carpeta. Se sincroniza porque tú elegiste sincronizarla.",
 	"AI / MCP setup guide": "Guía de configuración de IA / MCP",
 	"AI searches": "Búsquedas con IA",
 	"API key": "Clave API",
@@ -400,6 +402,10 @@ const es: Dict = {
 	"Name already taken": "El nombre ya está en uso",
 	"Needs attention ({count})": "Requiere atención ({count})",
 	"Network unavailable": "Red no disponible",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Los archivos nuevos aquí no se suben: solo las herramientas usan este nombre de carpeta. Los archivos ya sincronizados siguen sincronizándose.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Los archivos nuevos aquí no se suben: {file} indica que una herramienta creó esta carpeta. Los archivos ya sincronizados siguen sincronizándose.",
 	"New here? Watch the setup video": "¿Eres nuevo aquí? Mira el video de configuración",
 	"New vault": "Bóveda nueva",
 	"Next.js build output": "Salida de compilación de Next.js",
@@ -556,6 +562,7 @@ const es: Dict = {
 	"Sign-in expired": "Sesión expirada",
 	"Sign-in required to load vaults": "Inicio de sesión requerido para cargar las bóvedas",
 	"Signed in as {email}": "Iniciado sesión como {email}",
+	"Skip new files": "Omitir archivos nuevos",
 	Skipped: "Omitido",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Algunos podrían ser originales que fueron movidos allí. Abre la carpeta para revisarlos y mueve los que correspondan a su lugar. Engram no los modificará.",
@@ -569,6 +576,7 @@ const es: Dict = {
 	"Switch vault": "Cambiar bóveda",
 	"Switched to {mode}.": "Cambiado a {mode}.",
 	Sync: "Sincronizar",
+	"Sync anyway": "Sincronizar de todos modos",
 	"Sync complete": "Sincronización completa",
 	"Sync failed": "Sincronización fallida",
 	"Sync in progress...": "Sincronización en curso...",
