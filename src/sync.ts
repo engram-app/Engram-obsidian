@@ -61,6 +61,7 @@ import {
 	errorBody,
 	isAlreadyGone,
 	isHttpStatus,
+	isVaultNotFound,
 	rateLimitOf,
 	statusOf,
 } from "./error-util";
@@ -10480,7 +10481,14 @@ export class SyncEngine {
 			}
 		}
 
+		// Before the slot, and again once it is granted: the reply that starts the
+		// hold can arrive while this file waits.
+		if (isBinary && !force && this.uploadsHeld()) return this.holdUpload(file);
 		await this.acquirePushSlot();
+		if (switched()) {
+			this.releasePushSlot();
+			return false;
+		}
 		// Snapshot the path for the lifetime of this push. TFile.path is LIVE —
 		// a user rename landing while the request is in flight mutates it, and
 		// every identity decision below (pushing-set hygiene, the wire path, the
@@ -10524,6 +10532,7 @@ export class SyncEngine {
 		try {
 			const mtime = msToSeconds(file.stat.mtime); // Obsidian uses ms, Engram uses seconds
 			if (isBinary) {
+				if (!force && this.uploadsHeld()) return await this.holdUpload(file);
 				const buffer = await this.app.vault.readBinary(file);
 				// Track attachments in syncState the same way notes are. Without
 				// this, pushModifiedFiles sees every attachment as untracked and
@@ -10558,6 +10567,9 @@ export class SyncEngine {
 					);
 					return false;
 				}
+				if (switched()) return false;
+				if (this.uploadsHeld())
+					return route === "server" ? false : await this.holdUpload(file, force);
 				const mimeType = this.getMimeType(file);
 				const attResp = await this.api.pushAttachment(
 					file.path,
@@ -10567,6 +10579,7 @@ export class SyncEngine {
 					buffer,
 					route,
 				);
+				if (switched()) return false;
 				// MERGE: a bare `set` here dropped the serverHash this path needs
 				// on the NEXT forced push, which is what kept force permanently
 				// unable to prove convergence.
@@ -11267,9 +11280,10 @@ export class SyncEngine {
 			this.goOnline();
 		} catch (e) {
 			report?.({ kind: "failed", error: e });
+			this.reportVaultNotFound(e);
+			// A reply for a vault that is no longer active decides nothing here.
+			if (switched()) return false;
 			if (e instanceof LimitExceededError && planLimitOf(e.reason)) {
-				// The caps belong to the vault it was sent to.
-				if (switched()) return false;
 				this.tripPlanLimit(e.reason, parentFolder(pushedPath));
 			}
 			const msg = errMsg(e, file.path);
@@ -11278,17 +11292,7 @@ export class SyncEngine {
 			// this content-free entry would overwrite.
 			if (classified.rateLimited && isBinary) {
 				rlog().warn("push", `Push rate limited, re-queued: ${noteRef(file.path)}`);
-				await this.deferRateLimited(
-					{
-						path: file.path,
-						action: "upsert",
-						kind: "attachment",
-						mtime: msToSeconds(file.stat.mtime),
-						timestamp: Date.now(),
-						vaultId: this.settings.vaultId ?? undefined,
-					},
-					classified,
-				);
+				await this.deferRateLimited(this.uploadEntry(file, force), classified);
 				return false;
 			}
 			// Plan-limit 402s (needs_pro, quota) are expected Free-tier outcomes,
@@ -18318,10 +18322,17 @@ export class SyncEngine {
 		// aborts the sweep, as it did under slices; `stop` keeps the other
 		// workers from taking more files, and allSettled below waits out the
 		// in-flight ones before rejecting so nothing keeps running unawaited.
+		// The list belongs to the vault it was made for: once that vault is
+		// dropped or switched, the rest must not go to whatever comes next.
+		const switched = this.vaultFence();
 		let next = 0;
 		let stop = false;
 		const worker = async (): Promise<void> => {
-			for (let f = toSync[next++]; f !== undefined && !stop; f = toSync[next++]) {
+			for (
+				let f = toSync[next++];
+				f !== undefined && !stop && !switched();
+				f = toSync[next++]
+			) {
 				try {
 					// Bulk: the gate can close MID-sweep (the first failed create),
 					// after the candidate list was taken, so it is re-checked per file
@@ -19362,6 +19373,9 @@ export class SyncEngine {
 	): Promise<void> {
 		this.rateLimitStreak += 1;
 		const wait = rateLimitWaitMs(classified.retryAfterMs, this.rateLimitStreak);
+		if (entry.kind === "attachment" && entry.action === "upsert") {
+			this.uploadHoldUntil = Math.max(this.uploadHoldUntil, this.time.now() + wait);
+		}
 		// Start of a storm only: a long one would otherwise log per entry.
 		if (this.rateLimitStreak === 1) {
 			reportRateLimited("push", this.rateLimitStreak, wait, classified.retryAfterMs);
@@ -19371,7 +19385,45 @@ export class SyncEngine {
 			priority: entry.priority ?? this.priorityForPath(entry.path),
 			nextAttemptAt: this.time.now() + wait,
 		});
+		this.scheduleQueueRetry();
 		this.emitStatus();
+	}
+
+	/** No attachment upload goes out before this time: the server limits uploads
+	 *  per account, so after one 429 every other file would be refused too
+	 *  (2026-12-23: 1,898 refused uploads from one first sync). */
+	private uploadHoldUntil = 0;
+
+	private uploadEntry(file: TFile, force = false): QueueEntry {
+		return {
+			path: file.path,
+			action: "upsert",
+			kind: "attachment",
+			mtime: msToSeconds(file.stat.mtime),
+			timestamp: Date.now(),
+			vaultId: this.settings.vaultId ?? undefined,
+			...(force ? { forced: true } : {}),
+		};
+	}
+
+	private uploadsHeld(): boolean {
+		return this.uploadHoldUntil > this.time.now();
+	}
+
+	/** Queue `file` unread for when the hold ends. False: not pushed. */
+	private async holdUpload(file: TFile, force = false): Promise<false> {
+		await this.queue.enqueue({
+			...this.uploadEntry(file, force),
+			priority: this.priorityForPath(file.path),
+			nextAttemptAt: this.uploadHoldUntil,
+		});
+		return false;
+	}
+
+	/** The vault itself is gone, not this file: let the plugin layer check and
+	 *  ask for another vault (`onVaultScopedError`). */
+	private reportVaultNotFound(e: unknown): void {
+		if (isVaultNotFound(e)) this.onVaultScopedError?.(e);
 	}
 
 	/** The folder cap holds this queued upload: leave it to the self-heal sweep,
@@ -19396,6 +19448,7 @@ export class SyncEngine {
 		// entry exactly as it was (no attempt bump, no issue). It drains after
 		// the refusal clears, like the rest of the held queue.
 		if (isHttpStatus(e, 426) && isUpgradeRequired()) return "retry";
+		this.reportVaultNotFound(e);
 		if (
 			e instanceof LimitExceededError &&
 			this.entryVaultId(entry) === (this.settings.vaultId ?? undefined)
@@ -19813,6 +19866,7 @@ export class SyncEngine {
 		}
 
 		let flushed = 0;
+		const switched = this.vaultFence();
 		for (const entry of entries) {
 			// Sync gate closed (signed out / onboarding not accepted): stop pushing.
 			// Checked per-entry so a drain already in flight when the gate closes
@@ -19829,6 +19883,11 @@ export class SyncEngine {
 			// the entries behind it (head-of-line blocking, 2026-10-09). The
 			// retry timer brings the drain back when it comes due.
 			if ((entry.nextAttemptAt ?? 0) > this.time.now()) continue;
+			if (entry.kind === "attachment" && entry.action === "upsert" && this.uploadsHeld()) {
+				if (this.queue.has(entry))
+					await this.queue.enqueue({ ...entry, nextAttemptAt: this.uploadHoldUntil });
+				continue;
+			}
 
 			// A REST replay targets a PATH. Until the post-offline catch-up has
 			// landed, that path may be stale (server-side folder rename): hold it.
@@ -19963,7 +20022,10 @@ export class SyncEngine {
 					// prod at ~30% CPU. Mirror the live path's echo skip.
 					const queuedNp = normalizePath(entry.path);
 					const queuedRow = this.syncState.get(queuedNp);
-					if (queuedRow !== undefined && queuedHash === queuedRow.hash) {
+					// Read or answered across a vault switch: this vault decides nothing
+					// for the next one. The entry stays queued under its own vault.
+					if (switched()) break;
+					if (!entry.forced && queuedRow !== undefined && queuedHash === queuedRow.hash) {
 						// info: a dedupe hit is the healthy outcome. It was warn while
 						// #675 was undiagnosed; the queue now dequeues unstamped
 						// entries, and remote-log coalesces any repeat that remains.
@@ -19979,6 +20041,7 @@ export class SyncEngine {
 							mtime!,
 							bytes,
 						);
+						if (switched()) break;
 						// MERGE, don't replace (review finding 6 wanted the evidence
 						// stamp; a bare `set` also wiped any serverHash already
 						// recorded for the path, which is the one fact a later force
@@ -20100,6 +20163,7 @@ export class SyncEngine {
 						mtime = msToSeconds(file.stat.mtime);
 						replayCtime = fileTimes(file).ctime;
 					}
+					if (switched()) break;
 					// Mint-and-send the client id like a live push — and adopt the id
 					// the server echoes back. The replay path never adopted, so a
 					// create-race during the offline window left the CRDT receive
@@ -20179,6 +20243,7 @@ export class SyncEngine {
 											replayId,
 										)
 									: await this.api.pushNote(entry.path, content, mtime!);
+					if (switched()) break;
 					if ("conflict" in resp && this.holdAfterStaleRelease(entry)) continue;
 					if ("conflict" in resp) {
 						// Hand the conflict to the single-note flow, which owns 3-way
