@@ -4079,6 +4079,14 @@ export class SyncEngine {
 			return false as const;
 		});
 		if (!this.openingEditors.has(noteId)) this.openingEditors.set(noteId, false);
+		const asks = this.fileEditAsks.get(noteId) ?? { running: 0, saved: false };
+		asks.running++;
+		this.fileEditAsks.set(noteId, asks);
+		void run.then(() => {
+			if (--asks.running > 0 || this.fileEditAsks.get(noteId) !== asks) return;
+			this.fileEditAsks.delete(noteId);
+			if (asks.saved) this.lookAgain(noteId);
+		});
 		return run;
 	}
 
@@ -4087,13 +4095,26 @@ export class SyncEngine {
 	 *  so it may not be recorded as synced. */
 	private readonly openingEditors = this.track(["vault", "destroy"], new Map<string, boolean>());
 
+	/** Asks of `keepFileEdit` that still run. One goes on when its editor is gone (a
+	 *  rename binds a new one): a save recorded then would clear the base it merges
+	 *  the file's edit from. `saved`: there was one, to be looked at afterwards. */
+	private readonly fileEditAsks = this.track(
+		["vault", "destroy"],
+		new Map<string, { running: number; saved: boolean }>(),
+	);
+
 	/** Such an editor sends its text to the doc now, or is gone. */
 	editorSettled(noteId: string): void {
 		const saved = this.openingEditors.get(noteId);
 		this.openingEditors.delete(noteId);
+		if (saved) this.lookAgain(noteId);
+	}
+
+	/** A save of this note's file was seen, and left alone. */
+	private lookAgain(noteId: string): void {
 		const path = this.noteIdMap?.pathForId(noteId);
 		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
-		if (saved && file) this.handleModify(file);
+		if (file) this.handleModify(file);
 	}
 
 	private async keepFileEditNow(noteId: string): Promise<string | null | false> {
@@ -4477,12 +4498,21 @@ export class SyncEngine {
 	 *  today, so it must never surface as an error to the vault event. */
 	private async recordLiveBoundBaseline(file: TFile): Promise<void> {
 		try {
-			const noteId = this.noteIdMap?.get(normalizePath(file.path));
-			if (noteId && this.openingEditors.has(noteId)) {
-				this.openingEditors.set(noteId, true); // `editorSettled` comes back to it
-				return;
-			}
+			/** An editor is still opening: this save is looked at again after that. */
+			const opening = () => {
+				const noteId = this.noteIdMap?.get(normalizePath(file.path));
+				if (!noteId) return false;
+				const asks = this.fileEditAsks.get(noteId);
+				if (this.openingEditors.has(noteId)) this.openingEditors.set(noteId, true);
+				else if (asks) asks.saved = true;
+				else return false;
+				return true;
+			};
+			if (opening()) return;
 			const disk = await this.app.vault.cachedRead(file);
+			// It may have started during the read. Recorded now, the save clears the
+			// merge base that the editor's open is about to merge the file from.
+			if (opening()) return;
 			const normalized = normalizePath(file.path);
 			this.recordCrdtBaseline(normalized, disk, { mergeBase: "if-doc-holds" });
 		} catch (e) {
