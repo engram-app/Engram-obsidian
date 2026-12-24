@@ -27,6 +27,8 @@ const pl: Dict = {
 	"A note with that name already exists: {path}": "Notatka o tej nazwie już istnieje: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Tymczasowy problem z serwerem — ponawiam próbę automatycznie.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Narzędzie utworzyło ten folder. Synchronizuje się, ponieważ wybrałeś synchronizację tego folderu.",
 	"AI / MCP setup guide": "Przewodnik konfiguracji AI / MCP",
 	"AI searches": "Wyszukiwanie AI",
 	"API key": "Klucz API",
@@ -70,7 +72,6 @@ const pl: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Nie można połączyć się z serwerem — ponawiam próbę automatycznie.",
 	Cancel: "Anuluj",
-	"Cargo cache": "Pamięć podręczna Cargo",
 	Change: "Zmień",
 	"Change vault": "Zmień sejf",
 	"Check again": "Sprawdź ponownie",
@@ -86,7 +87,6 @@ const pl: Dict = {
 	"Click to sync": "Kliknij, aby zsynchronizować",
 	Close: "Zamknij",
 	"Cloud server": "Serwer w chmurze",
-	"CocoaPods dependencies": "Zależności CocoaPods",
 	"Code copied!": "Kod skopiowany!",
 	"Comparing your vault with the cloud…": "Porównywanie twojego sejfu z chmurą…",
 	Complete: "Zakończono",
@@ -121,7 +121,6 @@ const pl: Dict = {
 	"Custom patterns": "Własne wzorce",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Osiągnięto dzienny limit wyszukiwań AI. Darmowe wyszukiwania są dzielone między Obsidian, aplikację internetową i MCP. Zaktualizuj, aby uzyskać nieograniczoną liczbę.",
-	"Dart tool cache": "Pamięć podręczna narzędzi Dart",
 	"Debug (verbose)": "Debug (szczegółowy)",
 	"Delete all local files, then download from remote":
 		"Usuń wszystkie lokalne pliki, a następnie pobierz ze zdalnego",
@@ -164,7 +163,6 @@ const pl: Dict = {
 	"Disconnect (clear login)": "Odłącz (usuń dane logowania)",
 	Disconnected: "Odłączono",
 	Dismiss: "Anuluj",
-	"Distribution build output": "Wynik kompilacji dystrybucyjnej",
 	Documentation: "Dokumentacja",
 	Done: "Zakończono",
 	"Download everything": "Pobierz wszystko",
@@ -184,6 +182,8 @@ const pl: Dict = {
 		other: "Pobieranie {count}.",
 	},
 	"Engram Cloud": "Engram Chmura",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram Synchronizacja: nowe notatki w {folder} nie są przesyłane, ponieważ {file} wskazuje, że narzędzie utworzyło ten folder. Aby je zsynchronizować, wybierz "Synchronizuj mimo wszystko" w ustawieniach zaawansowanych.',
 	"Engram Sync: pulled {count} changes": {
 		one: "Engram Synchronizacja: pobrano {count} zmianę",
 		few: "Engram Synchronizacja: pobrano {count} zmiany",
@@ -375,11 +375,9 @@ const pl: Dict = {
 		'Nie można zinterpretować klucza nagłówka "{key}" jako YAML.',
 	"Frontmatter needs a fix": "Wymagane poprawki w nagłówku",
 	"Generate new code": "Wygeneruj nowy kod",
-	"Generic cache directory": "Ogólny katalog pamięci podręcznej",
 	"Getting set up": "Konfiguracja",
 	"Getting started…": "Rozpocznij…",
 	"GitHub Sponsors": "GitHub Sponsoring",
-	"Gradle build cache": "Pamięć podręczna kompilacji Gradle",
 	"How do you feel about Engram?": "Jakie masz odczucia dotyczące Engram?",
 	Idea: "Pomysł",
 	"If this plugin saves you time, consider supporting development.":
@@ -416,9 +414,12 @@ const pl: Dict = {
 	"Name already taken": "Ta nazwa jest już zajęta",
 	"Needs attention ({count})": "Wymaga uwagi ({count})",
 	"Network unavailable": "Brak połączenia z siecią",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Nowe pliki tutaj nie są przesyłane: tylko narzędzia używają tej nazwy folderu. Pliki już zsynchronizowane nadal są synchronizowane.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Nowe pliki tutaj nie są przesyłane: {file} wskazuje, że narzędzie utworzyło ten folder. Pliki już zsynchronizowane nadal są synchronizowane.",
 	"New here? Watch the setup video": "Jesteś tu pierwszy raz? Obejrzyj film instruktażowy",
 	"New vault": "Nowy sejf",
-	"Next.js build output": "Wynik kompilacji Next.js",
 	"No activity yet. Push or pull to see entries here.":
 		"Brak aktywności. Wyślij lub pobierz, aby zobaczyć wpisy.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -431,7 +432,6 @@ const pl: Dict = {
 		"Nie wybrano żadnego sejfu. Wybierz sejf w ustawieniach Engram.",
 	"No vaults found — first sync will create one":
 		"Nie znaleziono żadnych sejfów — pierwsza synchronizacja utworzy jeden",
-	"Node.js dependencies": "Zależności Node.js",
 	"Not configured": "Nie skonfigurowano",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Nie połączono jeszcze. Kliknij, aby otworzyć ustawienia i połączyć ten sejf.",
@@ -504,7 +504,6 @@ const pl: Dict = {
 	Pulled: "Pobrano",
 	"Push entire vault": "Synchronizuj cały sejf",
 	Pushed: "Wysłano",
-	"Python bytecode cache": "Pamięć podręczna kodu Pythona",
 	"Python virtual environment": "Wirtualne środowisko Python",
 	"Read it": "Przeczytaj to",
 	"Real-time sync": "Synchronizacja w czasie rzeczywistym",
@@ -526,7 +525,6 @@ const pl: Dict = {
 	"Review and accept": "Zapoznaj się i zaakceptuj",
 	"Run in background": "Działaj w tle",
 	"Run your own Engram server": "Uruchom swój własny serwer Engram",
-	"Rust/Java build output": "Wynik kompilacji Rust/Java",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Bezpieczny wybór: łączy obie strony, nic nie jest usuwane.",
 	Save: "Zapisz",
@@ -572,6 +570,7 @@ const pl: Dict = {
 	"Sign-in expired": "Sesja wygasła",
 	"Sign-in required to load vaults": "Logowanie wymagane do ładowania sejfów",
 	"Signed in as {email}": "Zalogowany jako {email}",
+	"Skip new files": "Pomiń nowe pliki",
 	Skipped: "Pominięto",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Niektóre mogą być oryginalnymi plikami, które zostały przeniesione tam. Otwórz folder, aby je sprawdzić i przenieś te, które powinny być w innym miejscu. Engram nie modyfikuje ich.",
@@ -585,6 +584,7 @@ const pl: Dict = {
 	"Switch vault": "Zmień sejf",
 	"Switched to {mode}.": "Przełączono na {mode}.",
 	Sync: "Synchronizacja",
+	"Sync anyway": "Synchronizuj i tak",
 	"Sync complete": "Synchronizacja zakończona",
 	"Sync failed": "Synchronizacja nie powiodła się",
 	"Sync in progress...": "Synchronizacja w toku...",

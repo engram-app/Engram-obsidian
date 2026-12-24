@@ -167,6 +167,7 @@ The plugin's settings are stored in `<vault>/.obsidian/plugins/engram-vault-sync
 | `vaultId` | `null` | Server-assigned vault ID, populated on first registration. |
 | `clientId` | `""` | SHA-256 of the vault path. Stable across restarts, used for idempotent registration. |
 | `ignorePatterns` | `""` | One pattern per line. Trailing `/` = folder match anywhere in the path; otherwise exact filename or path suffix. `.obsidian/`, `.trash/`, `.git/` are always ignored. |
+| `syncAnywayFolders` | `[]` | Machine-made folders (`src/machine-folders.ts`) the user chose to upload anyway. |
 | `debounceMs` | `2000` | Delay between the last `modify` event and the push. |
 | `conflictResolution` | `"auto"` | `"auto"` writes a conflict copy; `"modal"` opens the interactive diff. |
 | `conflictViewMode` | `"unified"` | `"unified"` or `"side-by-side"` diff layout. |

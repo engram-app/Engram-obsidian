@@ -62,7 +62,7 @@ beforeEach(async () => {
 	engine = new SyncEngine(
 		app,
 		api,
-		{ ...DEFAULT_SETTINGS, debounceMs: 10 },
+		{ ...DEFAULT_SETTINGS, debounceMs: 0 },
 		mock(async () => undefined),
 	);
 	engine.setReady();

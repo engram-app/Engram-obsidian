@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.47.0](https://github.com/engram-app/Engram-obsidian/compare/1.46.3...1.47.0) (2026-12-24)
+
+
+### Features
+
+* skip machine-made folders on upload ([#853](https://github.com/engram-app/Engram-obsidian/issues/853)) ([a7028d4](https://github.com/engram-app/Engram-obsidian/commit/a7028d4a15fba8b5c3b2222ca552efa1c0d9857c))
+
+## [1.46.3](https://github.com/engram-app/Engram-obsidian/compare/1.46.2...1.46.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* keep a card added to an empty-looking board ([#851](https://github.com/engram-app/Engram-obsidian/issues/851)) ([e1da5cb](https://github.com/engram-app/Engram-obsidian/commit/e1da5cb88483d4c0fe7b6caa21f64ed51b2f7b39))
+
 ## [1.46.2](https://github.com/engram-app/Engram-obsidian/compare/1.46.1...1.46.2) (2026-12-23)
 
 

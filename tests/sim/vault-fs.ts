@@ -73,6 +73,10 @@ export interface SimApp {
 		process(file: TFile, fn: (data: string) => string): Promise<string>;
 		rename(file: TFile, newPath: string): Promise<void>;
 		getName(): string;
+		adapter: {
+			/** What the disk holds, hidden files too: full vault paths, as Obsidian's. */
+			list(path: string): Promise<{ files: string[]; folders: string[] }>;
+		};
 	};
 	fileManager: {
 		trashFile(file: TFile | TFolder): Promise<void>;
@@ -270,6 +274,19 @@ export function makeVault(rootDir: string, events: VaultEvents = {}): SimApp {
 
 		getName() {
 			return path.basename(rootDir);
+		},
+
+		adapter: {
+			async list(rel) {
+				const files: string[] = [];
+				const folders: string[] = [];
+				for (const entry of fs.readdirSync(abs(rel), { withFileTypes: true })) {
+					(entry.isDirectory() ? folders : files).push(
+						rel ? `${rel}/${entry.name}` : entry.name,
+					);
+				}
+				return { files, folders };
+			},
 		},
 	};
 

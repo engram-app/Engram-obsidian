@@ -1422,3 +1422,78 @@ describe("folder creation never makes an empty-named folder", () => {
 		expect(added).toEqual(["x/y"]);
 	});
 });
+
+// ---------------------------------------------------------------------------
+// Machine-made folders (machine-folders.ts): held back from upload only, so no
+// pass may read a skipped file as "deleted here" or "extra here".
+// ---------------------------------------------------------------------------
+
+describe("machine-made folders never cause a delete", () => {
+	const SKIPPED = "app/node_modules/x/README.md";
+	const PIC = "app/node_modules/x/logo.png";
+
+	test("replace-remote keeps server rows whose local file is held back", async () => {
+		const engine = createEngine();
+		mockApp.vault.getFiles.mockReturnValue([makeTFile(SKIPPED), makeTFile(PIC)]);
+		(mockApi.getManifest as jest.Mock).mockResolvedValue({
+			notes: [{ id: "n-readme", path: SKIPPED, content_hash: "h" }],
+			attachments: [{ path: PIC, content_hash: "h" }],
+			total_notes: 1,
+			total_attachments: 1,
+		});
+		const crdtDelete = mock().mockResolvedValue(undefined);
+		engine.setCrdtDelete(crdtDelete);
+		wireFeed(engine, [
+			[
+				noteRow(SKIPPED, { id: "n-readme" }),
+				attRow(PIC),
+				noteRow("extra.md", { id: "n-extra" }),
+			],
+		]);
+
+		await engine.pushAll({ replaceRemote: true });
+
+		expect(crdtDelete.mock.calls.map((c) => c[0])).toEqual(["n-extra"]);
+		expect(mockApi.deleteAttachment as jest.Mock).not.toHaveBeenCalled();
+		expect(mockApi.pushAttachment as jest.Mock).not.toHaveBeenCalled();
+	});
+
+	test("replace-remote deletes no note when it cannot tell which rows are held back", async () => {
+		const engine = createEngine();
+		mockApp.vault.getFiles.mockReturnValue([makeTFile(SKIPPED)]);
+		(mockApi.getManifest as jest.Mock).mockResolvedValue(null);
+		const crdtDelete = mock().mockResolvedValue(undefined);
+		engine.setCrdtDelete(crdtDelete);
+		wireFeed(engine, [[noteRow(SKIPPED, { id: "n-readme" })]]);
+
+		await engine.pushAll({ replaceRemote: true });
+
+		expect(crdtDelete).not.toHaveBeenCalled();
+	});
+
+	test("pull-all-delete leaves the user's local dependency tree alone", async () => {
+		const engine = createEngine();
+		mockApp.vault.getFiles.mockReturnValue([makeTFile(SKIPPED), makeTFile("extra.md")]);
+		wireFeed(engine, [[noteRow("live.md", { id: "n-live" })]]);
+		(engine as any).applySyncChange = async () => false;
+
+		await engine.pullAll({ deleteLocalExtras: true });
+
+		const trashed = (mockApp.fileManager.trashFile as jest.Mock).mock.calls.map(
+			(c) => (c[0] as TFile).path,
+		);
+		expect(trashed).toEqual(["extra.md"]);
+	});
+
+	test("the plan counts a held-back file as ignored, and still pulls server rows", async () => {
+		const engine = createEngine();
+		mockApp.vault.getFiles.mockReturnValue([makeTFile(SKIPPED), makeTFile("a.md")]);
+		wireFeed(engine, [[noteRow("app/node_modules/y/README.md")]]);
+
+		const plan = await engine.computeSyncPlan("full");
+
+		expect(plan.toPush.notes).toEqual(["a.md"]);
+		expect(plan.toPull.notes).toEqual(["app/node_modules/y/README.md"]);
+		expect(plan.ignoredCount).toBe(1);
+	});
+});

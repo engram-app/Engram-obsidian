@@ -53,6 +53,10 @@ One `Y.Doc` per note, persisted to IndexedDB (`y-indexeddb`) and **keyed by stab
 
 `src/mime.ts` and `src/file-kind.ts` define what syncs: `.md` and `.canvas` (both CRDT-eligible), plus binary attachments (png jpg jpeg gif bmp svg webp pdf mp3 wav ogg m4a webm flac mp4 mov zip). Always ignored: `.obsidian/` (via `app.vault.configDir`), `.trash/`, `.git/`. User patterns (Advanced tab, one per line): a trailing `/` is a folder pattern (prefix or `/`-contained), otherwise a file pattern (exact or `endsWith("/" + name)`); see `SyncEngine.shouldIgnore`. Per-file *Ignore* from the Sync Center is a separate store (`ignored-files.ts`).
 
+**Machine-made folders** (`src/machine-folders.ts`, the only owner of the rules) are held back from upload, not ignored. Names only tools use (`node_modules`, `__pycache__`, `.venv` and so on) match at any depth. Names people also use (`build`, `dist`, `target`, `vendor`, `venv`, `env`, `out`, `bin`, `obj`, `Pods`) match only with a file that proves it, for example `Cargo.toml` beside `target`. `SyncEngine.skipsUpload` asks these rules for upload decisions and "local only" lists; inbound rows and deletes ask `shouldIgnore` alone, and a file that already synced keeps syncing. So a folder that turns machine-made later never reads as a delete. Never add these rules to `shouldIgnore`. The user's override is `syncAnywayFolders`.
+
+**Empty folders** become explicit folders on the server only when the subtree holds no file. One holding only files that do not sync is not uploaded, whatever its name. A live folder create waits `debounceMs` first, so a folder a tool is filling is judged by its contents.
+
 ### Time handling
 
 Obsidian `file.stat.mtime` is epoch **milliseconds**; API `mtime` fields are epoch **seconds** (divide by 1000 when sending). `lastSync` / `server_time` are ISO 8601 strings. Obsidian resets mtime on `vault.modify()`, so never decide "already applied" from mtime (`context/obsidian-mtime-quirk.md`).
