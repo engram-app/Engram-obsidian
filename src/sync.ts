@@ -4421,7 +4421,8 @@ export class SyncEngine {
 			if (before?.text === disk) held.made = before.made;
 			if (prior?.text === disk && (await this.copyHolds(prior.path, disk))) return prior.path;
 			const grown = prior && prior.text !== disk && holdsAllOf(toLf(disk), toLf(prior.text));
-			const saved = grown ? null : await this.savedCopy(normalized, disk);
+			// Also when it has grown: another copy may hold that text already.
+			const saved = await this.savedCopy(normalized, disk);
 			if (saved !== null) return saved;
 			if (held.made >= MAX_COPIES_PER_TEXT)
 				throw new Error("another app keeps changing the copies of this note");

@@ -676,3 +676,11 @@ test("new rows do not make a waiting edit wait longer", async () => {
 	}
 	expect(copies()).toEqual([MINE]);
 });
+
+test("a text already in a copy does not grow another copy into the same", async () => {
+	const { a, copies } = await two(L, MINE, THEIRS);
+	const more = `${MINE}six\n`;
+	for (const text of [more, MINE.replace("two", "2"), MINE, more])
+		expect(await a.engine.keepConflictCopy(PATH, text)).toBe(true);
+	expect(new Set(copies()).size).toBe(copies().length);
+});
