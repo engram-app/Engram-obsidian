@@ -17,6 +17,7 @@ import { NoteIdMap } from "../src/crdt/note-id-map";
 import type { FolderOpResult } from "../src/folder-ops";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { emptyDisk } from "./helpers/empty-disk";
 
 function setup() {
 	const note = new TFile("Done/a.md");
@@ -274,6 +275,7 @@ describe("live folder_changed: one rename, or index only when the disk cannot fo
 			renames.push(`${f.path} -> ${to}`);
 		};
 		app.vault.createFolder = async () => {};
+		app.vault.adapter = emptyDisk;
 		const trashed: string[] = [];
 		app.fileManager = {
 			trashFile: async (f: { path: string }) => {
