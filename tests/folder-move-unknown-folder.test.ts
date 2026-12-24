@@ -14,6 +14,7 @@ import type { EngramApi } from "../src/api";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { emptyDisk } from "./helpers/empty-disk";
 
 const engines: SyncEngine[] = [];
 afterEach(() => {
@@ -41,6 +42,7 @@ async function setup(getManifest: () => Promise<unknown>, wire: "test" | "prod" 
 	const app = {
 		vault: {
 			configDir: ".obsidian",
+			adapter: emptyDisk,
 			getAbstractFileByPath: (p: string) => tree.get(p) ?? null,
 			getFileByPath: (p: string) => {
 				const f = tree.get(p);
