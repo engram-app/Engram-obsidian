@@ -2600,7 +2600,7 @@ export class SyncEngine {
 			this.stuckMoves.has(normalizePath(file.path)) ||
 			this.isParked(file) ||
 			(!bypassPlanSkip &&
-				(this.hasInformationalIssue(file.path) || this.preGateAttachment(file) !== null))
+				(this.hasInformationalIssue(file) || this.preGateAttachment(file) !== null))
 		);
 	}
 
@@ -3970,6 +3970,8 @@ export class SyncEngine {
 		/** The caller records the matching merge base itself (`recordCrdtBaseline`). */
 		withBase = false,
 	): void {
+		// The server has this file: the storage hold's label is moot.
+		if (this.issues.get(path)?.unsent) this.issues.clear(path);
 		const before = this.syncState.get(path)?.hash;
 		// A recorded hash ends a deliberate clear (`unbanked`).
 		const row = this.syncState.get(path);
@@ -10254,7 +10256,7 @@ export class SyncEngine {
 		// backend. The issue stays in the Sync Center until the user upgrades or
 		// dismisses it. This is what makes the batched toast quiet on the next
 		// sync — there's nothing left to fail, so the count is 0.
-		if (!bypassPlanSkip && this.isBinaryFile(file) && this.hasInformationalIssue(file.path)) {
+		if (!bypassPlanSkip && this.isBinaryFile(file) && this.hasInformationalIssue(file)) {
 			devLog().log("push", `skip (plan-informational): ${file.path}`);
 			report?.({ kind: "refused" });
 			return false;
@@ -10472,7 +10474,13 @@ export class SyncEngine {
 					route,
 				);
 				if (switched()) return false;
-				if (this.storageFullFor(file)) this.storageFull = null; // there is room again
+				// A file the server never had fit, so there is room again.
+				if (
+					existing === undefined &&
+					!serverAttachmentHashes?.has(np) &&
+					this.storageFullFor(file)
+				)
+					this.storageFull = null;
 				// MERGE: a bare `set` here dropped the serverHash this path needs
 				// on the NEXT forced push, which is what kept force permanently
 				// unable to prove convergence.
@@ -11308,12 +11316,10 @@ export class SyncEngine {
 	 *  path (e.g. backend returned 402 attachments_disabled or 402 storage-quota on a
 	 *  prior push). Used to short-circuit re-push attempts without hitting the
 	 *  network — survives plugin reloads because the issue store is persisted. */
-	private hasInformationalIssue(path: string): boolean {
-		for (const issue of this.issues.all()) {
-			if (issue.path === path && issueDisposition(issue.category) === "informational")
-				return !issue.unsent || (this.storageFull?.until ?? 0) > this.time.now();
-		}
-		return false;
+	private hasInformationalIssue(file: TFile): boolean {
+		const issue = this.issues.get(file.path);
+		if (!issue || issueDisposition(issue.category) !== "informational") return false;
+		return !issue.unsent || this.storageFullFor(file) !== null;
 	}
 
 	/** True iff `file` is parked under a permanent refusal (too_large,
@@ -19342,7 +19348,10 @@ export class SyncEngine {
 		if (entry.crdt && entry.noteId)
 			this.openRoomPooled(entry.path, entry.noteId, "undelivered");
 		await this.recordTerminalIssue(entry, classified);
-		if (classified.category === "quota") {
+		if (
+			classified.category === "quota" &&
+			this.entryVaultId(entry) === (this.settings.vaultId ?? undefined)
+		) {
 			const file = this.app.vault.getFileByPath(entry.path);
 			if (file) this.noteStorageFull(file);
 		}

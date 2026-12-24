@@ -503,6 +503,7 @@ const plan = (tier: any, cap: number) => ({
 	updatedAt: 1,
 });
 const _quota = (h: any) => h.engine.issues.all().filter((i: any) => i.category === "quota").length;
+const quotaIssues = (h: any) => h.engine.issues.all().filter((i: any) => i.category === "quota");
 const park = (h: any, p: string, category: string) =>
 	h.engine.issues.record({
 		path: p,
@@ -680,4 +681,93 @@ test("room freed from another device: files never sent go out after the hold", a
 	}
 	const n = [...h.stored].filter((p) => p.startsWith("New/")).length;
 	expect(n).toBe(20);
+});
+
+test("held files that fit go out while bigger ones are still refused", async () => {
+	let room = 0;
+	const h = harness(() => null);
+	const orig = h.api.pushAttachment;
+	h.api.pushAttachment = mock(async (p: string, ...a: any[]) => {
+		if (h.files.get(p)!.stat.size <= room) return orig(p, ...a);
+		h.sent.push(p);
+		await Promise.resolve();
+		throw FULL();
+	});
+	for (const f of h.files.values()) f.stat.size = 1000;
+	await h.engine.pushModifiedFiles();
+	const unsent = quotaIssues(h).filter((i: any) => i.unsent).length;
+	expect(unsent).toBeGreaterThan(0);
+	room = 1_000_000;
+	const small = [...h.files];
+	h.files.clear();
+	for (let b = 0; b < 200; b++) {
+		const f = new TFile(`Big/${b}.mov`, 1);
+		f.stat.size = 5_000_000;
+		h.files.set(f.path, f);
+	}
+	for (const [p, f] of small) h.files.set(p, f);
+	h.time.advance(601_000);
+	await settle();
+	await h.engine.pushModifiedFiles();
+	expect(h.stored.size).toBe(unsent);
+});
+
+test("a held file the pull finds on the server loses its over-limit label", async () => {
+	const h = harness(() => FULL());
+	await h.engine.pushModifiedFiles();
+	const path = quotaIssues(h).find((i: any) => i.unsent)!.path;
+	const file = h.files.get(path)!;
+	const bytes = await (h.engine as any).app.vault.readBinary(file);
+	file.stat.size = bytes.byteLength;
+	const change = {
+		path,
+		content_hash: "h1",
+		mime_type: "image/png",
+		size_bytes: bytes.byteLength,
+		mtime: 1,
+		updated_at: "2026-01-01T00:00:00Z",
+		deleted: false,
+	};
+	await h.engine.applyAttachmentChange(change as any, undefined, bytes);
+	expect(h.engine.issues.get(path)).toBeUndefined();
+});
+
+test("re-sending files the server has does not end the storage hold", async () => {
+	const h = harness(() => null);
+	const has = new Set(Array.from({ length: 30 }, (_, i) => `Assets/${i * 2}.png`));
+	const orig = h.api.pushAttachment;
+	let refused = 0;
+	h.api.pushAttachment = mock(async (p: string, ...a: any[]) => {
+		if (has.has(p)) return orig(p, ...a);
+		refused++;
+		await Promise.resolve();
+		throw FULL();
+	});
+	h.api.checkAuth = mock(async () => ({ ok: true }));
+	h.api.getManifest = mock(async () => ({
+		notes: [],
+		attachments: [...has].map((p) => ({ path: p, content_hash: `h-${p}` })),
+	}));
+	await h.engine.pushAll();
+	expect(refused).toBeLessThanOrEqual(10);
+});
+
+test("a storage refusal answered after an account switch holds nothing there", async () => {
+	const h = harness(() => FULL());
+	await h.engine.queue.enqueue({
+		path: "Assets/0.png",
+		action: "upsert",
+		kind: "attachment",
+		mtime: 1,
+		timestamp: 1,
+		vaultId: "v1",
+	} as any);
+	h.api.pushAttachment = mock(async () => {
+		h.settings.vaultId = "v2";
+		h.engine.bumpAuthGeneration();
+		await h.engine.resetForVaultChange();
+		throw FULL();
+	});
+	await h.engine.flushQueue();
+	expect((h.engine as any).storageFull).toBeNull();
 });
