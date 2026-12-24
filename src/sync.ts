@@ -2574,18 +2574,34 @@ export class SyncEngine {
 		serverAttachmentHashes?: Map<string, string>,
 	): Promise<boolean> {
 		if (this.bulkCreateHeld(file)) return Promise.resolve(false);
-		if (this.isBinaryFile(file)) {
+		// A file with a standing refusal goes to pushFile, which keeps its reason.
+		if (this.isBinaryFile(file) && !this.hasStandingRefusal(file, bypassPlanSkip)) {
 			// The connection went mid-sweep: every other upload would fail too.
 			// Not a forced one: held unread, a file the server already has would
 			// be sent again by the drain.
 			if (this.offline && !force) return this.holdUpload(file);
 			// Only a file the server never had: an unchanged one needs no room.
-			if (!bypassPlanSkip && !this.isTracked(file.path) && this.storageFullFor(file)) {
+			if (
+				!bypassPlanSkip &&
+				!this.isTracked(file.path) &&
+				!serverAttachmentHashes?.has(normalizePath(file.path)) &&
+				this.storageFullFor(file)
+			) {
 				this.parkOverQuota(file);
 				return Promise.resolve(false);
 			}
 		}
 		return this.pushFile(file, force, bypassPlanSkip, serverAttachmentHashes);
+	}
+
+	/** `pushFile` refuses this file by itself, and records or keeps the reason. */
+	private hasStandingRefusal(file: TFile, bypassPlanSkip: boolean): boolean {
+		return (
+			this.stuckMoves.has(normalizePath(file.path)) ||
+			this.isParked(file) ||
+			(!bypassPlanSkip &&
+				(this.hasInformationalIssue(file.path) || this.preGateAttachment(file) !== null))
+		);
 	}
 
 	/** In-flight re-sweep started by a plan change (test hook). */
@@ -10456,6 +10472,7 @@ export class SyncEngine {
 					route,
 				);
 				if (switched()) return false;
+				if (this.storageFullFor(file)) this.storageFull = null; // there is room again
 				// MERGE: a bare `set` here dropped the serverHash this path needs
 				// on the NEXT forced push, which is what kept force permanently
 				// unable to prove convergence.
@@ -11294,7 +11311,7 @@ export class SyncEngine {
 	private hasInformationalIssue(path: string): boolean {
 		for (const issue of this.issues.all()) {
 			if (issue.path === path && issueDisposition(issue.category) === "informational")
-				return true;
+				return !issue.unsent || (this.storageFull?.until ?? 0) > this.time.now();
 		}
 		return false;
 	}
@@ -19209,6 +19226,7 @@ export class SyncEngine {
 		const now = Date.now();
 		this.issues.record({
 			...full.issue,
+			unsent: true,
 			path: file.path,
 			parkedAt: this.parkStamp(file),
 			firstFailedAt: now,
@@ -19237,7 +19255,10 @@ export class SyncEngine {
 	/** Queue `file` unread for when the hold ends. False: not pushed. */
 	private async holdUpload(file: TFile, force = false): Promise<false> {
 		await this.queue.enqueue({
-			...this.uploadEntry(file, force),
+			...this.uploadEntry(
+				file,
+				force || this.queue.get(file.path, this.settings.vaultId ?? undefined)?.forced,
+			),
 			priority: this.priorityForPath(file.path),
 			nextAttemptAt: this.uploadHoldUntil,
 		});
@@ -19321,6 +19342,10 @@ export class SyncEngine {
 		if (entry.crdt && entry.noteId)
 			this.openRoomPooled(entry.path, entry.noteId, "undelivered");
 		await this.recordTerminalIssue(entry, classified);
+		if (classified.category === "quota") {
+			const file = this.app.vault.getFileByPath(entry.path);
+			if (file) this.noteStorageFull(file);
+		}
 		return "parked";
 	}
 
@@ -19516,7 +19541,8 @@ export class SyncEngine {
 					rlog().warn("queue", `backoff retry flush failed: ${errMsg(e)}`);
 				});
 			},
-			Math.max(0, due - this.time.now()),
+			// Past due right after a drain: something held it, so do not spin.
+			due > this.time.now() ? due - this.time.now() : BLOCKED_SWEEP_RETRY_MS,
 		);
 	}
 
@@ -19833,6 +19859,14 @@ export class SyncEngine {
 							continue;
 						}
 						if (await this.dequeueFolderHeld(entry)) continue;
+						if (
+							!this.isTracked(normalizePath(entry.path)) &&
+							this.storageFullFor(file)
+						) {
+							this.parkOverQuota(file);
+							await this.queue.dequeue(entry);
+							continue;
+						}
 						const read = await this.app.vault.readBinary(file);
 						bytes = read;
 						content = () => arrayBufferToBase64(read);
