@@ -483,6 +483,10 @@ test("keptBothSides, both may have deleted the same: a long paragraph they moved
 });
 
 const han = Array.from({ length: 150 }, (_, i) => String.fromCharCode(0x4e00 + i * 37)).join("");
+const thai = "การบันทึกประจำวันเกี่ยวกับการเดินทางไปภูเขาและทะเลกับเพื่อนสนิท".repeat(3);
+const token = Array.from({ length: 150 }, (_, i) =>
+	String.fromCharCode(97 + ((i * i * 7 + i) % 26)),
+).join("");
 for (const [what, line, from, to] of [
 	["Chinese", han, han.slice(40, 50), ""],
 	[
@@ -491,6 +495,10 @@ for (const [what, line, from, to] of [
 		han.slice(45, 46),
 		"X",
 	],
+	["Chinese after a Latin word", `Obsidian${han}`, han.slice(75, 76), "X"],
+	["Thai", thai, thai.slice(70, 72), "X"],
+	["one long token", "0123456789abcdef".repeat(9), "f0123", "g0123"],
+	["inline base64", `![](data:image/png;base64,${token})`, token.slice(80, 81), "_"],
 	[
 		"a long link",
 		`see https://example.com/${"part-of-a-long-path/".repeat(8)}end now`,

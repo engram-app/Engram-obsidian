@@ -342,12 +342,16 @@ const MOVED_DIFF_WORK_MAX = 1_000_000;
 /** From this length on a line is compared by its words before its characters. */
 const LONG_LINE = 100;
 
+const NO_SPACES =
+	"\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}";
+const WORD = new RegExp(`[${NO_SPACES}]|(?:(?![${NO_SPACES}])[\\p{L}\\p{N}\\p{M}])+`, "gu");
+
 /** The words of a line, and each letter of a script that has no spaces. So one
- *  changed letter in a long link or a Chinese sentence leaves most of it alike. */
-const wordsOf = (line: string): string[] =>
-	line.match(
-		/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[\p{L}\p{N}\p{M}]+/gu,
-	) ?? [];
+ *  changed letter in a Chinese sentence leaves most of it alike. */
+const wordsOf = (line: string): string[] => line.match(WORD) ?? [];
+/** One changed letter makes a word this long (a link, a token) another one: it
+ *  counts as shared, and the character diff decides. */
+const LONG_WORD = 20;
 
 /** May `remote` have moved a line that `local` moved or typed again, and edited it?
  *  It then shows that line as a new one, beside the old one it no longer has. */
@@ -365,7 +369,9 @@ function movedByBoth(base: string, local: Count, remote: string, kept: Count): b
 		const own = l.length < LONG_LINE ? [] : wordsOf(l);
 		return added.some((a, i) => {
 			// A character diff of two unlike paragraphs takes tens of ms.
-			const shared = own.filter((w) => words[i]?.has(w)).join("").length;
+			const shared = own
+				.filter((w) => w.length > LONG_WORD || words[i]?.has(w))
+				.join("").length;
 			if (shared * 3 < own.join("").length) return false;
 			work += l.length * a.length;
 			return work > MOVED_DIFF_WORK_MAX || !rewritten(l, a);
