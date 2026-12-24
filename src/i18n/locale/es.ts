@@ -234,8 +234,6 @@ const es: Dict = {
 		"Engram no está disponible. Mostrando coincidencias solo de este dispositivo.",
 	"Engram's {document} update, effective {date}.":
 		"Actualización de Engram {document}, vigente a partir del {date}.",
-	"Engram: This vault has been deleted on the server.":
-		"Engram: esta bóveda ha sido eliminada en el servidor.",
 	"Engram: account paused": "Engram: cuenta pausada",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: se comprobó hace un momento. Inténtalo de nuevo en unos segundos.",

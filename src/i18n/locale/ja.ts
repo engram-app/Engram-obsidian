@@ -189,8 +189,6 @@ const ja: Dict = {
 		"Engram に接続できません。このデバイスでのみ検索結果を表示しています。",
 	"Engram's {document} update, effective {date}.":
 		"Engramの{document}アップデート、適用日{date}.",
-	"Engram: This vault has been deleted on the server.":
-		"Engram: この保管庫はサーバーから削除されました。",
 	"Engram: account paused": "Engram: アカウント一時停止",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: 直前に確認しました。数秒後に再度お試しください。",

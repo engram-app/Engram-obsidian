@@ -192,8 +192,6 @@ const id: Dict = {
 		"Engram tidak terjangkau. Menampilkan hasil dari perangkat ini saja.",
 	"Engram's {document} update, effective {date}.":
 		"Pembaruan Engram untuk {document}, berlaku mulai {date}.",
-	"Engram: This vault has been deleted on the server.":
-		"Engram: Vault ini telah dihapus di server.",
 	"Engram: account paused": "Engram: akun ditangguhkan",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: diperiksa beberapa saat yang lalu. Coba lagi dalam beberapa detik.",
