@@ -1632,7 +1632,7 @@ describe("folders.batch broadcast re-reads are coalesced", () => {
 
 	// An empty folder deleted on the web or another device sends folders.batch
 	// and no folder_changed: without this the held notes waited out the hold.
-	test("a delete sends what the folder limit held, a create does not", async () => {
+	test("a delete ends the folder limit's hold and asks for one sweep, a create does not", async () => {
 		const { engine } = await createEngine();
 		const gate = new NotesCapGate(() => 0);
 		engine.setCrdtPorts({ capGate: gate });
