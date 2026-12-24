@@ -284,6 +284,11 @@ const ja: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"一部のエラーで完了しました。エラーの詳細については、同期ログをご確認ください。",
 	"First sync, this may take a moment.": "初回同期のため、しばらく時間がかかる場合があります。",
+	"Folder limit reached": "フォルダ数制限に達しました",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"フォルダ数制限に達しました。新しい空のフォルダは、このデバイスに残ります。フォルダを削除するか、アップグレードしてください。",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"フォルダ数制限に達しました。新しいフォルダ内のノートとファイルは、このデバイスに残ります。フォルダを削除するか、アップグレードしてください。",
 	Free: "無料",
 	"From {path}": "{path} から",
 	"Frontmatter could not be parsed": "フロントマターを解析できませんでした",
@@ -544,6 +549,8 @@ const ja: Dict = {
 		"保管庫が読み込み中に変更されました。閉じ、再度お試しください。",
 	"These files are fine. Each card below says why they did not sync.":
 		"これらのファイルは問題ありません。各カードには、同期されなかった理由が記載されています。",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"これらのファイルは新しいフォルダ内にあります。このデバイスに残り、空き容量ができたら同期されます。フォルダを削除するか、アップグレードしてください。",
 	"They came from:": "以下の場所から:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"このアカウントは一時停止されているため、ノートの送受信が行われません。このデバイス上で行った変更は、ここで保持されます。復旧のためは {email} までご連絡ください。自動的に同期が再開されます。",

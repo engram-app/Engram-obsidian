@@ -563,3 +563,29 @@ describe("delete not delivered yet row", () => {
 		expect(store.get("notes/a.md")?.category).toBe("conflict");
 	});
 });
+
+describe("folder limit", () => {
+	const saved = (message: string) => {
+		const store = new IssueStore();
+		store.record(makeIssue({ path: "New/pic.png", category: "needs_pro", message }));
+		const next = new IssueStore();
+		next.hydrate(JSON.parse(JSON.stringify(store.serialize())));
+		return next.get("New/pic.png")?.category;
+	};
+
+	test("is a hold, not an upgrade wall; other plan refusals stay one", () => {
+		const of = (reason: string) => {
+			const { category } = categorizeError(
+				new LimitExceededError(reason, null, null, null, null),
+			);
+			return [category, issueDisposition(category)];
+		};
+		expect(of("folders_cap_exceeded")).toEqual(["folder_limit", "transient"]);
+		expect(of("some_new_reason")).toEqual(["needs_pro", "informational"]);
+	});
+
+	test("a refusal an older version saved as needs_pro is sent again", () => {
+		expect(saved("Engram limit: folders_cap_exceeded")).toBe("folder_limit");
+		expect(saved("Engram limit: attachments_not_allowed")).toBe("needs_pro");
+	});
+});

@@ -322,6 +322,11 @@ const tr: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Bazı hatalarla tamamlandı. Hangi işlemlerin başarısız olduğunu görmek için senkronizasyon günlüğünü açın.",
 	"First sync, this may take a moment.": "İlk senkronizasyon, bu biraz zaman alabilir.",
+	"Folder limit reached": "Klasör sınırı aşıldı",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"Klasör sınırı aşıldı. Yeni, boş klasörler cihazda kalacak. Klasörleri silin veya yükseltin.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"Klasör sınırı aşıldı. Yeni klasörlerdeki notlar ve dosyalar cihazda kalacak. Klasörleri silin veya yükseltin.",
 	Free: "Ücretsiz",
 	"From {path}": "{path} üzerinden",
 	"Frontmatter could not be parsed": "Başlık bölümü işlenemedi",
@@ -586,6 +591,8 @@ const tr: Dict = {
 		"Kasa yüklenirken değişti. Bu pencereyi kapatın ve tekrar deneyin.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Bu dosyalar sorunsuz. Aşağıdaki her kart, neden senkronize olmadığını belirtir.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"Bu dosyalar yeni klasörlerde. Cihazda kalacaklar ve yer açıldığında senkronize olacaklar. Klasörleri silin veya yükseltin.",
 	"They came from:": "Bunlar şu kaynaktan geldi:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Bu hesap askıya alındığı için notlar gönderilmiyor veya alınmıyor. Bu cihazdaki değişiklikler burada kalıyor. Hesabın yeniden etkinleştirilmesi için {email} ile iletişime geçin. Hesap otomatik olarak yeniden senkronize olacaktır.",
