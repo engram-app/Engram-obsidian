@@ -30,6 +30,9 @@ function setup(
 		onRead?: (path: string) => void;
 		onTrash?: (disk: Map<string, string>) => void;
 		copies?: number;
+		failTrash?: boolean;
+		/** The note's doc has edits of its own, so a flush writes the doc. */
+		history?: boolean;
 	} = {},
 ) {
 	const from = opts.path ?? "Old.md";
@@ -76,6 +79,7 @@ function setup(
 		},
 		fileManager: {
 			trashFile: async (f: TFile) => {
+				if (opts.failTrash) throw new Error("locked");
 				files.delete(f.path);
 				disk.delete(f.path);
 				opts.onTrash?.(disk);
@@ -102,6 +106,7 @@ function setup(
 		isSynced: () => true,
 		projectedText: async () => opts.docText ?? SYNCED,
 		removeDoc,
+		...(opts.history ? { hasHistory: async () => true, hasDoc: () => true } : {}),
 	} as any);
 	engine.setCrdtEnrollment({ enroll: () => {}, reset: () => {} } as any);
 	const ids = new NoteIdMap();
@@ -134,7 +139,7 @@ function setup(
 			updated_at: "2026-01-01T00:00:03Z",
 		} as any);
 	const copies = () => [...disk].filter(([p]) => p !== from && p !== to);
-	return { disk, copies, oldLeg, upsert, manifestPass, removeDoc, ids, opts };
+	return { disk, files, copies, oldLeg, upsert, manifestPass, removeDoc, ids, opts };
 }
 
 describe("a rename's old file with an unsynced edit", () => {
@@ -288,5 +293,53 @@ describe("the upsert for the new path arrives first, as the server sends it", ()
 		await h.upsert();
 		expect(h.disk.get("New.md")).toBe("server text\n");
 		expect(h.copies().map(([, text]) => text)).toEqual([EDITED]);
+	});
+
+	for (const [what, at] of [
+		["empty", ""],
+		["only whitespace", " \n"],
+	] as const) {
+		test(`the edit is kept when the new file is ${what} and the doc has its own text`, async () => {
+			const h = setup(EDITED, { upsertFirst: true, at, history: true });
+			await h.upsert();
+			await h.oldLeg();
+			expect([...h.disk.values()]).toContain(EDITED);
+		});
+	}
+
+	test("the edit is kept when the new file is missing and the rename throws", async () => {
+		const h = setup(EDITED, { upsertFirst: true, history: true });
+		h.disk.delete("New.md");
+		h.files.delete("New.md");
+		await h.upsert();
+		await h.oldLeg();
+		expect([...h.disk.values()]).toContain(EDITED);
+	});
+
+	test("a trash that keeps failing makes one copy, not one per retry", async () => {
+		const h = setup(EDITED, { upsertFirst: true, failTrash: true });
+		await h.upsert();
+		await h.oldLeg();
+		for (let i = 0; i < 5; i++) await engine.retryStuckMoves();
+		expect(h.copies().map(([, text]) => text)).toEqual([EDITED]);
+		expect(h.disk.get("Old.md")).toBe(EDITED);
+
+		h.opts.failTrash = false;
+		await engine.retryStuckMoves();
+		expect(h.disk.has("Old.md")).toBe(false);
+		expect(h.copies().length).toBe(1);
+	});
+
+	test("a vault switch while a stuck file is read records nothing in the new vault", async () => {
+		let armed = false;
+		const h = setup(EDITED, {
+			onRead: (p) => {
+				if (armed && p === "Old.md") engine.resetForVaultChange();
+			},
+		});
+		armed = true;
+		await (engine as any).noteStuck("Old.md", ID, "New.md");
+		expect((engine as any).stuckMoves.size).toBe(0);
+		expect(h.disk.get("Old.md")).toBe(EDITED);
 	});
 });

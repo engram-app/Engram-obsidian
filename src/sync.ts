@@ -9016,7 +9016,9 @@ export class SyncEngine {
 		const file = this.app.vault.getFileByPath?.(from);
 		if (!file || (!id && !this.isBinaryFile(file))) return;
 		try {
+			const switched = this.vaultFence();
 			const hash = await this.stuckHash(file);
+			if (switched()) return;
 			this.stuckMoves.set(normalizePath(from), {
 				id,
 				...(id === null ? { to: normalizePath(to) } : {}),
@@ -9112,13 +9114,15 @@ export class SyncEngine {
 				"pull",
 				`Stuck move gave up after ${rec.tries} tries: ${noteRef(from)} -> ${noteRef(to)}, keeping it as a conflict copy`,
 			);
-			await this.writeDriftConflictCopy(to, text);
+			await this.keepHeldText(to, text);
 			await this.trashKeeping(file, text, to);
 			return true;
 		}
 		const same = at instanceof TFile && (await this.app.vault.read(at)) === text;
 		if (!same) {
-			const copy = await this.writeDriftConflictCopy(to, text);
+			// The copy already made for this text, when an earlier try made one:
+			// the trash below can fail on every retry.
+			const copy = await this.keepHeldText(to, text);
 			rlog().warn(
 				"pull",
 				`Stuck move: ${noteRef(to)} is taken, kept the old file as ${noteRef(copy)}`,
@@ -15000,22 +15004,26 @@ export class SyncEngine {
 				// "Exists" is not "has content". Yielding to a non-empty target keeps
 				// the original protection intact.
 				const existingAtNew = this.app.vault.getAbstractFileByPath(normalizePath(newPath));
-				if (existingAtNew && !(existingAtNew instanceof TFile)) {
-					// A folder squatting the note path: not ours to overwrite, and
-					// flushFromCrdt would fail on it. Same skip as before.
-					rlog().info(
-						"pull",
-						`Id-keyed move: skipping disk flush for ${noteRef(newPath)} — a non-file already occupies the path`,
-					);
-				} else if (await this.holdsContent(note.path)) {
-					// Written since the check above, so the old file is gone already.
+				try {
+					if (existingAtNew && !(existingAtNew instanceof TFile)) {
+						// A folder squatting the note path: not ours to overwrite, and
+						// flushFromCrdt would fail on it. Same skip as before.
+						rlog().info(
+							"pull",
+							`Id-keyed move: skipping disk flush for ${noteRef(newPath)} — a non-file already occupies the path`,
+						);
+					} else if (await this.holdsContent(note.path)) {
+						rlog().info(
+							"pull",
+							`Id-keyed move: skipping stale disk flush for ${noteRef(newPath)} — already holds content (a concurrent flush won the race)`,
+						);
+					} else {
+						await this.flushFromCrdt(newPath, content);
+					}
+				} finally {
+					// The old file is gone. The flush may have written the doc's own
+					// text instead of this one, or nothing.
 					await this.keepText(from, content, switched, note);
-					rlog().info(
-						"pull",
-						`Id-keyed move: skipping stale disk flush for ${noteRef(newPath)} — already holds content (a concurrent flush won the race)`,
-					);
-				} else {
-					await this.flushFromCrdt(newPath, content);
 				}
 				rlog().info(
 					"pull",
