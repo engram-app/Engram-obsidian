@@ -12,6 +12,7 @@ let nodes: Map<string, TFile | TFolder>;
 let sent: string[];
 let engine: SyncEngine;
 let pushed: string[];
+let trashed: string[];
 
 /** Put a file (or, with a trailing slash, a folder) in the vault, parents too. */
 function add(path: string): TFile | TFolder {
@@ -42,6 +43,7 @@ beforeEach(async () => {
 	nodes = new Map();
 	sent = [];
 	pushed = [];
+	trashed = [];
 	const api = {
 		createFolder: mock(async (f: string) => {
 			sent.push(f);
@@ -67,7 +69,11 @@ beforeEach(async () => {
 			cachedRead: async () => "x",
 			read: async () => "x",
 		},
-		fileManager: { trashFile: mock(async () => undefined) },
+		fileManager: {
+			trashFile: mock(async (f: TFile | TFolder) => {
+				trashed.push(f.path);
+			}),
+		},
 		workspace: { getActiveViewOfType: () => null },
 	} as any;
 	engine = new SyncEngine(app, api, settings, async () => undefined);
@@ -236,5 +242,19 @@ describe("gate replay", () => {
 		engine.setSyncBlocked(false);
 		await (engine as unknown as { replayGateJournal(): Promise<void> }).replayGateJournal();
 		expect(sent.sort()).toEqual(["Ideas", "app/node_modules/Old"]);
+	});
+});
+
+describe("folders the server dropped", () => {
+	test("an empty folder is trashed, one in node_modules stays on disk", async () => {
+		// Obsidian lists neither hidden files nor what it cannot index, so a
+		// package folder can look empty here and still hold files.
+		for (const p of ["Ideas", "app/node_modules/pkg"]) {
+			add(`${p}/`);
+			await engine.explicitFolders?.add(p);
+		}
+		await (engine as unknown as { syncExplicitFolders(): Promise<void> }).syncExplicitFolders();
+		expect(trashed).toEqual(["Ideas"]);
+		expect(engine.explicitFolders?.has("app/node_modules/pkg")).toBe(false);
 	});
 });

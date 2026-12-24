@@ -17146,6 +17146,9 @@ export class SyncEngine {
 			if (switched()) return;
 			if (keptFolded.has(prev.toLowerCase())) continue;
 			this.droppedExplicitFolders.add(prev);
+			// Obsidian sees a dependency tree as empty when it holds only files it
+			// hides, and the server drops these when it cleans up old uploads.
+			if (this.machineFolder(prev)) continue;
 			try {
 				await this.removeEmptyFolders(`${prev}/_`);
 			} catch (e) {
