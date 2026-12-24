@@ -383,6 +383,14 @@ for (const [what, now, base, mine, theirs, kept] of [
 	["a line typed again under their word", " Xa\n", "a\n", "a\n", "a X\n", false],
 	["two additions, one line typed again", "2 X1\n1\n", "1\n", "1 X\n", "2\n1\n", false],
 	["two additions, and a line twice", "a<1><2>\na\n", "a\n", "a<2>\n", "a<1>\n", false],
+	[
+		"a word on a line, theirs with a line after it",
+		"a<1><2>\nx\n",
+		"a\n",
+		"a<2>\n",
+		"a<1>\nx\n",
+		true,
+	],
 	["two additions, one cut up", "a<<1>2>\n", "a\n", "a<2>\n", "a<1>\n", false],
 	[
 		"a new line, and their lines in another order",

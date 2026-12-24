@@ -351,6 +351,13 @@ function movedByBoth(base: string, local: Count, remote: string, kept: Count): b
 	return again.some((l) => added.some((a) => !rewritten(l, a)));
 }
 
+/** `text` before and after `other`, and at each line break in it. */
+function around(text: string, other: string): string[] {
+	const at = [0, other.length];
+	for (let i = other.indexOf("\n"); i !== -1; i = other.indexOf("\n", i + 1)) at.push(i, i + 1);
+	return at.map((i) => other.slice(0, i) + text + other.slice(i));
+}
+
 /** Did both sides only add text, and not the same text, and is `now` the base with
  *  each addition in it, whole and at its place? */
 function isBothAdditions(base: string, local: string, remote: string, now: string): boolean {
@@ -373,9 +380,10 @@ function isBothAdditions(base: string, local: string, remote: string, now: strin
 		const [e, next] = [all[i] as Edit, all[i + 1]];
 		if (!take(base.slice(pos, e.start))) return false;
 		pos = e.start;
-		// At one place, either may come first.
+		// At one place, either may come first, or stand between lines of the other.
 		if (next?.start === e.start) {
-			if (!take(e.text + next.text) && !take(next.text + e.text)) return false;
+			const both = [...around(e.text, next.text), ...around(next.text, e.text)];
+			if (!both.some(take)) return false;
 			i++;
 		} else if (!take(e.text)) return false;
 	}
