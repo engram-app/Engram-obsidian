@@ -61,6 +61,7 @@ import {
 	errorBody,
 	isAlreadyGone,
 	isHttpStatus,
+	isVaultNotFound,
 	rateLimitOf,
 	statusOf,
 } from "./error-util";
@@ -10321,6 +10322,9 @@ export class SyncEngine {
 			}
 		}
 
+		// Before the slot, and again once it is granted: the reply that starts the
+		// hold can arrive while this file waits.
+		if (isBinary && (await this.heldUpload(file))) return false;
 		await this.acquirePushSlot();
 		// Snapshot the path for the lifetime of this push. TFile.path is LIVE —
 		// a user rename landing while the request is in flight mutates it, and
@@ -10365,6 +10369,7 @@ export class SyncEngine {
 		try {
 			const mtime = msToSeconds(file.stat.mtime); // Obsidian uses ms, Engram uses seconds
 			if (isBinary) {
+				if (await this.heldUpload(file)) return false;
 				const buffer = await this.app.vault.readBinary(file);
 				// Track attachments in syncState the same way notes are. Without
 				// this, pushModifiedFiles sees every attachment as untracked and
@@ -11108,6 +11113,7 @@ export class SyncEngine {
 			this.goOnline();
 		} catch (e) {
 			report?.({ kind: "failed", error: e });
+			this.reportVaultNotFound(e);
 			if (e instanceof LimitExceededError && planLimitOf(e.reason)) {
 				// The caps belong to the vault it was sent to.
 				if (switched()) return false;
@@ -11119,17 +11125,7 @@ export class SyncEngine {
 			// this content-free entry would overwrite.
 			if (classified.rateLimited && isBinary) {
 				rlog().warn("push", `Push rate limited, re-queued: ${noteRef(file.path)}`);
-				await this.deferRateLimited(
-					{
-						path: file.path,
-						action: "upsert",
-						kind: "attachment",
-						mtime: msToSeconds(file.stat.mtime),
-						timestamp: Date.now(),
-						vaultId: this.settings.vaultId ?? undefined,
-					},
-					classified,
-				);
+				await this.deferRateLimited(this.uploadEntry(file), classified);
 				return false;
 			}
 			// Plan-limit 402s (needs_pro, quota) are expected Free-tier outcomes,
@@ -18067,10 +18063,17 @@ export class SyncEngine {
 		// aborts the sweep, as it did under slices; `stop` keeps the other
 		// workers from taking more files, and allSettled below waits out the
 		// in-flight ones before rejecting so nothing keeps running unawaited.
+		// The list belongs to the vault it was made for: once that vault is
+		// dropped or switched, the rest must not go to whatever comes next.
+		const switched = this.vaultFence();
 		let next = 0;
 		let stop = false;
 		const worker = async (): Promise<void> => {
-			for (let f = toSync[next++]; f !== undefined && !stop; f = toSync[next++]) {
+			for (
+				let f = toSync[next++];
+				f !== undefined && !stop && !switched();
+				f = toSync[next++]
+			) {
 				try {
 					// Bulk: the gate can close MID-sweep (the first failed create),
 					// after the candidate list was taken, so it is re-checked per file
@@ -19111,6 +19114,9 @@ export class SyncEngine {
 	): Promise<void> {
 		this.rateLimitStreak += 1;
 		const wait = rateLimitWaitMs(classified.retryAfterMs, this.rateLimitStreak);
+		if (entry.kind === "attachment" && entry.action === "upsert") {
+			this.uploadHoldUntil = Math.max(this.uploadHoldUntil, this.time.now() + wait);
+		}
 		// Start of a storm only: a long one would otherwise log per entry.
 		if (this.rateLimitStreak === 1) {
 			reportRateLimited("push", this.rateLimitStreak, wait, classified.retryAfterMs);
@@ -19121,6 +19127,39 @@ export class SyncEngine {
 			nextAttemptAt: this.time.now() + wait,
 		});
 		this.emitStatus();
+	}
+
+	/** No attachment upload goes out before this time: the server limits uploads
+	 *  per account, so after one 429 every other file would be refused too
+	 *  (2026-12-23: 1,898 refused uploads from one first sync). */
+	private uploadHoldUntil = 0;
+
+	private uploadEntry(file: TFile): QueueEntry {
+		return {
+			path: file.path,
+			action: "upsert",
+			kind: "attachment",
+			mtime: msToSeconds(file.stat.mtime),
+			timestamp: Date.now(),
+			vaultId: this.settings.vaultId ?? undefined,
+		};
+	}
+
+	/** While uploads are held, queue `file` unread for when the hold ends. */
+	private async heldUpload(file: TFile): Promise<boolean> {
+		if (this.uploadHoldUntil <= this.time.now()) return false;
+		await this.queue.enqueue({
+			...this.uploadEntry(file),
+			priority: this.priorityForPath(file.path),
+			nextAttemptAt: this.uploadHoldUntil,
+		});
+		return true;
+	}
+
+	/** The vault itself is gone, not this file: let the plugin layer check and
+	 *  ask for another vault (`onVaultScopedError`). */
+	private reportVaultNotFound(e: unknown): void {
+		if (isVaultNotFound(e)) this.onVaultScopedError?.(e);
 	}
 
 	/** The folder cap holds this queued upload: leave it to the self-heal sweep,
@@ -19145,6 +19184,7 @@ export class SyncEngine {
 		// entry exactly as it was (no attempt bump, no issue). It drains after
 		// the refusal clears, like the rest of the held queue.
 		if (isHttpStatus(e, 426) && isUpgradeRequired()) return "retry";
+		this.reportVaultNotFound(e);
 		if (
 			e instanceof LimitExceededError &&
 			this.entryVaultId(entry) === (this.settings.vaultId ?? undefined)
@@ -19578,6 +19618,14 @@ export class SyncEngine {
 			// the entries behind it (head-of-line blocking, 2026-10-09). The
 			// retry timer brings the drain back when it comes due.
 			if ((entry.nextAttemptAt ?? 0) > this.time.now()) continue;
+			if (
+				entry.kind === "attachment" &&
+				entry.action === "upsert" &&
+				this.uploadHoldUntil > this.time.now()
+			) {
+				await this.queue.enqueue({ ...entry, nextAttemptAt: this.uploadHoldUntil });
+				continue;
+			}
 
 			// A REST replay targets a PATH. Until the post-offline catch-up has
 			// landed, that path may be stale (server-side folder rename): hold it.

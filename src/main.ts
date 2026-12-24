@@ -795,11 +795,6 @@ export default class EngramSyncPlugin extends Plugin {
 			// lastSync-only write never clobbers catchupSeq and vice-versa.
 			if (data.lastSync !== undefined) {
 				this.syncEngine.setLastSync(data.lastSync);
-				// Vault-scoped errors are swallowed inside the sync flows (one bad file
-				// must not abort a sync) — this side-channel lets the dead-vault heal see
-				// them anyway (review finding 2). healDeadVault self-discriminates: only
-				// a 404 whose vault is truly absent from the server list heals.
-				this.syncEngine.onVaultScopedError = (e) => void this.healDeadVault(e);
 			}
 			if (data.catchupSeq !== undefined) {
 				this.syncEngine.setCatchupSeq(data.catchupSeq);
@@ -815,6 +810,16 @@ export default class EngramSyncPlugin extends Plugin {
 			}
 			await this.savePluginData(this.syncEngine.getLastSync());
 		});
+
+		// Vault-scoped errors are swallowed inside the sync flows (one bad file
+		// must not abort a sync) — this side-channel lets the dead-vault heal see
+		// them anyway (review finding 2). healDeadVault self-discriminates: only
+		// a 404 whose vault is truly absent from the server list heals.
+		// Set here, never in the save callback above: that one runs with a
+		// `lastSync` only after a sync succeeds, and against a deleted vault none
+		// does, so a restarted plugin would never heal (2026-12-23: 6,500
+		// refused uploads a day from one device).
+		this.syncEngine.onVaultScopedError = (e) => void this.healDeadVault(e);
 
 		this.syncEngine.syncLog = this.syncLog;
 
