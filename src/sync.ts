@@ -3492,9 +3492,12 @@ export class SyncEngine {
 		// holding the image bytes. Attachments have no CRDT room to lose.
 		if (!this.isCrdtEligiblePath(normalized)) return false;
 		if (this.awaitsUpload(normalized)) return true; // the server never had this text
-		if (!this.isUnconfirmed(normalized, noteId) && !this.needsColdReconcile(normalized, disk))
+		const waits =
+			this.isUnconfirmed(normalized, noteId) || this.needsColdReconcile(normalized, disk);
+		if (waits && this.isUnsyncedNewFile(normalized)) return true;
+		// Renames that crossed left the row at another path (`offBase`).
+		if (!waits && (this.syncState.has(normalized) || !(await this.offBase(noteId, disk))))
 			return false;
-		if (this.isUnsyncedNewFile(normalized)) return true;
 		// Past the size limit an edit never enters the doc, so it was never sent.
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return true;
 		if (!noteId || typeof this.crdt?.hasUndeliveredOps !== "function") return true;
