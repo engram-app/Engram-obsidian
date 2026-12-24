@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.48.0](https://github.com/engram-app/Engram-obsidian/compare/1.47.0...1.48.0) (2026-12-24)
+
+
+### Features
+
+* hold notes the folder limit refuses ([#856](https://github.com/engram-app/Engram-obsidian/issues/856)) ([54cbfae](https://github.com/engram-app/Engram-obsidian/commit/54cbfaeba441afe06fcefa162207afbb6ed2ffdc))
+
+
+### Bug Fixes
+
+* keep unsynced edits when a rename lands ([#857](https://github.com/engram-app/Engram-obsidian/issues/857)) ([25eb046](https://github.com/engram-app/Engram-obsidian/commit/25eb0466a02d6ee5a15d0ab16616bb3f8dc4a2d9))
+* merge an offline edit instead of copying it ([#850](https://github.com/engram-app/Engram-obsidian/issues/850)) ([dd61d0e](https://github.com/engram-app/Engram-obsidian/commit/dd61d0e47e22fa2ac3fd026b22a5eab0d192d293))
+* send held notes when a folder is deleted ([#861](https://github.com/engram-app/Engram-obsidian/issues/861)) ([ab5650e](https://github.com/engram-app/Engram-obsidian/commit/ab5650e96721995b1ab1544e55fcae88124f91c4))
+* stop upload storms after one refusal ([#860](https://github.com/engram-app/Engram-obsidian/issues/860)) ([573516a](https://github.com/engram-app/Engram-obsidian/commit/573516ad0ab24737df0f654a5a3b88a1d6f58499))
+
 ## [1.47.0](https://github.com/engram-app/Engram-obsidian/compare/1.46.3...1.47.0) (2026-12-24)
 
 
