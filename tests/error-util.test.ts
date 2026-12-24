@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { errMsg, isAlreadyGone, RETRY_AFTER_MAX_MS, retryAfterMs } from "../src/error-util";
+import {
+	errMsg,
+	isAlreadyGone,
+	isVaultNotFound,
+	RETRY_AFTER_MAX_MS,
+	retryAfterMs,
+} from "../src/error-util";
 
 describe("errMsg", () => {
 	test("Error instance → its message", () => {
@@ -313,5 +319,12 @@ describe("isAlreadyGone", () => {
 		expect(isAlreadyGone(e404("not_found"))).toBe(true);
 		expect(isAlreadyGone(e404())).toBe(true);
 		expect(isAlreadyGone({ status: 500 })).toBe(false);
+	});
+	test("the server's code alone marks a missing vault, whatever the text", () => {
+		const e = { status: 404, json: { error: "Tresor fehlt", code: "vault_not_found" } };
+		expect(isVaultNotFound(e)).toBe(true);
+		expect(isAlreadyGone(e)).toBe(false);
+		expect(isVaultNotFound(e404("not_found"))).toBe(false);
+		expect(isVaultNotFound({ ...e, status: 400 })).toBe(false);
 	});
 });
