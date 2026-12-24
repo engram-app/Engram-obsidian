@@ -16,6 +16,14 @@ describe("Lifetime", () => {
 		await expect(lifetime.guard(Promise.resolve("ok"))).rejects.toThrow(NoteDestroyedError);
 	});
 
+	test("a running operation handed over after the end fails without an unhandled rejection", async () => {
+		const lifetime = new Lifetime();
+		lifetime.end(new NoteDestroyedError("id-a"));
+		const running = Promise.reject(new Error("ENOENT"));
+		await expect(lifetime.guard(running)).rejects.toThrow(NoteDestroyedError);
+		await new Promise((r) => setTimeout(r, 5)); // bun fails the test on one
+	});
+
 	test("abandons an in-flight operation the moment the lifetime ends", async () => {
 		const lifetime = new Lifetime();
 		// Never settles — a post-await `if (destroyed) return` would hang here
