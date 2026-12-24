@@ -332,3 +332,73 @@ describe("stopping a sweep loses nothing and stays in its vault", () => {
 		expect(h.stored.has("Assets/0.png")).toBe(true);
 	});
 });
+
+describe("the queue stays in its vault", () => {
+	test("drain reply after a switch does not stamp the new vault", async () => {
+		const h = harness(() => null);
+		await h.engine.queue.enqueue(up(0));
+		h.api.pushAttachment = mock(async (p: string) => {
+			h.sent.push(p);
+			if (h.settings.vaultId === "v1") {
+				h.settings.vaultId = "v2";
+				await h.engine.resetForVaultChange();
+			} else h.stored.add(p);
+			return { attachment: { content_hash: "x" } };
+		});
+		await h.engine.flushQueue();
+		await h.engine.pushModifiedFiles();
+		expect(h.stored.has("Assets/0.png")).toBe(true);
+	});
+	test("heal from the queue: nothing sent without the vault", async () => {
+		const h = harness(() => VAULT_GONE);
+		const e = h.engine as any;
+		for (let i = 0; i < 20; i++) await h.engine.queue.enqueue(up(i));
+		const rb = e.app.vault.readBinary;
+		e.app.vault.readBinary = async (f: any) => {
+			await new Promise((r) => setTimeout(r, 4));
+			return rb(f);
+		};
+		h.api.pushAttachment = mock(async (p: string) => {
+			h.sent.push(p);
+			h.vaults.push(h.settings.vaultId);
+			await new Promise((r) => setTimeout(r, 1));
+			if (h.settings.vaultId === "v1") throw VAULT_GONE;
+			return { attachment: { content_hash: "x" } };
+		});
+		let healing = false;
+		h.engine.onVaultScopedError = () => {
+			if (healing) return;
+			healing = true;
+			setTimeout(() => {
+				h.settings.vaultId = null;
+				h.engine.setSyncBlocked(true, "vault_cleared");
+				void h.engine.resetForVaultChange();
+			}, 2);
+		};
+		await h.engine.flushQueue();
+		expect(h.vaults.filter((v) => v !== "v1")).toEqual([]);
+	});
+	test("a queued note answered after a switch does not stamp the new vault", async () => {
+		const h = harness(() => null);
+		const e = h.engine as any;
+		const f = new TFile("N.md", 1000);
+		h.files.set("N.md", f);
+		e.app.vault.cachedRead = async () => "abc";
+		h.api.pushNote = mock(async () => {
+			h.settings.vaultId = "v2";
+			await h.engine.resetForVaultChange();
+			return { note: { id: "n1", path: "N.md", version: 1, content_hash: "x" } };
+		});
+		await h.engine.queue.enqueue({
+			path: "N.md",
+			action: "upsert",
+			kind: "note",
+			mtime: 1,
+			timestamp: 1,
+			vaultId: "v1",
+		});
+		await h.engine.flushQueue();
+		expect(h.api.pushNote).toHaveBeenCalledTimes(1);
+		expect(e.syncState.get("N.md")).toBeUndefined();
+	});
+});

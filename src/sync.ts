@@ -19615,6 +19615,7 @@ export class SyncEngine {
 		}
 
 		let flushed = 0;
+		const switched = this.vaultFence();
 		for (const entry of entries) {
 			// Sync gate closed (signed out / onboarding not accepted): stop pushing.
 			// Checked per-entry so a drain already in flight when the gate closes
@@ -19770,6 +19771,9 @@ export class SyncEngine {
 					// prod at ~30% CPU. Mirror the live path's echo skip.
 					const queuedNp = normalizePath(entry.path);
 					const queuedRow = this.syncState.get(queuedNp);
+					// Read or answered across a vault switch: this vault decides nothing
+					// for the next one. The entry stays queued under its own vault.
+					if (switched()) break;
 					if (!entry.forced && queuedRow !== undefined && queuedHash === queuedRow.hash) {
 						// info: a dedupe hit is the healthy outcome. It was warn while
 						// #675 was undiagnosed; the queue now dequeues unstamped
@@ -19786,6 +19790,7 @@ export class SyncEngine {
 							mtime!,
 							bytes,
 						);
+						if (switched()) break;
 						// MERGE, don't replace (review finding 6 wanted the evidence
 						// stamp; a bare `set` also wiped any serverHash already
 						// recorded for the path, which is the one fact a later force
@@ -19907,6 +19912,7 @@ export class SyncEngine {
 						mtime = msToSeconds(file.stat.mtime);
 						replayCtime = fileTimes(file).ctime;
 					}
+					if (switched()) break;
 					// Mint-and-send the client id like a live push — and adopt the id
 					// the server echoes back. The replay path never adopted, so a
 					// create-race during the offline window left the CRDT receive
@@ -19986,6 +19992,7 @@ export class SyncEngine {
 											replayId,
 										)
 									: await this.api.pushNote(entry.path, content, mtime!);
+					if (switched()) break;
 					if ("conflict" in resp && this.holdAfterStaleRelease(entry)) continue;
 					if ("conflict" in resp) {
 						// Hand the conflict to the single-note flow, which owns 3-way
