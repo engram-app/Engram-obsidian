@@ -28,6 +28,7 @@ Orientation only. Line counts and per-field tables drift, so read the code for s
 One `Y.Doc` per note, persisted to IndexedDB (`y-indexeddb`) and **keyed by stable `note_id`, not vault path**, so a rename is a metadata change. The client was rebuilt on Relay's model in July 2026 (#331).
 
 - `provider-registry.ts`: `ProviderRegistry`, owns the docs/providers, routes local edits and remote updates, projects docs to file text (`projectedText`, never the body alone, see `context/crdt-teardown-flush-strips-frontmatter.md`). Inbound server bytes carry `REMOTE_ORIGIN` so they flush to disk without re-broadcast.
+- `early-edits.ts`: `EarlyEdits`, file edits taken into a doc before the device has caught up; checks each server change against them and asks for a copy when the two mixed.
 - `note-provider.ts`: per-doc y-protocols framing (STEP1/STEP2/UPDATE) with a `FrameKind` of `"handshake"` or `"op"`; only ops are subject to the create-before-edit gate (`context/crdt-pull-gated-by-create-ack.md`).
 - `wiring.ts`: structural `CrdtWiringDeps` seam so tests wire the CRDT layer without a whole `SyncEngine`.
 - `sync-store.ts` / `index-room.ts` / `note-id-map.ts`: the shared per-vault index (`filemeta_v0`) and the path to note_id sidecar. The index wire currently ships off (#1401); local hide-sets must expire (`context/crdt-sync-store-hiding-layers.md`).
