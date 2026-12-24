@@ -27,8 +27,31 @@ A healing write is itself a write and needs the same staleness and dirtiness dis
 
    A row with recorded hash 0 is a row, not "no row": the file may hold an edit (`needsColdReconcile`), but nothing shows what it was made from (`baselineUnknown`), so that edit gets a copy at the row and when the note is opened. The startup check still merges it from the stored merge base, as before #835.
 3. **Re-check identity after every await before writing.** `materializeRelocated` is unawaited and races the pull's id-keyed move; a stale old-path upsert re-created a tombstoned file, whose modify event re-pushed it under a FRESH mint (server-side path resurrection). Re-check id to path after the `projectedText` await, immediately before the write. `flushFromCrdt` has no identity guard and fails open.
+   A write is tied to its note and its file, not to its path (`WriteTry.id`, `WriteTry.file`): a remote rename moves the id and the row first and the file later, a local one the file first. `rowPathOf` finds the row of a file, and `fileOnItsWay` the file of a note whose rename still runs; a write there must not make a second file. A file whose note has one at its new path (`isOldCopy`) is neither written nor pushed.
 4. **A bound editor is the sole writer.** Never write disk under a live-bound note; divergence there forces a reset+enroll re-handshake.
 5. **Never record a hash or seq for bytes you did not apply.** See `crdt-empty-placeholder-cold-rooms.md`.
+
+A push reads the file with its baseline (`readWithBaseline`): text read before a write of the server's text, merged from the base after it, reads as the user taking the server's words out. An edit the doc took in without a row (the startup check) is the base of the next one (`diskBaseFor`), or its lines come in twice.
+
+## Who may replace, move or remove a note's file, or drop its row
+
+The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
+
+| Step | Does it ask? |
+|---|---|
+| `tryCrdtWrite`, `replaceKeepingEdits` (every write of server text) | Yes, through `takeInUnseen`. The write itself (`replaceIfStill`) replaces only the text that was asked about |
+| `keepUnpushedEditOnMove`, `growCopy` | No need: `replaceIfStill` on a text they merged, or a copy nobody touched |
+| `restoreLocalText` | No need: it writes the user's own text back |
+| Delete in the feed or live, note missing from the manifest | Yes, `shouldKeepDriftCopy`. An edit already merged into the doc also counts until the server has confirmed it (`unsent` on the row, `holdsUnsentEdit`): the row is at its baseline then. A save after that question gets its own copy for the two deletes (`readBeforeDelete`); for the manifest it does not, as before #835 |
+| `putAwayOldCopy`, `sweepPendingOrphans` (old copy of a moved note) | They ask `keepText`: is this text synced, or in the note? If not, a copy. `trashKeeping` rereads the file, again after each copy, until it stays the same. Only a save during the trash call itself is missed; it is in the trash |
+| `resolveStuckMove` | No need: it always makes a copy when the texts differ |
+| `moveIfIdRelocated`, fallback after a failed rename | Asks `keepText`, but after the trash. A save in between is lost, as before #835 |
+| `pushFile`, server says `recently_deleted` | No. The edit goes to the trash with the file, as before #835 |
+| Wipe before a full pull | No: the user chose it |
+| `renamePath`, `rekeyMoved` | No need: the row moves with its baseline and `unsent`. The caller lets a running write end first (`moveIfIdRelocated`), or the write follows its file |
+| `dropPath` | Only after the file is gone or put away, or for a note that is uploaded anew (`resendUnprovenNotes`) |
+
+`tests/waiting-edit-moves-random.test.ts` runs these against each other in random order. A new step belongs in its list.
 
 ## Gotchas
 
