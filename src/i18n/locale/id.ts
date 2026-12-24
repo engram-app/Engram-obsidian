@@ -289,6 +289,11 @@ const id: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Selesai dengan beberapa kesalahan. Buka log sinkronisasi untuk melihat apa yang gagal.",
 	"First sync, this may take a moment.": "Sinkronisasi pertama, ini mungkin memerlukan waktu.",
+	"Folder limit reached": "Batas folder tercapai",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"Batas folder tercapai. Folder kosong baru tetap di perangkat ini. Hapus folder atau tingkatkan.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"Batas folder tercapai. Catatan dan file di folder baru tetap di perangkat ini. Hapus folder atau tingkatkan.",
 	Free: "Gratis",
 	"From {path}": "Dari {path}",
 	"Frontmatter could not be parsed": "Frontmatter tidak dapat diproses",
@@ -552,6 +557,8 @@ const id: Dict = {
 		"Vault berubah saat sedang dimuat. Tutup ini dan coba lagi.",
 	"These files are fine. Each card below says why they did not sync.":
 		"File-file ini tidak masalah. Setiap kartu di bawah menjelaskan mengapa tidak disinkronkan.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"File-file ini berada di folder baru. Mereka tetap di perangkat ini dan akan disinkronkan ketika ada ruang. Hapus folder atau tingkatkan.",
 	"They came from:": "Berasal dari:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Akun ini ditangguhkan, sehingga catatan tidak dikirim atau diterima. Perubahan yang dibuat di perangkat ini tetap di sini. Hubungi {email} untuk mengaktifkannya kembali. Sinkronisasi akan berlanjut secara otomatis setelah itu.",

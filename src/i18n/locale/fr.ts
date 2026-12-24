@@ -348,6 +348,11 @@ const fr: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"Terminé avec quelques erreurs. Ouvre le journal de synchronisation pour voir ce qui a échoué.",
 	"First sync, this may take a moment.": "Première synchronisation, cela peut prendre un moment.",
+	"Folder limit reached": "Limite de dossiers atteinte",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"Limite de dossiers atteinte. Les nouveaux dossiers vides restent sur cet appareil. Supprime des dossiers ou passe à une version supérieure.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"Limite de dossiers atteinte. Les notes et les fichiers dans les nouveaux dossiers restent sur cet appareil. Supprime des dossiers ou passe à une version supérieure.",
 	Free: "Gratuit",
 	"From {path}": "Provenant de {path}",
 	"Frontmatter could not be parsed": "Le frontmatter n'a pas pu être analysé",
@@ -616,6 +621,8 @@ const fr: Dict = {
 		"Le coffre a changé pendant le chargement. Ferme ceci et réessaie.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Ces fichiers sont corrects. Chaque carte ci-dessous explique pourquoi ils n'ont pas été synchronisés.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"Ces fichiers sont dans de nouveaux dossiers. Ils restent sur cet appareil et seront synchronisés quand il y aura de la place. Supprime des dossiers ou passe à une version supérieure.",
 	"They came from:": "Ils proviennent de :",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Ce compte est suspendu, donc les notes ne sont ni envoyées ni reçues. Les modifications effectuées sur cet appareil restent ici. Contacte {email} pour le réactiver. La synchronisation reprend automatiquement une fois le compte réactivé.",

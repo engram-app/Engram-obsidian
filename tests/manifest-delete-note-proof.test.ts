@@ -755,15 +755,15 @@ describe("two devices each kept their own note at the path", () => {
 
 		test(`${path}: held at the note cap, uploaded once when it lifts`, async () => {
 			const { w, s } = await kept();
-			let open = false;
-			const gate = { isClosed: () => !open, isCapClosed: () => !open };
-			(s.engine as any).notesCapGate = { ...gate, namedWaitMs: () => null, createAcked() {} };
+			const gate = new NotesCapGate(() => Date.now());
+			gate.trip("notes_cap_reached");
+			(s.engine as any).notesCapGate = gate;
 			expect(s.engine.capBlocksCreate(path)).toBe(true);
 			await s.poll();
 			await s.poll();
 			expect(w.uploads).toEqual([]);
 
-			open = true;
+			gate.open();
 			await s.poll();
 			await s.poll();
 			expect(w.uploads).toEqual([path]);
