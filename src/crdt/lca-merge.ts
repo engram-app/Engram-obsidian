@@ -335,8 +335,14 @@ export function keptBothSides(
 	);
 }
 
-/** Most line pairs `movedByBoth` compares: past this, a copy. */
+/** Most line pairs `movedByBoth` looks at, and most work its character diffs may do
+ *  (one costs up to the product of the two lengths): past either, a copy. */
 const MOVED_PAIRS_MAX = 2000;
+const MOVED_DIFF_WORK_MAX = 1_000_000;
+/** From this length on a line is compared by its words before its characters, if it
+ *  has words of a usual length: Chinese or a long link has no spaces to go by. */
+const LONG_LINE = 100;
+const LONG_WORD = 20;
 
 /** May `remote` have moved a line that `local` moved or typed again, and edited it?
  *  It then shows that line as a new one, beside the old one it no longer has. */
@@ -348,7 +354,19 @@ function movedByBoth(base: string, local: Count, remote: string, kept: Count): b
 		.filter((e) => e.start === e.end)
 		.flatMap((e) => linesOf(e.text));
 	if (again.length * added.length > MOVED_PAIRS_MAX) return true;
-	return again.some((l) => added.some((a) => !rewritten(l, a)));
+	const words = added.map((a) => new Set(a.split(/\s+/)));
+	let work = 0;
+	return again.some((l) => {
+		const all = l.split(/\s+/);
+		const own = l.length < LONG_LINE || l.length > all.length * LONG_WORD ? [] : all;
+		return added.some((a, i) => {
+			// A character diff of two unlike paragraphs takes tens of ms.
+			const shared = own.filter((w) => words[i]?.has(w)).join("").length;
+			if (shared * 3 < own.join("").length) return false;
+			work += l.length * a.length;
+			return work > MOVED_DIFF_WORK_MAX || !rewritten(l, a);
+		});
+	});
 }
 
 /** `text` before and after `other`, and at each line break in it. */

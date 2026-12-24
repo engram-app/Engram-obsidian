@@ -450,3 +450,53 @@ test("keptBothSides, both may have deleted the same: too many lines to compare i
 	expect(keptBothSides(base, base, theirs, theirs, base)).toBe(true);
 	expect(keptBothSides(base, base, theirs, theirs, "")).toBe(false);
 });
+
+/** Paragraphs of about 500 characters: most words are their own, some are common. */
+const prose = (tag: string, n: number) =>
+	Array.from({ length: n }, (_, p) =>
+		Array.from({ length: 90 }, (_, w) =>
+			w % 4 === 0
+				? ["the", "a", "of", "to"][(w / 4) % 4]
+				: ((p * 90 + w + 7) * 7919).toString(36) + tag,
+		).join(" "),
+	);
+
+test("keptBothSides, both may have deleted the same: unlike paragraphs cost no character diff", () => {
+	const [own, more] = [prose("x", 10), prose("y", 30)];
+	const base = `${own.join("\n")}\n`;
+	const theirs = `${base}${more.join("\n")}\n`;
+	const start = performance.now();
+	expect(keptBothSides(base, base, theirs, theirs, "")).toBe(true);
+	// Without the word check: seconds, or a mix because of letters alike by chance.
+	expect(performance.now() - start).toBeLessThan(1000);
+});
+
+test("keptBothSides, both may have deleted the same: a long paragraph they moved and edited is a mix", () => {
+	const own = prose("x", 3);
+	const base = `${own.join("\n")}\n`;
+	const edited = own[1]
+		?.split(" ")
+		.map((w, i) => (i % 2 ? w : "new"))
+		.join(" ");
+	const theirs = `${edited}\n${base}`;
+	expect(keptBothSides(base, base, theirs, theirs, "")).toBe(false);
+});
+
+test("keptBothSides, both may have deleted the same: a long line without spaces, moved and edited, is a mix", () => {
+	const own = Array.from({ length: 150 }, (_, i) => String.fromCharCode(0x4e00 + i * 37)).join(
+		"",
+	);
+	const base = `${own}\nb\n`;
+	const theirs = `${own.replace(own.slice(40, 50), "")}\n${base}`;
+	expect(keptBothSides(base, base, theirs, theirs, "b\n")).toBe(false);
+});
+
+test("keptBothSides, both may have deleted the same: too much text to compare is a mix", () => {
+	// The same words in another order pass the word check, so each pair needs a diff.
+	const own = prose("x", 12);
+	const base = `${own.join("\n")}\n`;
+	const theirs = `${base}${own.map((l) => l.split(" ").reverse().join(" ")).join("\n")}\n`;
+	const start = performance.now();
+	expect(keptBothSides(base, base, theirs, theirs, "")).toBe(false);
+	expect(performance.now() - start).toBeLessThan(1000);
+});
