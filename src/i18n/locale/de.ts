@@ -215,8 +215,6 @@ const de: Dict = {
 		"Engram nicht erreichbar. Zeigt nur Ergebnisse von diesem Gerät.",
 	"Engram's {document} update, effective {date}.":
 		"Engrams Update für {document}, gültig ab {date}.",
-	"Engram: This vault has been deleted on the server.":
-		"Engram: Dieses Vault wurde auf dem Server gelöscht.",
 	"Engram: account paused": "Engram: Konto pausiert",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: Vor kurzem überprüft. Versuche es in ein paar Sekunden erneut.",

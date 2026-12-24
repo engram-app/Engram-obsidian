@@ -189,8 +189,6 @@ const ms: Dict = {
 		"Engram tidak dapat dihubungi. Hanya menunjukkan padanan daripada peranti ini.",
 	"Engram's {document} update, effective {date}.":
 		"Kemas kini Engram untuk {document}, berkuat kuasa {date}.",
-	"Engram: This vault has been deleted on the server.":
-		"Engram: Peti nota ini telah dipadamkan di server.",
 	"Engram: account paused": "Engram: akaun ditangguhkan",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: telah disemak sebentar tadi. Cuba lagi dalam beberapa saat.",

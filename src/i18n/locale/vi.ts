@@ -186,8 +186,6 @@ const vi: Dict = {
 		"Engram không khả dụng. Chỉ hiển thị kết quả từ thiết bị này.",
 	"Engram's {document} update, effective {date}.":
 		"Bản cập nhật Engram của {document}, có hiệu lực từ {date}.",
-	"Engram: This vault has been deleted on the server.":
-		"Engram: kho lưu trữ này đã bị xóa trên máy chủ.",
 	"Engram: account paused": "Engram: tài khoản tạm dừng",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: đã kiểm tra cách đây vài giây. Thử lại sau vài giây.",

@@ -214,7 +214,6 @@ const tr: Dict = {
 		"Engram erişilemiyor. Sadece bu cihazdaki sonuçları gösteriyor.",
 	"Engram's {document} update, effective {date}.":
 		"Engram'ın {document} güncellemesi, {date} tarihinden itibaren geçerli.",
-	"Engram: This vault has been deleted on the server.": "Engram: Bu kasa sunucuda silindi.",
 	"Engram: account paused": "Engram: hesap askıya alındı",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: Birkaç saniye sonra tekrar deneyin.",

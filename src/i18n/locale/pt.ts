@@ -233,8 +233,6 @@ const pt: Dict = {
 		"Engram inacessível. A mostrar resultados apenas deste dispositivo.",
 	"Engram's {document} update, effective {date}.":
 		"Atualização do Engram para {document}, em vigor a partir de {date}.",
-	"Engram: This vault has been deleted on the server.":
-		"Engram: este cofre foi eliminado no servidor.",
 	"Engram: account paused": "Engram: conta suspensa",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: verificado há um momento. Tente novamente em alguns segundos.",

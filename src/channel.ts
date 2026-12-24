@@ -2,7 +2,7 @@ import type { AuthProvider } from "./auth";
 import { expBackoff, withJitter } from "./backoff";
 import { isUpdateFrame } from "./crdt/wire";
 import { crdtOpFailureReason, crdtOpRetryAfterMs } from "./crdt-op-dispatch";
-import { errMsg } from "./error-util";
+import { errMsg, VAULT_NOT_FOUND } from "./error-util";
 import type { FileTimes, FileTimesResolver } from "./file-times";
 import type { FolderChange, FolderOp, FolderOpResult } from "./folder-ops";
 import { noteRef } from "./note-ref";
@@ -66,6 +66,10 @@ export const RATE_LIMITED_JOIN_FLOOR_MS = 10_000;
  *    `ChannelGate.check/3`, a rotation refuses `sync:` too — so live sync is
  *    fully dead, not merely degraded, until something rejoins.
  *
+ *  - `vault_not_found` clears when the vault is restored. Each retry also fires
+ *    `onVaultRefused` again, so a vault check that failed is repeated; once the
+ *    vault is confirmed gone, the owner disconnects and the retries end.
+ *
  *  This is deliberately NOT `PLAN_JOIN_REASONS` from `limit-copy.ts`. That set
  *  answers "is this worth telling the user about", which is a different
  *  question: `rotation_in_progress` belongs here but not there (transient, not
@@ -75,7 +79,11 @@ export const RATE_LIMITED_JOIN_FLOOR_MS = 10_000;
  *  are "worth reconnecting at". Retrying every minute at an account that is
  *  suspended or deleted buys nothing; those users act elsewhere and reconnect
  *  when they return. */
-const RETRYABLE_JOIN_REASONS = new Set(["onboarding_required", "rotation_in_progress"]);
+const RETRYABLE_JOIN_REASONS = new Set([
+	"onboarding_required",
+	"rotation_in_progress",
+	VAULT_NOT_FOUND,
+]);
 
 /** Do we cycle the socket and retry this join rejection? Exported because the
  *  toast latch in main.ts has to agree: only a reason we RETRY can spam, so
@@ -334,7 +342,7 @@ export class NoteChannel {
 	/** True only when the `crdt:` topic join has been acknowledged by the server.
 	 *  Reset on every disconnect so it re-gates on the next connection. A backend
 	 *  that does not serve the crdt: topic replies with an error (handled below),
-	 *  keeping this false — which allows the legacy pushNote path to remain active. */
+	 *  keeping this false — so markdown edits wait on disk. */
 	private crdtJoined = false;
 	/** Per-doc throttle for the "sendCrdt refused" warn. An offline window refuses
 	 *  many frames per doc in a burst (STEP1 + each keystroke's update); logging
@@ -419,6 +427,9 @@ export class NoteChannel {
 	onEvent: ((event: NoteStreamEvent) => void) | null = null;
 	onStatusChange: ((connected: boolean) => void) | null = null;
 	onVaultDeleted: (() => void) | null = null;
+	/** The server refused a vault topic with `vault_not_found`: the vault is gone,
+	 *  or this login cannot reach it. Fires on every refused join. */
+	onVaultRefused: (() => void) | null = null;
 	/** Folder markers changed on the server (create/delete/move from the web
 	 *  app). The handler re-polls /folders/explicit; a rename's `from` names
 	 *  the old folder to leave (`SyncEngine.resyncFolders`). */
@@ -500,9 +511,8 @@ export class NoteChannel {
 	private readonly inFlightIndexFrames = new Map<string, string>();
 	/** Fired when the `crdt:` topic join is acknowledged by the server.
 	 *  Use this to activate CRDT routing in the SyncEngine — only wire
-	 *  `setCrdtManager` after this fires, so the legacy pushNote path stays
-	 *  active against non-CRDT backends (which reply with a join error and
-	 *  never fire this callback). */
+	 *  `setCrdtManager` after this fires, so no edit goes to a
+	 *  channel that is not there. Until then markdown edits wait on disk. */
 	onCrdtJoined: (() => void) | null = null;
 	/** Fired when the `crdt:` topic join (or REJOIN) is rejected by the server.
 	 *  `reason` is the `response.reason` string from the server payload (undefined
@@ -511,8 +521,8 @@ export class NoteChannel {
 	 *
 	 *  In main.ts, wire this to reset `crdtEverJoined = false` and call
 	 *  `setCrdtManager(null)` so that a failed rejoin (e.g. backend downgrade or
-	 *  transient error after a previously successful join) degrades to the legacy
-	 *  pushNote path rather than silently dropping edits into a dead transport. */
+	 *  transient error after a previously successful join) leaves
+	 *  edits on disk rather than silently dropping them into a dead transport. */
 	onCrdtJoinError: ((reason: string | undefined, min?: number) => void) | null = null;
 	/** Server-pushed Yjs update for a note, fanned out over the per-vault
 	 *  `sync:{userId}:{vaultId}` topic regardless of CRDT-room enrollment
@@ -1079,7 +1089,7 @@ export class NoteChannel {
 
 	/** True only when the `crdt:` topic join has been acknowledged by the server.
 	 *  The SyncEngine uses this to decide whether to route markdown saves through
-	 *  CrdtManager.applyLocalEdit (CRDT path) or the legacy pushNote POST. */
+	 *  CrdtManager.applyLocalEdit (CRDT path) or leave the edit on disk for the next join. */
 	isCrdtConnected(): boolean {
 		return this.crdtJoined;
 	}
@@ -1675,8 +1685,7 @@ export class NoteChannel {
 					// message acks exist before the true join ack on a fresh socket.
 					// The crdt: topic join succeeded — the backend is CRDT-capable.
 					// Activate CRDT routing in the SyncEngine via the onCrdtJoined
-					// callback. Until this fires, all markdown saves use the legacy
-					// pushNote path (graceful degradation against pre-CRDT backends).
+					// callback. Until this fires, markdown edits wait on disk.
 					this.crdtJoined = true;
 					// Health restored: forget any backoff built up by prior rejections.
 					this.joinFailureBackoffMs = 1000;
@@ -1706,8 +1715,8 @@ export class NoteChannel {
 				// Include the topic so a best-effort user-topic join failure
 				// (e.g. an older backend) is distinguishable from a sync failure.
 				// Either way we do NOT touch sync connection state here.
-				// A crdt: topic join error means this backend does not support CRDT —
-				// crdtJoined stays false and the legacy pushNote path remains active.
+				// A refused crdt: join leaves crdtJoined false: markdown edits wait on
+				// disk for the next join. Attachments go over HTTP and carry on.
 				rlog().error(
 					"channel",
 					`Channel join error on ${topic}: ${JSON.stringify(payload)}`,
@@ -1741,6 +1750,9 @@ export class NoteChannel {
 						kind: refusal.kind,
 						updateTo: refusal.updateTo,
 					});
+				}
+				if (joinReason === VAULT_NOT_FOUND && !this.isStaleVaultTopic(topic)) {
+					this.onVaultRefused?.();
 				}
 				if (topic === this.crdtTopic) {
 					const response = joinResponse;
@@ -1790,11 +1802,12 @@ export class NoteChannel {
 							// (UserChannel checks check_not_deleted/1, not check/3) and was
 							// the one topic still live. Pushes arriving while the socket is
 							// closed are lost: plan state is re-read from the join reply so
-							// it self-heals, `vault_deleted` does not. Accepted — a topic
+							// it self-heals, and a missed `vault_deleted` shows up as a
+							// refused join (`onVaultRefused`). Accepted — a topic
 							// that only informs is worth less than the sync that recovers.
 							this.ws?.close();
 						}
-						// Fire onCrdtJoinError so main.ts can degrade to legacy if CRDT
+						// Fire onCrdtJoinError so main.ts can unwire CRDT if its
 						// routing was previously active (the T4 folded finding: a REJOIN
 						// error while crdtEverJoined=true would otherwise leave routing
 						// active on a dead transport — every md edit silently dropped).
@@ -1974,7 +1987,7 @@ export class NoteChannel {
 				// Reset the CRDT join state on disconnect so we don't hold the
 				// CRDT-active signal across a reconnect. The crdt: topic join will
 				// fire again if the new backend also supports CRDT; until then
-				// the legacy pushNote path takes over.
+				// markdown edits wait on disk.
 				this.crdtJoined = false;
 				this.inFlightIndexFrames.clear();
 				this.awaitingStored.clear();

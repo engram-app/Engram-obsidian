@@ -512,7 +512,7 @@ export default class EngramSyncPlugin extends Plugin {
 	 *  Allows the disconnect handler to KEEP CRDT routing active while offline
 	 *  (Y.Doc + IndexedDB capture edits locally; reconnect handshake delivers
 	 *  them). Reset to false in setupNoteStream() so a genuine backend/vault
-	 *  switch degrades back to legacy until the new server confirms crdt: join. */
+	 *  switch holds note edits on disk until the new server confirms crdt: join. */
 	private crdtEverJoined = false;
 	/** localeToReport: the account language is reported at most once per session. */
 	private localeReported = false;
@@ -1601,40 +1601,56 @@ export default class EngramSyncPlugin extends Plugin {
 	 *  creates one. A 404 for any OTHER reason (note not found etc.) is left
 	 *  alone — the vault-list check is the discriminator. */
 	private async healDeadVault(e: unknown): Promise<void> {
-		if (this.healingVault) return;
-		if (!isHttpStatus(e, 404) || !this.settings.vaultId) return;
+		if (!isHttpStatus(e, 404)) return;
+		await this.unlinkVaultIfGone();
+	}
+
+	/** The server says the active vault is not there (a 404, or a refused
+	 *  channel join): check its vault list and unlink the vault if it is gone. */
+	private async unlinkVaultIfGone(): Promise<void> {
+		const vaultId = this.settings.vaultId;
+		if (this.healingVault || !vaultId) return;
 		this.healingVault = true;
 		try {
-			// ONLY the probe is allowed to fail silently — it is the one step whose
-			// failure means "nothing to conclude". The catch used to wrap the heal
-			// too, so a throw anywhere in it left the vault half-cleared with no
-			// log at all: the id stayed set, sync stayed unblocked, and the next
-			// 404 re-entered and failed the same way forever.
+			// ONLY the probe is allowed to fail silently: it is the one step whose
+			// failure means "nothing to conclude". A refused join asks again on
+			// every reconnect, a refused upload on the next one.
 			let vaults: Awaited<ReturnType<typeof this.api.listVaults>>;
 			try {
 				vaults = await this.api.listVaults();
 			} catch {
-				// listVaults itself failed (offline?) — the next sync error re-runs
-				// this check.
 				return;
 			}
-			if (vaults.some((v) => v.id === this.settings.vaultId)) return;
+			if (this.unloaded || vaults.some((v) => v.id === vaultId)) return;
+			await this.unlinkDeletedVault(vaultId);
+		} finally {
+			this.healingVault = false;
+		}
+	}
+
+	/** The vault is gone from the server: stop all sync for it, forget what was
+	 *  scoped to it and ask for another one. Local files stay as they are. */
+	private async unlinkDeletedVault(vaultId: string): Promise<void> {
+		// The user switched vaults, or another signal unlinked it first.
+		if (this.settings.vaultId !== vaultId) return;
+		try {
 			rlog().warn(
 				"lifecycle",
-				`Active vault ${this.settings.vaultId} no longer exists server-side — clearing and reopening the picker`,
+				`Active vault ${vaultId} no longer exists server-side — clearing and reopening the picker`,
 			);
-			this.settings.remoteVaultName = undefined;
-			// The vault is GONE, so every note_id in the map addresses a vault
-			// that no longer exists. Nulling the id alone left that map to be
-			// carried into whichever vault the picker lands on next — the same
-			// cross-vault identity leak `switchVault` exists to prevent, reached
-			// through a different door (#1409 review).
+			// Or the channel reconnects to the dead vault's topics forever.
+			this.dropNoteStream();
+			// Every note_id in the map addresses a vault that no longer exists.
+			// Nulling the id alone would carry the map into whichever vault the
+			// picker lands on next (#1409 review). Awaited before the save, so
+			// data.json holds the wiped state.
 			await this.discardVaultScopedState(null); // also blocks sync
 			// Finding 9: a preview/picker already open sits on the now-nulled
 			// vault, and the syncPreviewGuard makes the reopen below a silent
 			// no-op while it lives. Close it first so the picker reopens fresh.
 			this.openPreviewModal?.close();
 			this.openPreviewModal = null;
+			// Not saveSettings, which re-triggers registration.
 			await this.savePluginData(this.syncEngine.getLastSync());
 			new Notice(
 				t(
@@ -1646,8 +1662,6 @@ export default class EngramSyncPlugin extends Plugin {
 			// The heal itself broke. Surfaced, not swallowed: sync is now in an
 			// undefined state and a silent failure here is unobservable.
 			rlog().error("lifecycle", `Dead-vault heal failed midway: ${errMsg(err)}`);
-		} finally {
-			this.healingVault = false;
 		}
 	}
 
@@ -2262,6 +2276,16 @@ export default class EngramSyncPlugin extends Plugin {
 		});
 	}
 
+	/** Close the live channel for good: the next `setupNoteStream` builds a new
+	 *  one even for the same vault, and a connect still in flight gives up. */
+	private dropNoteStream(): void {
+		this.channelEpoch++;
+		this.noteStream?.disconnect();
+		this.noteStream = null;
+		this.liveConnected = false;
+		this.everConnected = false;
+	}
+
 	/**
 	 * Clear all persisted login state and drop back to the unlinked state so the
 	 * user can re-link. Used by both the auto-heal path (the server definitively
@@ -2284,10 +2308,7 @@ export default class EngramSyncPlugin extends Plugin {
 		await this.discardVaultScopedState(this.settings.vaultId ?? null);
 		this.api.setAuthProvider(null);
 		this.replaceAuthProvider(null);
-		this.noteStream?.disconnect();
-		this.noteStream = null;
-		this.liveConnected = false;
-		this.everConnected = false;
+		this.dropNoteStream();
 		// An open preview modal is now waiting on an enumeration that can never
 		// succeed — flip it to the sign-in error instead of letting it spin out
 		// the 8s enumerate budget and blame the connection.
@@ -2778,7 +2799,7 @@ export default class EngramSyncPlugin extends Plugin {
 			// manager never outlives its session as a zombie.
 			this.syncEngine.setCrdtPorts({ manager: null, enrollment: null });
 			// A genuinely new identity must re-confirm CRDT support before offline
-			// capture stays active (degrades to legacy until the new server joins).
+			// capture stays active (note edits wait until the new server joins).
 			this.crdtEverJoined = false;
 		}
 
@@ -3040,13 +3061,13 @@ export default class EngramSyncPlugin extends Plugin {
 						//
 						// If crdtEverJoined is false the server never confirmed CRDT
 						// support for this channel session (e.g. non-CRDT backend, or
-						// a brand-new channel pre-join). Fall back to the legacy path
-						// exactly as before so we don't hold a null manager as "active".
+						// a brand-new channel pre-join). Unwire it, so we don't
+						// hold a dead manager as "active"; edits wait on disk for a join.
 						if (!this.crdtEverJoined) {
 							this.syncEngine.setCrdtPorts({ manager: null });
 							rlog().info(
 								"crdt",
-								"Disconnected before crdt: join — CRDT routing cleared, legacy path active",
+								"Disconnected before crdt: join — CRDT routing cleared, note edits wait for the next join",
 							);
 						} else {
 							rlog().info(
@@ -3058,7 +3079,7 @@ export default class EngramSyncPlugin extends Plugin {
 						// "doc reflected server state at some past connection" — a
 						// disconnect invalidates that because another device may have
 						// written content while offline. T1's gate then declines
-						// empty-doc seeds offline (correct: fall to legacy/queue),
+						// empty-doc seeds offline (correct: the edit waits),
 						// and re-establishes marks when a non-empty STEP2 arrives
 						// after reconnect.
 						this.crdtManager?.clearSynced();
@@ -3077,24 +3098,20 @@ export default class EngramSyncPlugin extends Plugin {
 					}
 				};
 
+				// Told directly: no need to check the vault list, which another
+				// server node may still have cached.
 				channel.onVaultDeleted = () => {
-					new Notice(t("Engram: This vault has been deleted on the server."));
-					rlog().info("lifecycle", "Vault deleted on server — clearing vaultId");
-					// Its queued deletes (held or not) address a vault that is gone.
-					if (this.settings.vaultId) {
-						this.syncEngine.dropHeldDeletes("vault_deleted", this.settings.vaultId);
-					}
-					// Same reasoning as healDeadVault: the vault is gone, so its
-					// note-id map, cursors and index room address nothing. Nulling
-					// only the id left them to be inherited by the next vault.
-					// Awaited before the save so the persisted data.json reflects
-					// the wipe rather than the pre-wipe map.
-					void this.discardVaultScopedState(null).then(() =>
-						// savePluginData, not saveSettings: the latter re-triggers
-						// registration.
-						this.savePluginData(this.syncEngine.getLastSync()),
-					);
-					this.noteStream?.disconnect();
+					const gone = channel.getVaultId();
+					if (!gone) return;
+					// Dropped on the server's word alone. An unlisted vault may be one
+					// this login lost access to: its deletes stay held for 7 days.
+					this.syncEngine.dropHeldDeletes("vault_deleted", gone);
+					void this.unlinkDeletedVault(gone);
+				};
+
+				// A device that was offline during the delete learns it here.
+				channel.onVaultRefused = () => {
+					if (epoch === this.channelEpoch) void this.unlinkVaultIfGone();
 				};
 
 				channel.onFoldersChanged = (batch) => {
@@ -3206,16 +3223,15 @@ export default class EngramSyncPlugin extends Plugin {
 				// Only wire when vaultId is known: the crdt: topic is keyed by
 				// vaultId, and doc_id is the note's bare note_id, matching the
 				// backend's note_id resolution. Without a vaultId the crdt:
-				// topic join is silently a no-op, CRDT updates go nowhere, AND
-				// the legacy pushNote path is suppressed — so this.crdt must stay
-				// null to let the legacy path continue working.
+				// topic join is silently a no-op, and CRDT updates go
+				// nowhere, so this.crdt must stay null: note edits then wait on disk.
 				//
 				// Graceful degradation: the CrdtManager and CrdtChannel are wired
 				// eagerly (so they're ready to handle frames), but `setCrdtManager`
 				// is deferred to `channel.onCrdtJoined` — only called once the
 				// server acknowledges the `crdt:` topic join. Against a non-CRDT
 				// backend the join errors out, onCrdtJoined never fires, and the
-				// SyncEngine's `this.crdt` stays null → legacy pushNote path active.
+				// SyncEngine's `this.crdt` stays null → note edits wait on disk.
 				if (this.settings.vaultId) {
 					const dbPrefix = this.settings.vaultId;
 					// One-time schema upgrade: wipe v1 CRDT stores if needed.
@@ -3417,7 +3433,7 @@ export default class EngramSyncPlugin extends Plugin {
 					// Deferred activation: only engage CRDT routing in the SyncEngine
 					// after the server confirms the crdt: topic join. Against a non-CRDT
 					// backend this never fires and setCrdtManager stays null → every
-					// markdown save uses the legacy pushNote path (graceful degradation).
+					// markdown save waits on disk.
 					channel.onCrdtJoined = () => {
 						this.syncEngine.setCrdtJoinRejected(null);
 						joinReporter.joined();
@@ -3509,7 +3525,7 @@ export default class EngramSyncPlugin extends Plugin {
 					// CRDT routing must be torn down even if it was previously active.
 					// Without this, crdtEverJoined stays true and the disconnect handler
 					// retains the manager, routing every md edit into a dead transport
-					// where frames are silently dropped and legacy never engages.
+					// where frames are silently dropped.
 					channel.onCrdtJoinError = (reason, min) => {
 						joinReporter.rejected(reason, min);
 						// Tell the preview so it fails fast with the real reason.
@@ -3517,13 +3533,13 @@ export default class EngramSyncPlugin extends Plugin {
 							this.syncEngine.setCrdtJoinRejected(reason);
 						rlog().warn(
 							"crdt",
-							`crdt: topic join rejected (reason=${reason ?? "unknown"}) — degrading to legacy pushNote path`,
+							`crdt: topic join rejected (reason=${reason ?? "unknown"}) — note edits wait for the next join`,
 						);
 						// A join rejected on a PLAN reason is not a transient backend
 						// wobble the user should sit through silently: it means their
 						// auth method is not entitled and no amount of retrying helps.
-						// Everything else keeps the log-only behaviour, since degrading
-						// to legacy is a real recovery and not worth a toast.
+						// Everything else keeps the log-only behaviour, since the
+						// edits wait and the rejoin recovers them: not worth a toast.
 						// Latched: #455's fix cycles the socket on a recoverable reason so
 						// the backoff can retry the join, and an unlatched toast would
 						// then fire on every retry until the user quits Obsidian.
@@ -3534,7 +3550,7 @@ export default class EngramSyncPlugin extends Plugin {
 								offersUpgrades(this.settings),
 							);
 						}
-						// Degrade to legacy: mirror the "never-joined disconnect" path.
+						// Unwire CRDT: mirror the "never-joined disconnect" path.
 						this.crdtEverJoined = false;
 						this.syncEngine.setCrdtPorts({ manager: null });
 						// Invalidate any handshake marks so a future re-join starts clean.
@@ -3567,7 +3583,7 @@ export default class EngramSyncPlugin extends Plugin {
 				} else {
 					rlog().info(
 						"crdt",
-						"vaultId is null — CRDT disabled; legacy pushNote path active",
+						"vaultId is null — CRDT disabled; note edits wait for a vault",
 					);
 				}
 

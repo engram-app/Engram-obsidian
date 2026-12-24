@@ -244,8 +244,6 @@ const ru: Dict = {
 		"Engram недоступен. Отображаются соответствия только с этого устройства.",
 	"Engram's {document} update, effective {date}.":
 		"Обновление Engram для {document}, вступает в силу {date}.",
-	"Engram: This vault has been deleted on the server.":
-		"Engram: это хранилище было удалено на сервере.",
 	"Engram: account paused": "Engram: учётная запись приостановлена",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: проверка была выполнена несколько секунд назад. Попробуйте ещё через несколько секунд.",
