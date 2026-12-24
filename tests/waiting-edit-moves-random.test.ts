@@ -220,7 +220,7 @@ async function scenario(seed: number, withEditor: boolean) {
 		const plain = server
 			.text(n)
 			.split("\n")
-			.map((l) => l.replace(/ ?<\w+>/g, ""));
+			.map((l) => l.split(/ ?<\w+>/).join(""));
 		for (const l of LINES)
 			if (l && plain.filter((p) => p === l).length !== 1) bad.add(`LINE ${l}`);
 		const at = fileOf.get(n) as string;
