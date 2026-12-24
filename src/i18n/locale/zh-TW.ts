@@ -171,7 +171,6 @@ const zhTW: Dict = {
 		"Engram 無法連線。僅顯示此設備上的匹配結果。",
 	"Engram's {document} update, effective {date}.":
 		"Engram 的 {document} 更新，自 {date} 起生效。",
-	"Engram: This vault has been deleted on the server.": "Engram: 此儲存庫已在伺服器上刪除。",
 	"Engram: account paused": "Engram: 帳戶已暫停",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: 剛剛檢查過。請稍後幾秒鐘再試一次。",

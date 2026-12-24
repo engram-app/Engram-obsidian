@@ -186,8 +186,6 @@ const ko: Dict = {
 		"Engram에 연결할 수 없습니다. 이 기기에서만 검색 결과를 보여줍니다.",
 	"Engram's {document} update, effective {date}.":
 		"Engram의 {document} 업데이트, 적용일자: {date}.",
-	"Engram: This vault has been deleted on the server.":
-		"Engram: 이 보관함이 서버에서 삭제되었습니다.",
 	"Engram: account paused": "Engram: 계정 일시 중지됨",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: 잠시 전에 확인했습니다. 몇 초 후에 다시 시도하세요.",

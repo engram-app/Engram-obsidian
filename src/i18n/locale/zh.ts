@@ -170,7 +170,6 @@ const zh: Dict = {
 		"Engram 无法访问。仅显示此设备上的匹配结果。",
 	"Engram's {document} update, effective {date}.":
 		"Engram 的 {document} 更新，自 {date} 起生效。",
-	"Engram: This vault has been deleted on the server.": "Engram: 此仓库已在服务器上删除。",
 	"Engram: account paused": "Engram: 账户已暂停",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: 刚刚检查过。请在几秒钟后重试。",

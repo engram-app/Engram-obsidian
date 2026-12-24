@@ -526,6 +526,9 @@ export interface FileSyncState {
 	 *  others end with the next recorded hash (`patchSyncedRow`, or a
 	 *  whole-row stamp). */
 	unbanked?: true | "never_sent" | "undecided";
+	/** An edit found in the file was merged into the doc. Only the doc
+	 *  knows whether the server has it (`SyncEngine.holdsUnsentEdit`). */
+	unsent?: true;
 }
 
 /** A single entry in the sync log ring buffer. */
