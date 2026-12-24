@@ -832,9 +832,9 @@ describe("(c) engine: a server-named retry_after_ms is honoured, not the 30-60 s
 		h.server.rateLimitedUntil = 5_300;
 		await h.engine.pushModifiedFiles();
 		const sent = h.server.sent.length;
-		expect((h.engine as any).namedHoldSweep.size).toBe(1);
+		expect((h.engine as any).armedSweeps.size).toBe(1);
 		await h.engine.resetForVaultChange();
-		expect((h.engine as any).namedHoldSweep.size).toBe(0);
+		expect((h.engine as any).armedSweeps.size).toBe(0);
 		h.advance(10_000);
 		await new Promise((r) => setTimeout(r, 0));
 		expect(h.server.sent.length).toBe(sent);
