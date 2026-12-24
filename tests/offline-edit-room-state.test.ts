@@ -14,7 +14,7 @@
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { toB64 } from "../src/crdt/wire";
-import { BASE, device, OFF, PATH, REMOTE, tick } from "./helpers/room-device";
+import { BASE, device, MINE, OFF, PATH, REMOTE, THEIRS, tick } from "./helpers/room-device";
 import { waitFor } from "./helpers/wait-for";
 
 test("an offline edit held back by a staged convergence survives the room's state", async () => {
@@ -72,15 +72,15 @@ test("an edit saved during the room-free state read survives it", async () => {
 test("a local edit already kept as a conflict copy is not merged in as well", async () => {
 	const d = await device();
 	d.connect(true);
-	d.remote();
-	d.disk.set(PATH, BASE + OFF);
-	await d.row(REMOTE + BASE, "s2", 2);
-	await waitFor(() => d.disk.get(PATH) !== BASE + OFF, "the server's text lands");
+	d.remoteOverlap();
+	d.disk.set(PATH, MINE);
+	await d.row(THEIRS, "s2", 2);
+	await waitFor(() => d.disk.get(PATH) !== MINE, "the server's text lands");
 	await tick(60);
 
-	expect(d.disk.get(PATH)).toBe(REMOTE + BASE);
-	expect([...d.disk.values()].sort()).toEqual([REMOTE + BASE, BASE + OFF].sort());
-	expect(d.text()).toBe(REMOTE + BASE);
+	expect(d.disk.get(PATH)).toBe(THEIRS);
+	expect([...d.disk.values()].sort()).toEqual([THEIRS, MINE].sort());
+	expect(d.text()).toBe(THEIRS);
 });
 
 test("a local edit the doc refuses is kept as a conflict copy", async () => {

@@ -70,7 +70,7 @@ when the doc has not diverged from the base, or when **any** hunk fails to apply
 
 ## The other LCA consumer: the disk ingest (`applyLocalEdit`)
 
-_Updated 2026-11-06 (Engram#2480, PR 683, after two adversarial reviews)._ `ProviderRegistry.applyLocalEdit` merges a disk edit with `merge3(base, disk, doc)`, so a remote edit that disk never got survives.
+_Updated 2026-11-06 (Engram#2480, PR 683, after two adversarial reviews)._ `ProviderRegistry.applyLocalEdit` merges a disk edit with `mergeSure(base, disk, doc)` (`merge3`, refused when it overlaps or when a clean merge is in doubt, see `mergeInDoubt`), so a remote edit that disk never got survives.
 
 - **Base.** NOT `BaseStore`. It is the per-note merge base the engine records with every disk baseline (`recordCrdtBaseline` -> `ProviderRegistry.setMergeBase`), the last text disk and doc agreed on (Relay's per-doc LCA). It lives in the doc's own IndexedDB store as one `{ text, hash }` record (key `merge-base`), written when it changes.
 - **Self-validating.** It is never checked against `syncState.hash`, because that hash reaches data.json lazily (hide/unload) while the base is written at once, so after a crash they disagree. The record's own hash only guards against a torn write. A deferred create (a hash-only claim about disk) passes `mergeBase: false`, which CLEARS the base (a tombstone record). An open editor's autosave passes `"if-doc-holds"`: it becomes the base when the doc holds exactly that text (the binding forwards every keystroke, so it normally does), otherwise it clears it. A failed record write deletes the older record, so a stale base is never trusted after a restart.

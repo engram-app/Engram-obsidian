@@ -65,7 +65,11 @@ export class Lifetime {
 	 *  lifetime is already over, or the instant it ends — whichever comes first —
 	 *  rather than waiting for the operation to settle into a dead owner. */
 	guard<T>(operation: LifetimeOperation<T>): Promise<T> {
-		if (this.ended) return Promise.reject(this.rejection);
+		if (this.ended) {
+			// One that runs already: nobody waits for it, so its failure is no news.
+			if (typeof operation !== "function") void operation.catch(() => {});
+			return Promise.reject(this.rejection);
+		}
 
 		let promise: Promise<T>;
 		try {

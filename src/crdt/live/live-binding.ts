@@ -138,6 +138,11 @@ export interface LiveBindingCoordinator {
 	isLoadUndecided?(noteId: string): boolean;
 	/** `SyncEngine.openUndecided`: `editor.show` binds it once both are stored. */
 	openUndecided?(noteId: string, editor: UndecidedEditor): () => void;
+	/** `SyncEngine.keepFileEdit`: asked before the doc's text may replace the
+	 *  editor's, and so the file's. */
+	keepFileEdit?(noteId: string): Promise<string | null | false>;
+	/** `SyncEngine.editorSettled`: an editor that asked is live now, or gone. */
+	editorSettled?(noteId: string): void;
 	/** Run `cb` once if the load gate opens on an empty server state
 	 *  (`ProviderRegistry.onLoadGateOpen`); returns the unsubscribe. */
 	onLoadGateOpen(noteId: string, cb: () => void): () => void;
@@ -247,6 +252,10 @@ export class LiveBindingValue implements PluginValue {
 	private gateOpenUnsub: (() => void) | null = null;
 	/** Withdraws this editor from an undecided note (`waitUndecided`). */
 	private undecidedUnsub: (() => void) | null = null;
+	/** The coordinator's `keepFileEdit`, asked at attach: a save of what is typed
+	 *  here would hide the file's own edit from it. */
+	private fileEdit: Promise<string | null | false> | null = null;
+	private keepFileTimer: number | null = null;
 	/** Periodic drift-check timer (self-heal backstop); null when not scheduled. */
 	private driftTimer: number | null = null;
 	/** The bound doc may hold a CR (see the header): paint and forward through
@@ -447,14 +456,47 @@ export class LiveBindingValue implements PluginValue {
 		this.ytext = text;
 		coordinator.enroll(noteId);
 		coordinator.onBind(path, this.viewId);
+		this.fileEdit = coordinator.keepFileEdit?.(noteId) ?? null;
 		void ready.then(() => this.onReady(noteId, text));
 	}
 
 	private onReady(noteId: string, text: Y.Text): void {
 		// A newer attach (file switch / adopt) or destroy superseded this.
 		if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
+		if (this.fileEdit) this.keepFileEdit(noteId, text, this.fileEdit);
+		else this.hydrate(noteId, text);
+	}
+
+	private hydrate(noteId: string, text: Y.Text): void {
 		this.hydrated = true;
 		if (!this.awaitingFile) this.bindLoaded(noteId, text);
+	}
+
+	/** The file may hold an edit the doc lacks (made by another program, or while
+	 *  Obsidian was closed). Bind only when that is in the doc or in a copy; what
+	 *  is typed meanwhile stays in the editor and its file. */
+	private keepFileEdit(
+		noteId: string,
+		text: Y.Text,
+		asked: Promise<string | null | false>,
+	): void {
+		void asked.then((file) => {
+			if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
+			if (file === false) {
+				this.keepFileTimer = window.setTimeout(() => {
+					const again = this.boundCoordinator?.keepFileEdit?.(noteId);
+					if (again) this.keepFileEdit(noteId, text, again);
+				}, DRIFT_CHECK_MS);
+				return;
+			}
+			if (file !== null && !this.awaitingFile) {
+				// The doc has all of that text, saved typing too: only what was
+				// typed after it is still to be forwarded.
+				this.preEditText = toLf(file);
+				this.dirtySinceAttach &&= this.editor.state.doc.toString() !== this.preEditText;
+			}
+			this.hydrate(noteId, text);
+		});
 	}
 
 	/** Doc and editor both hold this note's text now: bind them, or wait while
@@ -721,6 +763,7 @@ export class LiveBindingValue implements PluginValue {
 		this.docMayHoldCr = hasCr(text.toJSON());
 		text.observe(this.observer);
 		this.ready = true;
+		if (this.fileEdit && this.noteId) this.boundCoordinator?.editorSettled?.(this.noteId);
 		this.scheduleDriftCheck();
 	}
 
@@ -783,6 +826,10 @@ export class LiveBindingValue implements PluginValue {
 		}
 		if (this.observer && this.ytext) this.ytext.unobserve(this.observer);
 		if (this.deferObserver && this.ytext) this.ytext.unobserve(this.deferObserver);
+		if (this.keepFileTimer !== null) window.clearTimeout(this.keepFileTimer);
+		this.keepFileTimer = null;
+		const asked = this.fileEdit !== null && !this.ready;
+		this.fileEdit = null;
 		this.gateOpenUnsub?.();
 		this.gateOpenUnsub = null;
 		this.undecidedUnsub?.();
@@ -794,6 +841,7 @@ export class LiveBindingValue implements PluginValue {
 		// leave the old one's refcount stuck (path forever "bound" -> flush skipped).
 		if (this.path && this.boundCoordinator)
 			this.boundCoordinator.onRelease(this.path, this.viewId);
+		if (asked && this.noteId) this.boundCoordinator?.editorSettled?.(this.noteId);
 		this.ytext = null;
 		this.noteId = null;
 		this.ready = false;
