@@ -453,9 +453,11 @@ function countFolders(paths: Iterable<string>): number {
  *  delete-then-recreate window: within it the server won't have a live row for
  *  this id anyway (delete-wins), so honoring the local tombstone is exact. */
 const RECENT_DELETE_COOLDOWN_MS = 60_000;
-/** Retry for a sweep after a named create wait that found a pull or push
- *  running (`sweepWhenNamedHoldEnds`); the op queue's tick interval. */
-const NAMED_HOLD_SWEEP_RETRY_MS = 5_000;
+/** Retry for an armed sweep that found a pull or push running (`sweepAfter`);
+ *  the op queue's tick interval. */
+const BLOCKED_SWEEP_RETRY_MS = 5_000;
+/** At most one sweep for freed folders in this time (`folderFreed`). */
+const FOLDER_FREED_SWEEP_MS = 1_000;
 /** Flush attempts a REST replay waits for the post-offline catch-up. */
 const CATCHUP_MISS_CAP = 3;
 /** Refused old-path replays before the held edit is also shown to the user. */
@@ -2452,10 +2454,22 @@ export class SyncEngine {
 		}
 	}
 
-	/** The server freed a folder: send what the folder cap held, now. */
+	/** The server freed a folder: send what the folder cap held. Now, or once
+	 *  the running pull or push ends: that push is past the held files. Paced,
+	 *  as a delete that makes no room costs a sweep and a few refused creates. */
 	private folderFreed(): void {
-		if (this.notesCapGate?.folderFreed()) void this.runSelfHealSweep("folder deleted");
+		const why = "folder deleted";
+		if (!this.notesCapGate?.folderFreed() || this.armedSweeps.has(why)) return;
+		const now = this.time.now();
+		const wait = this.selfHealBlocked()
+			? BLOCKED_SWEEP_RETRY_MS
+			: this.folderSweepAt + FOLDER_FREED_SWEEP_MS - now;
+		this.folderSweepAt = now + Math.max(wait, 0);
+		if (wait > 0) this.sweepAfter(wait, why);
+		else void this.runSelfHealSweep(why);
 	}
+	/** When the last sweep for a freed folder ran, or is due. */
+	private folderSweepAt = Number.NEGATIVE_INFINITY;
 
 	/** Hold what a plan-limit refusal covers. `folder` is the one the server
 	 *  would have had to make. False when `reason` is no plan limit. */
@@ -2507,10 +2521,10 @@ export class SyncEngine {
 		return held;
 	}
 
-	/** The sweep armed for when a server-named create wait ends (one at most). */
-	private readonly namedHoldSweep = this.track(
+	/** Sweeps armed for later, one at most per reason. */
+	private readonly armedSweeps = this.track(
 		["vault", "destroy"],
-		new Map<"sweep", number>(),
+		new Map<string, number>(),
 		(t) => this.time.clearTimeout(t),
 	);
 
@@ -2519,22 +2533,27 @@ export class SyncEngine {
 	 *  was the 5 min fallback poll or a rejoin, so a first sync past the
 	 *  per-vault create budget (2,000 a minute) stalled for minutes after the
 	 *  server said a few seconds. Sweeps once, when the wait ends; a sweep that
-	 *  is refused again re-arms it, so the pace stays the server's. A sweep
-	 *  blocked by a running pull or push retries one queue tick later. Cleared
-	 *  on a vault switch (tracked "vault") and on destroy. */
+	 *  is refused again re-arms it, so the pace stays the server's. */
 	private sweepWhenNamedHoldEnds(waitMs: number | undefined): void {
-		if (waitMs === undefined || this.namedHoldSweep.has("sweep")) return;
+		if (waitMs !== undefined) this.sweepAfter(waitMs, "named create wait");
+	}
+
+	/** One self-heal sweep in `waitMs`. Blocked by a running pull or push, it
+	 *  retries one queue tick later. Cleared on a vault switch (tracked "vault")
+	 *  and on destroy. */
+	private sweepAfter(waitMs: number, why: string): void {
+		if (this.armedSweeps.has(why)) return;
 		const timer = this.time.setTimeout(() => {
-			this.namedHoldSweep.delete("sweep");
+			this.armedSweeps.delete(why);
 			if (this.selfHealBlocked()) {
 				if (!this.syncBlocked && !this.offline) {
-					this.sweepWhenNamedHoldEnds(NAMED_HOLD_SWEEP_RETRY_MS);
+					this.sweepAfter(BLOCKED_SWEEP_RETRY_MS, why);
 				}
 				return;
 			}
-			void this.runSelfHealSweep("named create wait");
+			void this.runSelfHealSweep(why);
 		}, waitMs);
-		this.namedHoldSweep.set("sweep", timer);
+		this.armedSweeps.set(why, timer);
 	}
 
 	/** `pushFile` for every BULK caller: a loop over many files (the sweep
@@ -17427,7 +17446,10 @@ export class SyncEngine {
 			// or a later one: a failed re-poll must not lose it.
 			this.pendingFolderLeaves.add(from);
 		}
+		const switched = this.vaultFence();
 		await this.folderResync();
+		// An empty folder's delete sends no folder_changed.
+		if (batch.op === "delete" && !switched()) this.folderFreed();
 	}
 
 	/** One explicit-list read at a time plus one trailing read for every
