@@ -202,7 +202,9 @@ export function decideReconcile(
 		// DELETE that remote content. Merge instead: replay only the typed hunks
 		// onto the doc and converge both sides on the result.
 		if (base !== null && base !== docText) {
-			const merged = mergeTypedEdits(base, editorText, docText);
+			// A typed hunk at the end of the note may not find its place by context.
+			const merged =
+				mergeTypedEdits(base, editorText, docText) ?? mergeSure(base, editorText, docText);
 			if (merged !== null) {
 				return {
 					kind: "merge",
