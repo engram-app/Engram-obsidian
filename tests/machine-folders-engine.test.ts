@@ -7,12 +7,16 @@ import type { EngramApi } from "../src/api";
 import { ExplicitFolders } from "../src/explicit-folders";
 import { fnv1a, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { __noticeCapture } from "./__mocks__/obsidian";
 
 let nodes: Map<string, TFile | TFolder>;
 let sent: string[];
 let engine: SyncEngine;
 let pushed: string[];
 let trashed: string[];
+let saved: unknown[];
+/** What the disk lists in a folder beyond what Obsidian indexes. */
+let hidden: Record<string, string[]>;
 
 /** Put a file (or, with a trailing slash, a folder) in the vault, parents too. */
 function add(path: string): TFile | TFolder {
@@ -27,12 +31,27 @@ function add(path: string): TFile | TFolder {
 	return node;
 }
 
+/** Take a node off the disk, and out of its parent. */
+function remove(path: string): void {
+	const node = nodes.get(path);
+	nodes.delete(path);
+	const parent = nodes.get(path.slice(0, path.lastIndexOf("/")));
+	if (parent instanceof TFolder) parent.children = parent.children.filter((c) => c !== node);
+}
+
 const settings = { ...DEFAULT_SETTINGS, vaultId: "v1", debounceMs: 10 };
 const internals = () =>
 	engine as unknown as {
 		pushCandidates(since: number): TFile[];
 		moveAttachmentRow(): Promise<string>;
 		pushFile(f: TFile): Promise<boolean>;
+		syncExplicitFolders(): Promise<void>;
+		leaveMovedFolder(from: string, seq: number | null): Promise<void>;
+		removeEmptyFolders(path: string): Promise<void>;
+		replayGateJournal(): Promise<void>;
+		failedFolderCreates: Set<string>;
+		explicitMoves: Map<string, string>;
+		reconcile(): Promise<{ missing: string[]; extraOnServer: string[] } | null>;
 	};
 const track = (path: string) =>
 	engine.importSyncState({ [path]: { hash: fnv1a("x"), serverHash: "h" } });
@@ -44,6 +63,9 @@ beforeEach(async () => {
 	sent = [];
 	pushed = [];
 	trashed = [];
+	saved = [];
+	hidden = {};
+	__noticeCapture.notices = [];
 	const api = {
 		createFolder: mock(async (f: string) => {
 			sent.push(f);
@@ -68,15 +90,21 @@ beforeEach(async () => {
 			getFiles: () => [...nodes.values()].filter((n) => n instanceof TFile),
 			cachedRead: async () => "x",
 			read: async () => "x",
+			adapter: {
+				list: async (p: string) => ({ files: hidden[p] ?? [], folders: [] }),
+			},
 		},
 		fileManager: {
 			trashFile: mock(async (f: TFile | TFolder) => {
 				trashed.push(f.path);
+				remove(f.path);
 			}),
 		},
 		workspace: { getActiveViewOfType: () => null },
 	} as any;
-	engine = new SyncEngine(app, api, settings, async () => undefined);
+	engine = new SyncEngine(app, api, settings, async () => {
+		saved.push(engine.exportGateJournal());
+	});
 	engine.setReady();
 	const explicit = new ExplicitFolders(
 		{
@@ -257,4 +285,111 @@ describe("folders the server dropped", () => {
 		expect(trashed).toEqual(["Ideas"]);
 		expect(engine.explicitFolders?.has("app/node_modules/pkg")).toBe(false);
 	});
+});
+
+describe("a folder that only looks empty is never trashed", () => {
+	test("Sync anyway does not let a dropped folder be trashed", async () => {
+		add("app/node_modules/pkg/");
+		await engine.explicitFolders?.add("app/node_modules/pkg");
+		engine.updateSettings({ ...settings, syncAnywayFolders: ["app/node_modules"] });
+		await internals().syncExplicitFolders();
+		expect(trashed).toEqual([]);
+	});
+
+	test("a server folder move leaves a machine folder on disk", async () => {
+		add("app/node_modules/pkg/");
+		await internals().leaveMovedFolder("app", 5);
+		expect(trashed).toEqual([]);
+	});
+
+	test("the walk up from a deleted file stops at a machine folder", async () => {
+		add("app/node_modules/pkg/");
+		await internals().removeEmptyFolders("app/node_modules/pkg/README.md");
+		expect(trashed).toEqual([]);
+	});
+
+	test("files Obsidian does not index keep a folder whose proof file is gone", async () => {
+		for (const p of ["app/target/debug", "Ideas"]) {
+			add(`${p}/`);
+			await engine.explicitFolders?.add(p);
+		}
+		hidden["app/target/debug"] = ["app/target/debug/.fingerprint"];
+		hidden.Ideas = ["Ideas/.DS_Store"];
+		await internals().syncExplicitFolders();
+		expect(trashed).toEqual(["Ideas"]);
+	});
+});
+
+describe("folder creates the server did not take", () => {
+	test("a create owed since an outage is judged again", async () => {
+		add("deps/a/index.js");
+		add("app/node_modules/x/");
+		add("app/node_modules/Old/");
+		add("Ideas/");
+		for (const p of ["deps", "app/node_modules/x", "app/node_modules/Old", "Ideas"])
+			internals().failedFolderCreates.add(p);
+		internals().explicitMoves.set("Old", "app/node_modules/Old");
+		await internals().syncExplicitFolders();
+		expect(sent.sort()).toEqual(["Ideas", "app/node_modules/Old"]);
+	});
+
+	test("a refused folder is not sent again on the next catch-up", async () => {
+		add("One/");
+		add("Two/");
+		(engine as any).api.createFolders = async (fs: string[]) => {
+			sent.push(...fs);
+			return { folders: [], rejected: ["Two"] };
+		};
+		await engine.seedEmptyFolders();
+		await engine.seedEmptyFolders();
+		expect(sent.sort()).toEqual(["One", "Two"]);
+	});
+});
+
+test("an upload owed for a moved attachment survives a restart", async () => {
+	track("pic.png");
+	internals().moveAttachmentRow = async () => "failed";
+	let savedBeforeDelete: unknown;
+	(engine as any).api.deleteAttachment = async () => {
+		savedBeforeDelete = saved.at(-1);
+		return { deleted: true, path: "" };
+	};
+	internals().pushFile = async () => new Promise<boolean>(() => undefined); // closed mid-upload
+	void engine.handleRename(add("app/node_modules/pic.png"), "pic.png");
+	await wait(5);
+	expect(savedBeforeDelete).toEqual([{ op: "push", path: "app/node_modules/pic.png" }]);
+
+	const { app, api } = engine as any;
+	const next = new SyncEngine(app, api, settings, async () => undefined);
+	next.setReady();
+	(next as any).pushFile = async (f: TFile) => {
+		pushed.push(f.path);
+		return true;
+	};
+	next.importGateJournal(savedBeforeDelete);
+	await (next as any).replayGateJournal();
+	next.destroy();
+	expect(pushed).toEqual(["app/node_modules/pic.png"]);
+});
+
+test("a note held back by a nearby file is announced once per folder", async () => {
+	add("app/package.json");
+	engine.handleModify(add("app/build/one.md"));
+	engine.handleModify(add("app/build/two.md"));
+	engine.handleModify(add("app/node_modules/pkg/README.md"));
+	await wait(30);
+	expect(pushed).toEqual([]);
+	expect(__noticeCapture.notices.map((n) => n.message)).toEqual([
+		expect.stringContaining("app/build"),
+	]);
+});
+
+test("reconcile does not call a held file on both sides server-only", async () => {
+	add("app/node_modules/pkg/README.md");
+	(engine as any).api.getManifest = async () => ({
+		notes: [{ path: "app/node_modules/pkg/README.md", content_hash: "h" }],
+		attachments: [],
+	});
+	const result = await internals().reconcile();
+	expect(result?.extraOnServer).toEqual([]);
 });

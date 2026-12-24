@@ -13,6 +13,7 @@ import { ExplicitFolders } from "../src/explicit-folders";
 import { SyncEngine } from "../src/sync";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { emptyDisk } from "./helpers/empty-disk";
 
 class MemoryAdapter {
 	files = new Map<string, string>();
@@ -76,6 +77,7 @@ async function setup(
 	const app = {
 		vault: {
 			configDir: ".obsidian",
+			adapter: emptyDisk,
 			getAbstractFileByPath: (p: string) => tree.get(p) ?? null,
 			getFileByPath: (p: string) => {
 				const f = tree.get(p);

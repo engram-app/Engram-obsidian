@@ -1,30 +1,26 @@
 import { Notice, Setting } from "obsidian";
 import { t, tInto } from "../i18n";
-import { countFiles, findMachineFolders } from "../machine-folders";
+import {
+	countFiles,
+	type FolderHint,
+	findMachineFolders,
+	hintedFolderNames,
+} from "../machine-folders";
 import type { EngramSyncSettings } from "../types";
 import type { TabContext } from "./types";
 
-/** Directories that should never be synced — detect and warn if found in vault. */
 /** Resolved per call, never as a module-scope literal: a literal is
  *  evaluated once at bundle load and freezes to whichever language was active
  *  then. */
-function problematicDirs() {
-	return [
-		{ pattern: "node_modules/", label: "node_modules", desc: t("Node.js dependencies") },
-		{ pattern: ".venv/", label: ".venv", desc: t("Python virtual environment") },
-		{ pattern: "venv/", label: "venv", desc: t("Python virtual environment") },
-		{ pattern: "__pycache__/", label: "__pycache__", desc: t("Python bytecode cache") },
-		{ pattern: "vendor/", label: "vendor", desc: t("Vendored dependencies") },
-		{ pattern: ".gradle/", label: ".gradle", desc: t("Gradle build cache") },
-		{ pattern: "target/", label: "target", desc: t("Rust/Java build output") },
-		{ pattern: "build/", label: "build", desc: t("Build output") },
-		{ pattern: ".next/", label: ".next", desc: t("Next.js build output") },
-		{ pattern: "dist/", label: "dist", desc: t("Distribution build output") },
-		{ pattern: ".cargo/", label: ".cargo", desc: t("Cargo cache") },
-		{ pattern: "Pods/", label: "Pods", desc: t("CocoaPods dependencies") },
-		{ pattern: ".dart_tool/", label: ".dart_tool", desc: t("Dart tool cache") },
-		{ pattern: ".cache/", label: ".cache", desc: t("Generic cache directory") },
-	];
+function hintText(hint: FolderHint): string {
+	switch (hint) {
+		case "build":
+			return t("Build output");
+		case "dependencies":
+			return t("Vendored dependencies");
+		case "python":
+			return t("Python virtual environment");
+	}
 }
 
 export function renderAdvancedTab(ctx: TabContext): void {
@@ -194,18 +190,18 @@ function renderIgnoreWarnings(
 			);
 	}
 
-	for (const dir of problematicDirs()) {
-		if (plugin.settings.ignorePatterns.includes(dir.pattern)) continue;
-		if (allowed.includes(dir.label) || engine.machineFolder(dir.label)) continue;
-		const folder = app.vault.getFolderByPath(dir.label);
+	for (const { name, hint } of hintedFolderNames()) {
+		if (plugin.settings.ignorePatterns.includes(`${name}/`)) continue;
+		if (allowed.includes(name) || engine.machineFolder(name)) continue;
+		const folder = app.vault.getFolderByPath(name);
 		if (!folder) continue;
 		addIgnoreButton(
 			row(
-				dir.label,
+				name,
 				countFiles(folder),
-				t("{desc} — should not be synced", { desc: dir.desc }),
+				t("{desc} — should not be synced", { desc: hintText(hint) }),
 			),
-			dir.pattern,
+			`${name}/`,
 		);
 	}
 }

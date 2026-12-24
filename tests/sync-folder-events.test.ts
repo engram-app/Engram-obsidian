@@ -18,6 +18,7 @@ import { SyncEngine } from "../src/sync";
 import { joinReporter } from "../src/sync-diagnostics";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { emptyDisk } from "./helpers/empty-disk";
 
 // --- Minimal API mock (only folder methods are exercised) ---
 const mockApi = {
@@ -46,6 +47,7 @@ class MemoryAdapter {
 const mockApp = {
 	vault: {
 		configDir: ".obsidian",
+		adapter: emptyDisk,
 		getAbstractFileByPath: mock().mockReturnValue(null),
 		createFolder: mock().mockResolvedValue(undefined),
 	},

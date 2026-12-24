@@ -18,6 +18,7 @@ import type { EngramApi } from "../src/api";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { emptyDisk } from "./helpers/empty-disk";
 
 const engines: SyncEngine[] = [];
 afterEach(() => {
@@ -121,6 +122,7 @@ async function setup(trash: TrashMode = "ok") {
 			// `.trash` FIRST, then reconciled, which fires the vault `delete`
 			// event for the path it left (main.ts routes it to handleDelete).
 			adapter: {
+				...emptyDisk,
 				trashLocal: async (p: string) => {
 					const f = tree.get(p);
 					if (!f) throw new Error(`ENOENT: ${p}`);

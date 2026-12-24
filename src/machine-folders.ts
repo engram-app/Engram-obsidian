@@ -44,15 +44,20 @@ const TOOL_ONLY_NAMES: ReadonlySet<string> = new Set([
 interface Evidence {
 	inside?: readonly string[];
 	beside?: readonly string[];
+	/** What the folder usually is. Set when the settings page should offer to
+	 *  ignore one at the vault root on its name alone. */
+	hint?: FolderHint;
 }
+
+export type FolderHint = "build" | "dependencies" | "python";
 
 const CACHE_TAG = "CACHEDIR.TAG"; // https://bford.info/cachedir/
 
 /** Names that can also be a real notes folder. `packages` is absent on purpose:
  *  a monorepo keeps hand-written docs there and no file proves otherwise. */
 const AMBIGUOUS_NAMES: ReadonlyMap<string, Evidence> = new Map([
-	["target", { beside: ["Cargo.toml", "pom.xml"] }],
-	["dist", { beside: ["package.json", "pyproject.toml", "setup.py"] }],
+	["target", { beside: ["Cargo.toml", "pom.xml"], hint: "build" }],
+	["dist", { beside: ["package.json", "pyproject.toml", "setup.py"], hint: "build" }],
 	[
 		"build",
 		{
@@ -63,16 +68,22 @@ const AMBIGUOUS_NAMES: ReadonlyMap<string, Evidence> = new Map([
 				"pyproject.toml",
 				"setup.py",
 			],
+			hint: "build",
 		},
 	],
 	["out", { beside: ["next.config.js", "next.config.mjs", "next.config.ts"] }],
-	["vendor", { inside: ["autoload.php", "modules.txt"] }],
-	["Pods", { inside: ["Manifest.lock"], beside: ["Podfile"] }],
+	["vendor", { inside: ["autoload.php", "modules.txt"], hint: "dependencies" }],
+	["Pods", { inside: ["Manifest.lock"], beside: ["Podfile"], hint: "dependencies" }],
 	["obj", { inside: ["project.assets.json"] }],
 	["bin", { beside: ["obj/project.assets.json"] }],
-	["venv", { inside: ["pyvenv.cfg"] }],
+	["venv", { inside: ["pyvenv.cfg"], hint: "python" }],
 	["env", { inside: ["pyvenv.cfg"] }],
 ]);
+
+/** Names that sync without evidence but are often machine-made. */
+export function hintedFolderNames(): { name: string; hint: FolderHint }[] {
+	return [...AMBIGUOUS_NAMES].flatMap(([name, { hint }]) => (hint ? [{ name, hint }] : []));
+}
 
 export interface MachineFolder {
 	/** Topmost machine-made folder on the path. */
