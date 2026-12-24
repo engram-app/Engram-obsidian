@@ -36,10 +36,13 @@ export function parsePlanState(raw: unknown, now: number): PlanState | null {
 	};
 }
 
-/** True when the transition unlocks non-text attachments (text-only true→false). */
+/** True when the transition lets a refused attachment in: non-text types are
+ *  unlocked (text-only true→false), or the storage cap grew. No cap (null) is
+ *  unlimited. An unknown previous plan is no growth. */
 export function attachmentCapabilityGained(prev: PlanState | null, next: PlanState): boolean {
 	const was = prev?.attachmentsTextOnly ?? true;
-	return was && !next.attachmentsTextOnly;
+	const cap = (p: PlanState) => p.attachmentBytesCap ?? Number.POSITIVE_INFINITY;
+	return (was && !next.attachmentsTextOnly) || (prev !== null && cap(next) > cap(prev));
 }
 
 /** Is `next` the same plan as `prev`, ignoring `updatedAt`?
