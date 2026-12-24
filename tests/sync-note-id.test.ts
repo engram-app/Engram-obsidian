@@ -1184,6 +1184,11 @@ describe("moveIfIdRelocated's disk-content flush must be create-only (final revi
 		);
 		engine.setNoteIdMap(noteIdMap);
 		manifestWith([{ id: "id-race-overwrite", path: "New.md" }]);
+		// Stale means synced once: text this device never synced is kept as a
+		// conflict copy instead (#840, rename-old-leg-keeps-edit.test.ts).
+		engine.importSyncState({
+			"Old.md": { hash: fnv1a("# stale content read before the rename") },
+		});
 
 		const oldFile = new TFile("Old.md");
 		const newFile = new TFile("New.md");
