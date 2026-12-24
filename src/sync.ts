@@ -3449,9 +3449,10 @@ export class SyncEngine {
 		// attachment read as drifted and its delete wrote `img.png (conflict).md`
 		// holding the image bytes. Attachments have no CRDT room to lose.
 		if (!this.isCrdtEligiblePath(normalized)) return false;
-		if (this.isUnsyncedNewFile(normalized)) return true; // the server never had this text
+		if (this.awaitsUpload(normalized)) return true; // the server never had this text
 		if (!this.isUnconfirmed(normalized, noteId) && !this.needsColdReconcile(normalized, disk))
 			return false;
+		if (this.isUnsyncedNewFile(normalized)) return true;
 		// Past the size limit an edit never enters the doc, so it was never sent.
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return true;
 		if (!noteId || typeof this.crdt?.hasUndeliveredOps !== "function") return true;
@@ -3468,8 +3469,11 @@ export class SyncEngine {
 		}
 		// `isKeptElsewhere` after the load, which it asks. A doc that reads as disk
 		// took it in an earlier session.
-		if (!sameNoteText(docText, disk) && !bound && !(await this.isKeptElsewhere(noteId, disk)))
-			return true;
+		if (!sameNoteText(docText, disk)) {
+			// The editor holds text the doc does not have yet.
+			if (bound && this.crdt.hasUndeliveredOps(noteId)) return true;
+			if (!bound && !(await this.isKeptElsewhere(noteId, disk))) return true;
+		}
 		if (this.crdt.hasCurrentDeliveryReceipt?.(noteId) === true) return false;
 		// Asked again: loading the doc compared it with the stored server mark.
 		return this.isUnconfirmed(normalized, noteId) || this.crdt.hasUndeliveredOps(noteId);
@@ -3483,12 +3487,14 @@ export class SyncEngine {
 		file: TFile,
 		noteId: string | null,
 		why: string,
+		/** No sync ever recorded this file, and the server just refused it. */
+		neverSynced = false,
 	): Promise<boolean> {
 		const path = normalizePath(file.path);
 		if (!this.isCrdtEligiblePath(path)) return true;
 		try {
 			const disk = await this.app.vault.cachedRead(file);
-			const keep = await this.shouldKeepDriftCopy(path, disk, noteId);
+			const keep = neverSynced || (await this.shouldKeepDriftCopy(path, disk, noteId));
 			// An edit may land while that loads the doc: it was never sent.
 			const now = await this.app.vault.cachedRead(file);
 			if (!keep && now === disk) return true;
@@ -11193,7 +11199,15 @@ export class SyncEngine {
 								"push",
 								`recently_deleted — trashing local ${noteRef(pushedPath)} to honor remote delete`,
 							);
-							if (!(await this.keepUnconfirmedText(file, noteId, "refused create")))
+							const fresh = !this.isTracked(normalizePath(file.path));
+							if (
+								!(await this.keepUnconfirmedText(
+									file,
+									noteId,
+									"refused create",
+									fresh,
+								))
+							)
 								return false;
 							if (switched()) return false;
 							await this.trashRemotelyDeleted(file);

@@ -170,12 +170,10 @@ describe("live-bound note delete drift", () => {
 	});
 
 	test("delete of a delivered live-bound note writes no conflict copy", async () => {
-		const { e, mgr, conflictCopies } = await liveBoundScenario({
+		const { e, conflictCopies } = await liveBoundScenario({
 			dbPrefix: "lb-delivered",
 			deliverable: true,
 		});
-		// The open editor put the typed text into the doc, and it was sent.
-		await mgr.applyLocalEdit("id-a", "BASE typed-in-obsidian");
 
 		await e.applyChange(tombstone("a.md"));
 

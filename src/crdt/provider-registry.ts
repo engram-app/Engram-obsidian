@@ -26,6 +26,7 @@ import { DISK_LIMIT_MS } from "./disk-limit";
 import { EarlyEdits } from "./early-edits";
 import {
 	CONTENT_KEY,
+	differsInRefusedProperties,
 	frontmatterOf,
 	keepDiskFrontmatter,
 	parseFrontmatterBlock,
@@ -1393,7 +1394,7 @@ export class ProviderRegistry {
 	 *  sides, and must not hold them all.
 	 *  Null as well when the doc took in `disk`, the file's text, in an earlier
 	 *  session: the server's change would meet it there with nothing to check the
-	 *  result (`EarlyEdits` is only in memory). */
+	 *  result, if `EarlyEdits` could not save its state. */
 	async mergeBaseOf(noteId: string, disk?: string): Promise<string | null | undefined> {
 		const loaded = !this.entries.has(noteId);
 		const e = await this.entry(noteId);
@@ -1412,14 +1413,19 @@ export class ProviderRegistry {
 	 *  Kept only for a resident doc (every caller just flushed, ingested or
 	 *  saved it), and written to the doc's own IndexedDB store at once, text
 	 *  and hash in one record, so a crash or a force-quit keeps them together. */
-	setMergeBase(noteId: string, text: string | null): void {
+	setMergeBase(
+		noteId: string,
+		text: string | null,
+		/** The file's text, when the doc took in all of it that it can hold. */
+		held = text,
+	): void {
 		const e = this.entries.get(noteId);
 		this.takenIn.delete(noteId); // the baseline moved: that text would be a new edit
 		if (!e?.lifetime.active) return;
 		e.agreedSinceLoad = true;
-		const newlyHeld = text !== null && (e.heldLost || e.held?.hash !== fnv1a(text));
-		if (text !== null && newlyHeld) {
-			e.held = { hash: fnv1a(text), snap: toB64(snapshotOf(e.doc)) };
+		const newlyHeld = held !== null && (e.heldLost || e.held?.hash !== fnv1a(held));
+		if (held !== null && newlyHeld) {
+			e.held = { hash: fnv1a(held), snap: toB64(snapshotOf(e.doc)) };
 			e.heldLost = false;
 		}
 		if (e.kind !== "note") {
@@ -1513,7 +1519,11 @@ export class ProviderRegistry {
 		}
 		// By meaning: the doc re-serialises the user's YAML, and the RAW text is
 		// what later disk edits are diffed against.
-		this.setMergeBase(noteId, sameNoteMeaning(this.project(e), text) ? text : null);
+		// Properties still being typed are in the file only, and the doc has the
+		// rest: no base, but nothing the doc lost either (`holdsText`).
+		const now = this.project(e);
+		const base = sameNoteMeaning(now, text) ? text : null;
+		this.setMergeBase(noteId, base, differsInRefusedProperties(now, text) ? text : base);
 	}
 
 	/** Does the resident doc hold keys that were hidden when it loaded and that
