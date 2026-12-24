@@ -361,6 +361,23 @@ for (const [what, now, base, mine, theirs, kept] of [
 	["later changes, on two additions", null, "a\n", "a<2>\n", "a<1>\n", true],
 	// Both moved "p"; `theirs` still shows it at its old place as well.
 	["a line both moved, twice", "b\np\nc\np\n", "p\nb\nc\n", "b\np\nc\n", "p\nb\nc\np\n", false],
+	// The same, and their line lost its start where both deleted text.
+	[
+		"a line both moved, cut",
+		"a\n2 b\np\nc\np X\n",
+		"a\np\n- 2 b\nc\n",
+		"a\n- 2 b\nc\np X\n",
+		"a\np\n2 b\np\nc\n",
+		false,
+	],
+	[
+		"another empty task",
+		"- [ ] \nx\n- [ ] \ny Z\n",
+		"- [ ] \ny\n",
+		"- [ ] \ny Z\n",
+		"- [ ] \nx\n- [ ] \ny\n",
+		true,
+	],
 ] as const)
 	test(`keptBothSides: ${what} is ${kept ? "fine" : "a mix"}`, () => {
 		expect(keptBothSides(base, mine, theirs, now)).toBe(kept);

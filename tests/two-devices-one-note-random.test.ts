@@ -246,10 +246,11 @@ async function moves(seed: number, how: Variant) {
 		await editor(1);
 	}
 	await a.row(theirs, "s2", 2);
-	await editor(how.first === "update" ? 2 : 1);
+	const last = how.first === "update" ? 2 : 1;
+	await editor(last);
 	a.connect(true);
 	a.reg.enroll(a.id, "test");
-	for (const step of [2, 3, 4, 5, 6]) await editor(step);
+	for (let step = last + 1; step <= 6; step++) await editor(step);
 	pane = null;
 	// A run that never settles is judged as it is, and fails.
 	await waitFor(
@@ -266,7 +267,10 @@ async function moves(seed: number, how: Variant) {
 	const kept = copies.some((c) => plainOf(c) === mine);
 	const bad: string[] = [];
 	if (got !== a.text() || got !== b.disk.get(PATH)) bad.push("DIFFERS");
-	if (!kept && !(want.clean && plainOf(got) === want.text)) bad.push("WRONG");
+	// Words added on both sides to paragraphs that nobody moved: in any order.
+	const bare = (t: string) => plainOf(t).replace(/ <\w\d>/g, "");
+	const unmoved = [mine, theirs, got].every((t) => bare(t) === text);
+	if (!kept && !unmoved && !(want.clean && plainOf(got) === want.text)) bad.push("WRONG");
 	if (typed && times([got, ...copies].join("\n"), typed) === 0) bad.push("TYPED");
 	if (typed && times(got, typed) > 1) bad.push("TYPED2");
 	// Not by `merge3`: each paragraph is there once, with the words added to it.

@@ -301,14 +301,20 @@ export function keptBothSides(
 	now: string | null,
 ): boolean {
 	if (local === base || remote === base) return true;
-	const sure = mergeSure(base, local, remote);
-	if (now === null) return sure !== null || bothOnlyAdd(base, local, remote);
-	const counts = [now, base, local].map((t) => countOf(linesOf(t))) as [Count, Count, Count];
+	const adds = bothOnlyAdd(base, local, remote);
 	// A doc's changes do not say what both sides deleted. A paragraph that both
-	// moved is then still at its old place in `remote`, and `sure` has it twice.
-	if (sure === now) return !moreIn(...counts);
+	// moved is then still at its old place in `remote`: it stands there twice.
+	const [r, b, l] = [remote, base, local].map((t) => countOf(linesOf(t))) as [
+		Count,
+		Count,
+		Count,
+	];
+	const deletes = editsFrom(base, local, "line").some((e) => e.end > e.start);
+	const sure = deletes && moreIn(r, b, l) ? null : mergeSure(base, local, remote);
+	if (now === null) return sure !== null || adds;
 	return (
-		bothOnlyAdd(base, local, remote) ||
+		sure === now ||
+		adds ||
 		addsLinesTo(base, local, remote, now) ||
 		addsLinesTo(base, remote, local, now)
 	);
