@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, test } from "bun:test";
 import { splitFrontmatter } from "../src/crdt/frontmatter-codec";
 import {
 	classifyEditSpan,
@@ -364,6 +364,15 @@ describe("ownedMarkdownPath", () => {
 // The load gate's reconcile for an open editor: the server's state just
 // landed, the editor holds the file as opened plus any keystrokes queued while
 // the doc was held. Same outcomes as the idle adopt.
+test("typed at the end of a note whose last line another device changed: both are kept", () => {
+	const base = "# Trip\n\nBook the train.\nNew one.\n\nPack the tent.\n\nWater the plants.\n";
+	const doc = base.replace("plants.", "plants. <THEIRS0>");
+	const d = decideReconcile(`${base} <MINE2>`, doc, true, base);
+	expect(d.kind).toBe("merge");
+	if (d.kind === "merge") expect(JSON.stringify(d.toDoc)).not.toContain("THEIRS0");
+	if (d.kind === "merge") expect(d.toDoc.every((c) => c.from === c.to)).toBe(true);
+});
+
 describe("decideLoadedReconcile", () => {
 	const BASE = "# note\n\nfirst line.\n";
 	const converge = (editor: string, doc: string, base: string | null) => {

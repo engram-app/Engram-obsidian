@@ -23,6 +23,7 @@ import { rlog } from "../remote-log";
 import { projectCanvas, seedCanvasInto } from "./canvas-codec";
 import { isDestroyedError, NoteDestroyedError } from "./destroyed-error";
 import { DISK_LIMIT_MS } from "./disk-limit";
+import { EarlyEdits } from "./early-edits";
 import {
 	CONTENT_KEY,
 	frontmatterOf,
@@ -33,7 +34,7 @@ import {
 	sameNoteMeaning,
 	splitFrontmatter,
 } from "./frontmatter-codec";
-import { diskOnlyText, merge3, mergeDiskOntoDoc } from "./lca-merge";
+import { diskOnlyText, merge3, mergeDiskOntoDoc, mergeSure } from "./lca-merge";
 import { toLf } from "./line-endings";
 import { holdsAllOf } from "./live/live-binding-decisions";
 import { type FrameKind, NoteProvider } from "./note-provider";
@@ -46,6 +47,7 @@ import {
 	seedFrontmatterInto,
 } from "./note-seed";
 import { fromB64, MESSAGE_SYNC } from "./wire";
+import { type DeleteRanges, dsCovers, svCovers } from "./yjs-covers";
 
 export type DocKind = "note" | "canvas";
 
@@ -57,6 +59,19 @@ const REMOTE = Symbol("remote");
 /** Origin of a disk ingest's seed: a local change, but not an editor's, so
  *  it never arms the editor-echo window (`localHead`). */
 const DISK = Symbol("disk");
+/** A note doc as its file's text. LF even while the doc still holds CRs the room
+ *  has not healed yet (line-endings.ts): every merge guard and disk flush reads
+ *  this. */
+function projectNoteDoc(doc: Y.Doc): string {
+	const { order, values } = frontmatterOf(doc);
+	return projectNote(
+		order,
+		values,
+		toLf(doc.getText(CONTENT_KEY).toJSON()),
+		rawFrontmatterOf(doc),
+	);
+}
+
 /** IndexedDB key, in the doc's own store, of the note's merge base. */
 const MERGE_BASE_KEY = "merge-base";
 /** The note's lineage generation (`notes.crdt_generation`, wire `gen`), kept
@@ -134,33 +149,6 @@ const ACKED_KEY = "acked";
 /** Trailing debounce for persisting the acked mark. */
 const ACKED_PERSIST_MS = 2_000;
 
-/** Every client the mark claims, at a clock the server state has reached. A
- *  state vector cannot see deletes; `dsCovers` checks those. */
-function svCovers(server: Map<number, number>, mark: Map<number, number>): boolean {
-	for (const [client, clock] of mark) if ((server.get(client) ?? 0) < clock) return false;
-	return true;
-}
-
-type DeleteRanges = Map<number, { clock: number; len: number }[]>;
-
-/** Every range the mark records as deleted is deleted on the server too.
- *  Range-wise: a server range may cover a mark range in several pieces. */
-function dsCovers(server: DeleteRanges, mark: DeleteRanges): boolean {
-	for (const [client, ranges] of mark) {
-		const have = [...(server.get(client) ?? [])].sort((a, b) => a.clock - b.clock);
-		for (const { clock, len } of ranges) {
-			let reached = clock;
-			for (const r of have) {
-				if (r.clock > reached) break;
-				reached = Math.max(reached, r.clock + r.len);
-				if (reached >= clock + len) break;
-			}
-			if (reached < clock + len) return false;
-		}
-	}
-	return true;
-}
-
 /** No structs: nothing this doc could owe the server. */
 function isEmptyDoc(doc: Y.Doc): boolean {
 	return doc.store.clients.size === 0;
@@ -222,6 +210,22 @@ function changesDoc(doc: Y.Doc, update: Uint8Array): boolean {
 	}
 }
 
+/** Run `run` while `count` says that one more of these is running for the note. */
+async function during<T>(
+	count: Map<string, number>,
+	noteId: string,
+	run: () => Promise<T>,
+): Promise<T> {
+	count.set(noteId, (count.get(noteId) ?? 0) + 1);
+	try {
+		return await run();
+	} finally {
+		const left = (count.get(noteId) ?? 1) - 1;
+		if (left > 0) count.set(noteId, left);
+		else count.delete(noteId);
+	}
+}
+
 function snapshotOf(doc: Y.Doc): Uint8Array {
 	return Y.encodeSnapshot(Y.snapshot(doc));
 }
@@ -237,6 +241,8 @@ interface Entry {
 	text: Y.Text;
 	kind: DocKind;
 	ready: Promise<void>;
+	/** `ready` has resolved. */
+	loaded: boolean;
 	/** Ticks on every remote merge — the stale-snapshot guard in applyLocalEdit
 	 *  uses it to detect a merge that interleaved a disk reread. */
 	remoteSeq: number;
@@ -339,6 +345,8 @@ interface Entry {
 	 *  state: its flush is told so (`firstLoad`), so disk drift is merged, not
 	 *  overwritten. */
 	hadHistory: boolean;
+	/** Asked for again since it was loaded: whoever did may still use it. */
+	shared?: true;
 	/** Bindings waiting for `openLoadGate` (an empty server state). Fired and
 	 *  cleared when the gate opens; dropped with the entry. */
 	gateWaiters: Set<() => void>;
@@ -381,6 +389,12 @@ export interface ProviderRegistryOpts {
 	/** The note's first server text and this device's own are not settled yet
 	 *  (`SyncEngine.isLoadUndecided`): a diff of disk would delete the server's. */
 	loadUndecided?: (noteId: string) => boolean;
+	/** The server has a change of this closed note that is not in the doc yet
+	 *  (`SyncEngine.serverChanged`). */
+	serverChanged?: (noteId: string) => boolean;
+	/** Is the file's recorded text another one than `text`
+	 *  (`SyncEngine.baselineDiffers`)? */
+	baselineDiffers?: (noteId: string, text: string) => boolean;
 	/** The server holds this note. With an empty doc that means this device has
 	 *  not loaded the server's state yet, so local input must wait (see
 	 *  `awaitsServerState`). */
@@ -571,11 +585,7 @@ export class ProviderRegistry {
 	}
 
 	private project(e: Entry): string {
-		if (e.kind === "canvas") return projectCanvas(e.doc);
-		const { order, values } = frontmatterOf(e.doc);
-		// LF even while the doc still holds CRs the room has not healed yet
-		// (line-endings.ts): every merge guard and disk flush reads this.
-		return projectNote(order, values, toLf(e.text.toJSON()), rawFrontmatterOf(e.doc));
+		return e.kind === "canvas" ? projectCanvas(e.doc) : projectNoteDoc(e.doc);
 	}
 
 	/** Liveness: a tombstoned note is dead until the server brings the same id
@@ -662,7 +672,10 @@ export class ProviderRegistry {
 	 *  Lets the live-editor ViewPlugin bind instantly and paint as the doc loads. */
 	private ensureEntrySync(noteId: string): Entry {
 		const cached = this.entries.get(noteId);
-		if (cached) return cached;
+		if (cached) {
+			cached.shared = true;
+			return cached;
+		}
 		// The contract: a destroyed doc is not
 		// re-creatable — touching it throws — until a sequenced server row newer
 		// than its delete revives the id (`revive`, a restore keeps the id). This is the ONE choke point where a
@@ -711,6 +724,7 @@ export class ProviderRegistry {
 			text,
 			kind,
 			ready: Promise.resolve(),
+			loaded: false,
 			remoteSeq: 0,
 			lastFlushedFm: null,
 			replacedFm: undefined,
@@ -758,6 +772,7 @@ export class ProviderRegistry {
 			if (firstLoad) entry.hadHistory = true;
 			if (origin !== provider && origin !== REMOTE) {
 				entry.localSinceAck = true;
+				if (origin !== persistence) this.earlyEdits.add(noteId, _u);
 				// Not the IndexedDB replay: loadAcked decides that one against the mark.
 				if (origin !== persistence) {
 					this.trackResend(noteId, true);
@@ -765,6 +780,7 @@ export class ProviderRegistry {
 				}
 				return;
 			}
+			this.earlyEdits.took(noteId, _u);
 			// A first load can bring a doc that is already damaged. If it is a
 			// delete that raced an edit instead, a file that still has the key
 			// brings it back: once, and nothing is lost.
@@ -792,6 +808,7 @@ export class ProviderRegistry {
 			if (this.connected) provider.setConnected(true);
 			await this.loadAcked(noteId, entry);
 			await this.loadMergeBase(noteId, entry);
+			entry.loaded = true;
 		});
 		this.entries.set(noteId, entry);
 		return entry;
@@ -811,6 +828,16 @@ export class ProviderRegistry {
 			if (this.removed.has(noteId)) return;
 			if (!entry.lifetime.active) throw new NoteDestroyedError(noteId);
 			const projected = this.project(entry);
+			// Before the file is written: it may be the only place that text is.
+			const mine = this.earlyEdits.mixed(noteId);
+			if (mine !== null) {
+				if ((await this.opts.onMergeConflict?.(noteId, projectNoteDoc(mine))) !== true)
+					throw new Error(`no copy for the mixed-up edit of ${noteId}`);
+				this.earlyEdits.drop(noteId);
+				return write(); // the doc may have moved on meanwhile
+			}
+			// Nothing else is on its way: later changes are made knowing the edit.
+			if (!this.awaitsNews(noteId)) this.earlyEdits.drop(noteId);
 			// Compare the BLOCK against what the last flush projected, not against
 			// the editor. The editor is the wrong oracle: in Live Preview the CM
 			// document is body-only, so it never carries a fence, and comparing
@@ -977,7 +1004,18 @@ export class ProviderRegistry {
 	 *  the doc consumed, or null when NOT consumed (caller's REST path owns it).
 	 *  Ports CrdtManager.applyLocalEdit: stale-snapshot guard + adopt-first gate +
 	 *  the shared seedContentInto codec. */
-	async applyLocalEdit(
+	applyLocalEdit(
+		noteId: string,
+		diskContent: string,
+		hasLca?: boolean,
+		reread?: () => Promise<string>,
+	): Promise<string | null> {
+		return this.keepLoaded(noteId, () =>
+			this.takeInLocalEdit(noteId, diskContent, hasLca, reread),
+		);
+	}
+
+	private async takeInLocalEdit(
 		noteId: string,
 		diskContent: string,
 		hasLca?: boolean,
@@ -1060,15 +1098,11 @@ export class ProviderRegistry {
 			if (sameNoteMeaning(this.project(e), diskContent)) return diskContent;
 			return this.keepBoth(noteId, e, diskContent);
 		}
-		if (history && e.mergeBaseInvalid && e.kind === "note" && echo !== "echo") {
+		if (history && this.baseIsStale(noteId, e) && e.kind === "note" && echo !== "echo") {
 			if (sameNoteMeaning(this.project(e), diskContent)) return diskContent;
 			return this.keepBoth(noteId, e, diskContent);
 		}
-		const base = history
-			? echo === "echo"
-				? diskContent
-				: this.mergeBaseFor(noteId, e)
-			: null;
+		const base = history ? (echo === "echo" ? diskContent : this.diskBaseFor(noteId, e)) : null;
 		if (base !== null && e.kind === "note") {
 			if (this.mergeDiskFrom(noteId, e, base, diskContent)) {
 				return this.writeBack(noteId, e, diskContent);
@@ -1125,30 +1159,35 @@ export class ProviderRegistry {
 			this.markTakenIn(noteId, content);
 			return content;
 		}
-		this.seedFromDisk(e, content, lca);
+		this.seedFromDisk(noteId, e, content, lca);
 		this.markTakenIn(noteId, content);
 		return content;
 	}
 
 	/** Merge disk text made from `base` into the doc. False, and nothing done,
-	 *  when the two sides overlap. */
+	 *  when there is no sure merge (`mergeSure`). */
 	private mergeDiskFrom(noteId: string, e: Entry, base: string, disk: string): boolean {
 		// The doc re-serialises YAML: when its frontmatter means what the
 		// base's does, merge from the base's bytes, so formatting alone is
 		// never a doc-side edit that clashes with a disk edit to the block.
 		const current = keepDiskFrontmatter(this.project(e), base);
 		// diff3, never fuzzy: a conflicting region is re-merged by character
-		// and only a true overlap is dirty (see `merge3`). All three in LF,
+		// and only a true overlap is dirty (see `mergeSure`). All three in LF,
 		// the doc's form: a CRLF base reads every line as changed.
-		const merged = merge3(toLf(base), toLf(disk), toLf(current));
-		if (!merged.clean) return false;
-		this.seedFromDisk(e, merged.text, docHasHistory(e.doc, e.kind));
-		this.markTakenIn(noteId, disk);
+		const [b, d, c] = [toLf(base), toLf(disk), toLf(current)];
+		const merged = mergeSure(b, d, c);
+		if (merged === null) return false;
+		this.seedFromDisk(noteId, e, merged, docHasHistory(e.doc, e.kind));
+		const whole = sameNoteMeaning(this.project(e), merged);
+		this.markTakenIn(noteId, disk, whole ? disk : undefined);
 		return true;
 	}
 
 	/** Seed disk text into the doc under the DISK origin (see `localHead`). */
-	private seedFromDisk(e: Entry, content: string, lca: boolean): void {
+	private seedFromDisk(noteId: string, e: Entry, content: string, lca: boolean): void {
+		// The server may have changes this device has not seen: see `EarlyEdits`.
+		if (this.awaitsNews(noteId) && e.kind === "note" && docHasAnyHistory(e.doc, e.kind))
+			this.earlyEdits.start(noteId, e.doc);
 		e.doc.transact(() => seedContentInto(e.doc, e.text, content, lca), DISK);
 	}
 
@@ -1209,7 +1248,7 @@ export class ProviderRegistry {
 					at === -1
 						? `${current.replace(/\n*$/, "")}\n\n${IN_DOC_CONFLICT_MARKER}\n${only}`
 						: `${current.replace(/\n*$/, "")}\n${only}`;
-				this.seedFromDisk(e, kept, true);
+				this.seedFromDisk(noteId, e, kept, true);
 			}
 			this.markTakenIn(noteId, diskContent);
 		}
@@ -1245,6 +1284,37 @@ export class ProviderRegistry {
 	private mergeBaseFor(noteId: string, e: Entry): string | null {
 		if (this.opts.lcaFor) return this.opts.lcaFor(noteId);
 		return e.mergeBase;
+	}
+
+	/** The merge base is no ancestor of the file. Invalidated, or newer than the
+	 *  recorded baseline: the vault folder went back to an older state (a backup)
+	 *  while the doc and its base, in IndexedDB, did not. A merge from it would
+	 *  read what the older file lacks as deleted by the user (#835). */
+	private baseIsStale(noteId: string, e: Entry): boolean {
+		return (
+			e.mergeBaseInvalid ||
+			(e.mergeBase !== null && this.opts.baselineDiffers?.(noteId, e.mergeBase) === true)
+		);
+	}
+
+	/** The text a closed note's file may be merged from; null when none can be
+	 *  trusted, undefined when the doc is still empty. A doc loaded only to ask
+	 *  is freed again: a catch-up asks this about every note changed on both
+	 *  sides, and must not hold them all.
+	 *  Null as well when the doc took in `disk`, the file's text, in an earlier
+	 *  session: the server's change would meet it there with nothing to check the
+	 *  result (`EarlyEdits` is only in memory). */
+	async mergeBaseOf(noteId: string, disk?: string): Promise<string | null | undefined> {
+		const loaded = !this.entries.has(noteId);
+		const e = await this.entry(noteId);
+		const earlier =
+			disk !== undefined &&
+			!this.hasTakenIn(noteId, disk) &&
+			sameNoteMeaning(this.project(e), disk);
+		const base = earlier || this.baseIsStale(noteId, e) ? null : this.mergeBaseFor(noteId, e);
+		const answer = docHasAnyHistory(e.doc, e.kind) ? base : undefined;
+		if (loaded && !e.shared) void this.destroy(noteId, false);
+		return answer;
 	}
 
 	/** Record the note's merge base: a text disk and doc now agree on, or null
@@ -1410,17 +1480,25 @@ export class ProviderRegistry {
 	hasTakenIn(noteId: string, disk: string): boolean {
 		const e = this.entries.get(noteId);
 		const hash = fnv1a(disk);
-		if (this.takenIn.get(noteId) === hash || e?.mergeBase === disk) return true;
+		if (this.takenIn.get(noteId)?.hash === hash || e?.mergeBase === disk) return true;
 		return e?.localHead === hash && Date.now() - e.localHeadAt <= ECHO_COOLDOWN_MS;
 	}
 
 	/** Per note, the hash of the disk text last merged into the doc since the
-	 *  baseline moved. Text kept in a copy is not in here: the copy can be edited
+	 *  baseline moved, and the text when the doc holds all of it. Text kept in a copy is not in here: the copy can be edited
 	 *  or deleted, so the engine reads it again (`copiedDisk`). */
-	private readonly takenIn = new Map<string, number>();
+	private readonly takenIn = new Map<string, { hash: number; text?: string }>();
 
-	private markTakenIn(noteId: string, disk: string): void {
-		if (!this.removed.has(noteId)) this.takenIn.set(noteId, fnv1a(disk));
+	private markTakenIn(noteId: string, disk: string, text?: string): void {
+		if (!this.removed.has(noteId)) this.takenIn.set(noteId, { hash: fnv1a(disk), text });
+	}
+
+	/** What the file's next edit is made from: the text the doc took in last, when
+	 *  no row records it yet (the startup check). From the older base its lines
+	 *  would come in a second time. */
+	private diskBaseFor(noteId: string, e: Entry): string | null {
+		const base = this.mergeBaseFor(noteId, e);
+		return base === null ? null : (this.takenIn.get(noteId)?.text ?? base);
 	}
 
 	/** Take in disk text the doc has never seen, when the doc already holds a
@@ -1438,7 +1516,7 @@ export class ProviderRegistry {
 		// An editor's old text (`takeEditorEcho`, past its window) is no edit of
 		// the base: keep both.
 		const stale = e.localHead === fnv1a(disk);
-		const base = stale || e.mergeBaseInvalid ? null : this.mergeBaseFor(noteId, e);
+		const base = stale || this.baseIsStale(noteId, e) ? null : this.diskBaseFor(noteId, e);
 		adoptHiddenKeys(e.doc, disk, hiddenKeys(e.doc), DISK);
 		if (base === null) return "clash";
 		// Properties the codec cannot read (a key still being typed) never reach
@@ -1486,7 +1564,7 @@ export class ProviderRegistry {
 	 *  the check and the seed. The doc must still project `expected` (what the
 	 *  caller just applied); if a fan-out or autosave moved it since, return
 	 *  null so the caller keeps both rather than merging against a doc it never
-	 *  saw. Otherwise `merge3(base, disk, doc)`; `base === expected` is the
+	 *  saw. Otherwise `mergeSure(base, disk, doc)`; `base === expected` is the
 	 *  fast-forward and seeds `disk` as a minimal diff. Overlapping edits are
 	 *  null too. `force` skips both refusals, possibly dirty or duplicated, for
 	 *  when no copy can be written. Null when the note is gone or not a note. */
@@ -1504,12 +1582,12 @@ export class ProviderRegistry {
 		if (current !== toLf(expected) && !force) return null;
 		// In LF, the doc's form (line-endings.ts).
 		const [b, d] = [toLf(base), toLf(disk)];
-		const merged = merge3(b, d, current);
-		if (!merged.clean && !force) return null;
-		// Forced past a conflict: merge3 returns `current` untouched, so fall to
-		// the fuzzy patch, which at least lands the disk edit.
-		const text = merged.clean ? merged.text : mergeDiskOntoDoc(b, d, current).text;
-		this.seedFromDisk(e, text, true);
+		const merged = mergeSure(b, d, current);
+		if (merged === null && !force) return null;
+		// Forced: a doubtful merge, or the fuzzy patch, at least lands the disk edit.
+		const m = merge3(b, d, current);
+		const text = merged ?? (m.clean ? m : mergeDiskOntoDoc(b, d, current)).text;
+		this.seedFromDisk(noteId, e, text, true);
 		this.markTakenIn(noteId, disk);
 		return text;
 	}
@@ -1543,6 +1621,7 @@ export class ProviderRegistry {
 		// fanned it back -> an infinite echo storm. The disk-flush listener fires for
 		// the provider origin too, so the merge still writes to disk. (Invariant:
 		// everything the sync machinery applies uses the provider as origin.)
+		this.earlyEdits.receive(noteId, update);
 		Y.applyUpdate(e.doc, update, e.provider);
 		const flush = e.pendingFlush;
 		// Left set until it settles (the listener clears it, also on failure): a
@@ -1560,7 +1639,10 @@ export class ProviderRegistry {
 	 *  merge would write over (`MergeGuard`). Throws when it does, so no caller
 	 *  reads a refused merge as one that needed no work. */
 	private async keepDiskEdit(noteId: string, e: Entry, epoch: number): Promise<Entry> {
-		if (!(await this.mergeGuard?.keepDiskEdit(noteId)))
+		const kept = await during(this.meeting, noteId, async () =>
+			this.mergeGuard?.keepDiskEdit(noteId),
+		);
+		if (!kept)
 			throw new Error(`remote update refused for ${noteId}: disk holds an edit kept nowhere`);
 		if (epoch !== this.epoch) throw new NoteDestroyedError(noteId);
 		// Freed while idle during the capture: load it again.
@@ -1885,6 +1967,8 @@ export class ProviderRegistry {
 		// decode (a whole STEP2 update) for every other frame.
 		const peer = this.resendIds.has(noteId) ? readHandshakeFrame(frameB64) : null;
 		if (peer?.step === 2) e.peerDeletes = peer.deletes;
+		const update = this.earlyEdits.has(noteId) ? updateInFrame(frameB64) : null;
+		if (update) this.earlyEdits.receive(noteId, update);
 		e.provider.receive(frameB64);
 		if (peer?.step === 1) this.ackIfPeerCovers(noteId, e, peer.vector);
 	}
@@ -2000,6 +2084,7 @@ export class ProviderRegistry {
 	 *  outlives the socket. */
 	setConnected(connected: boolean): void {
 		this.connected = connected;
+		if (!connected) this.caughtUp = false;
 		for (const e of this.entries.values()) e.provider.setConnected(connected);
 	}
 
@@ -2169,9 +2254,66 @@ export class ProviderRegistry {
 	 *  data-loss class ("moving between files, only some make it"). */
 	closeDoc(noteId: string): void {
 		const e = this.entries.get(noteId);
-		// A write still running or waiting needs the doc: closing now would drop it.
-		if (e?.lifetime.active && !e.pendingFlush && e.provider.isFullySynced())
+		// A write or an edit still on its way needs the doc: closing now would drop it.
+		if (
+			e?.lifetime.active &&
+			!e.pendingFlush &&
+			!this.inUse.has(noteId) &&
+			e.provider.isFullySynced()
+		)
 			void this.destroy(noteId, false);
+	}
+
+	/** File edits taken in before this device had the server's changes. */
+	private readonly earlyEdits = new EarlyEdits();
+	/** This device has seen every server change since it last connected. */
+	private caughtUp = false;
+
+	/** Notes with a server update waiting while the file's edit is taken in. */
+	private readonly meeting = new Map<string, number>();
+
+	/** May the server have a change of this note that the doc lacks? */
+	private awaitsNews(noteId: string): boolean {
+		return (
+			!this.caughtUp || this.meeting.has(noteId) || this.opts.serverChanged?.(noteId) === true
+		);
+	}
+
+	/** A complete catch-up ended. Only notes still `waiting` for the server's
+	 *  state can yet meet changes made before it. */
+	markCaughtUp(waiting: (noteId: string) => boolean): void {
+		if (!this.connected) return;
+		this.caughtUp = true;
+		this.earlyEdits.keepOnly(waiting);
+	}
+
+	/** The note's doc has the server's state, and its file has been written. */
+	dropEarlyEdit(noteId: string): void {
+		this.earlyEdits.drop(noteId);
+	}
+
+	/** Free a closed note's doc whose edits are stored, sent or not: they are in
+	 *  IndexedDB, and on the resend list until the server acks them. A doc in an
+	 *  open room is freed when that closes (`closeDoc`). */
+	freeStored(noteId: string): void {
+		const e = this.entries.get(noteId);
+		// Still loading: someone is waiting for it, and would get an error.
+		if (!e?.loaded || e.pendingFlush || this.enrolledIds.has(noteId)) return;
+		if (this.inUse.has(noteId)) this.freeLater.add(noteId);
+		else void this.destroy(noteId, false);
+	}
+
+	/** Notes whose doc is taking in a file's edit: freeing it would drop that. */
+	private readonly inUse = new Map<string, number>();
+	/** Notes to free once that is done. */
+	private readonly freeLater = new Set<string>();
+
+	private async keepLoaded<T>(noteId: string, run: () => Promise<T>): Promise<T> {
+		try {
+			return await during(this.inUse, noteId, run);
+		} finally {
+			if (!this.inUse.has(noteId) && this.freeLater.delete(noteId)) this.freeStored(noteId);
+		}
 	}
 
 	/** No LRU eviction — the doc is persistent; protect/unprotect are no-ops. */
@@ -2375,6 +2517,7 @@ export class ProviderRegistry {
 		if (clearData) {
 			this.trackResend(noteId, false);
 			this.takenIn.delete(noteId);
+			this.earlyEdits.drop(noteId);
 		}
 		const e = this.entries.get(noteId);
 		// A pending acked mark is snapshotted NOW (the sync head of
@@ -2412,6 +2555,7 @@ export class ProviderRegistry {
 		this.removedAtSeq.clear();
 		this.removedAtPath.clear();
 		this.takenIn.clear();
+		this.earlyEdits.clear();
 		this.removed.clear(); // fresh stack — tombstones do not outlive a teardown
 		// Enrollments for never-materialized docs (enroll raced a teardown) have
 		// no entries key above; a fresh stack starts with none either way.

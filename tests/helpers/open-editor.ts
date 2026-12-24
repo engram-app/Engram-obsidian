@@ -30,6 +30,8 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 		openLoads: d.engine,
 		isLoadUndecided: (id: string) => d.engine.isLoadUndecided(id),
 		openUndecided: (id: string, e: any) => d.engine.openUndecided(id, e),
+		keepFileEdit: (id: string) => d.engine.keepFileEdit?.(id) ?? Promise.resolve(null),
+		editorSettled: (id: string) => d.engine.editorSettled?.(id),
 		keepConflictCopy: (p: string, text: string) => d.engine.keepConflictCopy(p, text),
 		restoreLocalText: (p, text) => d.engine.restoreLocalText(p, text),
 	} as any);
@@ -62,7 +64,11 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 		panes.add(x);
 		return x;
 	};
-	return { views, open, end: () => setLiveBindingCoordinator(null) };
+	/** Obsidian keeps a renamed file's editor open, on the file's new path. */
+	const moved = (from: string, to: string) => {
+		for (const x of [...panes]) if (x.path === from) x.moveTo(to);
+	};
+	return { views, open, moved, end: () => setLiveBindingCoordinator(null) };
 }
 
 function pane(d: Vault, path: string, onSave: () => void, onClose: () => void) {
@@ -134,6 +140,12 @@ function pane(d: Vault, path: string, onSave: () => void, onClose: () => void) {
 			change([{ from, to: ed.text.length - tail, insert }], undefined, false);
 		},
 		poke: () => update([], ed.text),
+		moveTo(to: string) {
+			path = to;
+			self.path = to;
+			info.file.path = to;
+			self.poke();
+		},
 		close() {
 			self.save();
 			onClose();

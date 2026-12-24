@@ -5,7 +5,7 @@ import { diff_match_patch } from "diff-match-patch";
 import { isMarkdownPath } from "../../file-kind";
 import { isVaultPath } from "../../vault-path";
 import { splitFrontmatter } from "../frontmatter-codec";
-import { merge3 } from "../lca-merge";
+import { mergeSure } from "../lca-merge";
 import { toLf } from "../line-endings";
 import { type CmChangeSpec, textDiffToChangeSpec } from "./cm-yjs-bridge";
 
@@ -202,7 +202,9 @@ export function decideReconcile(
 		// DELETE that remote content. Merge instead: replay only the typed hunks
 		// onto the doc and converge both sides on the result.
 		if (base !== null && base !== docText) {
-			const merged = mergeTypedEdits(base, editorText, docText);
+			// A typed hunk at the end of the note may not find its place by context.
+			const merged =
+				mergeTypedEdits(base, editorText, docText) ?? mergeSure(base, editorText, docText);
 			if (merged !== null) {
 				return {
 					kind: "merge",
@@ -226,7 +228,7 @@ export function decideReconcile(
  *  opened plus any keystrokes queued since). `base` is the text both descend
  *  from (`SyncEngine.loadMergeBase`), or null when none is provable.
  *
- *  Same outcomes as the idle adopt: identical is synced, a clean `merge3` from
+ *  Same outcomes as the idle adopt: identical is synced, a sure merge (`mergeSure`) from
  *  the base converges both sides, anything else is ONE conflict (the caller
  *  keeps the editor's text in a copy and the note takes the server's). Never
  *  the two-way forward `decideReconcile` falls back to, which deletes server
@@ -238,12 +240,12 @@ export function decideLoadedReconcile(
 ): Exclude<ReconcileAction, { kind: "defer" }> | { kind: "conflict" } {
 	if (editorText === docText) return { kind: "noop" };
 	if (base === null) return { kind: "conflict" };
-	const merged = merge3(base, editorText, docText);
-	if (!merged.clean) return { kind: "conflict" };
+	const merged = mergeSure(base, editorText, docText);
+	if (merged === null) return { kind: "conflict" };
 	return {
 		kind: "merge",
-		toDoc: textDiffToChangeSpec(docText, merged.text),
-		toEditor: textDiffToChangeSpec(editorText, merged.text),
+		toDoc: textDiffToChangeSpec(docText, merged),
+		toEditor: textDiffToChangeSpec(editorText, merged),
 	};
 }
 

@@ -36,7 +36,17 @@ type WiringSyncEngine = Pick<
 	| "adoptResetLineage"
 	| "readLineageAdoptState"
 > &
-	Partial<Pick<SyncEngine, "isLoadUndecided" | "settleUndecided" | "serverHoldsNote">>;
+	Partial<
+		Pick<
+			SyncEngine,
+			| "isLoadUndecided"
+			| "settleUndecided"
+			| "serverHoldsNote"
+			| "editAwaitsServer"
+			| "serverChanged"
+			| "baselineDiffers"
+		>
+	>;
 
 /** How often the structural invariants are swept. Cheap (set arithmetic over
  *  in-memory state), so this is about log volume, not CPU. */
@@ -397,7 +407,7 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			// A closed note's first server state: disk may hold input the load
 			// gate held, so the write merges it in (or keeps a copy), never over it.
 			const loaded = firstLoad && !deps.isBound(path) ? noteId : undefined;
-			return (await syncEngine.flushFromCrdt(path, content, loaded)) === false
+			return (await syncEngine.flushFromCrdt(path, content, loaded, noteId)) === false
 				? false
 				: undefined;
 		},
@@ -412,7 +422,18 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		// may be sent, but the server has the text (#833).
 		serverHolds: (noteId) =>
 			deps.canSendLive?.(noteId) === true || syncEngine.serverHoldsNote?.(noteId) === true,
-		loadUndecided: (noteId) => syncEngine.isLoadUndecided?.(noteId) === true,
+		loadUndecided: (noteId) =>
+			syncEngine.isLoadUndecided?.(noteId) === true ||
+			syncEngine.editAwaitsServer?.(noteId) === true,
+		serverChanged: (noteId) => {
+			if (syncEngine.serverChanged?.(noteId) !== true) return false;
+			const path = noteIdMap.pathForId(noteId);
+			return path === null || !deps.isBound(path); // an open note's room has it live
+		},
+		baselineDiffers: (noteId, text) => {
+			const path = noteIdMap.pathForId(noteId);
+			return path !== null && syncEngine.baselineDiffers?.(path, text) === true;
+		},
 		onAwaitingServer: (noteId) => void syncEngine.loadServerState(noteId),
 		onPersistError: (noteId, err) => {
 			rlog().warn(

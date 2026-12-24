@@ -1,6 +1,6 @@
 # Catch-up convergence (missed-delivery healing)
 
-_Last verified: 2026-10-03_
+_Last verified: 2026-12-23_
 
 Why a missed CRDT delivery used to be missed forever, and the rules the healing path must keep. The transport has been rewritten twice since the original fix (2026-07: CRDT-authoritative rewire, which removed the per-open `verifyConvergenceOnOpen`; then the REST-converge purge, which deleted `api.getUpdates`/`postUpdate`). The reasoning below survived; for current mechanism read the docstrings around `catchupViaSocket`, `socketConverge` and `commitCrdtConvergence` in `src/sync.ts`.
 
@@ -19,10 +19,39 @@ File-open is a pure local bind. Missed deliveries are healed by socket vault-cat
 A healing write is itself a write and needs the same staleness and dirtiness discipline as a push. Each rule shipped after a real failure:
 
 1. **Seed-only CAS base.** A note received only over CRDT has no `base_hash`, so a later fallback push bypasses the CAS gate and erases server edits. Seed `serverHash`/`version` from the event gated on `prior?.serverHash === undefined` (no base yet, NOT "file exists", because the room delivery races the file onto disk). Never advance a real base: stamping the announced hash over it marks the note converged before the body lands and defeats every recovery path.
-2. **Dirty guard before backfill.** "Server moved" is not enough. If the LOCAL file also diverged from the last-synced hash it is a genuine conflict, and a backfill silently erases the unpushed local edit. Both diverged falls through to the conflict flow.
+2. **Dirty guard before backfill.** "Server moved" is not enough. If the LOCAL file also diverged from the last-synced hash a backfill silently erases the unpushed local edit. Both diverged (#835), there are two cases:
+   - **The edit is only in the file.** When the row's text shows a sure merge (`mergesWithRow`), the edit WAITS in the file (`editAwaitsServer`) until the server's state is in the doc; the write behind that takes it in with `mergeSure` on the server's text. Whoever would replace the file's text meanwhile asks one question first, `isKeptElsewhere` (does the doc or a copy have it?): a write (`takeInUnseen`), an editor about to show the doc's text (`keepFileEdit`, asked when it attaches) and a delete (`shouldKeepDriftCopy`). An editor that has asked but is not live yet (`openingEditors`) does not send what is typed, so its autosave is not recorded as synced text until `editorSettled`. New code that replaces the file's text must ask it too. No server text within `CONVERGENCE_HOLD_MS` of the FIRST row: a copy, then the push.
+   - **The edit is in the doc already** (the startup check, a push before the socket joined, an opened editor, a save while offline). The server's change then meets it as concurrent character changes, and where paragraphs moved those mix into text neither device had. So a file edit taken in before the device has caught up is remembered (`src/crdt/early-edits.ts`), and each write after a server change first asks `keptBothSides`, which judges the text the doc really has: two texts that are alike do not mean that their characters are (a line taken out and typed again is a new one). A mix gets a copy of the local text. Every server update goes to `EarlyEdits.receive` as it came, right before `Y.applyUpdate` (two places: `applyRemoteUpdate`, `receiveNow`; a new one must do it too). Yjs's own `update` event leaves out deletions the doc already had, and does not fire when that is all. When the server may have had our edit already (`mayHoldOurs`), its deletions include ours and nobody can tell which the other device made too: then text changed right where we deleted, or a line that both may have moved, counts as a mix. In memory only: after a restart the row leg copies instead of merging (`mergeBaseOf`), unless a push already moved the baseline.
+
+   `mergeSure` is THE three-way merge: it refuses overlaps, and clean merges that may still be wrong (a paragraph stands twice, or one side's words went to another line). No merge base, or a base that is not the recorded baseline (`baseIsStale`: the vault folder was restored to an older state, the doc and its base in IndexedDB were not): a copy.
+
+   A row with recorded hash 0 is a row, not "no row": the file may hold an edit (`needsColdReconcile`), but nothing shows what it was made from (`baselineUnknown`), so that edit gets a copy at the row and when the note is opened. The startup check still merges it from the stored merge base, as before #835.
 3. **Re-check identity after every await before writing.** `materializeRelocated` is unawaited and races the pull's id-keyed move; a stale old-path upsert re-created a tombstoned file, whose modify event re-pushed it under a FRESH mint (server-side path resurrection). Re-check id to path after the `projectedText` await, immediately before the write. `flushFromCrdt` has no identity guard and fails open.
+   A write is tied to its note and its file, not to its path (`WriteTry.id`, `WriteTry.file`): a remote rename moves the id and the row first and the file later, a local one the file first. `rowPathOf` finds the row of a file, and `fileOnItsWay` the file of a note whose rename still runs; a write there must not make a second file. A file whose note has one at its new path (`isOldCopy`) is neither written nor pushed.
 4. **A bound editor is the sole writer.** Never write disk under a live-bound note; divergence there forces a reset+enroll re-handshake.
 5. **Never record a hash or seq for bytes you did not apply.** See `crdt-empty-placeholder-cold-rooms.md`.
+
+A push reads the file with its baseline (`readWithBaseline`): text read before a write of the server's text, merged from the base after it, reads as the user taking the server's words out. An edit the doc took in without a row (the startup check) is the base of the next one (`diskBaseFor`), or its lines come in twice.
+
+## Who may replace, move or remove a note's file, or drop its row
+
+The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
+
+| Step | Does it ask? |
+|---|---|
+| `tryCrdtWrite`, `replaceKeepingEdits` (every write of server text) | Yes, through `takeInUnseen`. The write itself (`replaceIfStill`) replaces only the text that was asked about |
+| `keepUnpushedEditOnMove`, `growCopy` | No need: `replaceIfStill` on a text they merged, or a copy nobody touched |
+| `restoreLocalText` | No need: it writes the user's own text back |
+| Delete in the feed or live, note missing from the manifest | Yes, `shouldKeepDriftCopy`. An edit already merged into the doc also counts until the server has confirmed it (`unsent` on the row, `holdsUnsentEdit`): the row is at its baseline then. A save after that question gets its own copy for the two deletes (`readBeforeDelete`); for the manifest it does not, as before #835 |
+| `putAwayOldCopy`, `sweepPendingOrphans` (old copy of a moved note) | They ask `keepText`: is this text synced, or in the note? If not, a copy. `trashKeeping` rereads the file, again after each copy, until it stays the same. Only a save during the trash call itself is missed; it is in the trash |
+| `resolveStuckMove` | No need: it always makes a copy when the texts differ |
+| `moveIfIdRelocated`, fallback after a failed rename | Asks `keepText`, but after the trash. A save in between is lost, as before #835 |
+| `pushFile`, server says `recently_deleted` | No. The edit goes to the trash with the file, as before #835 |
+| Wipe before a full pull | No: the user chose it |
+| `renamePath`, `rekeyMoved` | No need: the row moves with its baseline and `unsent`. The caller lets a running write end first (`moveIfIdRelocated`), or the write follows its file |
+| `dropPath` | Only after the file is gone or put away, or for a note that is uploaded anew (`resendUnprovenNotes`) |
+
+`tests/waiting-edit-moves-random.test.ts` runs these against each other in random order. A new step belongs in its list.
 
 ## Gotchas
 
