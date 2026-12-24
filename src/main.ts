@@ -41,7 +41,7 @@ import { NoteIdMap } from "./crdt/note-id-map";
 import type { ProviderRegistry } from "./crdt/provider-registry";
 import { ensureDocSchema } from "./crdt/schema";
 import { type CrdtWiring, createCrdtWiring } from "./crdt/wiring";
-import { makeCrdtOpSend, NotesCapGate } from "./crdt-op-dispatch";
+import { makeCrdtOpSend, NotesCapGate, planLimitOf } from "./crdt-op-dispatch";
 import { type CrdtOp, CrdtOpQueue, makeDropReporter } from "./crdt-op-queue";
 import { createDebugApi, installDebugApi, uninstallDebugApi } from "./debug-api";
 import { destroyDevLog, devLog, initDevLog } from "./dev-log";
@@ -894,9 +894,9 @@ export default class EngramSyncPlugin extends Plugin {
 					return rlog().anomaly("crdt", "crdt_op_dropped_vault_changed", counts);
 			}
 		});
-		// One gate for the whole plugin: a single notes_cap_reached pauses every
-		// row-adding create, direct and queued. The user is told once per reset
-		// (plan change), not on each 10 min probe.
+		// One gate for the whole plugin: a single plan-limit refusal holds every
+		// create it covers, direct and queued. The user is told once, not on each
+		// 10 min probe.
 		const notesCapGate = new NotesCapGate(
 			() => Date.now(),
 			(reason) => {
@@ -904,7 +904,7 @@ export default class EngramSyncPlugin extends Plugin {
 					new LimitExceededError(
 						reason,
 						null,
-						reason === "folders_cap_reached" ? "folders_cap" : "notes_cap",
+						planLimitOf(reason) === "notes" ? "notes_cap" : "folders_cap",
 						null,
 						null,
 					),

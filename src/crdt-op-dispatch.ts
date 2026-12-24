@@ -34,6 +34,7 @@ import { rateLimitWaitMs } from "./backoff";
 import type { GenesisOutcome } from "./channel";
 import type { CrdtOp, SendResult } from "./crdt-op-queue";
 import { clampRetryAfterMs } from "./error-util";
+import { parentFolder } from "./folder-ops";
 
 /** Server reasons where a retry cannot succeed. remove the op (surfaced).
  *  recently_deleted is TERMINAL for creates (review finding 1): the path was
@@ -65,21 +66,72 @@ export function isNameTaken(reason: string | null | undefined): boolean {
 	return !!reason && NAME_TAKEN_REASONS.has(reason);
 }
 
-/** Server reasons that are TRANSIENT plan limits: the user can clear them (free
- *  a note, upgrade). Retry (bounded) AND surface to the user, never drop after
- *  one attempt like a terminal reason. */
-export const LIMIT_REASONS: ReadonlySet<string> = new Set([
-	"notes_cap_reached",
-	"folders_cap_reached",
+/** What a plan limit holds back: new notes, everything in a new folder, or
+ *  new empty folders alone. */
+export type PlanLimit = "notes" | "folders" | "emptyFolders";
+
+/** THE map from a wire reason to the plan limit it names. The socket says
+ *  `*_reached`, REST 402s say `*_exceeded`, and `POST /folders` answers 422
+ *  `folder_limit`. These are TRANSIENT: the user can clear them (free a note,
+ *  delete a folder, upgrade), so the file is held and sent again, never dropped
+ *  like a terminal reason.
+ *
+ *  `folder_limit` holds empty folders only: a server from before the limit
+ *  covered every folder sends it too, and still takes notes in new folders. */
+const PLAN_LIMITS: ReadonlyMap<string, PlanLimit> = new Map([
+	["notes_cap_reached", "notes"],
+	["notes_cap_exceeded", "notes"],
+	["folders_cap_reached", "folders"],
+	["folders_cap_exceeded", "folders"],
+	["folder_limit", "emptyFolders"],
 ]);
 
-/** How long one notes_cap_reached reject pauses EVERY create. */
+export function planLimitOf(reason: string | null | undefined): PlanLimit | undefined {
+	return reason ? PLAN_LIMITS.get(reason) : undefined;
+}
+
+/** How long one plan-limit reject holds what it refused. */
 export const NOTES_CAP_HOLD_MS = 10 * 60 * 1000;
 
 /** First hold after a failed create (create_failed, rate_limited, timeout,
  *  transport). Doubles per failed probe up to CREATE_BACKOFF_MAX_MS. */
 export const CREATE_BACKOFF_BASE_MS = 30 * 1000;
 export const CREATE_BACKOFF_MAX_MS = 10 * 60 * 1000;
+
+/** One plan limit's hold: runs `holdMs` per refusal, and tells the user once
+ *  until `forget`. */
+class LimitHold {
+	private until = 0;
+	told = false;
+
+	constructor(
+		private readonly now: () => number,
+		private readonly holdMs: number,
+	) {}
+
+	active(): boolean {
+		return this.now() < this.until;
+	}
+
+	/** Start (or restart) the hold. True when the user was not told yet. */
+	trip(): boolean {
+		this.until = this.now() + this.holdMs;
+		const first = !this.told;
+		this.told = true;
+		return first;
+	}
+
+	/** Over, but a fresh refusal is no news. */
+	end(): void {
+		this.until = 0;
+	}
+
+	/** Over, and a fresh refusal is told again. */
+	forget(): void {
+		this.until = 0;
+		this.told = false;
+	}
+}
 
 /**
  * Vault-wide breaker for the plan note cap. The cap belongs to the ACCOUNT, not
@@ -107,13 +159,16 @@ export const CREATE_BACKOFF_MAX_MS = 10 * 60 * 1000;
  * first acked create reopens it. A single push of a note the user just
  * created or edited is never held (`isCapClosed`): it is the probe.
  *
- * And the FOLDER cap: a note refused because its folder would be a new one
- * holds only notes in folders the server does not have (`holdsFolder`). Every
- * other new note still goes.
+ * And the FOLDER cap, per vault: a note or file refused because its folder
+ * would be a new one holds only what sits in folders the server does not have
+ * (`holdsFolder`). Everything else still goes. Deleting a note frees no folder,
+ * so only `folderFreed`, `resetFolders` or the clock ends it, and the user is
+ * told again only after something refused got in (`folderAccepted`).
  */
 export class NotesCapGate {
-	private closedUntil = 0;
-	private notified = false;
+	private readonly notes: LimitHold;
+	private readonly folders: LimitHold;
+	private readonly emptyFolders: LimitHold;
 	private backoffUntil = 0;
 	private backoffMs = 0;
 	private windowStart = 0;
@@ -121,18 +176,21 @@ export class NotesCapGate {
 	private windowEscalated = false;
 	/** End of a hold whose length the SERVER named (`retry_after_ms`). */
 	private namedUntil = 0;
-	private foldersUntil = 0;
-	private foldersNotified = false;
-	private foldersThen: ReadonlySet<string> = new Set();
-	/** The folders the server has, ancestors included. Read once per folder-cap
-	 *  refusal. Set by the engine. */
-	serverFolders: () => ReadonlySet<string> = () => new Set();
+	/** Whether the server has `folder`, as far as this device knows right now.
+	 *  Set by the engine; O(1). */
+	hasFolder: (folder: string) => boolean = () => false;
+	/** The server refused to make `folder`. Set by the engine. */
+	onFolderRefused: (folder: string) => void = () => {};
 
 	constructor(
 		private readonly now: () => number,
 		private readonly onTrip?: (reason: string) => void,
-		private readonly holdMs = NOTES_CAP_HOLD_MS,
-	) {}
+		holdMs = NOTES_CAP_HOLD_MS,
+	) {
+		this.notes = new LimitHold(now, holdMs);
+		this.folders = new LimitHold(now, holdMs);
+		this.emptyFolders = new LimitHold(now, holdMs);
+	}
 
 	/** Closed for BULK creates: the cap, or the create backoff. */
 	isClosed(): boolean {
@@ -152,7 +210,7 @@ export class NotesCapGate {
 
 	/** Closed by the plan note cap alone. What a single user push checks. */
 	isCapClosed(): boolean {
-		return this.now() < this.closedUntil;
+		return this.notes.active();
 	}
 
 	/** `noteId`'s create was refused by the server for a retryable reason.
@@ -195,35 +253,62 @@ export class NotesCapGate {
 		this.windowIds.clear();
 	}
 
-	/** Held by the folder cap: a note in `folder` would need a new folder. */
+	/** Held by the folder cap: a note or file in `folder` needs a new folder. */
 	holdsFolder(folder: string): boolean {
-		return folder !== "" && this.now() < this.foldersUntil && !this.foldersThen.has(folder);
+		return folder !== "" && this.folders.active() && !this.hasFolder(folder);
 	}
 
-	trip(reason: string): void {
-		if (reason === "folders_cap_reached") {
-			this.foldersUntil = this.now() + this.holdMs;
-			this.foldersThen = this.serverFolders();
-			if (this.foldersNotified) return;
-			this.foldersNotified = true;
-			this.onTrip?.(reason);
-			return;
-		}
-		this.closedUntil = this.now() + this.holdMs;
-		if (this.notified) return;
-		this.notified = true;
-		this.onTrip?.(reason);
+	/** Held by the folder cap: `folder` as an empty folder of its own. */
+	holdsEmptyFolder(folder: string): boolean {
+		return this.foldersHeld() && !this.hasFolder(folder);
 	}
 
+	/** Whether the folder cap holds anything back. */
+	foldersHeld(): boolean {
+		return this.folders.active() || this.emptyFolders.active();
+	}
+
+	/** The server refused something with `reason`; `folder` is the one it would
+	 *  have had to make. A reason that is no plan limit does nothing. */
+	trip(reason: string, folder = ""): void {
+		const limit = planLimitOf(reason);
+		if (!limit) return;
+		if (limit !== "notes" && folder) this.onFolderRefused(folder);
+		const first = this[limit].trip();
+		// "Notes and files in new folders" was said already: it covers this.
+		if (first && !(limit === "emptyFolders" && this.folders.told)) this.onTrip?.(reason);
+	}
+
+	/** A note was freed. The server keeps the folder it was in. */
 	open(): void {
-		this.closedUntil = 0;
-		this.notified = false;
-		this.foldersUntil = 0;
-		this.foldersNotified = false;
+		this.notes.forget();
+	}
+
+	/** A folder was freed, so what waits may fit. True when anything waited. */
+	folderFreed(): boolean {
+		const held = this.foldersHeld();
+		this.folders.end();
+		this.emptyFolders.end();
+		return held;
+	}
+
+	/** A folder refused before got in: the next refusal is news. Not while a
+	 *  hold runs: that is a create sent before the refusal. */
+	folderAccepted(): void {
+		if (this.foldersHeld()) return;
+		this.folders.forget();
+		this.emptyFolders.forget();
+	}
+
+	/** The folder cap is another vault's now. */
+	resetFolders(): void {
+		this.folders.forget();
+		this.emptyFolders.forget();
 	}
 
 	reset(): void {
 		this.open();
+		this.resetFolders();
 		this.createAcked();
 	}
 }
@@ -454,8 +539,15 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 			return "ok";
 		} catch (err) {
 			const reason = crdtOpFailureReason(err);
-			if (reason && LIMIT_REASONS.has(reason)) {
-				hooks.capGate?.trip(reason);
+			const limit = planLimitOf(reason);
+			if (reason && limit) {
+				// The folder cap is per vault: this refusal says nothing about the
+				// vault that is open now.
+				if (limit !== "notes" && vaultSwitched()) {
+					limitSurfaced.delete(op.id);
+					return "ok";
+				}
+				hooks.capGate?.trip(reason, parentFolder(path));
 				if (!limitSurfaced.has(op.id)) {
 					limitSurfaced.add(op.id);
 					hooks.onLimit?.(op, reason); // tell the user, once

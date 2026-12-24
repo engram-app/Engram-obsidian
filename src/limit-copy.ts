@@ -29,10 +29,14 @@ function table(): Record<string, string> {
 		notes_cap_reached: t("Note limit reached. Upgrade to keep adding notes."),
 		// A new folder past the plan's folder limit: 402 and socket variants.
 		folders_cap_exceeded: t(
-			"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.",
+			"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.",
 		),
 		folders_cap_reached: t(
-			"Folder limit reached. Notes in new folders stay on this device. Delete folders or upgrade.",
+			"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.",
+		),
+		// `POST /folders` refusing an empty folder (422).
+		folder_limit: t(
+			"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.",
 		),
 		// Do NOT name a tier here. `vaults_cap` is per-tier (Free 1, Starter 10,
 		// Pro unlimited), so hardcoding "Free" told a Starter user at 10 vaults
