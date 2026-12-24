@@ -28,7 +28,7 @@ import { makeCrdtOpSend } from "../src/crdt-op-dispatch";
 import { type CrdtOp, CrdtOpQueue } from "../src/crdt-op-queue";
 import { fnv1a, reconcileColdStart, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
-import { roomAnswer } from "./helpers/room-device";
+import { roomReplies } from "./helpers/room-device";
 import { mulberry32 } from "./sim/prng";
 
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -73,7 +73,7 @@ class Server {
 		const row = this.rows.get(id);
 		if (!row) {
 			const made = this.put(id, path, "");
-			if (b64) roomAnswer(made.doc, b64);
+			if (b64) roomReplies(made.doc, b64);
 			return { docId: id, seeded: true, genesisOutcome: "stored" as const };
 		}
 		if (row.path !== path) {
@@ -88,7 +88,7 @@ class Server {
 		const before = Y.encodeStateAsUpdate(row.doc);
 		const copy = new Y.Doc();
 		Y.applyUpdate(copy, before);
-		if (b64) roomAnswer(copy, b64);
+		if (b64) roomReplies(copy, b64);
 		const same =
 			b64 !== undefined &&
 			Buffer.from(Y.encodeStateAsUpdate(copy)).equals(Buffer.from(before));
@@ -242,7 +242,7 @@ function start(server: Server, kept: Kept, prefix: string, wait: () => number, u
 	const index = new IndexRoom({
 		send: (b64) => {
 			if (!life.up || life.over) return false;
-			for (const back of roomAnswer(server.index, b64)) deliver(() => index.receive(back));
+			for (const back of roomReplies(server.index, b64)) deliver(() => index.receive(back));
 			return true;
 		},
 	});
@@ -263,7 +263,7 @@ function start(server: Server, kept: Kept, prefix: string, wait: () => number, u
 			if (!life.up || life.over) return false;
 			const row = server.rows.get(id);
 			if (!row) return true;
-			for (const back of roomAnswer(row.doc, b64))
+			for (const back of roomReplies(row.doc, b64))
 				deliver(() => wiring.onCrdtMessage(id, back, 0));
 			if (onStored) deliver(onStored); // not on trees from before #818
 			return true;
@@ -316,7 +316,7 @@ function start(server: Server, kept: Kept, prefix: string, wait: () => number, u
 			ask(() => {
 				const row = server.rows.get(id);
 				if (!row) throw new Error("not_found");
-				roomAnswer(row.doc, b64);
+				roomReplies(row.doc, b64);
 				return { head: server.hash(id) };
 			}),
 	} as any);

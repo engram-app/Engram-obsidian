@@ -19,6 +19,7 @@ import { NoteIdMap } from "../src/crdt/note-id-map";
 import type { ProviderRegistry as CrdtManager } from "../src/crdt/provider-registry";
 import { makeCrdtOpSend, NOTES_CAP_HOLD_MS, NotesCapGate } from "../src/crdt-op-dispatch";
 import { type CrdtOp, CrdtOpQueue, type DropReason } from "../src/crdt-op-queue";
+import { ExplicitFolders } from "../src/explicit-folders";
 import { LimitExceededError } from "../src/limit-error";
 import { destroyRemoteLog, initRemoteLog } from "../src/remote-log";
 import { SyncEngine } from "../src/sync";
@@ -887,5 +888,96 @@ describe("vault at the plan folder cap: releasing the hold", () => {
 			now += NOTES_CAP_HOLD_MS;
 		}
 		expect([...h.server.paths()]).toEqual(["One/a.md"]);
+	});
+});
+
+describe("a folder freed by a broadcast (real sweep)", () => {
+	const flush = async () => {
+		for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+	};
+	const setup = async () => {
+		const gate = new NotesCapGate(() => 0);
+		const api = makeApi({
+			listExplicitFolders: async () => {
+				await new Promise((r) => setTimeout(r, 5));
+				return [];
+			},
+		});
+		const h = harness(["New/a.md", "Old/slow.md"], { capGate: gate, api });
+		// Without a list the engine skips the re-read, and nothing is awaited.
+		h.engine.explicitFolders = new ExplicitFolders(
+			{ read: async () => "[]", write: async () => {}, exists: async () => false } as any,
+			"folders.json",
+		);
+		(h.engine as any).stampSyncedRow("Old/seed.md", { hash: 1, version: 1, serverNote: true });
+		const s = { room: false, refused: 0, release: () => {} };
+		const slow = new Promise<void>((r) => {
+			s.release = r;
+		});
+		h.server.channel.crdtCreate = async (id, path) => {
+			if (path === "Old/slow.md") await slow;
+			else if (!s.room) {
+				s.refused++;
+				throw new Error('request failed: {"reason":"folders_cap_reached","limit":1}');
+			}
+			h.server.created.set(id, path);
+			return { docId: id, seeded: false, genesisOutcome: null };
+		};
+		await h.join();
+		return { h, gate, s };
+	};
+
+	test("sends the held note once a push that was running ends", async () => {
+		const { h, gate, s } = await setup();
+		const push = h.engine.pushModifiedFiles();
+		await flush();
+		expect(gate.holdsFolder("New")).toBe(true);
+		s.room = true;
+		await h.engine.resyncFolders({ op: "delete", folder: "Spare" });
+		s.release();
+		await push;
+		h.time.advance(5_000);
+		await flush();
+		expect(h.server.paths().has("New/a.md")).toBe(true);
+	});
+
+	test("deletes that free nothing do not cost a sweep each", async () => {
+		const { h, s } = await setup();
+		s.release();
+		await h.engine.pushModifiedFiles();
+		s.refused = 0;
+		for (let i = 0; i < 20; i++) {
+			await h.engine.resyncFolders({ op: "delete", folder: `S${i}` });
+			await flush();
+		}
+		expect(s.refused).toBeLessThanOrEqual(2);
+	});
+
+	test("a freed folder's sweep leaves the one a server-named wait armed", async () => {
+		const { h, gate, s } = await setup();
+		const push = h.engine.pushModifiedFiles();
+		await flush();
+		await h.engine.resyncFolders({ op: "delete", folder: "Spare" });
+		(h.engine as any).sweepWhenNamedHoldEnds(60_000);
+		s.release();
+		await push;
+		h.time.advance(5_000); // refused again: no room yet
+		await flush();
+		expect(gate.holdsFolder("New")).toBe(true);
+		gate.resetFolders();
+		s.room = true;
+		h.time.advance(55_000);
+		await flush();
+		expect(h.server.paths().has("New/a.md")).toBe(true);
+	});
+
+	test("a broadcast for the old vault does not end the new vault's hold", async () => {
+		const { h, gate } = await setup();
+		const resync = h.engine.resyncFolders({ op: "delete", folder: "Spare" });
+		await h.engine.resetForVaultChange();
+		gate.trip("folders_cap_reached", "New");
+		const freed = spyOn(gate, "folderFreed");
+		await resync;
+		expect(freed).not.toHaveBeenCalled();
 	});
 });

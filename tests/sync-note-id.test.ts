@@ -104,9 +104,10 @@ function modelVaultFs(initial: Record<string, string>): {
 	const lookup = (pth: string) => present.get(pth) ?? null;
 	(mockApp.vault.getFileByPath as ReturnType<typeof mock>).mockImplementation(lookup);
 	(mockApp.vault.getAbstractFileByPath as ReturnType<typeof mock>).mockImplementation(lookup);
-	(mockApp.vault.cachedRead as ReturnType<typeof mock>).mockImplementation((f: TFile) =>
-		Promise.resolve(bodies.get(f.path) ?? ""),
-	);
+	for (const read of [mockApp.vault.cachedRead, mockApp.vault.read])
+		(read as ReturnType<typeof mock>).mockImplementation((f: TFile) =>
+			Promise.resolve(bodies.get(f.path) ?? ""),
+		);
 	(mockApp.vault.rename as ReturnType<typeof mock>).mockImplementation(
 		async (f: TFile, to: string) => {
 			if (present.has(to)) throw new Error(`File already exists: ${to}`);
@@ -182,6 +183,7 @@ beforeEach(() => {
 	(mockApi.getManifest as ReturnType<typeof mock>).mockReset().mockResolvedValue(null);
 	(mockApi.pushNote as ReturnType<typeof mock>).mockReset().mockImplementation(pushNoteResponse);
 	(mockApp.vault.cachedRead as ReturnType<typeof mock>).mockReset().mockResolvedValue("body");
+	(mockApp.vault.read as ReturnType<typeof mock>).mockReset().mockResolvedValue("body");
 	(mockApp.vault.getAbstractFileByPath as ReturnType<typeof mock>)
 		.mockReset()
 		.mockReturnValue(null);

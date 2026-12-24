@@ -34,26 +34,26 @@ afterEach(async () => {
 
 let runs = 0;
 
-/** Put a client's sync frame into the server's `doc`; the frames that go back.
- *  A syncStep1 gets a syncStep2 and a syncStep1, as y_ex answers. */
-export function roomAnswer(doc: Y.Doc, b64: string): string[] {
+/** The state a server holds for a note created with `text`. */
+export function genesisOf(text: string): Uint8Array {
+	const doc = new Y.Doc();
+	seedContentInto(doc, doc.getText(CONTENT_KEY), text, false);
+	return Y.encodeStateAsUpdate(doc);
+}
+
+/** The server's room: `server` applies a frame, and answers a syncStep1 with its
+ *  own syncStep2 and syncStep1, as y_ex does. */
+export function roomReplies(server: Y.Doc, b64: string): string[] {
 	const dec = decoding.createDecoder(fromB64(b64));
 	decoding.readVarUint(dec);
 	const reply = encoding.createEncoder();
 	encoding.writeVarUint(reply, 0);
-	const step = syncProtocol.readSyncMessage(dec, reply, doc, "client");
+	const step = syncProtocol.readSyncMessage(dec, reply, server, "client");
 	if (step !== syncProtocol.messageYjsSyncStep1) return [];
 	const step1 = encoding.createEncoder();
 	encoding.writeVarUint(step1, 0);
-	syncProtocol.writeSyncStep1(step1, doc);
+	syncProtocol.writeSyncStep1(step1, server);
 	return [reply, step1].map((frame) => toB64(encoding.toUint8Array(frame)));
-}
-
-/** The state a server holds for a note created with `text`. */
-function genesisOf(text: string): Uint8Array {
-	const doc = new Y.Doc();
-	seedContentInto(doc, doc.getText(CONTENT_KEY), text, false);
-	return Y.encodeStateAsUpdate(doc);
 }
 
 /** A device with one synced, closed note, and the server that holds it.
@@ -167,7 +167,7 @@ export async function device(
 			if (!net.up) return false;
 			setTimeout(() => net.up && onStored(), 1); // the reply to the frame itself
 			if (docId !== id) return true;
-			for (const out of roomAnswer(server, b64))
+			for (const out of roomReplies(server, b64))
 				setTimeout(() => net.up && wiring.onCrdtMessage(id, out, 0), 1);
 			return true;
 		},
@@ -240,12 +240,11 @@ export async function device(
 			if (!engine.needsColdReconcile(path, diskContent)) return;
 			if (engine.isLoadUndecided(id)) return void (await engine.settleUndecided(id));
 			await reconcileColdStart(
-				{ path, noteId: id, diskContent, reread: () => read(file) },
+				{ path, noteId: id, diskContent },
 				{
 					getText: (i) => reg.getText(i),
 					projectedText: (i) => reg.projectedText(i),
-					applyLocalEdit: (i, text, _hasLca, reread) =>
-						engine.foldColdEdit(file, i, text, reread ?? (() => read(file))),
+					applyLocalEdit: (i, text) => engine.foldColdEdit(file, i, text),
 				},
 				() => {},
 			);

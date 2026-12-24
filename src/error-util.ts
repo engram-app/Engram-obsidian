@@ -381,15 +381,24 @@ export function rateLimitOf(e: unknown, nowMs: number): { retryAfterMs?: number 
  *  ran and must not be counted as done (likewise "No vault found"). Current backends answer an absent
  *  attachment path with 200; the 404 reading is kept for older ones. */
 export function isAlreadyGone(e: unknown): boolean {
+	return statusOf(e) === 404 && !isVaultNotFound(e);
+}
+
+/** The server does not know the vault this request named (deleted, or another
+ *  account's): no request to it can succeed until the user picks a vault. */
+export function isVaultNotFound(e: unknown): boolean {
 	if (statusOf(e) !== 404) return false;
-	const error = errorBody(e).error;
-	return !(typeof error === "string" && VAULT_PLUG_404.some((m) => error.startsWith(m)));
+	const { error, code } = errorBody(e) as { error?: unknown; code?: unknown };
+	return (
+		code === "vault_not_found" ||
+		(typeof error === "string" && VAULT_PLUG_404.some((m) => error.startsWith(m)))
+	);
 }
 
 /** VaultPlug's 404 bodies (`{error: <message>}`, engram
  *  `lib/engram_web/plugs/vault_plug.ex`): an unknown or malformed vault id,
- *  and no default vault (`FrontendUrl.no_vault_message/0`). The server sends
- *  no stable code yet, so these strings are matched; pinned by a test. */
+ *  and no default vault (`FrontendUrl.no_vault_message/0`). Current servers also
+ *  send `code: "vault_not_found"`; the text is matched for older ones. */
 export const VAULT_PLUG_404 = ["Vault not found", "No vault found:"] as const;
 
 /** True when the caught value is an HTTP response with the given status. */
