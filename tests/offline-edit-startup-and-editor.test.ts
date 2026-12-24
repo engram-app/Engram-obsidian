@@ -4,6 +4,8 @@
  */
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
+import { merge3 } from "../src/crdt/lca-merge";
+import { decideLoadedReconcile } from "../src/crdt/live/live-binding-decisions";
 import { reconcileColdStart } from "../src/sync";
 import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick } from "./helpers/room-device";
@@ -17,7 +19,8 @@ async function two(base: string, mine: string, theirs: string) {
 	b.connect(true);
 	a.disk.set(PATH, mine);
 	await b.save(PATH, theirs);
-	await waitFor(() => a.text() === theirs, "sent");
+	await waitFor(() => theirs.endsWith(a.text()), "sent");
+	if (theirs.startsWith("---")) await tick(40); // `text` has no properties
 	const meet = async () => {
 		a.connect(true);
 		a.reg.enroll(a.id, "test");
@@ -197,17 +200,23 @@ test("typed, saved and closed before the editor was bound: not taken for synced 
 });
 
 test("typed and saved while the edit is taken in: there once", async () => {
-	const { a, update } = await two(MOVED.base, MOVED.mine, MOVED.theirs);
-	const { open, end } = openEditors(a as any);
-	const pane = open(PATH);
-	pane.type(pane.text().length, "typed\n");
-	pane.save();
-	await update();
-	await waitFor(() => pane.isLive(), "bound");
-	await tick(40);
-	expect(pane.text().split("typed").length).toBe(2);
-	pane.close();
-	end();
+	const p = ["ladder ladder", "needle ladder", "candle needle", "ladder ocean", "zipper needle"];
+	const [p0, p1, ...rest] = p.map((t, i) => `p${i} ${t}`) as [string, string, ...string[]];
+	const mine = list(`${p0} <A1>`, p1, ...rest);
+	for (let wait = 0; wait < 6; wait++) {
+		const { a, update } = await two(list(p0, p1, ...rest), mine, list(p1, p0, ...rest));
+		const { open, end } = openEditors(a as any);
+		const pane = open(PATH);
+		pane.type(pane.text().length, "typed\n");
+		pane.save();
+		for (let i = 0; i < wait; i++) await Promise.resolve();
+		await update();
+		await waitFor(() => pane.isLive(), "bound");
+		await tick(40);
+		expect(pane.text().split("typed").length).toBe(2);
+		pane.close();
+		end();
+	}
 });
 
 for (const first of ["row", "update"] as const) {
@@ -269,6 +278,242 @@ test("caught up: an edit another device then changes gets no copy", async () => 
 	expect(t.a.disk.get(PATH)).toContain("one changed");
 	expect(t.copies()).toEqual([]);
 });
+
+test("both sides add one line, and the doc took it in before a restart: a copy", async () => {
+	const [mine, theirs] = [`${MINE}same\n`, `${THEIRS}same\n`];
+	const t = await two(L, mine, theirs);
+	await t.startup();
+	(t.a.reg as any).earlyEdits.clear();
+	(t.a.reg as any).takenIn.clear();
+	await t.a.row(theirs, "s2", 2);
+	await t.meet();
+	expect(t.copies()).toEqual([mine]);
+});
+
+test("a catch-up that ends after the connection is lost clears nothing", async () => {
+	const t = await two(L, MINE, THEIRS);
+	await t.startup();
+	t.a.reg.markCaughtUp(() => false);
+	expect((t.a.reg as any).earlyEdits.edits.size).toBe(1);
+});
+
+for (const live of [false, true])
+	test(`saved before the editor is live, ${live ? "then live" : "then closed"}: sent and recorded`, async () => {
+		const { a, meet } = await two(L, L, THEIRS);
+		await meet();
+		const vault = a.app.vault;
+		const read = vault.cachedRead;
+		let answer = () => {};
+		const { open, end } = openEditors(a as any);
+		vault.cachedRead = (f: any) => {
+			vault.cachedRead = read;
+			return new Promise<string>((r) => {
+				answer = () => void read(f).then(r);
+			});
+		};
+		const pane = open(PATH);
+		pane.type(pane.text().length, "typed\n");
+		pane.save();
+		await tick(20);
+		if (live) answer();
+		else pane.close();
+		const want = `${THEIRS}typed\n`;
+		await waitFor(() => a.server.getText("content").toJSON() === want, "sent");
+		await tick(20);
+		expect(a.disk.get(PATH)).toBe(want);
+		expect(a.engine.needsColdReconcile(PATH, want)).toBe(false);
+		expect(a.engine.openingEditors.size).toBe(0);
+		if (live) pane.close();
+		end();
+	});
+
+test("a save seen while the editor was not live yet is looked at again", async () => {
+	const { a } = await two(L, MINE, THEIRS);
+	const looked: string[] = [];
+	a.live.isBound = () => true;
+	a.reg.applyLocalEdit = () => new Promise<null>(() => {}); // still being taken in
+	void a.engine.keepFileEdit(a.id);
+	a.engine.handleModify(a.app.vault.getFileByPath(PATH));
+	await tick(5);
+	expect(a.engine.needsColdReconcile(PATH, MINE)).toBe(true); // not taken for synced
+	a.engine.handleModify = (f: { path: string }) => looked.push(f.path);
+	a.engine.editorSettled(a.id);
+	a.engine.editorSettled(a.id);
+	expect(looked).toEqual([PATH]);
+});
+
+/** `a` is connected and has caught up, and `b`'s change is not there yet. */
+async function caughtUp() {
+	const t = await two(MOVED.base, MOVED.base, MOVED.theirs);
+	t.a.connect(true);
+	t.a.reg.markCaughtUp(() => false);
+	return t;
+}
+
+test("caught up, a file edit and an update at once: one copy, and none for what comes later", async () => {
+	const t = await caughtUp();
+	t.a.disk.set(PATH, MOVED.mine);
+	await t.update();
+	await tick(40);
+	expect(t.copies()).toEqual([MOVED.mine]);
+	expect((t.a.reg as any).earlyEdits.edits.size).toBe(0);
+});
+
+test("caught up, a file edit of another line and an update: nothing left to check", async () => {
+	const t = await two(L, L, THEIRS);
+	t.a.connect(true);
+	t.a.reg.markCaughtUp(() => false);
+	t.a.disk.set(PATH, MINE);
+	await t.update();
+	await tick(40);
+	expect(t.a.disk.get(PATH)).toBe(BOTH);
+	expect(t.copies()).toEqual([]);
+	expect((t.a.reg as any).earlyEdits.edits.size).toBe(0);
+});
+
+test("caught up, a save after the row: one copy, not a mix", async () => {
+	const t = await two(MOVED.base, MOVED.base, MOVED.theirs);
+	await t.a.row(MOVED.theirs, "s2", 2); // its update is still to come
+	(t.a.reg as any).connected = true;
+	t.a.reg.markCaughtUp(() => true);
+	t.a.disk.set(PATH, MOVED.mine);
+	await t.a.reg.applyLocalEdit(t.a.id, MOVED.mine);
+	await t.update();
+	await tick(40);
+	expect(t.copies()).toEqual([MOVED.mine]);
+});
+
+for (const waits of [false, true])
+	test(`caught up with a startup edit whose note ${waits ? "still waits" : "waits for nothing"}`, async () => {
+		const t = await two(MOVED.base, MOVED.mine, MOVED.theirs);
+		await t.startup();
+		(t.a.reg as any).connected = true;
+		t.a.reg.markCaughtUp(() => waits);
+		expect((t.a.reg as any).earlyEdits.edits.size).toBe(waits ? 1 : 0);
+		if (!waits) return;
+		await t.update();
+		expect(t.copies()).toEqual([MOVED.mine]);
+	});
+
+test("a mix that cannot be copied is not written over the file", async () => {
+	const t = await two(MOVED.base, MOVED.mine, MOVED.theirs);
+	await t.startup();
+	const { writeDriftConflictCopy } = t.a.engine;
+	t.a.engine.writeDriftConflictCopy = async () => {
+		throw new Error("disk full");
+	};
+	await t.update().catch(() => {});
+	await tick(40);
+	expect(t.a.disk.get(PATH)).toBe(MOVED.mine);
+	t.a.engine.writeDriftConflictCopy = writeDriftConflictCopy;
+	await t.a.row(MOVED.theirs, "s2", 2);
+	await t.meet();
+	expect([...t.a.disk.values()].filter((x) => x === MOVED.mine).length).toBe(1);
+});
+
+test("offline again: an edit is checked again", async () => {
+	const t = await caughtUp();
+	t.a.connect(false);
+	t.a.disk.set(PATH, MOVED.mine);
+	await t.a.reg.applyLocalEdit(t.a.id, MOVED.mine);
+	await t.update();
+	await tick(40);
+	expect(t.copies()).toEqual([MOVED.mine]);
+});
+
+test("both sides set one property: one copy", async () => {
+	const fm = (due: string) => `---\ndue: ${due}\n---\n${L}`;
+	const t = await two(fm("1"), fm("2"), fm("3"));
+	await t.startup();
+	await t.update();
+	await t.meet();
+	expect(t.copies()).toEqual([fm("2")]);
+});
+
+/** `merge3` is clean here, but has "p1" twice: both sides moved it. */
+const P = ["p0 summer zipper", "p1 needle zipper", "p2 ladder ocean", "p3 summer ocean"];
+const lines = (...l: (string | undefined)[]) => l.map((x) => `- ${x}\n`).join("");
+const DOUBT = {
+	base: lines(...P),
+	mine: lines(P[0], P[2], P[3], `${P[1]} <A3>`),
+	theirs: lines(P[0], P[2], P[1], P[3]),
+};
+
+test("a merge in doubt is refused by every place that merges", async () => {
+	const { a, meet, copies } = await two(DOUBT.base, DOUBT.base, DOUBT.theirs);
+	await meet();
+	expect(a.disk.get(PATH)).toBe(DOUBT.theirs);
+	const { base, mine, theirs } = DOUBT;
+	expect(await a.reg.mergeLocalEditFromBase(a.id, base, theirs, mine)).toBeNull();
+	expect(decideLoadedReconcile(mine, theirs, base)).toEqual({ kind: "conflict" });
+
+	const file = a.app.vault.getFileByPath(PATH);
+	await a.reg.setMergeBase(a.id, base);
+	a.engine.baseStore = { get: () => ({ content: base }) };
+	expect(await a.engine.keepUnpushedEditOnMove(PATH, PATH, file, theirs, mine)).toBeNull();
+	expect(copies()).toEqual([mine]);
+
+	await a.reg.applyLocalEdit(a.id, mine);
+	expect(a.text()).toBe(theirs);
+
+	// No copy can be written: the clean merge, not a fuzzy patch.
+	const forced = await a.reg.mergeLocalEditFromBase(a.id, base, theirs, mine, true);
+	expect(forced).toBe(merge3(base, mine, theirs).text);
+});
+
+test("the editor's question leaves alone what others settle", async () => {
+	const { a, startup } = await two(L, MINE, THEIRS);
+	const took: string[] = [];
+	const take = a.reg.applyLocalEdit.bind(a.reg);
+	a.reg.applyLocalEdit = async (...args: any[]) => {
+		took.push(args[1]);
+		return (take as any)(...args);
+	};
+	const { hadHistory } = a.reg;
+	a.reg.hadHistory = async () => false; // the first load merges the file
+	expect(await a.engine.keepFileEdit(a.id)).toBeNull();
+	a.reg.hadHistory = hadHistory;
+
+	const { isLoadUndecided } = a.engine;
+	a.engine.isLoadUndecided = () => true; // two texts still to be stored
+	expect(await a.engine.keepFileEdit(a.id)).toBeNull();
+	a.engine.isLoadUndecided = isLoadUndecided;
+
+	a.engine.recordCrdtBaseline = () => {};
+	await startup();
+	expect(took).toEqual([MINE]);
+	expect(await a.engine.keepFileEdit(a.id)).toBeNull(); // the doc has it
+	expect(took).toEqual([MINE]);
+});
+
+test("a row does not leave the edit in the file once the note is open", async () => {
+	const { a } = await two(L, MINE, THEIRS);
+	const merges = () => a.engine.mergesWithRow(PATH, a.id, MINE, THEIRS);
+	expect(await merges()).toBe(true);
+	a.live.isBound = () => true;
+	expect(await merges()).toBe(false);
+});
+
+test("a row leaves an edit in the file only when the doc's part of it is checked", async () => {
+	const { a, startup } = await two(L, MINE, THEIRS);
+	const merges = () => a.engine.mergesWithRow(PATH, a.id, MINE, THEIRS);
+	a.engine.recordCrdtBaseline = () => {};
+	await startup();
+	expect(await merges()).toBe(true);
+	(a.reg as any).takenIn.clear(); // taken in by an earlier session
+	expect(await merges()).toBe(false);
+});
+
+for (const end of ["commit", "teardown"])
+	test(`an early edit is forgotten at ${end}`, async () => {
+		const { a, startup } = await two(L, MINE, THEIRS);
+		const early = () => (a.reg as any).earlyEdits.edits.size;
+		await startup();
+		expect(early()).toBe(1);
+		if (end === "commit") a.engine.freeMergedDoc(a.id);
+		else await a.reg.destroyAll();
+		expect(early()).toBe(0);
+	});
 
 test("deleted elsewhere while the edit is only in the file: it gets a copy", async () => {
 	const { a } = await two(L, MINE, THEIRS);

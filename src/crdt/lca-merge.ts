@@ -309,8 +309,7 @@ export function keptBothSides(
 		Count,
 		Count,
 	];
-	const deletes = editsFrom(base, local, "line").some((e) => e.end > e.start);
-	const sure = deletes && moreIn(r, b, l) ? null : mergeSure(base, local, remote);
+	const sure = moreIn(r, b, l) ? null : mergeSure(base, local, remote);
 	if (now === null) return sure !== null || adds;
 	return (
 		sure === now ||
