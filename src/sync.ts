@@ -10324,8 +10324,12 @@ export class SyncEngine {
 
 		// Before the slot, and again once it is granted: the reply that starts the
 		// hold can arrive while this file waits.
-		if (isBinary && this.uploadsHeld()) return this.holdUpload(file);
+		if (isBinary && !force && this.uploadsHeld()) return this.holdUpload(file);
 		await this.acquirePushSlot();
+		if (switched()) {
+			this.releasePushSlot();
+			return false;
+		}
 		// Snapshot the path for the lifetime of this push. TFile.path is LIVE —
 		// a user rename landing while the request is in flight mutates it, and
 		// every identity decision below (pushing-set hygiene, the wire path, the
@@ -10369,7 +10373,7 @@ export class SyncEngine {
 		try {
 			const mtime = msToSeconds(file.stat.mtime); // Obsidian uses ms, Engram uses seconds
 			if (isBinary) {
-				if (this.uploadsHeld()) return await this.holdUpload(file);
+				if (!force && this.uploadsHeld()) return await this.holdUpload(file);
 				const buffer = await this.app.vault.readBinary(file);
 				// Track attachments in syncState the same way notes are. Without
 				// this, pushModifiedFiles sees every attachment as untracked and
@@ -10404,6 +10408,9 @@ export class SyncEngine {
 					);
 					return false;
 				}
+				if (switched()) return false;
+				if (this.uploadsHeld())
+					return route === "server" ? false : await this.holdUpload(file, force);
 				const mimeType = this.getMimeType(file);
 				const attResp = await this.api.pushAttachment(
 					file.path,
@@ -10413,6 +10420,7 @@ export class SyncEngine {
 					buffer,
 					route,
 				);
+				if (switched()) return false;
 				// MERGE: a bare `set` here dropped the serverHash this path needs
 				// on the NEXT forced push, which is what kept force permanently
 				// unable to prove convergence.
@@ -11114,9 +11122,9 @@ export class SyncEngine {
 		} catch (e) {
 			report?.({ kind: "failed", error: e });
 			this.reportVaultNotFound(e);
+			// A reply for a vault that is no longer active decides nothing here.
+			if (switched()) return false;
 			if (e instanceof LimitExceededError && planLimitOf(e.reason)) {
-				// The caps belong to the vault it was sent to.
-				if (switched()) return false;
 				this.tripPlanLimit(e.reason, parentFolder(pushedPath));
 			}
 			const msg = errMsg(e, file.path);
@@ -11125,7 +11133,7 @@ export class SyncEngine {
 			// this content-free entry would overwrite.
 			if (classified.rateLimited && isBinary) {
 				rlog().warn("push", `Push rate limited, re-queued: ${noteRef(file.path)}`);
-				await this.deferRateLimited(this.uploadEntry(file), classified);
+				await this.deferRateLimited(this.uploadEntry(file, force), classified);
 				return false;
 			}
 			// Plan-limit 402s (needs_pro, quota) are expected Free-tier outcomes,
@@ -19126,6 +19134,7 @@ export class SyncEngine {
 			priority: entry.priority ?? this.priorityForPath(entry.path),
 			nextAttemptAt: this.time.now() + wait,
 		});
+		this.scheduleQueueRetry();
 		this.emitStatus();
 	}
 
@@ -19134,7 +19143,7 @@ export class SyncEngine {
 	 *  (2026-12-23: 1,898 refused uploads from one first sync). */
 	private uploadHoldUntil = 0;
 
-	private uploadEntry(file: TFile): QueueEntry {
+	private uploadEntry(file: TFile, force = false): QueueEntry {
 		return {
 			path: file.path,
 			action: "upsert",
@@ -19142,6 +19151,7 @@ export class SyncEngine {
 			mtime: msToSeconds(file.stat.mtime),
 			timestamp: Date.now(),
 			vaultId: this.settings.vaultId ?? undefined,
+			...(force ? { forced: true } : {}),
 		};
 	}
 
@@ -19150,9 +19160,9 @@ export class SyncEngine {
 	}
 
 	/** Queue `file` unread for when the hold ends. False: not pushed. */
-	private async holdUpload(file: TFile): Promise<false> {
+	private async holdUpload(file: TFile, force = false): Promise<false> {
 		await this.queue.enqueue({
-			...this.uploadEntry(file),
+			...this.uploadEntry(file, force),
 			priority: this.priorityForPath(file.path),
 			nextAttemptAt: this.uploadHoldUntil,
 		});
@@ -19622,7 +19632,8 @@ export class SyncEngine {
 			// retry timer brings the drain back when it comes due.
 			if ((entry.nextAttemptAt ?? 0) > this.time.now()) continue;
 			if (entry.kind === "attachment" && entry.action === "upsert" && this.uploadsHeld()) {
-				await this.queue.enqueue({ ...entry, nextAttemptAt: this.uploadHoldUntil });
+				if (this.queue.has(entry))
+					await this.queue.enqueue({ ...entry, nextAttemptAt: this.uploadHoldUntil });
 				continue;
 			}
 
@@ -19759,7 +19770,7 @@ export class SyncEngine {
 					// prod at ~30% CPU. Mirror the live path's echo skip.
 					const queuedNp = normalizePath(entry.path);
 					const queuedRow = this.syncState.get(queuedNp);
-					if (queuedRow !== undefined && queuedHash === queuedRow.hash) {
+					if (!entry.forced && queuedRow !== undefined && queuedHash === queuedRow.hash) {
 						// info: a dedupe hit is the healthy outcome. It was warn while
 						// #675 was undiagnosed; the queue now dequeues unstamped
 						// entries, and remote-log coalesces any repeat that remains.
