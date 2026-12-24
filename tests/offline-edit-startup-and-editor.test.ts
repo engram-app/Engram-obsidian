@@ -421,6 +421,42 @@ test("offline again: an edit is checked again", async () => {
 	expect(t.copies()).toEqual([MOVED.mine]);
 });
 
+for (const free of ["freeStored", "closeDoc"] as const)
+	test(`${free} during a save: the edit still lands, and only then the doc goes`, async () => {
+		const { a, meet } = await two(L, L, L);
+		await meet();
+		(a.reg as any).enrolledIds.delete(a.id);
+		// The save waits for a write of the doc that is still running.
+		let written = () => {};
+		const entry = (a.reg as any).entries.get(a.id);
+		entry.pendingFlush = new Promise<void>((r) => {
+			written = r;
+		});
+		a.disk.set(PATH, MINE);
+		const saved = a.reg.applyLocalEdit(a.id, MINE, undefined, async () => {
+			await tick(10);
+			return MINE;
+		});
+		await tick(5);
+		entry.pendingFlush = null;
+		written();
+		await tick(5); // it reads the file again now
+		a.reg[free](a.id);
+		expect(a.reg.hasDoc(a.id)).toBe(true);
+		expect(await saved).toBe(MINE);
+		if (free === "freeStored") expect(a.reg.hasDoc(a.id)).toBe(false);
+		expect(await a.reg.projectedText(a.id)).toBe(MINE);
+	});
+
+test("a doc that is being loaded is not freed under whoever asked for it", async () => {
+	const { a } = await two(L, L, L);
+	a.reg.freeStored(a.id);
+	expect(a.reg.hasDoc(a.id)).toBe(false);
+	const text = a.reg.projectedText(a.id);
+	a.reg.freeStored(a.id);
+	expect(await text).toBe(L);
+});
+
 test("both sides set one property: one copy", async () => {
 	const fm = (due: string) => `---\ndue: ${due}\n---\n${L}`;
 	const t = await two(fm("1"), fm("2"), fm("3"));

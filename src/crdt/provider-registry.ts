@@ -236,6 +236,22 @@ function changesDoc(doc: Y.Doc, update: Uint8Array): boolean {
 	}
 }
 
+/** Run `run` while `count` says that one more of these is running for the note. */
+async function during<T>(
+	count: Map<string, number>,
+	noteId: string,
+	run: () => Promise<T>,
+): Promise<T> {
+	count.set(noteId, (count.get(noteId) ?? 0) + 1);
+	try {
+		return await run();
+	} finally {
+		const left = (count.get(noteId) ?? 1) - 1;
+		if (left > 0) count.set(noteId, left);
+		else count.delete(noteId);
+	}
+}
+
 function snapshotOf(doc: Y.Doc): Uint8Array {
 	return Y.encodeSnapshot(Y.snapshot(doc));
 }
@@ -251,6 +267,8 @@ interface Entry {
 	text: Y.Text;
 	kind: DocKind;
 	ready: Promise<void>;
+	/** `ready` has resolved. */
+	loaded: boolean;
 	/** Ticks on every remote merge — the stale-snapshot guard in applyLocalEdit
 	 *  uses it to detect a merge that interleaved a disk reread. */
 	remoteSeq: number;
@@ -732,6 +750,7 @@ export class ProviderRegistry {
 			text,
 			kind,
 			ready: Promise.resolve(),
+			loaded: false,
 			remoteSeq: 0,
 			lastFlushedFm: null,
 			replacedFm: undefined,
@@ -815,6 +834,7 @@ export class ProviderRegistry {
 			if (this.connected) provider.setConnected(true);
 			await this.loadAcked(noteId, entry);
 			await this.loadMergeBase(noteId, entry);
+			entry.loaded = true;
 		});
 		this.entries.set(noteId, entry);
 		return entry;
@@ -1010,7 +1030,18 @@ export class ProviderRegistry {
 	 *  the doc consumed, or null when NOT consumed (caller's REST path owns it).
 	 *  Ports CrdtManager.applyLocalEdit: stale-snapshot guard + adopt-first gate +
 	 *  the shared seedContentInto codec. */
-	async applyLocalEdit(
+	applyLocalEdit(
+		noteId: string,
+		diskContent: string,
+		hasLca?: boolean,
+		reread?: () => Promise<string>,
+	): Promise<string | null> {
+		return this.keepLoaded(noteId, () =>
+			this.takeInLocalEdit(noteId, diskContent, hasLca, reread),
+		);
+	}
+
+	private async takeInLocalEdit(
 		noteId: string,
 		diskContent: string,
 		hasLca?: boolean,
@@ -1628,17 +1659,11 @@ export class ProviderRegistry {
 	 *  merge would write over (`MergeGuard`). Throws when it does, so no caller
 	 *  reads a refused merge as one that needed no work. */
 	private async keepDiskEdit(noteId: string, e: Entry, epoch: number): Promise<Entry> {
-		this.meeting.set(noteId, (this.meeting.get(noteId) ?? 0) + 1);
-		try {
-			if (!(await this.mergeGuard?.keepDiskEdit(noteId)))
-				throw new Error(
-					`remote update refused for ${noteId}: disk holds an edit kept nowhere`,
-				);
-		} finally {
-			const left = (this.meeting.get(noteId) ?? 1) - 1;
-			if (left > 0) this.meeting.set(noteId, left);
-			else this.meeting.delete(noteId);
-		}
+		const kept = await during(this.meeting, noteId, async () =>
+			this.mergeGuard?.keepDiskEdit(noteId),
+		);
+		if (!kept)
+			throw new Error(`remote update refused for ${noteId}: disk holds an edit kept nowhere`);
 		if (epoch !== this.epoch) throw new NoteDestroyedError(noteId);
 		// Freed while idle during the capture: load it again.
 		return e.lifetime.active ? e : this.entry(noteId);
@@ -2247,8 +2272,13 @@ export class ProviderRegistry {
 	 *  data-loss class ("moving between files, only some make it"). */
 	closeDoc(noteId: string): void {
 		const e = this.entries.get(noteId);
-		// A write still running or waiting needs the doc: closing now would drop it.
-		if (e?.lifetime.active && !e.pendingFlush && e.provider.isFullySynced())
+		// A write or an edit still on its way needs the doc: closing now would drop it.
+		if (
+			e?.lifetime.active &&
+			!e.pendingFlush &&
+			!this.inUse.has(noteId) &&
+			e.provider.isFullySynced()
+		)
 			void this.destroy(noteId, false);
 	}
 
@@ -2285,7 +2315,23 @@ export class ProviderRegistry {
 	 *  open room is freed when that closes (`closeDoc`). */
 	freeStored(noteId: string): void {
 		const e = this.entries.get(noteId);
-		if (e && !e.pendingFlush && !this.enrolledIds.has(noteId)) void this.destroy(noteId, false);
+		// Still loading: someone is waiting for it, and would get an error.
+		if (!e?.loaded || e.pendingFlush || this.enrolledIds.has(noteId)) return;
+		if (this.inUse.has(noteId)) this.freeLater.add(noteId);
+		else void this.destroy(noteId, false);
+	}
+
+	/** Notes whose doc is taking in a file's edit: freeing it would drop that. */
+	private readonly inUse = new Map<string, number>();
+	/** Notes to free once that is done. */
+	private readonly freeLater = new Set<string>();
+
+	private async keepLoaded<T>(noteId: string, run: () => Promise<T>): Promise<T> {
+		try {
+			return await during(this.inUse, noteId, run);
+		} finally {
+			if (!this.inUse.has(noteId) && this.freeLater.delete(noteId)) this.freeStored(noteId);
+		}
 	}
 
 	/** No LRU eviction — the doc is persistent; protect/unprotect are no-ops. */
