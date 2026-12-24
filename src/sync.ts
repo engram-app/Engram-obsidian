@@ -1649,11 +1649,14 @@ export class SyncEngine {
 	 *  unless this device already synced that text there. A CRDT note's recorded
 	 *  hash need not be the text on disk, so this can copy a synced note; it
 	 *  never loses an edit. Returns the text that is safe (for `trashKeeping`),
-	 *  or null when it could not be kept or the vault switched. */
+	 *  or null when it could not be kept or the vault switched.
+	 *  `movedTo`: where the note lives now, when `file` is its old copy. Text
+	 *  the note holds there is safe too, and a copy goes beside it. */
 	private async keepUnsyncedText(
 		path: string,
 		file: TFile,
 		switched: () => boolean,
+		movedTo?: { path: string; noteId: string },
 	): Promise<string | null> {
 		let disk: string;
 		try {
@@ -1665,14 +1668,37 @@ export class SyncEngine {
 		// The switch cleared the synced rows, so any text would read as unsynced
 		// and its copy would be uploaded to the new vault.
 		if (switched()) return null;
+		const syncedAt = (p: string) =>
+			this.baseStore?.get(p)?.content === disk || this.syncState.get(p)?.hash === fnv1a(disk);
 		const synced =
 			disk === "" ||
-			this.baseStore?.get(path)?.content === disk ||
-			this.syncState.get(path)?.hash === fnv1a(disk);
+			syncedAt(path) ||
+			(movedTo !== undefined &&
+				(syncedAt(movedTo.path) || (await this.noteHolds(movedTo, disk))));
+		if (switched()) return null;
 		const kept =
 			synced ||
-			(await this.keepConflictCopy(path, disk, "renamed-away file has unsynced text"));
+			(await this.keepConflictCopy(
+				movedTo?.path ?? path,
+				disk,
+				"renamed-away file has unsynced text",
+			));
 		return kept ? disk : null;
+	}
+
+	/** True when the note's file, or its CRDT doc, holds exactly `text`. An
+	 *  unreadable one answers false: the caller then keeps a copy. */
+	private async noteHolds(
+		note: { path: string; noteId: string },
+		text: string,
+	): Promise<boolean> {
+		const file = this.app.vault.getFileByPath(note.path);
+		try {
+			if (file && (await this.app.vault.read(file)) === text) return true;
+			return (await this.crdt?.projectedText(note.noteId)) === text;
+		} catch {
+			return false;
+		}
 	}
 
 	async reconcileNoteIdMapFromManifest(): Promise<number> {
@@ -7367,15 +7393,21 @@ export class SyncEngine {
 	 *  now-empty parent folders, and drop its sync/merge-base state. This
 	 *  four-line block existed verbatim at three sites plus partial variants.
 	 *  `dropBase` is false only for attachments, which have no merge base.
-	 *  `seq` is the server tombstone's, when known (`serverTombstones`). */
+	 *  `seq` is the server tombstone's, when known (`serverTombstones`).
+	 *  `kept` is the text already known to be safe (`keepUnsyncedText`): an edit
+	 *  saved since goes to a copy at `kept.copyAt` first. */
 	private async applyRemoteRemoval(
 		file: TAbstractFile,
-		opts?: { dropBase?: boolean; seq?: number },
+		opts?: { dropBase?: boolean; seq?: number; kept?: { text: string; copyAt: string } },
 	): Promise<void> {
 		const normalized = normalizePath(file.path);
 		this.noteServerTombstone(normalized, opts?.seq);
-		await this.trashRemotelyDeleted(file);
-		await this.removeEmptyFolders(normalized);
+		if (opts?.kept && file instanceof TFile) {
+			await this.trashKeeping(file, opts.kept.text, opts.kept.copyAt);
+		} else {
+			await this.trashRemotelyDeleted(file);
+			await this.removeEmptyFolders(normalized);
+		}
 		this.dropPath(normalized, opts);
 		this.heldCopies.delete(normalized); // a note made here again is another note
 	}
@@ -14042,7 +14074,8 @@ export class SyncEngine {
 				// Trash it like a normal delete: trashRemotelyDeleted marks
 				// remotelyDeleted so this device's own vault-delete event is
 				// echo-suppressed and never re-pushed. A rename changes no content,
-				// so the bytes are preserved at the new path — no drift keep-both copy.
+				// but this device may have: an edit that never synced is only in the
+				// old file, so it goes to a conflict copy first (#840).
 				const existing = this.app.vault.getFileByPath(normalized);
 				// The id has moved to `relocatedPath`. If nothing is there yet, this
 				// file IS the note -- move it rather than destroying it and leaving
@@ -14067,7 +14100,16 @@ export class SyncEngine {
 						return;
 					}
 				}
-				if (existing) {
+				// Attachments: binary read as text matches no recorded hash.
+				const checkText = existing !== null && !this.isBinaryPath(normalized);
+				const switched = this.vaultFence();
+				const movedTo = { path: normalizePath(relocatedPath), noteId: roomId as string };
+				// Read before the base below leaves this path.
+				const text = checkText
+					? await this.keepUnsyncedText(normalized, existing, switched, movedTo)
+					: null;
+				if (switched()) return;
+				if (existing && !(checkText && text === null)) {
 					// Carry the merge base to the note's new home BEFORE trashing the
 					// old file. This is the only point that knows both paths: the
 					// vault delete event this trash fires reaches `handleDelete`
@@ -14086,7 +14128,10 @@ export class SyncEngine {
 					// revive a destroyed Y.Doc), which is the live half of the
 					// 2026-08-18 "rename lands, then typing stops syncing" report.
 					this.files.mark(normalized, "renamedAway", ECHO_COOLDOWN_MS);
-					await this.applyRemoteRemoval(existing, { seq: event.seq });
+					await this.applyRemoteRemoval(existing, {
+						seq: event.seq,
+						kept: text === null ? undefined : { text, copyAt: movedTo.path },
+					});
 				}
 				// Only clear a stale old-path→id mapping if one still points at the
 				// relocated room; leave the id's room mapping (new path) intact.
