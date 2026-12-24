@@ -249,10 +249,20 @@ function rewritten(line: string, now: string): boolean {
 	return gone * 2 > line.length;
 }
 
+/** Is `line`, new on a side that has the lines `side`, closer to another line that
+ *  side no longer has than to `from`? */
+function madeOfAnother(line: string, from: string, base: string[], side: Count): boolean {
+	const apart = (l: string) =>
+		editsFrom(l, line, "char").reduce((n, e) => n + e.end - e.start + e.text.length, 0);
+	const mine = apart(from);
+	return base.some((l) => l !== from && !side.has(l) && apart(l) < mine);
+}
+
 /** Is `merged`, a clean merge of two sides made from `base`, perhaps not what
  *  both meant? Paragraphs moved on both sides are the usual reason. In doubt when
  *  - it has more lines than the two changes add up to, or one line more often
  *    than either side: text stands in two places;
+ *  - nothing is left, though each side kept some text: neither emptied the note;
  *  - a line made of both sides' words is not surely one base line that both
  *    edited (a side that also dropped a line may have edited that one): the
  *    words may have gone to another line.
@@ -265,6 +275,7 @@ function mergeInDoubt(base: string, local: string, remote: string, merged: strin
 		linesOf(remote),
 		linesOf(merged),
 	];
+	if (now.length === 0 && mine.length > 0 && theirs.length > 0) return true;
 	const [b, m, t, x] = [was, mine, theirs, now].map(countOf) as [Count, Count, Count, Count];
 	const addedTwice = [...m.keys()].filter((l) => !b.has(l) && t.has(l) && x.get(l) === 1).length;
 	if (now.length > mine.length + theirs.length - was.length - addedTwice) return true;
@@ -278,6 +289,7 @@ function mergeInDoubt(base: string, local: string, remote: string, merged: strin
 	return mixed.some((l, i) => {
 		const [f, o, r] = [from[i], ours[i], others[i]];
 		if (f === undefined || o === undefined || r === undefined) return true;
+		if (madeOfAnother(o, f, was, m) || madeOfAnother(r, f, was, t)) return true;
 		return rewritten(f, o) || rewritten(f, r) || merge3(f, o, r).text !== l;
 	});
 }
@@ -293,53 +305,96 @@ export function mergeSure(base: string, local: string, remote: string): string |
 /** Does `now`, a doc that took in both sides as concurrent changes, hold what both
  *  meant? Yes when it reads as the merge of the texts (`mergeSure`), or when the
  *  order is all that is open: both only added text, or one side only whole lines.
- *  `now` null: the doc has later changes as well; only the two sides are judged. */
+ *  Every yes is about the text of `now`: two texts that are alike do not say that
+ *  their characters are, since a line taken out and typed again is a new one.
+ *  `kept`: not null when `remote` may still show text that both sides deleted. It is
+ *  then the part of `base` that `local` never deleted. */
 export function keptBothSides(
 	base: string,
 	local: string,
 	remote: string,
-	now: string | null,
+	now: string,
+	kept: string | null = null,
 ): boolean {
-	if (local === base || remote === base) return true;
-	const adds = bothOnlyAdd(base, local, remote);
-	// A doc's changes do not say what both sides deleted. A paragraph that both
-	// moved is then still at its old place in `remote`: it stands there twice.
 	const [r, b, l] = [remote, base, local].map((t) => countOf(linesOf(t))) as [
 		Count,
 		Count,
 		Count,
 	];
-	const sure = moreIn(r, b, l) ? null : mergeSure(base, local, remote);
-	if (now === null) return sure !== null || adds;
+	// A paragraph that both moved is then still at its old place in `remote`: it
+	// stands there twice.
+	const twice = moreIn(r, b, l);
+	if (kept !== null && (twice || movedByBoth(base, l, remote, countOf(linesOf(kept)))))
+		return false;
+	if (local === base || remote === base) return now === (local === base ? remote : local);
 	return (
-		sure === now ||
-		adds ||
+		(!twice && mergeSure(base, local, remote) === now) ||
+		isBothAdditions(base, local, remote, now) ||
 		addsLinesTo(base, local, remote, now) ||
 		addsLinesTo(base, remote, local, now)
 	);
 }
 
-/** Did both sides only add text, and not the same text? Concurrent inserts stay
- *  whole in a doc. */
-function bothOnlyAdd(base: string, local: string, remote: string): boolean {
+/** Most line pairs `movedByBoth` compares: past this, a copy. */
+const MOVED_PAIRS_MAX = 2000;
+
+/** May `remote` have moved a line that `local` moved or typed again, and edited it?
+ *  It then shows that line as a new one, beside the old one it no longer has. */
+function movedByBoth(base: string, local: Count, remote: string, kept: Count): boolean {
+	const again = [...countOf(linesOf(base))]
+		.filter(([l, n]) => local.has(l) && (kept.get(l) ?? 0) < n)
+		.map(([l]) => l);
+	const added = editsFrom(base, remote, "line")
+		.filter((e) => e.start === e.end)
+		.flatMap((e) => linesOf(e.text));
+	if (again.length * added.length > MOVED_PAIRS_MAX) return true;
+	return again.some((l) => added.some((a) => !rewritten(l, a)));
+}
+
+/** Did both sides only add text, and not the same text, and is `now` the base with
+ *  each addition in it, whole and at its place? */
+function isBothAdditions(base: string, local: string, remote: string, now: string): boolean {
 	if (Math.max(base.length, local.length, remote.length) > CHAR_MERGE_MAX) return false;
 	const [mine, theirs] = [editsFrom(base, local, "char"), editsFrom(base, remote, "char")];
-	return (
-		[...mine, ...theirs].every((e) => e.start === e.end) &&
-		!mine.some((m) => theirs.some((t) => m.text.includes(t.text) || t.text.includes(m.text)))
-	);
+	if (
+		[...mine, ...theirs].some((e) => e.start !== e.end) ||
+		mine.some((m) => theirs.some((t) => m.text.includes(t.text) || t.text.includes(m.text)))
+	)
+		return false;
+	const all = [...mine, ...theirs].sort((x, y) => x.start - y.start);
+	let rest = now;
+	let pos = 0;
+	const take = (text: string) => {
+		const ok = rest.startsWith(text);
+		if (ok) rest = rest.slice(text.length);
+		return ok;
+	};
+	for (let i = 0; i < all.length; i++) {
+		const [e, next] = [all[i] as Edit, all[i + 1]];
+		if (!take(base.slice(pos, e.start))) return false;
+		pos = e.start;
+		// At one place, either may come first.
+		if (next?.start === e.start) {
+			if (!take(e.text + next.text) && !take(next.text + e.text)) return false;
+			i++;
+		} else if (!take(e.text)) return false;
+	}
+	return rest === base.slice(pos);
 }
 
 /** Is `now` made of `other`'s lines and the new ones `side` put between those of
- *  `base`, each of them whole? */
+ *  `base`, each of them whole, and each side's in its order? */
 function addsLinesTo(base: string, side: string, other: string, now: string): boolean {
 	const edits = editsFrom(base, side, "line");
 	if (!edits.every((e) => e.start === e.end && e.text.endsWith("\n"))) return false;
 	const added = edits.flatMap((e) => linesOf(e.text));
 	const has = countOf(linesOf(other));
 	if (added.some((l) => has.has(l))) return false;
-	const [want, got] = [[...linesOf(other), ...added].sort(), linesOf(now).sort()];
-	return want.length === got.length && want.every((l, i) => l === got[i]);
+	const [isNew, lines] = [new Set(added), linesOf(now)];
+	return (
+		lines.filter((l) => isNew.has(l)).join("\n") === added.join("\n") &&
+		lines.filter((l) => !isNew.has(l)).join("\n") === linesOf(other).join("\n")
+	);
 }
 
 /** The text `disk` holds that `doc` lacks, line by line, in order: what a

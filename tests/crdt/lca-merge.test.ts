@@ -320,6 +320,27 @@ for (const [what, base, mine, theirs, wrong] of [
 		],
 		"- <A2> <B3> p3 summer ocean <A1>\n",
 	],
+	[
+		"each side took out what the other kept",
+		["one", "two", "three", "four"],
+		["two", "three"],
+		["one", "", "four"],
+		"\n",
+	],
+	[
+		"a word of the line next to it, almost the same",
+		["- p0 ladder ocean", "- p2 zipper zipper", "- p3 zipper ocean"],
+		["- p0 ladder ocean", "- p3 zipper ocean <A3>", "- p2 zipper zipper <A2>"],
+		["- p0 ladder ocean", "- p2 zipper zipper", "- p3 B1 ocean"],
+		"- p2 B1 zipper <A2>\n",
+	],
+	[
+		"the same, with the sides changed",
+		["- p0 ladder ocean", "- p2 zipper zipper", "- p3 zipper ocean"],
+		["- p0 ladder ocean", "- p2 zipper zipper", "- p3 B1 ocean"],
+		["- p0 ladder ocean", "- p3 zipper ocean <A3>", "- p2 zipper zipper <A2>"],
+		"- p2 B1 zipper <A2>\n",
+	],
 ] as const)
 	test(`mergeSure refuses: ${what}`, () => {
 		const [b, m, t] = [base, mine, theirs].map((l) => `${l.join("\n")}\n`) as [
@@ -357,8 +378,28 @@ for (const [what, now, base, mine, theirs, kept] of [
 	["a new line in one side's rewrite", "x\nnew\ny\n", "a\nb\n", "a\nnew\nb\n", "x\ny\n", true],
 	["a new line cut up", "x\nn\new\ny\n", "a\nb\n", "a\nnew\nb\n", "x\ny\n", false],
 	["words of two rewrites mixed", "kite tree\n", "a dog\n", "kite sun\n", "blue tree\n", false],
-	["later changes, on two rewrites", null, "a dog\n", "kite sun\n", "blue tree\n", false],
-	["later changes, on two additions", null, "a\n", "a<2>\n", "a<1>\n", true],
+	["one side's edit, the other put its line back", "a X\n", "a\n", "a X\n", "a\n", true],
+	["a word on a line they typed again", " Xa\n", "a\n", "a X\n", "a\n", false],
+	["a line typed again under their word", " Xa\n", "a\n", "a\n", "a X\n", false],
+	["two additions, one line typed again", "2 X1\n1\n", "1\n", "1 X\n", "2\n1\n", false],
+	["two additions, and a line twice", "a<1><2>\na\n", "a\n", "a<2>\n", "a<1>\n", false],
+	["two additions, one cut up", "a<<1>2>\n", "a\n", "a<2>\n", "a<1>\n", false],
+	[
+		"a new line, and their lines in another order",
+		"y\nx\nnew\n",
+		"a\nb\n",
+		"a\nnew\nb\n",
+		"x\ny\n",
+		false,
+	],
+	[
+		"two new lines in another order",
+		"x\nn2\nn1\ny\n",
+		"a\nb\n",
+		"a\nn1\nn2\nb\n",
+		"x\ny\n",
+		false,
+	],
 	// Both moved "p"; `theirs` still shows it at its old place as well.
 	["a line both moved, twice", "b\np\nc\np\n", "p\nb\nc\n", "b\np\nc\n", "p\nb\nc\np\n", false],
 	// The same, and their line lost its start where both deleted text.
@@ -382,3 +423,22 @@ for (const [what, now, base, mine, theirs, kept] of [
 	test(`keptBothSides: ${what} is ${kept ? "fine" : "a mix"}`, () => {
 		expect(keptBothSides(base, mine, theirs, now)).toBe(kept);
 	});
+
+const numbered = (tag: string, n: number) =>
+	Array.from({ length: n }, (_, i) => `${tag}${i} ${tag.repeat(9)}\n`).join("");
+for (const [what, theirs, kept, fine] of [
+	["a new line like one we typed again", "a dog and a cat\nb\na dog and a cow\n", "b\n", false],
+	["a new line like one we never touched", "a dog and a cat\nb\na dog and a cow\n", null, true],
+	["another new line", "a dog and a cat\nb\nsomething else\n", "b\n", true],
+] as const)
+	test(`keptBothSides, both may have deleted the same: ${what} is ${fine ? "fine" : "a mix"}`, () => {
+		const base = "a dog and a cat\nb\n";
+		expect(keptBothSides(base, base, theirs, theirs, kept)).toBe(fine);
+	});
+
+test("keptBothSides, both may have deleted the same: too many lines to compare is a mix", () => {
+	const base = numbered("x", 60);
+	const theirs = base + numbered("y", 60);
+	expect(keptBothSides(base, base, theirs, theirs, base)).toBe(true);
+	expect(keptBothSides(base, base, theirs, theirs, "")).toBe(false);
+});

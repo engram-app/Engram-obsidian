@@ -171,6 +171,11 @@ interface Variant {
 	first: "row" | "update";
 	/** Open the note in an editor for a while, and type in it or not. */
 	open: boolean;
+	/** `one` save per side. `several`: each side also takes lines out, puts them
+	 *  back and goes back to an older text. `hash 0`: the server answered that it
+	 *  does not know the note, so no text is recorded for the file. `plain`: one
+	 *  edit per side, on different lines. */
+	kind: "one" | "several" | "hash 0" | "plain";
 }
 
 /** Both devices move, swap and edit paragraphs of one note, one of them offline.
@@ -196,15 +201,56 @@ async function moves(seed: number, how: Variant) {
 		const t = change(tag);
 		return t === text ? edited(tag) : t;
 	};
-	const [mine, theirs] = [edited("A"), edited("B")];
+	/** Texts saved one after another. The last may be the first again. */
+	const several = (tag: string): string[] => {
+		const past = [[...base]];
+		for (let n = 2 + upTo(3); n > 0; n--) {
+			const list = [...(past[past.length - 1] as string[])];
+			const [at, to, what] = [upTo(list.length), upTo(list.length), upTo(6)];
+			if (what === 0) list.splice(to, 0, ...list.splice(at, 1));
+			else if (what === 1) list[at] = `${list[at]} <${tag}${n}>`;
+			else if (what === 2 && list.length > 2) list.splice(at, 1);
+			else if (what === 3) list[at] = "";
+			else list.splice(0, list.length, ...(past[upTo(past.length)] as string[]));
+			past.push(list);
+		}
+		return past.slice(1).map((l) => `${l.join(gap)}\n`);
+	};
+	const plain = (tag: string, at: number): string => {
+		const list = [...base];
+		const line = list[at] as string;
+		list[at] = [`${line} <${tag}1>`, `${line} ${tag}`, line.replace(/\w+$/, tag)][
+			upTo(3)
+		] as string;
+		return `${list.join(gap)}\n`;
+	};
+	const savesOf = (tag: string): string[] => {
+		if (how.kind === "several") return several(tag);
+		if (how.kind === "plain") return [plain(tag, upTo(2) + (tag === "A" ? 0 : 2))];
+		return [edited(tag)];
+	};
+	const [saves, others] = [savesOf("A"), savesOf("B")];
+	const [mine, theirs] = [saves[saves.length - 1] as string, others[others.length - 1] as string];
 	const a = await device(text, { readMs });
 	const b = await device(text, { readMs, peer: a });
 	if (seed % 2 === 0) for (const d of [a, b]) await d.reg.destroyAll(); // docs only on disk
+	if (how.kind === "hash 0") {
+		(a.app.vault.getFileByPath(PATH) as any).stat = { ctime: 1, mtime: 1, size: 1 };
+		a.engine.clearPushedBaselineForId(a.id);
+	}
 	a.connect(false);
 	b.connect(true);
-	a.disk.set(PATH, mine);
-	await b.save(PATH, theirs);
-	await waitFor(() => a.text() === theirs, "sent by the other device");
+	// Only a device whose startup is through saves again.
+	const early = how.start === "push" ? (saves[0] as string) : mine;
+	a.disk.set(PATH, early);
+	const parts: Uint8Array[] = [];
+	const part = (u: Uint8Array) => void parts.push(u);
+	a.server.on("update", part);
+	for (const t of others) {
+		await b.save(PATH, t);
+		await waitFor(() => a.text() === t, "sent by the other device");
+	}
+	a.server.off("update", part);
 	a.server.on("update", (u: Uint8Array) => void b.engine.applyPushedNoteUpdate(b.id, u, "h"));
 
 	// Where the editor opens and closes, among the steps below.
@@ -232,17 +278,24 @@ async function moves(seed: number, how: Variant) {
 
 	const startup = () =>
 		reconcileColdStart(
-			{ path: PATH, noteId: a.id, diskContent: mine, reread: async () => a.disk.get(PATH)! },
+			{ path: PATH, noteId: a.id, diskContent: early, reread: async () => a.disk.get(PATH)! },
 			a.reg,
 			() => {},
 		);
 	if (how.start !== "none") await startup();
 	// Startup's push runs before the socket has joined.
 	if (how.start === "push") await a.engine.pushFile(a.app.vault.getFileByPath(PATH), true);
+	// Saved while Obsidian runs, still offline.
+	if (how.start === "push")
+		for (const t of saves.slice(1)) {
+			await a.save(PATH, t);
+			await tick(25);
+		}
 	await editor(0);
-	const update = () => a.engine.applyPushedNoteUpdate(a.id, Y.encodeStateAsUpdate(a.server), "h");
 	if (how.first === "update") {
-		await update();
+		const whole = how.kind !== "several" || upTo(2) === 0;
+		for (const u of whole ? [Y.encodeStateAsUpdate(a.server)] : parts)
+			await a.engine.applyPushedNoteUpdate(a.id, u, "h");
 		await editor(1);
 	}
 	await a.row(theirs, "s2", 2);
@@ -251,6 +304,8 @@ async function moves(seed: number, how: Variant) {
 	a.connect(true);
 	a.reg.enroll(a.id, "test");
 	for (let step = last + 1; step <= 6; step++) await editor(step);
+	// The end of a catch-up, for an edit no row or update led to.
+	if (how.kind === "several") await a.engine.pushModifiedFiles(new Date(0).toISOString());
 	pane = null;
 	// A run that never settles is judged as it is, and fails.
 	await waitFor(
@@ -264,13 +319,27 @@ async function moves(seed: number, how: Variant) {
 	// Typing goes on top of the merge, wherever the last line went.
 	const plainOf = (t: string) => t.replaceAll("<typed>", "");
 	const want = merge3(text, mine, theirs);
-	const kept = copies.some((c) => plainOf(c) === mine);
+	const linesOf = (t: string) => plainOf(t).split("\n");
+	// A copy made after a first part of their edit came in has that part too.
+	const changed = linesOf(mine).filter((l) => ![text, got].some((t) => linesOf(t).includes(l)));
+	const kept = copies.some((c) =>
+		how.kind === "several" ? changed.every((l) => linesOf(c).includes(l)) : plainOf(c) === mine,
+	);
 	const bad: string[] = [];
 	if (got !== a.text() || got !== b.disk.get(PATH)) bad.push("DIFFERS");
 	// Words added on both sides to paragraphs that nobody moved: in any order.
 	const bare = (t: string) => plainOf(t).replace(/ <\w\d>/g, "");
 	const unmoved = [mine, theirs, got].every((t) => bare(t) === text);
-	if (!kept && !unmoved && !(want.clean && plainOf(got) === want.text)) bad.push("WRONG");
+	// Several saves arrive in parts, each merged on its own. `merge3` of the last
+	// texts is no measure then: every line must be one that a side wrote.
+	const written = new Set([text, mine, theirs].flatMap((t) => bare(t).split("\n")));
+	const whole =
+		how.kind === "several" &&
+		bare(got)
+			.split("\n")
+			.every((l) => written.has(l));
+	if (!kept && !unmoved && !whole && !(want.clean && plainOf(got) === want.text))
+		bad.push("WRONG");
 	if (typed && times([got, ...copies].join("\n"), typed) === 0) bad.push("TYPED");
 	if (typed && times(got, typed) > 1) bad.push("TYPED2");
 	// Not by `merge3`: each paragraph is there once, with the words added to it.
@@ -279,7 +348,8 @@ async function moves(seed: number, how: Variant) {
 		const plain = lines.map((l) => l.replace(/ <\w\d>/g, ""));
 		for (const p of base) {
 			const n = plain.filter((l) => l === p).length;
-			if (n === 0) bad.push("LOST");
+			if (n === 0 && [mine, theirs].every((t) => bare(t).split("\n").includes(p)))
+				bad.push("LOST");
 			if (n > 1) bad.push("DOUBLED");
 		}
 		for (const l of `${mine}${theirs}`.split("\n"))
@@ -292,11 +362,16 @@ async function moves(seed: number, how: Variant) {
 	return { bad, copies: copies.length, text, mine, theirs, got, all: copies };
 }
 
-const nameOf = (v: Variant) => `${v.start}/${v.first}/${v.open ? "open" : "closed"}`;
-const VARIANTS = (["none", "check", "push"] as const)
-	.flatMap((start) =>
-		(["row", "update"] as const).flatMap((first) =>
-			[false, true].map((open): Variant => ({ start, first, open })),
+const nameOf = (v: Variant) =>
+	`${v.start}/${v.first}/${v.open ? "open" : "closed"}${v.kind === "one" ? "" : `/${v.kind}`}`;
+const VARIANTS = (["one", "several", "hash 0", "plain"] as const)
+	.flatMap((kind) =>
+		(["none", "check", "push"] as const).flatMap((start) =>
+			(["row", "update"] as const).flatMap((first) =>
+				(kind === "plain" ? [false] : [false, true]).map(
+					(open): Variant => ({ start, first, open, kind }),
+				),
+			),
 		),
 	)
 	.filter((v) => !process.env.ONLY || nameOf(v) === process.env.ONLY);
@@ -311,6 +386,7 @@ for (const v of VARIANTS)
 			const o = await moves(seed, v);
 			copies += o.copies;
 			for (const k of new Set(o.bad)) kinds[k] = (kinds[k] ?? 0) + 1;
+			if (v.kind === "plain" && o.copies > 0) o.bad.push("COPY");
 			if (o.bad.length) failed.push(`seed ${seed}: ${JSON.stringify(o)}`);
 		}
 		if (process.env.MOVES)

@@ -241,6 +241,106 @@ for (const first of ["row", "update"] as const) {
 	});
 }
 
+for (const mark of ["dropped", "plain"])
+	for (const typing of [false, true])
+		for (const row of [false, true])
+			test(`recorded hash 0 (${mark}), ${row ? "a row, " : ""}then opened${typing ? " and typed in" : ""}: the file's edit stays`, async () => {
+				const { a, meet, copies } = await two(L, MINE, THEIRS);
+				a.app.vault.getFileByPath(PATH).stat = { ctime: 1, mtime: 1, size: 1 }; // an old note
+				// "dropped": what the server's answer "I do not know this note" calls.
+				if (mark === "dropped") a.engine.clearPushedBaselineForId(a.id);
+				else a.engine.syncState.get(PATH).hash = 0;
+				if (row) await a.row(a.text(), "s2", 2);
+				const { open, end } = openEditors(a as any);
+				const pane = open(PATH);
+				if (typing) pane.type(pane.text().length, "typed\n");
+				await tick(60);
+				pane.save();
+				pane.close();
+				await tick(20);
+				await meet();
+				end();
+				const all = [a.text(), ...copies()].join("\n");
+				for (const word of ["MINE", "THEIRS", ...(typing ? ["typed"] : [])])
+					expect(all).toContain(word);
+				expect(copies().length).toBeLessThanOrEqual(1);
+			});
+
+test("recorded hash 0, but the doc has the file's text: opening makes no copy", async () => {
+	const { a, startup, copies } = await two(L, MINE, THEIRS);
+	await startup();
+	a.engine.clearPushedBaselineForId(a.id);
+	(a.reg as any).takenIn.clear(); // what a restart forgets
+	expect(await a.engine.keepFileEdit(a.id)).toBeNull();
+	expect(copies()).toEqual([]);
+});
+
+test("a note the server never had: opening it merges the file's edit, no copy", async () => {
+	const { a, copies } = await two(L, MINE, THEIRS);
+	const row = a.engine.syncState.get(PATH);
+	Object.assign(row, {
+		hash: 0,
+		unbanked: "never_sent",
+		crdtHead: undefined,
+		serverHash: undefined,
+	});
+	delete row.version;
+	delete row.seq;
+	expect(a.engine.awaitsUpload(PATH)).toBe(true);
+	expect(await a.engine.keepFileEdit(a.id)).toBe(MINE);
+	expect(await a.reg.projectedText(a.id)).toBe(MINE);
+	expect(copies()).toEqual([]);
+});
+
+const five = (three: string) => L.replace("three\n", three);
+for (const [what, mine, theirs] of [
+	["a word on a line they took out and put back", five("three MINE\n"), [five(""), `${L}six\n`]],
+	[
+		"a moved line they took out and put back",
+		"one\ntwo\nfour\nthree\nfive\n",
+		[five(""), `${L}six\n`],
+	],
+	["a line they typed again", five("three MINE\n"), [five("\n"), L.replace("one", "one X")]],
+] as const)
+	for (const first of ["row", "update", "parts"] as const)
+		test(`startup took the edit in, then the ${first}: ${what}`, async () => {
+			const t = await two(L, mine, theirs[0]);
+			await t.startup();
+			if (first === "parts") await t.update();
+			await t.b.save(PATH, theirs[1]);
+			await waitFor(() => t.a.text() === theirs[1], "sent");
+			if (first !== "row") await t.update();
+			await t.a.row(theirs[1], "s2", 2);
+			await t.meet();
+			const lines = t.a.text().split("\n");
+			const whole =
+				lines.includes(what.includes("moved") ? "three" : "three MINE") &&
+				lines.filter((l) => l === "three").length <= 1;
+			expect(whole || t.copies().some((c) => c === mine)).toBe(true);
+			expect(t.copies().length).toBeLessThanOrEqual(1);
+			expect(t.a.disk.get(PATH)).toBe(t.a.text());
+		});
+
+for (const route of ["a room frame", "a pushed update"])
+	test(`${route} is recorded as the server sent it`, async () => {
+		const mine = five("");
+		const t = await two(L, mine, five(""));
+		await t.startup();
+		const { edits } = (t.a.reg as any).earlyEdits;
+		const update = Y.encodeStateAsUpdate(t.a.server);
+		const { receive } = (t.a.reg as any).earlyEdits;
+		const got: Uint8Array[] = [];
+		(t.a.reg as any).earlyEdits.receive = function (id: string, raw: Uint8Array) {
+			got.push(raw);
+			receive.call(this, id, raw);
+		};
+		expect(edits.size).toBe(1);
+		// Both deleted the line, so the doc has nothing new to tell.
+		if (route === "a pushed update") await t.update();
+		else await t.a.reg.receive(t.a.id, t.a.updateFrame(update));
+		expect(got).toEqual([update]);
+	});
+
 test("the update comes in two parts: the second is checked too", async () => {
 	const t = await two(MOVED.base, MOVED.mine, MOVED.base.replace("ocean", "ocean x"));
 	await t.startup();

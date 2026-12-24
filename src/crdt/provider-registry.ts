@@ -47,6 +47,7 @@ import {
 	seedFrontmatterInto,
 } from "./note-seed";
 import { fromB64, MESSAGE_SYNC } from "./wire";
+import { type DeleteRanges, dsCovers, svCovers } from "./yjs-covers";
 
 export type DocKind = "note" | "canvas";
 
@@ -147,33 +148,6 @@ const ACKED_KEY = "acked";
 
 /** Trailing debounce for persisting the acked mark. */
 const ACKED_PERSIST_MS = 2_000;
-
-/** Every client the mark claims, at a clock the server state has reached. A
- *  state vector cannot see deletes; `dsCovers` checks those. */
-function svCovers(server: Map<number, number>, mark: Map<number, number>): boolean {
-	for (const [client, clock] of mark) if ((server.get(client) ?? 0) < clock) return false;
-	return true;
-}
-
-type DeleteRanges = Map<number, { clock: number; len: number }[]>;
-
-/** Every range the mark records as deleted is deleted on the server too.
- *  Range-wise: a server range may cover a mark range in several pieces. */
-function dsCovers(server: DeleteRanges, mark: DeleteRanges): boolean {
-	for (const [client, ranges] of mark) {
-		const have = [...(server.get(client) ?? [])].sort((a, b) => a.clock - b.clock);
-		for (const { clock, len } of ranges) {
-			let reached = clock;
-			for (const r of have) {
-				if (r.clock > reached) break;
-				reached = Math.max(reached, r.clock + r.len);
-				if (reached >= clock + len) break;
-			}
-			if (reached < clock + len) return false;
-		}
-	}
-	return true;
-}
 
 /** No structs: nothing this doc could owe the server. */
 function isEmptyDoc(doc: Y.Doc): boolean {
@@ -798,7 +772,7 @@ export class ProviderRegistry {
 			if (firstLoad) entry.hadHistory = true;
 			if (origin !== provider && origin !== REMOTE) {
 				entry.localSinceAck = true;
-				if (origin !== persistence) this.earlyEdits.add(noteId, _u, "ours");
+				if (origin !== persistence) this.earlyEdits.add(noteId, _u);
 				// Not the IndexedDB replay: loadAcked decides that one against the mark.
 				if (origin !== persistence) {
 					this.trackResend(noteId, true);
@@ -806,7 +780,7 @@ export class ProviderRegistry {
 				}
 				return;
 			}
-			this.earlyEdits.add(noteId, _u, "theirs");
+			this.earlyEdits.took(noteId, _u);
 			// A first load can bring a doc that is already damaged. If it is a
 			// delete that raced an edit instead, a file that still has the key
 			// brings it back: once, and nothing is lost.
@@ -855,7 +829,7 @@ export class ProviderRegistry {
 			if (!entry.lifetime.active) throw new NoteDestroyedError(noteId);
 			const projected = this.project(entry);
 			// Before the file is written: it may be the only place that text is.
-			const mine = this.earlyEdits.mixed(noteId, entry.doc);
+			const mine = this.earlyEdits.mixed(noteId);
 			if (mine !== null) {
 				if ((await this.opts.onMergeConflict?.(noteId, projectNoteDoc(mine))) !== true)
 					throw new Error(`no copy for the mixed-up edit of ${noteId}`);
@@ -1642,6 +1616,7 @@ export class ProviderRegistry {
 		// fanned it back -> an infinite echo storm. The disk-flush listener fires for
 		// the provider origin too, so the merge still writes to disk. (Invariant:
 		// everything the sync machinery applies uses the provider as origin.)
+		this.earlyEdits.receive(noteId, update);
 		Y.applyUpdate(e.doc, update, e.provider);
 		const flush = e.pendingFlush;
 		// Left set until it settles (the listener clears it, also on failure): a
@@ -1987,6 +1962,8 @@ export class ProviderRegistry {
 		// decode (a whole STEP2 update) for every other frame.
 		const peer = this.resendIds.has(noteId) ? readHandshakeFrame(frameB64) : null;
 		if (peer?.step === 2) e.peerDeletes = peer.deletes;
+		const update = this.earlyEdits.has(noteId) ? updateInFrame(frameB64) : null;
+		if (update) this.earlyEdits.receive(noteId, update);
 		e.provider.receive(frameB64);
 		if (peer?.step === 1) this.ackIfPeerCovers(noteId, e, peer.vector);
 	}
