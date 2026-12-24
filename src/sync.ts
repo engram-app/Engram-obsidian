@@ -3796,9 +3796,12 @@ export class SyncEngine {
 		changed: boolean,
 	): Promise<"write" | "again" | "leave"> {
 		if (disk.trim() === "") return "write"; // nothing to keep
-		// Renamed while this write was under way: the file took its row along.
-		const now = normalizePath(file.path);
-		const at = this.syncState.has(now) ? now : normalized;
+		// Renamed while this write was under way. A rename here takes the row along
+		// with the file, a remote one moves the row first and the file after it.
+		const moved = [file.path, noteId ? this.noteIdMap?.pathForId(noteId) : null];
+		const at =
+			moved.map((p) => p && normalizePath(p)).find((p) => p && this.syncState.has(p)) ||
+			normalized;
 		const own = this.flushingHash.get(normalized)?.has(fnv1a(disk)) === true;
 		const drifted =
 			this.needsColdReconcile(at, disk) || (changed && !own && !this.syncState.has(at));
@@ -15193,6 +15196,10 @@ export class SyncEngine {
 			this.pendingOrphanSweep.add(normalizePath(priorPath));
 			return;
 		}
+		// A write that began under the old path reads its row there, and would put
+		// older text into the moved file: let it end first.
+		await this.crdt?.flushSettled?.(id);
+		if (switched() || this.noteIdMap?.pathForId(id) !== priorPath) return;
 		// What this device last synced at the old path. The moves below drop it
 		// when the new path already has a row or base of its own.
 		const synced = {
