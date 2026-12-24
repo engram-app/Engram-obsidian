@@ -14982,6 +14982,9 @@ export class SyncEngine {
 				} catch {
 					// Already gone — the concurrent tombstone won the race.
 				}
+				// Before the flush, which can write the doc's own text instead of this
+				// one, or record this one as synced though the server never got it.
+				await this.keepText(from, content, switched, note);
 				// CREATE-ONLY GUARD (final review CRITICAL-1): the cachedRead/
 				// trashFile awaits above are a suspend window. flushFromCrdt's
 				// modify-if-exists semantics would overwrite content a CONCURRENT
@@ -15004,26 +15007,20 @@ export class SyncEngine {
 				// "Exists" is not "has content". Yielding to a non-empty target keeps
 				// the original protection intact.
 				const existingAtNew = this.app.vault.getAbstractFileByPath(normalizePath(newPath));
-				try {
-					if (existingAtNew && !(existingAtNew instanceof TFile)) {
-						// A folder squatting the note path: not ours to overwrite, and
-						// flushFromCrdt would fail on it. Same skip as before.
-						rlog().info(
-							"pull",
-							`Id-keyed move: skipping disk flush for ${noteRef(newPath)} — a non-file already occupies the path`,
-						);
-					} else if (await this.holdsContent(note.path)) {
-						rlog().info(
-							"pull",
-							`Id-keyed move: skipping stale disk flush for ${noteRef(newPath)} — already holds content (a concurrent flush won the race)`,
-						);
-					} else {
-						await this.flushFromCrdt(newPath, content);
-					}
-				} finally {
-					// The old file is gone. The flush may have written the doc's own
-					// text instead of this one, or nothing.
-					await this.keepText(from, content, switched, note);
+				if (existingAtNew && !(existingAtNew instanceof TFile)) {
+					// A folder squatting the note path: not ours to overwrite, and
+					// flushFromCrdt would fail on it. Same skip as before.
+					rlog().info(
+						"pull",
+						`Id-keyed move: skipping disk flush for ${noteRef(newPath)} — a non-file already occupies the path`,
+					);
+				} else if (await this.holdsContent(note.path)) {
+					rlog().info(
+						"pull",
+						`Id-keyed move: skipping stale disk flush for ${noteRef(newPath)} — already holds content (a concurrent flush won the race)`,
+					);
+				} else {
+					await this.flushFromCrdt(newPath, content);
 				}
 				rlog().info(
 					"pull",

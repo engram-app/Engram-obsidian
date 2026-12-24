@@ -342,4 +342,18 @@ describe("the upsert for the new path arrives first, as the server sends it", ()
 		expect((engine as any).stuckMoves.size).toBe(0);
 		expect(h.disk.get("Old.md")).toBe(EDITED);
 	});
+
+	for (const missing of [false, true]) {
+		test(`the edit outlives the next server text when the new file was ${missing ? "missing" : "empty"} and the doc has no history`, async () => {
+			const h = setup(EDITED, { upsertFirst: true, at: "", docText: "" });
+			if (missing) {
+				h.disk.delete("New.md");
+				h.files.delete("New.md");
+			}
+			await h.upsert();
+			await h.oldLeg();
+			await engine.flushFromCrdt("New.md", "newer server text\n");
+			expect([...h.disk.values()]).toContain(EDITED);
+		});
+	}
 });
