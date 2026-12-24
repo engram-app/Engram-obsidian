@@ -31,6 +31,7 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 		isLoadUndecided: (id: string) => d.engine.isLoadUndecided(id),
 		openUndecided: (id: string, e: any) => d.engine.openUndecided(id, e),
 		keepFileEdit: (id: string) => d.engine.keepFileEdit?.(id) ?? Promise.resolve(null),
+		editorSettled: (id: string) => d.engine.editorSettled?.(id),
 		keepConflictCopy: (p: string, text: string) => d.engine.keepConflictCopy(p, text),
 		restoreLocalText: (p, text) => d.engine.restoreLocalText(p, text),
 	} as any);

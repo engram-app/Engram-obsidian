@@ -141,6 +141,8 @@ export interface LiveBindingCoordinator {
 	/** `SyncEngine.keepFileEdit`: asked before the doc's text may replace the
 	 *  editor's, and so the file's. */
 	keepFileEdit?(noteId: string): Promise<string | null | false>;
+	/** `SyncEngine.editorSettled`: an editor that asked is live now, or gone. */
+	editorSettled?(noteId: string): void;
 	/** Run `cb` once if the load gate opens on an empty server state
 	 *  (`ProviderRegistry.onLoadGateOpen`); returns the unsubscribe. */
 	onLoadGateOpen(noteId: string, cb: () => void): () => void;
@@ -761,6 +763,7 @@ export class LiveBindingValue implements PluginValue {
 		this.docMayHoldCr = hasCr(text.toJSON());
 		text.observe(this.observer);
 		this.ready = true;
+		if (this.fileEdit && this.noteId) this.boundCoordinator?.editorSettled?.(this.noteId);
 		this.scheduleDriftCheck();
 	}
 
@@ -825,6 +828,7 @@ export class LiveBindingValue implements PluginValue {
 		if (this.deferObserver && this.ytext) this.ytext.unobserve(this.deferObserver);
 		if (this.keepFileTimer !== null) window.clearTimeout(this.keepFileTimer);
 		this.keepFileTimer = null;
+		const asked = this.fileEdit !== null && !this.ready;
 		this.fileEdit = null;
 		this.gateOpenUnsub?.();
 		this.gateOpenUnsub = null;
@@ -837,6 +841,7 @@ export class LiveBindingValue implements PluginValue {
 		// leave the old one's refcount stuck (path forever "bound" -> flush skipped).
 		if (this.path && this.boundCoordinator)
 			this.boundCoordinator.onRelease(this.path, this.viewId);
+		if (asked && this.noteId) this.boundCoordinator?.editorSettled?.(this.noteId);
 		this.ytext = null;
 		this.noteId = null;
 		this.ready = false;

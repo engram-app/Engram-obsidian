@@ -91,8 +91,9 @@ export interface CrdtLiveViewsDeps {
 	/** `SyncEngine.isLoadUndecided` and `openUndecided`. */
 	isLoadUndecided?(noteId: string): boolean;
 	openUndecided?(noteId: string, editor: UndecidedEditor): () => void;
-	/** `SyncEngine.keepFileEdit`. */
+	/** `SyncEngine.keepFileEdit` and `editorSettled`. */
 	keepFileEdit?(noteId: string): Promise<string | null | false>;
+	editorSettled?(noteId: string): void;
 	/** `SyncEngine.loadMergeBase`: the base for the load gate's reconcile. */
 	loadMergeBase?(path: string, server: string): Promise<string | null>;
 	/** `SyncEngine.keepConflictCopy`: the load gate's keep-both. */
@@ -165,6 +166,10 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 
 	openUndecided(noteId: string, editor: UndecidedEditor): () => void {
 		return this.deps.openUndecided?.(noteId, editor) ?? (() => {});
+	}
+
+	editorSettled(noteId: string): void {
+		this.deps.editorSettled?.(noteId);
 	}
 
 	async keepFileEdit(noteId: string): Promise<string | null | false> {

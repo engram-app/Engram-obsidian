@@ -170,6 +170,46 @@ test("typed and closed before the editor was bound: the typing stays", async () 
 	expect(a.text()).toBe(`${THEIRS}typed\n`);
 });
 
+test("typed, saved and closed before the editor was bound: not taken for synced text", async () => {
+	const { a, b, meet, update } = await two(L, L, THEIRS);
+	await meet();
+	const vault = a.app.vault;
+	const read = vault.cachedRead;
+	const { open, end } = openEditors(a as any);
+	vault.cachedRead = () => {
+		vault.cachedRead = read;
+		return new Promise<string>(() => {}); // the editor waits for this one
+	};
+	const pane = open(PATH);
+	pane.type(pane.text().length, "typed\n");
+	pane.save();
+	await tick(40);
+	expect(pane.isLive()).toBe(false);
+	await b.save(PATH, THEIRS.replace("two", "two more"));
+	await waitFor(() => a.server.getText("content").toJSON().includes("two more"), "sent");
+	pane.close();
+	await update();
+	await tick(60);
+	end();
+	const want = `${THEIRS.replace("two", "two more")}typed\n`;
+	expect(a.disk.get(PATH)).toBe(want);
+	expect(a.text()).toBe(want);
+});
+
+test("typed and saved while the edit is taken in: there once", async () => {
+	const { a, update } = await two(MOVED.base, MOVED.mine, MOVED.theirs);
+	const { open, end } = openEditors(a as any);
+	const pane = open(PATH);
+	pane.type(pane.text().length, "typed\n");
+	pane.save();
+	await update();
+	await waitFor(() => pane.isLive(), "bound");
+	await tick(40);
+	expect(pane.text().split("typed").length).toBe(2);
+	pane.close();
+	end();
+});
+
 for (const first of ["row", "update"] as const) {
 	test(`startup takes the edit in, then the ${first}: merged without a copy`, async () => {
 		const t = await two(L, MINE, THEIRS);

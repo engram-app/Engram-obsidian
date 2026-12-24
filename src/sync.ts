@@ -3212,8 +3212,8 @@ export class SyncEngine {
 		if (exceedsCrdtNoteLimit(disk, MAX_CRDT_NOTE_BYTES)) return false;
 		if (!this.needsColdReconcile(normalized, disk)) return false;
 		if (this.isUnsyncedNewFile(normalized)) return true; // the server never had this text
-		// A bound editor's text is in the doc, once its question is answered.
-		const bound = noteId && this.isLiveBound(normalized) && !this.fileEdits.has(noteId);
+		// A bound editor's text is in the doc, once it sends it.
+		const bound = noteId && this.isLiveBound(normalized) && !this.openingEditors.has(noteId);
 		if (noteId && !bound && !(await this.isKeptElsewhere(noteId, disk))) {
 			// Taken in by an earlier session, perhaps: then the doc still reads so.
 			const doc = await this.crdt?.projectedText?.(noteId).catch(() => null);
@@ -3659,18 +3659,23 @@ export class SyncEngine {
 			rlog().warn("crdt", `file edit not kept on open: ${errMsg(e)}`);
 			return false as const;
 		});
-		this.fileEdits.set(noteId, run);
-		void run.then((kept) => {
-			if (kept !== false && this.fileEdits.get(noteId) === run) this.fileEdits.delete(noteId);
-		});
+		if (!this.openingEditors.has(noteId)) this.openingEditors.set(noteId, false);
 		return run;
 	}
 
-	/** Notes whose editor is asking, or was refused (`keepFileEdit`). */
-	private readonly fileEdits = this.track(
-		["vault", "destroy"],
-		new Map<string, Promise<string | null | false>>(),
-	);
+	/** Notes with an editor that has asked `keepFileEdit` and does not send what is
+	 *  typed yet. True: the file was saved meanwhile. That text is not in the doc,
+	 *  so it may not be recorded as synced. */
+	private readonly openingEditors = this.track(["vault", "destroy"], new Map<string, boolean>());
+
+	/** Such an editor sends its text to the doc now, or is gone. */
+	editorSettled(noteId: string): void {
+		const saved = this.openingEditors.get(noteId);
+		this.openingEditors.delete(noteId);
+		const path = this.noteIdMap?.pathForId(noteId);
+		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
+		if (saved && file) this.handleModify(file);
+	}
 
 	private async keepFileEditNow(noteId: string): Promise<string | null | false> {
 		const path = this.noteIdMap?.pathForId(noteId);
@@ -3689,7 +3694,12 @@ export class SyncEngine {
 		// checked there (`EarlyEdits`).
 		const staged = this.pendingConvergence.get(noteId);
 		if (staged) staged.edit = false;
-		return (await this.captureDiskDriftBeforeRemote(at, noteId)) ? disk : false;
+		// It rereads the file: a save of what was typed meanwhile may be in as well.
+		let text = disk;
+		const kept = await this.captureDiskDriftBeforeRemote(at, noteId, (taken) => {
+			text = taken;
+		});
+		return kept ? text : false;
 	}
 
 	/** Bring such an edit into the doc, or into a copy when it does not merge.
@@ -4027,22 +4037,13 @@ export class SyncEngine {
 	 *  today, so it must never surface as an error to the vault event. */
 	private async recordLiveBoundBaseline(file: TFile): Promise<void> {
 		try {
-			// This save may hold an edit the doc has not taken in yet.
 			const noteId = this.noteIdMap?.get(normalizePath(file.path));
-			const waits = noteId && (await this.fileEdits.get(noteId)) === false;
-			const disk = await this.app.vault.cachedRead(file);
-			const normalized = normalizePath(file.path);
-			// Closed before the editor was bound: what was typed is only in the file.
-			if (
-				noteId &&
-				!this.isLiveBound(normalized) &&
-				(waits || this.crdt?.holdsEditorSave?.(noteId, disk) === false)
-			) {
-				this.fileEdits.delete(noteId);
-				this.handleModify(file);
+			if (noteId && this.openingEditors.has(noteId)) {
+				this.openingEditors.set(noteId, true); // `editorSettled` comes back to it
 				return;
 			}
-			if (waits) return; // the editor asks again
+			const disk = await this.app.vault.cachedRead(file);
+			const normalized = normalizePath(file.path);
 			this.recordCrdtBaseline(normalized, disk, { mergeBase: "if-doc-holds" });
 		} catch (e) {
 			devLog().log(
@@ -4076,7 +4077,11 @@ export class SyncEngine {
 	 *  ingest) is kept as a conflict copy, the settle step's own (`keepHeldText`). False when that failed too: disk
 	 *  holds text that is kept nowhere else, so the caller must not write over
 	 *  it. Never throws. The caller has already established !isLiveBound. */
-	private async captureDiskDriftBeforeRemote(path: string, noteId: string): Promise<boolean> {
+	private async captureDiskDriftBeforeRemote(
+		path: string,
+		noteId: string,
+		onTaken?: (text: string) => void,
+	): Promise<boolean> {
 		if (!this.crdt) return true;
 		// Two unsettled texts: only `settleUndecided` decides between them, and the
 		// write behind this merge goes through it.
@@ -4124,6 +4129,7 @@ export class SyncEngine {
 			// Not on a row cleared to be sent again (`clearPushedBaselineForId`):
 			// that stays cleared until a push or a write proves the text synced.
 			if (taken !== null) {
+				onTaken?.(taken);
 				if (this.syncState.get(normalized)?.unbanked)
 					this.crdt.setMergeBase?.(noteId, taken);
 				else this.recordCrdtBaseline(normalizePath(file.path), taken);
