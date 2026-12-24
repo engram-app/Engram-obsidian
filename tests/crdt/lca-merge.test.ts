@@ -482,14 +482,27 @@ test("keptBothSides, both may have deleted the same: a long paragraph they moved
 	expect(keptBothSides(base, base, theirs, theirs, "")).toBe(false);
 });
 
-test("keptBothSides, both may have deleted the same: a long line without spaces, moved and edited, is a mix", () => {
-	const own = Array.from({ length: 150 }, (_, i) => String.fromCharCode(0x4e00 + i * 37)).join(
-		"",
-	);
-	const base = `${own}\nb\n`;
-	const theirs = `${own.replace(own.slice(40, 50), "")}\n${base}`;
-	expect(keptBothSides(base, base, theirs, theirs, "b\n")).toBe(false);
-});
+const han = Array.from({ length: 150 }, (_, i) => String.fromCharCode(0x4e00 + i * 37)).join("");
+for (const [what, line, from, to] of [
+	["Chinese", han, han.slice(40, 50), ""],
+	[
+		"Chinese with a Latin word",
+		`- [ ] 1 a b Obsidian ${han.slice(0, 90)}`,
+		han.slice(45, 46),
+		"X",
+	],
+	[
+		"a long link",
+		`see https://example.com/${"part-of-a-long-path/".repeat(8)}end now`,
+		"end",
+		"fin",
+	],
+] as const)
+	test(`keptBothSides, both may have deleted the same: a long line, ${what}, moved and edited, is a mix`, () => {
+		const base = `${line}\nb\n`;
+		const theirs = `${line.replace(from, to)}\n${base}`;
+		expect(keptBothSides(base, base, theirs, theirs, "b\n")).toBe(false);
+	});
 
 test("keptBothSides, both may have deleted the same: too much text to compare is a mix", () => {
 	// The same words in another order pass the word check, so each pair needs a diff.
