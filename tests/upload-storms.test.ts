@@ -13,6 +13,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TFile } from "obsidian";
 import type { EngramApi } from "../src/api";
+import { AttachmentTransfer } from "../src/attachment-transfer";
+import { LimitExceededError } from "../src/limit-error";
 import { destroyRemoteLog } from "../src/remote-log";
 import { SyncEngine } from "../src/sync";
 import { ManualTimeProvider } from "../src/time-provider";
@@ -401,4 +403,92 @@ describe("the queue stays in its vault", () => {
 		expect(h.api.pushNote).toHaveBeenCalledTimes(1);
 		expect(e.syncState.get("N.md")).toBeUndefined();
 	});
+});
+
+describe("a lost connection", () => {
+	const DOWN = new Error("net::ERR_INTERNET_DISCONNECTED");
+
+	test("the sweep stops sending; every file still arrives after the reconnect", async () => {
+		let down = true;
+		const h = harness((n) => (down && n > 5 ? DOWN : null));
+
+		await h.engine.pushModifiedFiles();
+
+		expect(h.stored.size).toBe(5);
+		expect(h.sent.length).toBeLessThanOrEqual(5 + 10);
+		expect(h.engine.queue.all().length).toBe(FILES - 5);
+
+		down = false;
+		// The health check brings the plugin back, and that drains the queue.
+		for (let i = 0; i < 5; i++) {
+			h.time.advance(120_000);
+			await tick(1000);
+		}
+		await h.engine.flushQueue();
+		expect(h.stored.size).toBe(FILES);
+		expect(h.engine.queue.all()).toEqual([]);
+	});
+});
+
+describe("full attachment storage", () => {
+	const FULL = () => new LimitExceededError("attachments_quota_exceeded", null, null, 1, 1);
+	const issues = (h: ReturnType<typeof harness>) =>
+		h.engine.issues.all().filter((i) => i.category === "quota").length;
+
+	test("the sweep stops sending, and every file is still listed as over the limit", async () => {
+		const h = harness((n) => (n > 5 ? FULL() : null));
+		await h.engine.pushModifiedFiles();
+		expect(h.sent.length).toBeLessThanOrEqual(5 + 10);
+		expect(issues(h)).toBe(FILES - 5);
+	});
+
+	test("a smaller file than the refused one is still tried", async () => {
+		const h = harness(() => FULL());
+		const small = h.files.get("Assets/59.png");
+		if (!small) throw new Error("no file");
+		small.stat.size = 1;
+		await h.engine.pushModifiedFiles();
+		expect(h.sent).toContain("Assets/59.png");
+	});
+
+	test("a file the server already has is never listed as over the limit", async () => {
+		let full = false;
+		const h = harness(() => (full ? FULL() : null));
+		await h.engine.pushModifiedFiles();
+		expect(h.stored.size).toBe(FILES);
+
+		full = true;
+		const added = new TFile("Assets/00-new.png", 1000);
+		const synced = [...h.files];
+		h.files.clear();
+		for (const [p, f] of [[added.path, added] as const, ...synced]) h.files.set(p, f);
+		// A touched but unchanged file is a candidate of the same sweep.
+		for (const f of h.files.values()) f.stat.mtime = Date.now() + 60_000;
+		await h.engine.pushModifiedFiles();
+		await h.engine.pushModifiedFiles();
+		expect(h.engine.issues.all().map((i) => i.path)).toEqual([added.path]);
+	});
+
+	test("an upgrade sends every file that was held", async () => {
+		let full = true;
+		const h = harness(() => (full ? FULL() : null));
+		await h.engine.pushModifiedFiles();
+		full = false;
+		await h.engine.resyncSkippedAttachments();
+		expect(h.stored.size).toBe(FILES);
+	});
+});
+
+test("a file refused because its vault is gone is not sent a second time", async () => {
+	const routes: string[] = [];
+	const transfer = new AttachmentTransfer(async (_method: string, path: string) => {
+		routes.push(path);
+		throw VAULT_GONE;
+	});
+	const e = await transfer
+		.upload("Assets/0.png", new Uint8Array([1, 2, 3]).buffer, "image/png", 1)
+		.catch((x: unknown) => x);
+	// Not a DirectFallback, which would send the bytes again via the server.
+	expect(e).toBe(VAULT_GONE);
+	expect(routes).toHaveLength(1);
 });

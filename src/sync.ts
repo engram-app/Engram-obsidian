@@ -170,6 +170,7 @@ import type {
 	QueueEntry,
 	ReconcileResult,
 	SyncChange,
+	SyncIssue,
 	SyncIssueCategory,
 	SyncLogEntry,
 	SyncOp,
@@ -453,6 +454,8 @@ function countFolders(paths: Iterable<string>): number {
  *  delete-then-recreate window: within it the server won't have a live row for
  *  this id anyway (delete-wins), so honoring the local tombstone is exact. */
 const RECENT_DELETE_COOLDOWN_MS = 60_000;
+/** How long bulk uploads trust the last "storage full" answer. */
+const STORAGE_FULL_HOLD_MS = 10 * 60_000;
 /** Retry for an armed sweep that found a pull or push running (`sweepAfter`);
  *  the op queue's tick interval. */
 const BLOCKED_SWEEP_RETRY_MS = 5_000;
@@ -2571,6 +2574,17 @@ export class SyncEngine {
 		serverAttachmentHashes?: Map<string, string>,
 	): Promise<boolean> {
 		if (this.bulkCreateHeld(file)) return Promise.resolve(false);
+		if (this.isBinaryFile(file)) {
+			// The connection went mid-sweep: every other upload would fail too.
+			// Not a forced one: held unread, a file the server already has would
+			// be sent again by the drain.
+			if (this.offline && !force) return this.holdUpload(file);
+			// Only a file the server never had: an unchanged one needs no room.
+			if (!bypassPlanSkip && !this.isTracked(file.path) && this.storageFullFor(file)) {
+				this.parkOverQuota(file);
+				return Promise.resolve(false);
+			}
+		}
 		return this.pushFile(file, force, bypassPlanSkip, serverAttachmentHashes);
 	}
 
@@ -5737,6 +5751,7 @@ export class SyncEngine {
 	 *  active server vault inside the SyncPreviewModal so the next sync starts
 	 *  from a clean slate (lastSync empty, no stale per-file hashes). */
 	async resetForVaultChange(): Promise<void> {
+		this.storageFull = null;
 		this.notesCapGate?.reset(); // the caps belonged to the old vault and its account
 		this.syncStateVaultId = this.settings.vaultId ?? null;
 		await this.wipePerVaultState();
@@ -5759,6 +5774,7 @@ export class SyncEngine {
 	 *  swap can be detected and its destructive reconcile refused. */
 	bumpAuthGeneration(): void {
 		this.authGeneration++;
+		this.storageFull = null;
 		this.notesCapGate?.reset(); // a different identity has its own cap
 	}
 
@@ -11182,6 +11198,7 @@ export class SyncEngine {
 				lastFailedAt: now,
 				attempts: 1,
 			});
+			if (classified.category === "quota") this.noteStorageFull(file);
 			if (classified.category === "folder_limit") {
 				// Held, not failed: the self-heal sweep sends the untracked file
 				// once the hold ends.
@@ -11602,9 +11619,10 @@ export class SyncEngine {
 			.all()
 			.filter((i) => issueDisposition(i.category) === "informational");
 		if (skipped.length === 0) return;
+		this.storageFull = null; // the storage may have grown: ask once more
 		for (const issue of skipped) {
 			const file = this.app.vault.getAbstractFileByPath(normalizePath(issue.path));
-			if (file instanceof TFile) {
+			if (file instanceof TFile && !this.storageFullFor(file)) {
 				await this.pushFile(file, /* force */ true, /* bypassPlanSkip */ true);
 			}
 		}
@@ -19164,6 +19182,41 @@ export class SyncEngine {
 	 *  per account, so after one 429 every other file would be refused too
 	 *  (2026-12-23: 1,898 refused uploads from one first sync). */
 	private uploadHoldUntil = 0;
+
+	/** The last upload the account's storage had no room for. A bulk caller does
+	 *  not send a file at least that big again until `until`: each would be
+	 *  refused too (3,349 refusals from one device, 2026-10-26). A single user
+	 *  event still goes out, as the probe. */
+	private storageFull: { size: number; until: number; issue: SyncIssue } | null = null;
+
+	private noteStorageFull(file: TFile): void {
+		const issue = this.issues.get(file.path);
+		if (issue?.category !== "quota") return;
+		const size = Math.min(file.stat.size, this.storageFullFor(file)?.size ?? file.stat.size);
+		this.storageFull = { size, until: this.time.now() + STORAGE_FULL_HOLD_MS, issue };
+	}
+
+	private storageFullFor(file: TFile): { size: number; issue: SyncIssue } | null {
+		const full = this.storageFull;
+		if (!full || full.until <= this.time.now() || file.stat.size < full.size) return null;
+		return full;
+	}
+
+	/** List `file` as over the storage limit, as the server's refusal would. */
+	private parkOverQuota(file: TFile): void {
+		const full = this.storageFullFor(file);
+		if (!full || this.issues.get(file.path)?.category === "quota") return;
+		const now = Date.now();
+		this.issues.record({
+			...full.issue,
+			path: file.path,
+			parkedAt: this.parkStamp(file),
+			firstFailedAt: now,
+			lastFailedAt: now,
+			attempts: 1,
+		});
+		this.tallyIssue("quota", full.issue.message);
+	}
 
 	private uploadEntry(file: TFile, force = false): QueueEntry {
 		return {
