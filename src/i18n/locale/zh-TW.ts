@@ -264,6 +264,11 @@ const zhTW: Dict = {
 	"Finished with some errors. Open the sync log to see what failed.":
 		"已完成，但有部分錯誤。開啟同步記錄以查看失敗的原因。",
 	"First sync, this may take a moment.": "首次同步，可能需要一些時間。",
+	"Folder limit reached": "資料夾數量已達上限",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"資料夾數量已達上限。新的空資料夾會保留在本機。刪除資料夾或升級。",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"資料夾數量已達上限。新資料夾中的筆記和檔案會保留在本機。刪除資料夾或升級。",
 	Free: "免费",
 	"From {path}": "來自 {path}",
 	"Frontmatter could not be parsed": "無法解析 Frontmatter",
@@ -510,6 +515,8 @@ const zhTW: Dict = {
 		"載入期間，儲存庫發生變更。請關閉並重新嘗試。",
 	"These files are fine. Each card below says why they did not sync.":
 		"這些檔案沒有問題。下方卡片說明了為何未同步。",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"這些檔案位於新資料夾中。它們會保留在本機，並在有可用空間時同步。刪除資料夾或升級。",
 	"They came from:": "來源：",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"此帳戶已暫停，因此筆記不會傳送或接收。在本裝置上做的變更會保留在此處。請聯絡 {email} 以恢復同步。當帳戶恢復正常後，同步將自動恢復。",

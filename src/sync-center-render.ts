@@ -45,6 +45,7 @@ function sectionHeading(parent: HTMLElement, title: UIText): Setting {
 const CATEGORY_ORDER: SyncIssueCategory[] = [
 	"needs_pro",
 	"quota",
+	"folder_limit",
 	"frontmatter",
 	"too_large",
 	"unsupported",
@@ -529,10 +530,14 @@ function renderRetrying(parent: HTMLElement, plugin: EngramSyncPlugin, refresh: 
 	);
 
 	const body = section.createDiv({ cls: "engram-sync-center-section-body" });
-	body.createEl("p", {
-		cls: "engram-sync-center-card-hint",
-		text: t("Temporary errors. These clear themselves once the server recovers."),
-	});
+	const hint = (text: string) =>
+		body.createEl("p", { cls: "engram-sync-center-card-hint", text });
+	if (groups.some(([category]) => category === "folder_limit")) {
+		hint(remediation("folder_limit").hint);
+	}
+	if (groups.some(([category]) => category !== "folder_limit")) {
+		hint(t("Temporary errors. These clear themselves once the server recovers."));
+	}
 	const list = body.createDiv({ cls: "engram-sync-center-issue-list" });
 	for (const [, issues] of groups) {
 		for (const issue of issues) renderFileRow(list, plugin, refresh, issue);

@@ -420,6 +420,17 @@ describe("renderSyncCenter — Needs attention cards", () => {
 		expect(findAllByCls(parent, "engram-sync-center-card")).toHaveLength(0);
 	});
 
+	test("a file held at the folder limit says so, not that the server had an error", () => {
+		const plugin = makeMockPlugin([
+			makeIssue({ path: "New/pic.png", category: "folder_limit", status: 402 }),
+		]);
+		renderSyncCenter(parent as unknown as HTMLElement, plugin, () => {});
+
+		const text = allText(parent);
+		expect(text).toContain("sync once there is room");
+		expect(text).not.toContain("Temporary errors");
+	});
+
 	test("renders frontmatter reason message and snippet, not just HTTP status", () => {
 		const issue: SyncIssue = {
 			path: "notes/broken.md",

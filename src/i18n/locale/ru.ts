@@ -368,6 +368,11 @@ const ru: Dict = {
 		"Завершено с ошибками. Откройте журнал синхронизации, чтобы узнать, что не удалось.",
 	"First sync, this may take a moment.":
 		"Первая синхронизация, это может занять некоторое время.",
+	"Folder limit reached": "Достигнут лимит папок",
+	"Folder limit reached. New empty folders stay on this device. Delete folders or upgrade.":
+		"Достигнут лимит папок. Новые пустые папки остаются на этом устройстве. Удалите папки или обновите подписку.",
+	"Folder limit reached. Notes and files in new folders stay on this device. Delete folders or upgrade.":
+		"Достигнут лимит папок. Заметки и файлы в новых папках остаются на этом устройстве. Удалите папки или обновите подписку.",
 	Free: "Бесплатно",
 	"From {path}": "Из {path}",
 	"Frontmatter could not be parsed": "Не удалось обработать метаданные",
@@ -636,6 +641,8 @@ const ru: Dict = {
 		"Хранилище изменилось во время загрузки. Закройте это окно и попробуйте снова.",
 	"These files are fine. Each card below says why they did not sync.":
 		"Эти файлы в порядке. Каждая карточка ниже объясняет, почему они не были синхронизированы.",
+	"These files are in new folders. They stay on this device and sync once there is room. Delete folders or upgrade.":
+		"Эти файлы находятся в новых папках. Они остаются на этом устройстве и синхронизируются, когда появится место. Удалите папки или обновите подписку.",
 	"They came from:": "Они были импортированы из:",
 	"This account is paused, so notes are not being sent or received. Changes made on this device stay here. Contact {email} to get it restored. Syncing resumes by itself once it is.":
 		"Эта учётная запись приостановлена, поэтому заметки не отправляются и не получаются. Изменения, сделанные на этом устройстве, остаются здесь. Свяжитесь с {email}, чтобы восстановить синхронизацию. Синхронизация возобновится автоматически после этого.",

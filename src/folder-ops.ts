@@ -75,6 +75,13 @@ export function parentFolder(path: string): string {
 	return cut < 0 ? "" : path.slice(0, cut);
 }
 
+/** `path` and every folder above it, deepest first. Empty for the root. */
+export function withAncestors(path: string): string[] {
+	const out: string[] = [];
+	for (let p = path; p; p = parentFolder(p)) out.push(p);
+	return out;
+}
+
 /** One `folders` row as the server sends it. `parent_id: null` = root. */
 export type FolderRow = { id: string; parent_id: string | null; name: string };
 
