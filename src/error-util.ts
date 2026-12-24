@@ -384,13 +384,17 @@ export function isAlreadyGone(e: unknown): boolean {
 	return statusOf(e) === 404 && !isVaultNotFound(e);
 }
 
+/** The server's code for an unknown vault: a REST 404's `code`, and the reason of
+ *  a refused `sync:` / `crdt:` join. */
+export const VAULT_NOT_FOUND = "vault_not_found";
+
 /** The server does not know the vault this request named (deleted, or another
  *  account's): no request to it can succeed until the user picks a vault. */
 export function isVaultNotFound(e: unknown): boolean {
 	if (statusOf(e) !== 404) return false;
 	const { error, code } = errorBody(e) as { error?: unknown; code?: unknown };
 	return (
-		code === "vault_not_found" ||
+		code === VAULT_NOT_FOUND ||
 		(typeof error === "string" && VAULT_PLUG_404.some((m) => error.startsWith(m)))
 	);
 }

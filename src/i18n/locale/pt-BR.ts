@@ -233,8 +233,6 @@ const ptBR: Dict = {
 		"Engram inacessível. Mostrando correspondências apenas deste dispositivo.",
 	"Engram's {document} update, effective {date}.":
 		"Atualização do Engram {document}, válida a partir de {date}.",
-	"Engram: This vault has been deleted on the server.":
-		"Engram: este cofre foi excluído no servidor.",
 	"Engram: account paused": "Engram: conta pausada",
 	"Engram: checked a moment ago. Try again in a few seconds.":
 		"Engram: verificado há um momento. Tente novamente em alguns segundos.",
