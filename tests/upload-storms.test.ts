@@ -381,16 +381,16 @@ describe("the queue stays in its vault", () => {
 	test("a queued note answered after a switch does not stamp the new vault", async () => {
 		const h = harness(() => null);
 		const e = h.engine as any;
-		const f = new TFile("N.md", 1000);
-		h.files.set("N.md", f);
+		const f = new TFile("N.txt", 1000);
+		h.files.set("N.txt", f);
 		e.app.vault.cachedRead = async () => "abc";
 		h.api.pushNote = mock(async () => {
 			h.settings.vaultId = "v2";
 			await h.engine.resetForVaultChange();
-			return { note: { id: "n1", path: "N.md", version: 1, content_hash: "x" } };
+			return { note: { id: "n1", path: "N.txt", version: 1, content_hash: "x" } };
 		});
 		await h.engine.queue.enqueue({
-			path: "N.md",
+			path: "N.txt",
 			action: "upsert",
 			kind: "note",
 			mtime: 1,
@@ -399,6 +399,6 @@ describe("the queue stays in its vault", () => {
 		});
 		await h.engine.flushQueue();
 		expect(h.api.pushNote).toHaveBeenCalledTimes(1);
-		expect(e.syncState.get("N.md")).toBeUndefined();
+		expect(e.syncState.get("N.txt")).toBeUndefined();
 	});
 });

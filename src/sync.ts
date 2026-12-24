@@ -19622,6 +19622,20 @@ export class SyncEngine {
 		return true;
 	}
 
+	/** Send a queued note edit as a live push would. True = the entry is done:
+	 *  sent, or handed to something durable that will send it. False = keep it
+	 *  queued (no channel yet, or this file's push is still running). */
+	private async replayOverChannel(entry: QueueEntry, file: TFile): Promise<boolean> {
+		if (!this.crdt || !(this.crdtLive?.() ?? true)) return false;
+		if (await this.pushFile(file, entry.forced === true)) return true;
+		const id = this.noteIdMap?.get(normalizePath(file.path)) ?? null;
+		// The op queue holds its create, or a plan cap holds the file for the
+		// self-heal sweep.
+		return (
+			(id !== null && this.crdtHasPendingOp?.(id) === true) || this.capHoldsNote(file.path)
+		);
+	}
+
 	/** Decide the fate of a queue entry whose flush just failed, and act on it.
 	 *  runFlushQueue's legacy note/attachment catch routes here (the crdt drain
 	 *  branch stopped making HTTP calls in Phase E3). Terminal
@@ -20352,6 +20366,23 @@ export class SyncEngine {
 						replayCtime = fileTimes(file).ctime;
 					}
 					if (switched()) break;
+					// A note the live channel can carry goes the way a live edit goes,
+					// never over HTTP: a whole-body POST of an edit made offline can
+					// overwrite, or double, what others wrote meanwhile (Engram#2489).
+					const noteFile = this.app.vault.getFileByPath(entry.path);
+					if (
+						noteFile &&
+						this.isCrdtEligible(noteFile) &&
+						!exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES)
+					) {
+						const sent = await this.replayOverChannel(entry, noteFile);
+						if (switched()) break;
+						if (!sent) continue;
+						await this.queue.dequeue(entry);
+						this.issues.clear(entry.path);
+						flushed++;
+						continue;
+					}
 					// Mint-and-send the client id like a live push — and adopt the id
 					// the server echoes back. The replay path never adopted, so a
 					// create-race during the offline window left the CRDT receive

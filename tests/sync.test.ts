@@ -1764,7 +1764,7 @@ describe("SyncEngine offline queue integration", () => {
 		const engine = createEngine();
 		// A parked transient failure (past the cap, no longer in the queue)...
 		engine.issues.record({
-			path: "Notes/Parked.md",
+			path: "Notes/Parked.txt",
 			kind: "note",
 			category: "server",
 			status: 502,
@@ -1800,13 +1800,13 @@ describe("SyncEngine offline queue integration", () => {
 			lastFailedAt: 1,
 			attempts: 1,
 		});
-		mockApp.vault.getFileByPath.mockReturnValue(new TFile("Notes/Parked.md", 100));
+		mockApp.vault.getFileByPath.mockReturnValue(new TFile("Notes/Parked.txt", 100));
 		mockApp.vault.cachedRead.mockResolvedValue("content");
 		(mockApi.pushNote as jest.Mock).mockResolvedValue({ note: {}, chunks_indexed: 1 });
 
 		await engine.retryFailedNow();
 
-		expect(engine.issues.get("Notes/Parked.md")).toBeUndefined(); // retried + cleared
+		expect(engine.issues.get("Notes/Parked.txt")).toBeUndefined(); // retried + cleared
 		expect(engine.issues.get("Big.pdf")).toBeDefined(); // left for the user to act on
 		expect(engine.issues.get("Notes/Poison.md")).toBeDefined(); // not re-enqueued
 	});
