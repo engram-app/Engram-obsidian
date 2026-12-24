@@ -17424,6 +17424,8 @@ export class SyncEngine {
 			this.pendingFolderLeaves.add(from);
 		}
 		await this.folderResync();
+		// An empty folder's delete sends no folder_changed.
+		if (batch.op === "delete") this.folderFreed();
 	}
 
 	/** One explicit-list read at a time plus one trailing read for every

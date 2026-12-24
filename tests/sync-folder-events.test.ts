@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, jest, mock, test } from "bun:test";
 import { TFile, TFolder } from "obsidian";
 import type { EngramApi } from "../src/api";
+import { NotesCapGate } from "../src/crdt-op-dispatch";
 import { ExplicitFolders } from "../src/explicit-folders";
 import { initRemoteLog, rlog } from "../src/remote-log";
 import { SyncEngine } from "../src/sync";
@@ -1627,6 +1628,30 @@ describe("folders.batch broadcast re-reads are coalesced", () => {
 
 		expect(mockApi.listExplicitFolders).toHaveBeenCalledTimes(2);
 		expect(explicit.all()).toEqual(["Final"]);
+	});
+
+	// An empty folder deleted on the web or another device sends folders.batch
+	// and no folder_changed: without this the held notes waited out the hold.
+	test("a delete sends what the folder limit held, a create does not", async () => {
+		const { engine } = await createEngine();
+		const gate = new NotesCapGate(() => 0);
+		engine.setCrdtPorts({ capGate: gate });
+		const sweeps: string[] = [];
+		engine.runSelfHealSweep = async (why: string) => {
+			sweeps.push(why);
+		};
+		gate.trip("folders_cap_reached", "New");
+
+		await engine.resyncFolders({ op: "create", folder: "Other" });
+		expect(gate.holdsFolder("New")).toBe(true);
+		expect(sweeps).toEqual([]);
+
+		await Promise.all([
+			engine.resyncFolders({ op: "delete", folder: "Spare" }),
+			engine.resyncFolders({ op: "delete", folder: "Spare2" }),
+		]);
+		expect(gate.holdsFolder("New")).toBe(false);
+		expect(sweeps).toEqual(["folder deleted"]);
 	});
 
 	test("a broadcast after the burst settled reads again", async () => {
