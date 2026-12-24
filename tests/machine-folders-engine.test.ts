@@ -478,3 +478,46 @@ test("reconcile does not call a held file on both sides server-only", async () =
 	const result = await internals().reconcile();
 	expect(result?.extraOnServer).toEqual([]);
 });
+
+describe("a folder kept on disk is not posted back", () => {
+	afterEach(() => {
+		settings.syncAnywayFolders = []; // shared between tests
+	});
+	const dropIdeas = async () => {
+		add("Old/Ideas/");
+		hidden["Old/Ideas"] = ["Old/Ideas/.gitkeep"];
+		await engine.explicitFolders?.add("Old/Ideas");
+		await internals().syncExplicitFolders();
+		await engine.seedEmptyFolders();
+	};
+
+	test("A: nor the folder around a dropped one", async () => {
+		await dropIdeas();
+		expect(trashed).toEqual([]);
+		expect(sent).toEqual([]);
+	});
+
+	test("B: nor a Sync anyway folder", async () => {
+		settings.syncAnywayFolders = ["app/node_modules"];
+		(engine as any).parseIgnorePatterns();
+		add("app/node_modules/");
+		await internals().removeEmptyFolders("app/node_modules/a.md");
+		await engine.seedEmptyFolders();
+		expect(trashed).toEqual([]);
+		expect(sent).toEqual([]);
+	});
+
+	test("C: nor the folder around a tool folder", async () => {
+		add("app/node_modules/");
+		await internals().removeEmptyFolders("app/node_modules/a.md");
+		await engine.seedEmptyFolders();
+		expect(sent).toEqual([]);
+	});
+
+	test("D: its parent goes once the kept folder is gone", async () => {
+		await dropIdeas();
+		remove("Old/Ideas");
+		await engine.seedEmptyFolders();
+		expect(sent).toEqual(["Old"]);
+	});
+});

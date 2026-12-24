@@ -9875,11 +9875,16 @@ export class SyncEngine {
 		// `removeEmptyFolders` keeps a folder for its hidden files, so one the
 		// server deleted still looks empty here: neither it nor a folder around
 		// it goes back.
-		const kept = [...checked].filter(([, holds]) => holds).map(([p]) => `${p}/`);
+		const kept = new Set<string>();
+		const keep = (path: string) => {
+			for (let p = path; p && !kept.has(p); p = parentFolder(p)) kept.add(p);
+		};
+		for (const [p, holds] of checked) if (holds) keep(p);
+		for (const p of this.droppedExplicitFolders) {
+			if (this.app.vault.getAbstractFileByPath(p) instanceof TFolder) keep(p);
+		}
 		// Listed again: the disk reads let events in.
-		const paths = this.seedableFolders().filter(
-			(p) => checked.has(p) && !kept.some((k) => k.startsWith(`${p}/`)),
-		);
+		const paths = this.seedableFolders().filter((p) => checked.has(p) && !kept.has(p));
 		if (paths.length === 0) return;
 
 		const { landed, limited } = await this.createFoldersNow(paths, { retryOnPoll: false });
@@ -17379,8 +17384,9 @@ export class SyncEngine {
 	 *  poll applies it). Cleared as each is applied, and on vault switch. */
 	private pendingFolderLeaves = this.track(["vault", "destroy"], new Set<string>());
 
-	/** Explicit names the server dropped from its list while still on disk
-	 *  (they held content). `seedEmptyFolders` must not POST them back as new
+	/** Folders the server no longer has while still on disk: explicit names it
+	 *  dropped from its list (they held content), and emptied ones
+	 *  `removeEmptyFolders` kept. `seedEmptyFolders` must not POST them back as new
 	 *  explicit folders, which would spread a deleted or moved folder to
 	 *  every device. Cleared when the server lists the name again, when the
 	 *  folder is removed, when the user makes a folder there, and on vault
@@ -17436,8 +17442,14 @@ export class SyncEngine {
 			if (!(existing instanceof TFolder)) break;
 			if (existing.children.length > 0) break;
 			// Machine-made: kept, even one the user chose to sync.
-			if (machineFolderOf(folder, (p) => this.hasFile(p))) break;
-			if (await this.hasHiddenFiles(folder)) break;
+			if (
+				machineFolderOf(folder, (p) => this.hasFile(p)) ||
+				(await this.hasHiddenFiles(folder))
+			) {
+				// Still here, gone on the server: the seed must not send it back.
+				this.droppedExplicitFolders.add(folder);
+				break;
+			}
 
 			// User has marked this folder as intentionally empty (created in the
 			// web app or via Obsidian's New folder). Don't strip it; the marker
