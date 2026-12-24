@@ -26,6 +26,7 @@ import { toB64 } from "../src/crdt/wire";
 import { createCrdtWiring } from "../src/crdt/wiring";
 import { fnv1a, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 import { settle as settleRounds } from "./helpers/one-note-two-devices";
 
 const PATH = "E2E/Rapid.md";
@@ -76,9 +77,7 @@ async function setup(seed: number) {
 			}),
 			read: mock(async (f: TFile) => disk.get(f.path) ?? ""),
 			modify: mock(async (f: TFile, c: string) => write(f.path, c)),
-			process: mock(async (f: TFile, fn: (s: string) => string) =>
-				write(f.path, fn(disk.get(f.path) ?? "")),
-			),
+			process: mock(fakeProcess(() => app.vault)),
 			// Obsidian's create rejects a path that exists by the time it runs.
 			create: mock(async (p: string, c: string) => {
 				await turns(jitter());

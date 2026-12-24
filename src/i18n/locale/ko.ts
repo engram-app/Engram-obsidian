@@ -21,6 +21,8 @@ const ko: Dict = {
 	"A note with that name already exists: {path}": "해당 이름의 노트가 이미 존재합니다: {path}",
 	"A temporary server problem — retrying automatically.":
 		"일시적인 서버 문제 - 자동으로 재시도 중입니다.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"이 폴더는 도구에 의해 생성되었습니다. 사용자가 동기화를 선택했기 때문에 동기화됩니다.",
 	"AI / MCP setup guide": "AI / MCP 설정 가이드",
 	"AI searches": "AI 검색",
 	"API key": "API 키",
@@ -63,7 +65,6 @@ const ko: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"서버에 연결할 수 없음 - 자동으로 재시도 중입니다.",
 	Cancel: "취소",
-	"Cargo cache": "Cargo 캐시",
 	Change: "변경",
 	"Change vault": "보관함 변경",
 	"Check again": "다시 확인",
@@ -79,7 +80,6 @@ const ko: Dict = {
 	"Click to sync": "동기화하려면 클릭하세요",
 	Close: "닫기",
 	"Cloud server": "클라우드 서버",
-	"CocoaPods dependencies": "CocoaPods 종속성",
 	"Code copied!": "코드 복사 완료!",
 	"Comparing your vault with the cloud…": "보관함과 클라우드를 비교 중…",
 	Complete: "완료",
@@ -101,6 +101,7 @@ const ko: Dict = {
 	"Could not reach Engram — check connection": "Engram 연결 오류 - 연결 상태를 확인하세요",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"보관함 생성에 실패했습니다. 이름이 유효하지 않거나 이미 사용 중일 수 있습니다.",
+	"Couldn't save a second copy": "두 번째 복사본을 저장할 수 없습니다",
 	"Couldn't send your feedback, please try again.":
 		"의견 전송에 실패했습니다. 다시 시도해주세요.",
 	Create: "만들기",
@@ -111,7 +112,6 @@ const ko: Dict = {
 	"Custom patterns": "사용자 정의 패턴",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"일일 AI 검색 제한에 도달했습니다. 무료 검색 횟수는 Obsidian, 웹 앱 및 MCP에서 공유됩니다. 더 많은 검색을 원하시면 유료 플랜으로 업그레이드하세요.",
-	"Dart tool cache": "Dart 도구 캐시",
 	"Debug (verbose)": "디버그 (상세)",
 	"Delete all local files, then download from remote":
 		"모든 로컬 파일을 삭제한 후, 원격에서 다운로드합니다",
@@ -135,7 +135,6 @@ const ko: Dict = {
 	"Disconnect (clear login)": "연결 해제 (로그인 정보 삭제)",
 	Disconnected: "연결 해제됨",
 	Dismiss: "닫기",
-	"Distribution build output": "배포 빌드 결과",
 	Documentation: "설명서",
 	Done: "완료",
 	"Download everything": "모두 다운로드",
@@ -145,6 +144,8 @@ const ko: Dict = {
 	Downloading: "다운로드 중",
 	"Downloading {count}.": "다운로드 중 {count}.",
 	"Engram Cloud": "Engram 클라우드",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram 동기화: {folder}의 새 노트가 업로드되지 않습니다. {file}에서 해당 폴더가 특정 도구에 의해 생성되었음을 나타냅니다. 동기화하려면 고급 설정에서 "그래도 동기화"를 선택하세요.',
 	"Engram Sync: pulled {count} changes": "Engram 동기화: {count}개의 변경 사항을 가져왔습니다",
 	"Engram Sync: pulled {count} files from server":
 		"Engram 동기화: 서버에서 {count}개의 파일을 가져왔습니다",
@@ -229,6 +230,8 @@ const ko: Dict = {
 	"Engram: syncing ({count})": "Engram: 동기화 중 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: 서버가 이 장치를 다시 허용합니다. 동기화가 재개됩니다.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: 서버가 다른 계정으로 응답하여 동기화가 일시 중지되었습니다. 로그인 정보는 그대로 유지됩니다. 해결하려면 Engram 설정에서 로그아웃한 후 다시 로그인하세요.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: 서버에서 전송된 로그인 링크가 https가 아니어서 열리지 않았습니다.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -285,11 +288,9 @@ const ko: Dict = {
 		'Frontmatter 키 "{key}"을 YAML로 파싱할 수 없습니다.',
 	"Frontmatter needs a fix": "Frontmatter 수정 필요",
 	"Generate new code": "새 코드 생성",
-	"Generic cache directory": "일반 캐시 디렉토리",
 	"Getting set up": "설정하기",
 	"Getting started…": "시작합니다…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Gradle 빌드 캐시",
 	"How do you feel about Engram?": "Engram에 대해 어떻게 생각하시나요?",
 	Idea: "아이디어",
 	"If this plugin saves you time, consider supporting development.":
@@ -327,9 +328,12 @@ const ko: Dict = {
 	"Name already taken": "이름이 이미 사용되었습니다",
 	"Needs attention ({count})": "확인 필요 ({count})",
 	"Network unavailable": "네트워크 연결 안됨",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"여기의 새 파일은 업로드되지 않습니다: 이 폴더 이름은 도구에서만 사용합니다. 이미 동기화된 파일은 계속 동기화됩니다.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"여기의 새 파일은 업로드되지 않습니다: {file}은 이 폴더가 도구에 의해 생성되었음을 나타냅니다. 이미 동기화된 파일은 계속 동기화됩니다.",
 	"New here? Watch the setup video": "처음이신가요? 설정 안내 영상을 보세요",
 	"New vault": "새 보관함",
-	"Next.js build output": "Next.js 빌드 결과",
 	"No activity yet. Push or pull to see entries here.":
 		"아직 활동 없음. 항목을 보려면 동기화 또는 업데이트를 진행하세요.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -342,7 +346,6 @@ const ko: Dict = {
 		"보관함이 선택되지 않았습니다. Engram 설정에서 보관함을 선택하세요.",
 	"No vaults found — first sync will create one":
 		"보관함이 없습니다 — 첫 동기화 시 하나가 생성됩니다",
-	"Node.js dependencies": "Node.js 종속성",
 	"Not configured": "설정되지 않음",
 	"Not connected yet. Click to open settings and link this vault.":
 		"아직 연결되지 않았습니다. 설정을 클릭하여 연결하고 이 보관함을 링크하세요.",
@@ -412,7 +415,6 @@ const ko: Dict = {
 	Pulled: "풀됨",
 	"Push entire vault": "전체 보관함 동기화",
 	Pushed: "푸시됨",
-	"Python bytecode cache": "Python 바이트코드 캐시",
 	"Python virtual environment": "Python 가상 환경",
 	"Read it": "확인해 보세요",
 	"Real-time sync": "실시간 동기화",
@@ -432,7 +434,6 @@ const ko: Dict = {
 	"Review and accept": "확인 후 수락",
 	"Run in background": "백그라운드에서 실행",
 	"Run your own Engram server": "자체 Engram 서버 실행",
-	"Rust/Java build output": "Rust/Java 빌드 결과",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"안전한 선택: 양쪽을 모두 사용하며, 삭제되는 항목은 없습니다.",
 	Save: "저장",
@@ -472,6 +473,7 @@ const ko: Dict = {
 	"Sign-in expired": "로그인 만료",
 	"Sign-in required to load vaults": "보관함을 로드하려면 로그인 필요합니다",
 	"Signed in as {email}": "{email}으로 로그인됨",
+	"Skip new files": "새 파일 건너뛰기",
 	Skipped: "건너뜀",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"일부는 이동된 원본 파일일 수 있습니다. 폴더를 열어 확인하고, 필요한 파일을 원래 위치로 옮기세요. Engram은 파일을 변경하지 않습니다.",
@@ -485,6 +487,7 @@ const ko: Dict = {
 	"Switch vault": "보관함 변경",
 	"Switched to {mode}.": "{mode}으로 전환했습니다.",
 	Sync: "동기화",
+	"Sync anyway": "그래도 동기화",
 	"Sync complete": "동기화 완료",
 	"Sync failed": "동기화 실패",
 	"Sync in progress...": "동기화 진행 중...",
@@ -547,6 +550,8 @@ const ko: Dict = {
 	"This file type isn't accepted by this server.": "이 파일 형식은 서버에서 지원하지 않습니다.",
 	"This note could not be processed and was skipped.":
 		"이 노트를 처리할 수 없었으며, 건너뜁니다.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"이 노트는 서버에 있는 것과 다릅니다. 귀하의 버전 복사본 저장이 실패했습니다. 데이터는 덮어쓰여지지 않았습니다. 저장 공간을 확보하거나 노트 이름을 줄인 후 다시 동기화하십시오.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"이 서버는 자체 호스팅 서버이므로, 피드백은 이곳에서 수집되지 않습니다. ",
 	"This server isn't accepting this attachment for your account.":

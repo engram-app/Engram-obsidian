@@ -284,6 +284,13 @@ function sameFrontmatterMeaning(a: string | null, b: string | null): boolean {
 	);
 }
 
+/** What must go between a properties block and body text put after it. A closing
+ *  fence that ends the text has no line break of its own, and `---body` is no
+ *  longer a fence: the note would lose its properties. */
+export function fenceGap(block: string, body: string): string {
+	return block !== "" && body !== "" && !block.endsWith("\n") ? "\n" : "";
+}
+
 /** `next` carrying `disk`'s own frontmatter bytes when the two blocks mean the
  *  same (see `sameFrontmatterMeaning`); otherwise `next` unchanged. A write
  *  built from the doc's projection then never rewrites YAML the user wrote
@@ -297,7 +304,8 @@ export function keepDiskFrontmatter(rawNext: string, rawDisk: string): string {
 	const n = splitFrontmatter(next);
 	const d = splitFrontmatter(disk);
 	if (!sameFrontmatterMeaning(n.fmBlock, d.fmBlock)) return next;
-	return disk.slice(0, disk.length - d.body.length) + n.body;
+	const block = disk.slice(0, disk.length - d.body.length);
+	return block + fenceGap(block, n.body) + n.body;
 }
 
 /** What a flush of `projection` leaves on disk, and the projection itself.
@@ -323,4 +331,18 @@ export function flushTarget(
  *  differs only in YAML formatting? */
 export function sameNoteMeaning(a: string, b: string): boolean {
 	return keepDiskFrontmatter(a, b) === toLf(b);
+}
+
+/** Is a properties block the doc cannot read (YAML still being typed) all that
+ *  sets `disk` apart from the doc's `text`? */
+export function differsInRefusedProperties(text: string, disk: string): boolean {
+	const { fmBlock, body } = splitFrontmatter(toLf(disk));
+	if (fmBlock === null || parseFrontmatterBlock(fmBlock).kind !== "degraded") return false;
+	return splitFrontmatter(toLf(text)).body.trimEnd() === body.trimEnd();
+}
+
+/** `sameNoteMeaning`, also ignoring line endings on both sides and blank
+ *  space at the end: nothing a reader would call a different text. */
+export function sameNoteText(a: string, b: string): boolean {
+	return sameNoteMeaning(`${toLf(a).trimEnd()}\n`, `${toLf(b).trimEnd()}\n`);
 }

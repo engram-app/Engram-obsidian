@@ -50,6 +50,7 @@ const CATEGORY_ORDER: SyncIssueCategory[] = [
 	"unsupported",
 	"auth",
 	"conflict",
+	"copy_failed",
 	"name_taken",
 	"blob_missing",
 	"server",
@@ -753,7 +754,7 @@ function renderStats(parent: HTMLElement, plugin: EngramSyncPlugin): void {
 	let attCount = 0;
 	for (const f of allFiles) {
 		if (!plugin.syncEngine.isSyncable(f)) continue;
-		if (plugin.syncEngine.shouldIgnore(f.path)) continue;
+		if (plugin.syncEngine.skipsUpload(f.path)) continue;
 		if (plugin.syncEngine.isBinaryFile(f)) attCount++;
 		else noteCount++;
 	}

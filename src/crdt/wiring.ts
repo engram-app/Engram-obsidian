@@ -34,11 +34,22 @@ type WiringSyncEngine = Pick<
 	| "commitCrdtConvergence"
 	| "recordUndeliveredCrdtEdit"
 	| "loadServerState"
-	| "captureLineageDrift"
+	| "captureDiskDrift"
 	| "prepareLineageReset"
 	| "adoptResetLineage"
 	| "readLineageAdoptState"
->;
+> &
+	Partial<
+		Pick<
+			SyncEngine,
+			| "isLoadUndecided"
+			| "settleUndecided"
+			| "serverHoldsNote"
+			| "editAwaitsServer"
+			| "serverChanged"
+			| "baselineDiffers"
+		>
+	>;
 
 /** How often the structural invariants are swept. Cheap (set arithmetic over
  *  in-memory state), so this is about log volume, not CPU. */
@@ -392,6 +403,8 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			// editor: in Live Preview the CM document is body-only, so it carries
 			// no fence and every note WITH frontmatter looked changed — turning the
 			// nudge into a direct write under a live editor on the default mode.
+			if (syncEngine.isLoadUndecided?.(noteId))
+				return (await syncEngine.settleUndecided?.(noteId)) === false ? false : undefined;
 			if (deps.isBound(path) && !fmChanged) {
 				deps.onBoundUpdate?.(path);
 				return undefined;
@@ -412,8 +425,22 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		},
 		// The load gate: a server-known note with an empty doc takes no local
 		// input until the server's state is loaded (see awaitsServerState).
-		// "Server-known" is the same oracle the create-ack gate reads.
-		serverHolds: deps.canSendLive,
+		// Not `canSendLive` alone: while a local rename waits for its create no op
+		// may be sent, but the server has the text (#833).
+		serverHolds: (noteId) =>
+			deps.canSendLive?.(noteId) === true || syncEngine.serverHoldsNote?.(noteId) === true,
+		loadUndecided: (noteId) =>
+			syncEngine.isLoadUndecided?.(noteId) === true ||
+			syncEngine.editAwaitsServer?.(noteId) === true,
+		serverChanged: (noteId) => {
+			if (syncEngine.serverChanged?.(noteId) !== true) return false;
+			const path = noteIdMap.pathForId(noteId);
+			return path === null || !deps.isBound(path); // an open note's room has it live
+		},
+		baselineDiffers: (noteId, text) => {
+			const path = noteIdMap.pathForId(noteId);
+			return path !== null && syncEngine.baselineDiffers?.(path, text) === true;
+		},
 		onAwaitingServer: (noteId) => void syncEngine.loadServerState(noteId),
 		onPersistError: (noteId, err) => {
 			rlog().warn(
@@ -445,7 +472,10 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		recovery = new LineageRecovery({
 			registry,
 			rebase,
-			captureDrift: (noteId) => syncEngine.captureLineageDrift(noteId),
+			captureDrift: async (noteId) => {
+				if (!(await syncEngine.captureDiskDrift(noteId)))
+					throw new Error("disk holds an edit kept nowhere");
+			},
 			readAdoptState: (noteId, gen) => syncEngine.readLineageAdoptState(noteId, gen),
 			keepConflictCopy: async (noteId, text) => {
 				const path = noteIdMap.pathForId(noteId);

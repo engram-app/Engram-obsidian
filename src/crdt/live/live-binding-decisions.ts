@@ -5,13 +5,16 @@ import { diff_match_patch } from "diff-match-patch";
 import { isMarkdownPath } from "../../file-kind";
 import { isVaultPath } from "../../vault-path";
 import { splitFrontmatter } from "../frontmatter-codec";
-import { merge3 } from "../lca-merge";
+import { mergeSure } from "../lca-merge";
+import { toLf } from "../line-endings";
 import { type CmChangeSpec, textDiffToChangeSpec } from "./cm-yjs-bridge";
 
 /** The shape of Obsidian's `editorInfoField` that the binding actually reads. */
 export interface EditorOwnerInfo {
 	file?: { path?: string } | null;
 	editor?: { cm?: unknown };
+	/** `TextFileView.data`: the loaded text, null until the file is loaded. */
+	data?: string | null;
 }
 
 /** The markdown path `view` is the note editor FOR, or null when it must not bind.
@@ -223,7 +226,7 @@ export function decideReconcile(
  *  opened plus any keystrokes queued since). `base` is the text both descend
  *  from (`SyncEngine.loadMergeBase`), or null when none is provable.
  *
- *  Same outcomes as the idle adopt: identical is synced, a clean `merge3` from
+ *  Same outcomes as the idle adopt: identical is synced, a sure merge (`mergeSure`) from
  *  the base converges both sides, anything else is ONE conflict (the caller
  *  keeps the editor's text in a copy and the note takes the server's). Never
  *  the two-way forward `decideReconcile` falls back to, which deletes server
@@ -235,11 +238,42 @@ export function decideLoadedReconcile(
 ): Exclude<ReconcileAction, { kind: "defer" }> | { kind: "conflict" } {
 	if (editorText === docText) return { kind: "noop" };
 	if (base === null) return { kind: "conflict" };
-	const merged = merge3(base, editorText, docText);
-	if (!merged.clean) return { kind: "conflict" };
+	const merged = mergeSure(base, editorText, docText);
+	if (merged === null) return { kind: "conflict" };
 	return {
 		kind: "merge",
-		toDoc: textDiffToChangeSpec(docText, merged.text),
-		toEditor: textDiffToChangeSpec(editorText, merged.text),
+		toDoc: textDiffToChangeSpec(docText, merged),
+		toEditor: textDiffToChangeSpec(editorText, merged),
 	};
+}
+
+/** What `holdsAllOf` may spend on a diff, on the main thread. */
+const HOLDS_DIFF_LIMIT_MS = 100;
+
+/** Is `text` the text `part` with typing added, so that keeping `text` keeps
+ *  `part`? Only insertions, and few for its length: a very short text is found
+ *  in pieces inside any long one. */
+export function holdsAllOf(text: string, part: string): boolean {
+	// A diff stopped at its time limit reads as "no", the safe answer: the text
+	// gets a copy of its own.
+	// Insertions only means every character of `part` comes in order: one cheap
+	// pass that spares two different texts a diff of up to a second.
+	let found = 0;
+	for (let i = 0; i < text.length && found < part.length; i++)
+		if (text.charCodeAt(i) === part.charCodeAt(found)) found++;
+	if (found < part.length) return false;
+	const changes = textDiffToChangeSpec(part, text, HOLDS_DIFF_LIMIT_MS);
+	return changes.every((c) => c.from === c.to) && changes.length * 8 <= part.length + 8;
+}
+
+/** Is all of `text` in `file`, unbroken? Whatever was added before or after it
+ *  does not matter, one changed character does. In LF, the doc's form: a sync
+ *  or an editor may change line ends. A blank text is in every file, so that
+ *  one must match exactly. `wholeLines`: not as a part of a longer line. */
+export function holdsInOnePiece(file: string, text: string, wholeLines = false): boolean {
+	const [f, t] = [toLf(file), toLf(text)];
+	if (f === t) return true;
+	if (t.trim() === "") return false;
+	if (!wholeLines) return f.includes(t);
+	return `\n${f}\n`.includes(`\n${t.endsWith("\n") ? t : `${t}\n`}`);
 }

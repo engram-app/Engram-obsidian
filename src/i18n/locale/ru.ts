@@ -27,6 +27,8 @@ const ru: Dict = {
 	"A note with that name already exists: {path}": "Заметка с таким именем уже существует: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Временная проблема с сервером — повторная попытка.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Эта папка создана инструментом. Она синхронизируется, потому что вы выбрали синхронизацию.",
 	"AI / MCP setup guide": "Руководство по настройке ИИ / MCP",
 	"AI searches": "Поиск по ИИ",
 	"API key": "Ключ API",
@@ -70,7 +72,6 @@ const ru: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Не удается связаться с сервером — повторная попытка.",
 	Cancel: "Отменить",
-	"Cargo cache": "Кэш Cargo",
 	Change: "Изменить",
 	"Change vault": "Изменить хранилище",
 	"Check again": "Проверьте ещё раз",
@@ -86,7 +87,6 @@ const ru: Dict = {
 	"Click to sync": "Нажмите для синхронизации",
 	Close: "Закрыть",
 	"Cloud server": "Облачный сервер",
-	"CocoaPods dependencies": "Зависимости CocoaPods",
 	"Code copied!": "Код скопирован!",
 	"Comparing your vault with the cloud…": "Сравнение вашего хранилища с облаком…",
 	Complete: "Завершено",
@@ -111,6 +111,7 @@ const ru: Dict = {
 		"Не удалось связаться с Engram — проверьте соединение",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Не удалось создать хранилище — имя может быть недействительным или уже используется.",
+	"Couldn't save a second copy": "Не удалось сохранить вторую копию",
 	"Couldn't send your feedback, please try again.":
 		"Не удалось отправить ваш отзыв, попробуйте ещё раз.",
 	Create: "Создать",
@@ -121,7 +122,6 @@ const ru: Dict = {
 	"Custom patterns": "Пользовательские правила",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Предел ежедневных запросов к ИИ превышен. Бесплатные запросы распределены между Obsidian, веб-приложением и MCP. Обновите подписку для неограниченного доступа.",
-	"Dart tool cache": "Кэш инструментов Dart",
 	"Debug (verbose)": "Отладка (подробная)",
 	"Delete all local files, then download from remote":
 		"Удалить все локальные файлы, затем загрузить из удалённого хранилища",
@@ -163,7 +163,6 @@ const ru: Dict = {
 	"Disconnect (clear login)": "Отключить (очистить данные для входа)",
 	Disconnected: "Отключено",
 	Dismiss: "Закрыть",
-	"Distribution build output": "Результаты сборки для распространения",
 	Documentation: "Документация",
 	Done: "Готово",
 	"Download everything": "Скачать всё",
@@ -183,6 +182,8 @@ const ru: Dict = {
 		other: "Загрузка {count}.",
 	},
 	"Engram Cloud": "Облако Engram",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram Синхронизация: новые заметки в {folder} не загружены, потому что {file} показывает, что инструмент создал эту папку. Чтобы синхронизировать их, выберите "Синхронизировать, несмотря ни на что" в расширенных настройках.',
 	"Engram Sync: pulled {count} changes": {
 		one: "Engram Sync: получено {count} изменение",
 		few: "Engram Sync: получено {count} изменения",
@@ -297,6 +298,8 @@ const ru: Dict = {
 	"Engram: syncing ({count})": "Engram: синхронизация ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: сервер снова принимает это устройство. Синхронизация возобновляется.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: сервер ответил для другого аккаунта, поэтому синхронизация приостановлена. Ваш вход сохранён. Чтобы исправить это, выйдите и войдите снова в настройках Engram.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: сервер отправил ссылку для входа, которая не использует протокол https, поэтому она не была открыта.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -373,11 +376,9 @@ const ru: Dict = {
 		'Ключ в заголовке "{key}" не удалось обработать как YAML.',
 	"Frontmatter needs a fix": "Необходимо исправить метаданные",
 	"Generate new code": "Сгенерировать новый код",
-	"Generic cache directory": "Каталог общего кэша",
 	"Getting set up": "Начало работы",
 	"Getting started…": "Начало работы…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Кэш сборки Gradle",
 	"How do you feel about Engram?": "Что вы думаете о Engram?",
 	Idea: "Предложение",
 	"If this plugin saves you time, consider supporting development.":
@@ -414,9 +415,12 @@ const ru: Dict = {
 	"Name already taken": "Имя уже занято",
 	"Needs attention ({count})": "Требует внимания ({count})",
 	"Network unavailable": "Сеть недоступна",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Новые файлы здесь не загружаются: только инструменты используют это название папки. Файлы, которые уже синхронизированы, продолжают синхронизироваться.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Новые файлы здесь не загружаются: {file} показывает, что эта папка создана инструментом. Файлы, которые уже синхронизированы, продолжают синхронизироваться.",
 	"New here? Watch the setup video": "Вы здесь впервые? Посмотрите видеоинструкцию",
 	"New vault": "Новое хранилище",
-	"Next.js build output": "Результаты сборки Next.js",
 	"No activity yet. Push or pull to see entries here.":
 		"Пока нет активности. Отправьте или получите данные, чтобы увидеть записи здесь.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -429,7 +433,6 @@ const ru: Dict = {
 		"Хранилище не выбрано. Выберите хранилище в настройках Engram.",
 	"No vaults found — first sync will create one":
 		"Хранилища не найдены — первая синхронизация создаст одно",
-	"Node.js dependencies": "Зависимости Node.js",
 	"Not configured": "Не настроено",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Пока не подключено. Нажмите, чтобы открыть настройки и связать это хранилище.",
@@ -502,7 +505,6 @@ const ru: Dict = {
 	Pulled: "Получено",
 	"Push entire vault": "Отправить всё хранилище",
 	Pushed: "Отправлено",
-	"Python bytecode cache": "Кэш байт-кода Python",
 	"Python virtual environment": "Виртуальное окружение Python",
 	"Read it": "Прочитать",
 	"Real-time sync": "Синхронизация в реальном времени",
@@ -524,7 +526,6 @@ const ru: Dict = {
 	"Review and accept": "Ознакомиться и принять",
 	"Run in background": "Работа в фоновом режиме",
 	"Run your own Engram server": "Запустите собственный сервер Engram",
-	"Rust/Java build output": "Результаты сборки Rust/Java",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Безопасный вариант: объединяет обе стороны, ничего не удаляется.",
 	Save: "Сохранить",
@@ -571,6 +572,7 @@ const ru: Dict = {
 	"Sign-in expired": "Сеанс работы завершён",
 	"Sign-in required to load vaults": "Для загрузки хранилищ требуется авторизация",
 	"Signed in as {email}": "Вошли как {email}",
+	"Skip new files": "Пропустить новые файлы",
 	Skipped: "Пропущено",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Некоторые из них могут быть оригинальными файлами, которые были перемещены туда. Откройте папку, чтобы проверить их и переместить обратно, если это необходимо. Engram не изменит их.",
@@ -584,6 +586,7 @@ const ru: Dict = {
 	"Switch vault": "Переключить хранилище",
 	"Switched to {mode}.": "Переключено на {mode}.",
 	Sync: "Синхронизировать",
+	"Sync anyway": "Синхронизировать всё равно",
 	"Sync complete": "Синхронизация завершена",
 	"Sync failed": "Синхронизация не удалась",
 	"Sync in progress...": "Синхронизация в процессе...",
@@ -648,6 +651,8 @@ const ru: Dict = {
 	"This file type isn't accepted by this server.": "Этот тип файла не принимается этим сервером.",
 	"This note could not be processed and was skipped.":
 		"Эта заметка не может быть обработана и была пропущена.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Эта заметка отличается от версии на сервере, и сохранение копии вашей версии не удалось. Ничего не было перезаписано. Освободите место или сократите имя заметки, затем синхронизируйте снова.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Этот сервер работает локально, поэтому отзывы здесь не собираются. ",
 	"This server isn't accepting this attachment for your account.":

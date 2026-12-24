@@ -22,6 +22,8 @@ const tr: Dict = {
 	"A note with that name already exists: {path}": "Aynı isimde bir not zaten var: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Geçici bir sunucu sorunu — otomatik olarak tekrar deneniyor.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Bu klasör bir araç tarafından oluşturuldu. Senkronize etmeyi seçtiğiniz için senkronize oluyor.",
 	"AI / MCP setup guide": "Yapay zeka / MCP kurulum kılavuzu",
 	"AI searches": "Yapay zeka aramaları",
 	"API key": "API anahtarı",
@@ -64,7 +66,6 @@ const tr: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Sunucuya ulaşılamıyor — otomatik olarak tekrar deneniyor.",
 	Cancel: "İptal",
-	"Cargo cache": "Cargo önbelleği",
 	Change: "Değiştir",
 	"Change vault": "Kasa değiştir",
 	"Check again": "Tekrar kontrol et",
@@ -80,7 +81,6 @@ const tr: Dict = {
 	"Click to sync": "Senkronize etmek için tıklayın",
 	Close: "Kapat",
 	"Cloud server": "Bulut sunucusu",
-	"CocoaPods dependencies": "CocoaPods bağımlılıkları",
 	"Code copied!": "Kod kopyalandı!",
 	"Comparing your vault with the cloud…": "Kasanızı bulutla karşılaştırıyoruz…",
 	Complete: "Tamamlandı",
@@ -104,6 +104,7 @@ const tr: Dict = {
 		"Engram adresine ulaşılamadı — bağlantıyı kontrol edin",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Kasa oluşturulamadı - isim geçersiz olabilir veya zaten kullanımda olabilir.",
+	"Couldn't save a second copy": "İkinci bir kopyayı kaydedemedik",
 	"Couldn't send your feedback, please try again.":
 		"Geri bildiriminizi göndermek mümkün olmadı, lütfen tekrar deneyin.",
 	Create: "Oluştur",
@@ -114,7 +115,6 @@ const tr: Dict = {
 	"Custom patterns": "Özel kalıplar",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Günlük yapay zeka arama limiti aşıldı. Ücretsiz aramalar Obsidian, web uygulaması ve MCP arasında paylaşılır. Sınırsız kullanım için yükseltin.",
-	"Dart tool cache": "Dart araç önbelleği",
 	"Debug (verbose)": "Hata ayıklama (ayrıntılı)",
 	"Delete all local files, then download from remote":
 		"Tüm yerel dosyaları silin, ardından uzaktan indirin",
@@ -148,7 +148,6 @@ const tr: Dict = {
 	"Disconnect (clear login)": "Bağlantıyı kes (girişi temizle)",
 	Disconnected: "Bağlantı kesildi",
 	Dismiss: "Tamam",
-	"Distribution build output": "Dağıtım derleme çıktıları",
 	Documentation: "Belgeler",
 	Done: "Tamam",
 	"Download everything": "Her şeyi indir",
@@ -161,6 +160,8 @@ const tr: Dict = {
 	Downloading: "İndirme",
 	"Downloading {count}.": { one: "İndiriliyor {count}.", other: "İndiriliyor {count}." },
 	"Engram Cloud": "Engram Bulut",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram Senkronizasyonu: {folder} içindeki yeni notlar yüklenmiyor, çünkü {file}, bu klasörün bir araç tarafından oluşturulduğunu gösteriyor. Bunları senkronize etmek için, Gelişmiş ayarlar bölümünde "Yine de senkronize et" seçeneğini seçin.',
 	"Engram Sync: pulled {count} changes": {
 		one: "Engram Senkronizasyon: {count} değişiklik indirildi",
 		other: "Engram Senkronizasyon: {count} değişiklik indirildi",
@@ -262,6 +263,8 @@ const tr: Dict = {
 	"Engram: syncing ({count})": "Engram: senkronize ediliyor ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: Sunucu bu cihazı tekrar kabul etti. Senkronizasyon devam ediyor.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: sunucu başka bir hesap için yanıt verdi, bu yüzden senkronizasyon duraklatıldı. Oturumunuz korundu. Düzeltmek için Engram ayarlarından çıkış yapıp tekrar giriş yapın.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: Sunucu, güvenli olmayan bir https bağlantısı gönderdi, bu yüzden açılmadı.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -327,11 +330,9 @@ const tr: Dict = {
 		'Ön bilgi anahtarı "{key}" YAML olarak çözülemedi.',
 	"Frontmatter needs a fix": "Başlık bölümünde düzeltme gerekiyor",
 	"Generate new code": "Yeni kod oluştur",
-	"Generic cache directory": "Genel önbellek dizini",
 	"Getting set up": "Kurulum",
 	"Getting started…": "Başlangıç...",
 	"GitHub Sponsors": "GitHub Sponsorlar",
-	"Gradle build cache": "Gradle derleme önbelleği",
 	"How do you feel about Engram?": "Engram hakkında ne düşünüyorsunuz?",
 	Idea: "Öneri",
 	"If this plugin saves you time, consider supporting development.":
@@ -368,9 +369,12 @@ const tr: Dict = {
 	"Name already taken": "İsim zaten kullanılıyor",
 	"Needs attention ({count})": "Dikkat gerektiriyor ({count})",
 	"Network unavailable": "Ağ bağlantısı yok",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Bu klasördeki yeni dosyalar yüklenmiyor: yalnızca araçlar bu klasör adını kullanır. Zaten senkronize edilmiş dosyalar senkronize olmaya devam edecek.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Bu klasördeki yeni dosyalar yüklenmiyor: {file}, bu klasörün bir araç tarafından oluşturulduğunu gösteriyor. Zaten senkronize edilmiş dosyalar senkronize olmaya devam edecek.",
 	"New here? Watch the setup video": "Yeni misiniz? Kurulum videosunu izleyin",
 	"New vault": "Yeni kasa",
-	"Next.js build output": "Next.js derleme çıktıları",
 	"No activity yet. Push or pull to see entries here.":
 		"Henüz bir etkinlik yok. Girişleri görmek için gönder veya al.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -383,7 +387,6 @@ const tr: Dict = {
 		"Kasa seçilmedi. Engram ayarlarından bir kasa seçin.",
 	"No vaults found — first sync will create one":
 		"Kasa bulunamadı — ilk senkronizasyon bir kasa oluşturacaktır",
-	"Node.js dependencies": "Node.js bağımlılıkları",
 	"Not configured": "Yapılandırılmamış",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Henüz bağlanmadı. Ayarları açmak ve bu kasayı bağlamak için tıklayın.",
@@ -454,7 +457,6 @@ const tr: Dict = {
 	Pulled: "Alındı",
 	"Push entire vault": "Tüm kasayı gönder",
 	Pushed: "Gönderildi",
-	"Python bytecode cache": "Python bayt kodu önbelleği",
 	"Python virtual environment": "Python sanal ortamı",
 	"Read it": "Okuyun",
 	"Real-time sync": "Gerçek zamanlı senkronizasyon",
@@ -476,7 +478,6 @@ const tr: Dict = {
 	"Review and accept": "Gözden geçirin ve kabul edin",
 	"Run in background": "Arka planda çalıştır",
 	"Run your own Engram server": "Kendi Engram sunucunuzu çalıştırın",
-	"Rust/Java build output": "Rust/Java derleme çıktıları",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Güvenli seçenek: Her iki tarafı da birleştirir, hiçbir şey silinmez.",
 	Save: "Kaydet",
@@ -521,6 +522,7 @@ const tr: Dict = {
 	"Sign-in expired": "Oturum sona erdi",
 	"Sign-in required to load vaults": "Kasaları yüklemek için giriş yapmanız gerekir",
 	"Signed in as {email}": "{email} olarak giriş yapıldı",
+	"Skip new files": "Yeni dosyaları atla",
 	Skipped: "Atlandı",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Bazıları oraya taşınmış olabilir. Onları kontrol etmek için klasörü açın ve gerekliyse geri taşıyın. Engram bunları değiştirmeyecektir.",
@@ -534,6 +536,7 @@ const tr: Dict = {
 	"Switch vault": "Kasa değiştir",
 	"Switched to {mode}.": "{mode} konumuna geçildi.",
 	Sync: "Senkronizasyon",
+	"Sync anyway": "Yine de senkronize et",
 	"Sync complete": "Senkronizasyon tamamlandı",
 	"Sync failed": "Senkronizasyon başarısız oldu",
 	"Sync in progress...": "Senkronizasyon devam ediyor...",
@@ -596,6 +599,8 @@ const tr: Dict = {
 	"This file type isn't accepted by this server.":
 		"Bu dosya türü bu sunucu tarafından kabul edilmiyor.",
 	"This note could not be processed and was skipped.": "Bu not işlenemedi ve atlandı.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Bu not, sunucudaki olanından farklı ve kendi sürümünüzün bir kopyasını kaydetme işlemi başarısız oldu. Herhangi bir şey üzerine yazılmadı. Biraz yer açın veya notun adını kısaltın, ardından tekrar senkronize edin.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Bu sunucu kendi kendine barındırıldığı için geri bildirim burada toplanmaz. ",
 	"This server isn't accepting this attachment for your account.":

@@ -23,6 +23,7 @@ import { NoteIdMap } from "../src/crdt/note-id-map";
 import { CRDT_HEAD_CREATED, fnv1a, SyncEngine } from "../src/sync";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 const mockApi = {
 	pushNote: mock().mockResolvedValue({ note: { id: "sid" }, chunks_indexed: 1 }),
@@ -47,9 +48,7 @@ const mockApp = {
 		getAbstractFileByPath: mock().mockReturnValue(null),
 		getFileByPath: mock().mockReturnValue(null),
 		modify: mock().mockResolvedValue(undefined),
-		process: mock().mockImplementation((_f: any, fn: (d: string) => string) =>
-			Promise.resolve(fn("")),
-		),
+		process: mock(fakeProcess(() => mockApp.vault)),
 		create: mock().mockResolvedValue(undefined),
 		createFolder: mock().mockResolvedValue(undefined),
 		trash: mock().mockResolvedValue(undefined),
@@ -101,7 +100,7 @@ beforeEach(() => {
 	(mockApp.vault.modify as ReturnType<typeof mock>).mockReset().mockResolvedValue(undefined);
 	(mockApp.vault.process as ReturnType<typeof mock>)
 		.mockReset()
-		.mockImplementation((_f: any, fn: (d: string) => string) => Promise.resolve(fn("")));
+		.mockImplementation(fakeProcess(() => mockApp.vault));
 });
 
 describe("pull un-masking — CRDT-owned local note must catch up from /changes", () => {

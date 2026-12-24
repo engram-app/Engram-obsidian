@@ -15,6 +15,7 @@ import { SyncStore } from "../src/crdt/sync-store";
 import { destroyRemoteLog, initRemoteLog } from "../src/remote-log";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { fakeProcess } from "./helpers/fake-process";
 
 // A compliant backend adopts the client_id sent by the plugin and echoes it
 // back as the authoritative note.id (per the brief: "server adopts it"). The
@@ -67,9 +68,7 @@ const mockApp = {
 		getAbstractFileByPath: mock().mockReturnValue(null),
 		getFileByPath: mock().mockReturnValue(null),
 		modify: mock().mockResolvedValue(undefined),
-		process: mock().mockImplementation((_f: any, fn: (d: string) => string) =>
-			Promise.resolve(fn("")),
-		),
+		process: mock(fakeProcess(() => mockApp.vault)),
 		modifyBinary: mock().mockResolvedValue(undefined),
 		create: mock().mockResolvedValue(undefined),
 		createBinary: mock().mockResolvedValue(undefined),
@@ -195,7 +194,7 @@ beforeEach(() => {
 	(mockApp.vault.modify as ReturnType<typeof mock>).mockReset().mockResolvedValue(undefined);
 	(mockApp.vault.process as ReturnType<typeof mock>)
 		.mockReset()
-		.mockImplementation((_f: TFile, fn: (d: string) => string) => Promise.resolve(fn("")));
+		.mockImplementation(fakeProcess(() => mockApp.vault));
 	(mockApp.fileManager.trashFile as ReturnType<typeof mock>)
 		.mockReset()
 		.mockResolvedValue(undefined);

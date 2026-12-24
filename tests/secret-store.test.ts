@@ -210,3 +210,67 @@ describe("credentialsInPlaintext", () => {
 		);
 	});
 });
+
+describe("pendingRefreshToken", () => {
+	const raw = (disk: EngramSyncSettings) =>
+		JSON.parse(JSON.stringify(disk)) as Record<string, unknown>;
+
+	test("lives in the keychain, never in data.json, and comes back on load", () => {
+		const store = new MemStore();
+		const disk = settingsForDisk(
+			settings({ refreshToken: "rt", pendingRefreshToken: "next" }),
+			store,
+		);
+		expect("pendingRefreshToken" in raw(disk)).toBe(false);
+		const { loaded, migrated } = reload(disk, store);
+		expect(loaded.pendingRefreshToken).toBe("next");
+		expect(migrated).toBe(false);
+	});
+
+	test("cleared: blank in the keychain and absent from data.json", () => {
+		const store = new MemStore();
+		const s = settings({ refreshToken: "rt", pendingRefreshToken: "next" });
+		settingsForDisk(s, store);
+		s.pendingRefreshToken = undefined;
+		const disk = settingsForDisk(s, store);
+		expect("pendingRefreshToken" in raw(disk)).toBe(false);
+		expect(reload(disk, store).loaded.pendingRefreshToken || "").toBe("");
+	});
+
+	test("data.json synced from another device does not drop this device's pending token", () => {
+		const here = new MemStore();
+		settingsForDisk(settings({ refreshToken: "rt", pendingRefreshToken: "next" }), here);
+		const synced = settingsForDisk(settings({ refreshToken: "other" }), new MemStore());
+		expect(reload(synced, here).loaded.pendingRefreshToken).toBe("next");
+	});
+
+	test("a refresh token from disk never pairs with a stored pending token", () => {
+		const store = new MemStore();
+		settingsForDisk(settings({ refreshToken: "rt", pendingRefreshToken: "next" }), store);
+		for (const refreshToken of ["fresh", ""]) {
+			const { loaded } = reload(settings({ refreshToken }), store);
+			expect(loaded.pendingRefreshToken || "").toBe("");
+		}
+	});
+
+	test("keychain write failing: the pair stays together in data.json", () => {
+		const store = new MemStore();
+		store.failWrites = true;
+		const { loaded } = reload(
+			settingsForDisk(settings({ refreshToken: "rt", pendingRefreshToken: "next" }), store),
+			store,
+		);
+		expect([loaded.refreshToken, loaded.pendingRefreshToken]).toEqual(["rt", "next"]);
+	});
+
+	test("upgrade: a data.json without the field is no sync sign-out and no extra save", () => {
+		// Every login field recorded as "", so only the new field is absent.
+		const before = raw(
+			settings({ authMethod: "oauth", apiKey: "", refreshToken: "", accessToken: "" }),
+		);
+		const store = new MemStore();
+		const loaded = Object.assign({}, DEFAULT_SETTINGS, before) as EngramSyncSettings;
+		expect(loadSecrets(loaded, before, store)).toBe(false);
+		expect(signedOutBySync(loaded, before, store)).toBe(false);
+	});
+});

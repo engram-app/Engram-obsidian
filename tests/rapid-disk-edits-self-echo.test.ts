@@ -2,10 +2,10 @@
  * Engram-obsidian#817: edits written to a closed note about once a second
  * ended in "(conflict <stamp>)" copies although no one else wrote the note.
  *
- * The server sends a device its own update back. When that echo lands after
- * the NEXT disk edit, the drift capture folds that edit into the doc, and the
- * echo itself changes nothing, so no flush runs and the baseline and merge
- * base stay one edit behind the doc. The edit's own push normally repairs
+ * When server text arrives after the NEXT disk edit, the drift capture folds
+ * that edit into the doc. A capture that records nothing leaves the baseline and
+ * merge base one edit behind the doc. (The device's own echo did this too; it
+ * no longer captures.) The edit's own push normally repairs
  * that. When a catch-up row stops the push (held behind a staged convergence,
  * or skipped as an echo), the next edit meets the stale base. Three writers
  * then make a copy; there is one test for each.
@@ -15,36 +15,38 @@ import { PATH, START, setup } from "./helpers/one-note-two-devices";
 
 const all = `${START} T1. T2. T3.`;
 
-test("the edit's push is held behind a convergence: the next edit merges, no copy", async () => {
-	const n = await setup("h0");
-	n.append(" T1.");
-	await n.push();
-	const echoOfT1 = await n.docState();
-	await n.row(`${START} T1.`, "h1", 1); // our own edit, back from the server
+for (const by of ["echo", "capture"] as const)
+	test(`the edit's push is held behind a convergence, then ${by}: the next edit merges, no copy`, async () => {
+		const n = await setup("h0");
+		n.append(" T1.");
+		await n.push();
+		const echoOfT1 = await n.docState();
+		await n.row(`${START} T1.`, "h1", 1); // our own edit, back from the server
 
-	n.append(" T2.");
-	expect(await n.push()).toBe(false); // held
-	await n.selfEcho(echoOfT1); // the capture takes T2 into the doc
-	expect(await n.docText()).toBe(`${START} T1. T2.`);
-	n.append(" T3.");
-	await n.converged();
-	await n.push();
+		n.append(" T2.");
+		expect(await n.push()).toBe(false); // held
+		// An echo changes nothing, so it leaves T2 to T2's own push.
+		if (by === "echo") await n.selfEcho(echoOfT1);
+		else await n.capture();
+		expect(await n.docText()).toBe(by === "echo" ? `${START} T1.` : `${START} T1. T2.`);
+		n.append(" T3.");
+		await n.converged();
+		await n.push();
 
-	expect({ copies: n.copies(), disk: n.disk.get(PATH), doc: await n.docText() }).toEqual({
-		copies: [],
-		disk: all,
-		doc: all,
+		expect({ copies: n.copies(), disk: n.disk.get(PATH), doc: await n.docText() }).toEqual({
+			copies: [],
+			disk: all,
+			doc: all,
+		});
 	});
-});
 
 test("a row equal to disk is recorded after the capture: the next edit merges, no copy", async () => {
 	const n = await setup();
 	n.append(" T1.");
 	await n.push();
-	const echoOfT1 = await n.docState();
 
 	n.append(" T2.");
-	await n.selfEcho(echoOfT1);
+	await n.capture();
 	await n.row(`${START} T1. T2.`, "h2", 2);
 	await n.push(); // skipped as an echo
 	n.append(" T3.");
@@ -61,10 +63,9 @@ test("a row holding the captured edit is not a remote change: no drift copy", as
 	const n = await setup("h0");
 	n.append(" T1.");
 	await n.push();
-	const echoOfT1 = await n.docState();
 
 	n.append(" T2.");
-	await n.selfEcho(echoOfT1);
+	await n.capture();
 	n.append(" T3.");
 	await n.row(`${START} T1. T2.`, "h2", 2);
 
@@ -104,16 +105,15 @@ test("an edit made while the app was closed is a merge base too", async () => {
 describe("a captured edit reaches the server although its push skips", () => {
 	const want = `${START} T1. T2.`;
 
-	/** T1 synced, then T2 captured by T1's echo with the socket in `mode`. */
+	/** T1 synced, then T2 captured with the socket in `mode`. */
 	async function captured(mode: "up" | "refused" | "lost") {
 		const n = await setup();
 		n.append(" T1.");
 		await n.push();
-		const echoOfT1 = await n.docState();
 		expect(n.serverText()).toBe(`${START} T1.`);
 		n.net.mode = mode;
 		n.append(" T2.");
-		await n.selfEcho(echoOfT1);
+		await n.capture();
 		expect(await n.push()).toBe(false); // the echo skip
 		return n;
 	}
@@ -168,10 +168,9 @@ describe("a remote delete keeps a copy of a folded edit the server may lack", ()
 		const n = await setup();
 		n.append(" T1.");
 		await n.push();
-		const echoOfT1 = await n.docState();
 		n.net.mode = mode;
 		n.append(" T2.");
-		if (by === "capture") await n.selfEcho(echoOfT1);
+		if (by === "capture") await n.capture();
 		else await n.coldEdit();
 		return n;
 	}

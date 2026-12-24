@@ -20,6 +20,8 @@ const zh: Dict = {
 	"A frontmatter key could not be parsed as YAML.": "无法将 YAML 格式解析为键值对。",
 	"A note with that name already exists: {path}": "已存在同名笔记：{path}",
 	"A temporary server problem — retrying automatically.": "临时服务器问题，正在自动重试。",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"该文件夹是由工具创建的。它同步是因为您选择了同步它。",
 	"AI / MCP setup guide": "AI / MCP 设置指南",
 	"AI searches": "AI 搜索",
 	"API key": "API 密钥",
@@ -57,7 +59,6 @@ const zh: Dict = {
 	"Build output": "构建输出",
 	"Can't reach the server — retrying automatically.": "无法连接服务器，正在自动重试。",
 	Cancel: "取消",
-	"Cargo cache": "Cargo 缓存",
 	Change: "更改",
 	"Change vault": "更改仓库",
 	"Check again": "重新检查",
@@ -73,7 +74,6 @@ const zh: Dict = {
 	"Click to sync": "点击同步",
 	Close: "关闭",
 	"Cloud server": "云服务器",
-	"CocoaPods dependencies": "CocoaPods 依赖",
 	"Code copied!": "代码已复制！",
 	"Comparing your vault with the cloud…": "正在比较您的仓库和云端…",
 	Complete: "完成",
@@ -94,6 +94,7 @@ const zh: Dict = {
 	"Could not reach Engram — check connection": "无法连接到 Engram，请检查连接",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"无法创建仓库 — 可能是名称无效或已被使用。",
+	"Couldn't save a second copy": "无法保存第二个副本",
 	"Couldn't send your feedback, please try again.": "无法发送您的反馈，请重试。",
 	Create: "创建",
 	"Create a hosted account at {signup}, or self-host the server ({guide}).":
@@ -103,7 +104,6 @@ const zh: Dict = {
 	"Custom patterns": "自定义规则",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"每日AI搜索次数已达上限。免费搜索次数在Obsidian、网页应用和MCP中共享。升级以获得无限次数。",
-	"Dart tool cache": "Dart工具缓存",
 	"Debug (verbose)": "调试 (详细)",
 	"Delete all local files, then download from remote": "删除所有本地文件，然后从远程下载",
 	"Delete all on remote, then upload local files": "删除远程所有文件，然后上传本地文件",
@@ -122,7 +122,6 @@ const zh: Dict = {
 	"Disconnect (clear login)": "断开连接 (清除登录)",
 	Disconnected: "已断开",
 	Dismiss: "关闭",
-	"Distribution build output": "分发构建输出",
 	Documentation: "文档",
 	Done: "完成",
 	"Download everything": "下载全部",
@@ -131,6 +130,8 @@ const zh: Dict = {
 	Downloading: "下载中",
 	"Downloading {count}.": "正在下载 {count}.",
 	"Engram Cloud": "Engram 云",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		"Engram 同步：{folder} 中的新笔记未上传，因为 {file} 显示某个工具创建了此文件夹。要同步它们，请在高级设置中选择“强制同步”。",
 	"Engram Sync: pulled {count} changes": "Engram 同步：已同步 {count} 个更改",
 	"Engram Sync: pulled {count} files from server": "Engram 同步：已从服务器拉取 {count} 个文件",
 	"Engram Sync: pulled {pulled}": "Engram 同步：已下载 {pulled}",
@@ -212,6 +213,8 @@ const zh: Dict = {
 	"Engram: syncing ({count})": "Engram：同步中 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: 服务器已重新接受此设备。同步正在恢复。",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram：服务器返回了另一个账户的响应，因此同步已暂停。您的登录信息已保留。要解决此问题，请在 Engram 设置中退出并重新登录。",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: 服务器发送的登录链接不是 https，因此未打开。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -267,11 +270,9 @@ const zh: Dict = {
 	'Frontmatter key "{key}" could not be parsed as YAML.': '无法将 YAML 格式解析为键 "{key}"。',
 	"Frontmatter needs a fix": "需要修复前置信息",
 	"Generate new code": "重新生成验证码",
-	"Generic cache directory": "常用缓存目录",
 	"Getting set up": "开始设置",
 	"Getting started…": "正在开始…",
 	"GitHub Sponsors": "GitHub 赞助",
-	"Gradle build cache": "Gradle 构建缓存",
 	"How do you feel about Engram?": "您对 Engram 感觉如何？",
 	Idea: "建议",
 	"If this plugin saves you time, consider supporting development.":
@@ -307,9 +308,12 @@ const zh: Dict = {
 	"Name already taken": "名称已存在",
 	"Needs attention ({count})": "需要注意 ({count})",
 	"Network unavailable": "网络不可用",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"此处的新的文件不会上传：只有工具会使用此文件夹名称。已同步的文件将继续同步。",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"此处的新的文件不会上传：{file} 显示该文件夹是由工具创建的。已同步的文件将继续同步。",
 	"New here? Watch the setup video": "首次使用？观看设置视频",
 	"New vault": "新仓库",
-	"Next.js build output": "Next.js 构建输出",
 	"No activity yet. Push or pull to see entries here.": "暂无记录。推送或拉取以查看内容。",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
 		"没有忽略的文件。点击失败行的“忽略”按钮停止同步。",
@@ -320,7 +324,6 @@ const zh: Dict = {
 	"No vault is selected. Pick a vault in Engram settings.":
 		"未选择任何仓库。在 Engram 设置中选择一个仓库。",
 	"No vaults found — first sync will create one": "未找到知识库 — 首次同步会创建",
-	"Node.js dependencies": "Node.js 依赖",
 	"Not configured": "未配置",
 	"Not connected yet. Click to open settings and link this vault.":
 		"尚未连接。点击打开设置并链接此仓库。",
@@ -387,7 +390,6 @@ const zh: Dict = {
 	Pulled: "已拉取",
 	"Push entire vault": "推送整个仓库",
 	Pushed: "已推送",
-	"Python bytecode cache": "Python 字节码缓存",
 	"Python virtual environment": "Python 虚拟环境",
 	"Read it": "阅读它",
 	"Real-time sync": "实时同步",
@@ -407,7 +409,6 @@ const zh: Dict = {
 	"Review and accept": "审查并同意",
 	"Run in background": "后台运行",
 	"Run your own Engram server": "运行您自己的 Engram 服务器",
-	"Rust/Java build output": "Rust/Java 构建输出",
 	"Safe choice: combines both sides, nothing is deleted.": "安全选项：合并两边，不删除任何内容。",
 	Save: "保存",
 	"Search across all vaults at once": "一次搜索所有知识库",
@@ -444,6 +445,7 @@ const zh: Dict = {
 	"Sign-in expired": "登录已过期",
 	"Sign-in required to load vaults": "登录后才能加载知识库",
 	"Signed in as {email}": "已登录：{email}",
+	"Skip new files": "跳过新的文件",
 	Skipped: "已跳过",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"某些文件可能原本就位于那里。打开该文件夹检查它们，并将任何文件移回其应在的位置。Engram 不会更改它们。",
@@ -457,6 +459,7 @@ const zh: Dict = {
 	"Switch vault": "切换仓库",
 	"Switched to {mode}.": "已切换到 {mode}。",
 	Sync: "同步",
+	"Sync anyway": "强制同步",
 	"Sync complete": "同步完成",
 	"Sync failed": "同步失败",
 	"Sync in progress...": "正在同步...",
@@ -515,6 +518,8 @@ const zh: Dict = {
 		"此设备的仓库为空。从服务器下载 {what} 吗？",
 	"This file type isn't accepted by this server.": "此文件类型不受服务器支持。",
 	"This note could not be processed and was skipped.": "无法处理此笔记，已跳过。",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"此笔记与服务器上的版本不同，保存您的版本失败。未覆盖任何内容。释放一些空间或缩短笔记的名称，然后再次同步。",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"此服务器为自托管，因此不收集反馈。",
 	"This server isn't accepting this attachment for your account.":

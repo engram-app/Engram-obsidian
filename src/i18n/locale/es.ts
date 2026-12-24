@@ -26,6 +26,8 @@ const es: Dict = {
 	"A note with that name already exists: {path}": "Ya existe una nota con ese nombre: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Un problema temporal del servidor, se está reintentando automáticamente.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Una herramienta creó esta carpeta. Se sincroniza porque tú elegiste sincronizarla.",
 	"AI / MCP setup guide": "Guía de configuración de IA / MCP",
 	"AI searches": "Búsquedas con IA",
 	"API key": "Clave API",
@@ -70,7 +72,6 @@ const es: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"No se puede acceder al servidor, se está reintentando automáticamente.",
 	Cancel: "Cancelar",
-	"Cargo cache": "Caché de Cargo",
 	Change: "Cambiar",
 	"Change vault": "Cambiar bóveda",
 	"Check again": "Comprobar de nuevo",
@@ -86,7 +87,6 @@ const es: Dict = {
 	"Click to sync": "Haz clic para sincronizar",
 	Close: "Cerrar",
 	"Cloud server": "Servidor en la nube",
-	"CocoaPods dependencies": "Dependencias de CocoaPods",
 	"Code copied!": "¡Código copiado!",
 	"Comparing your vault with the cloud…": "Comparando tu bóveda con la nube…",
 	Complete: "Completado",
@@ -111,6 +111,7 @@ const es: Dict = {
 		"No se pudo conectar con Engram. Verifica la conexión",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"No se pudo crear la bóveda. El nombre podría ser inválido o ya estar en uso.",
+	"Couldn't save a second copy": "No se pudo guardar una segunda copia",
 	"Couldn't send your feedback, please try again.":
 		"No se pudo enviar tu opinión, por favor intenta de nuevo.",
 	Create: "Crear",
@@ -121,7 +122,6 @@ const es: Dict = {
 	"Custom patterns": "Patrones personalizados",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Límite diario de búsquedas con IA alcanzado. Las búsquedas gratuitas se comparten entre Obsidian, la aplicación web y MCP. Actualiza para búsquedas ilimitadas.",
-	"Dart tool cache": "Caché de herramientas Dart",
 	"Debug (verbose)": "Depuración (detallado)",
 	"Delete all local files, then download from remote":
 		"Borra todos los archivos locales y luego descárgalos desde el servidor",
@@ -159,7 +159,6 @@ const es: Dict = {
 	"Disconnect (clear login)": "Desconectar (borrar inicio de sesión)",
 	Disconnected: "Desconectado",
 	Dismiss: "Descartar",
-	"Distribution build output": "Salida de compilación de distribución",
 	Documentation: "Documentación",
 	Done: "Hecho",
 	"Download everything": "Descargar todo",
@@ -177,6 +176,8 @@ const es: Dict = {
 		other: "Descargando {count}.",
 	},
 	"Engram Cloud": "Nube de Engram",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram Sincronización: las nuevas notas en {folder} no se están subiendo, porque {file} indica que una herramienta creó esta carpeta. Para sincronizarlas, elige "Sincronizar de todos modos" en la configuración avanzada.',
 	"Engram Sync: pulled {count} changes": {
 		one: "Engram Sync: se aplicó {count} cambio",
 		many: "Engram Sync: se aplicaron {count} cambios",
@@ -285,6 +286,8 @@ const es: Dict = {
 	"Engram: syncing ({count})": "Engram: sincronizando ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: el servidor acepta este dispositivo de nuevo. La sincronización se está reanudando.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: el servidor respondió para otra cuenta, así que la sincronización está en pausa. Tu sesión se ha conservado. Para solucionarlo, cierra sesión y vuelve a iniciarla en la configuración de Engram.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: el servidor envió un enlace de inicio de sesión que no es https, por lo que no se abrió.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -356,11 +359,9 @@ const es: Dict = {
 		'No se pudo analizar la clave del frontmatter "{key}" como YAML.',
 	"Frontmatter needs a fix": "El frontmatter necesita una corrección",
 	"Generate new code": "Generar nuevo código",
-	"Generic cache directory": "Directorio de caché genérico",
 	"Getting set up": "Configuración",
 	"Getting started…": "Empezando…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Caché de compilación de Gradle",
 	"How do you feel about Engram?": "¿Qué te parece Engram?",
 	Idea: "Idea",
 	"If this plugin saves you time, consider supporting development.":
@@ -397,9 +398,12 @@ const es: Dict = {
 	"Name already taken": "El nombre ya está en uso",
 	"Needs attention ({count})": "Requiere atención ({count})",
 	"Network unavailable": "Red no disponible",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Los archivos nuevos aquí no se suben: solo las herramientas usan este nombre de carpeta. Los archivos ya sincronizados siguen sincronizándose.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Los archivos nuevos aquí no se suben: {file} indica que una herramienta creó esta carpeta. Los archivos ya sincronizados siguen sincronizándose.",
 	"New here? Watch the setup video": "¿Eres nuevo aquí? Mira el video de configuración",
 	"New vault": "Bóveda nueva",
-	"Next.js build output": "Salida de compilación de Next.js",
 	"No activity yet. Push or pull to see entries here.":
 		"Aún no hay actividad. Envía o recibe para ver las entradas aquí.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -412,7 +416,6 @@ const es: Dict = {
 		"No se ha seleccionado ninguna bóveda. Elige una bóveda en la configuración de Engram.",
 	"No vaults found — first sync will create one":
 		"No se encontraron bóvedas — la primera sincronización creará una",
-	"Node.js dependencies": "Dependencias de Node.js",
 	"Not configured": "No configurado",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Aún no está conectado. Haz clic para abrir la configuración y vincular esta bóveda.",
@@ -485,7 +488,6 @@ const es: Dict = {
 	Pulled: "Recibido",
 	"Push entire vault": "Enviar toda la bóveda",
 	Pushed: "Enviado",
-	"Python bytecode cache": "Caché de bytecode de Python",
 	"Python virtual environment": "Entorno virtual de Python",
 	"Read it": "Léelo",
 	"Real-time sync": "Sincronización en tiempo real",
@@ -507,7 +509,6 @@ const es: Dict = {
 	"Review and accept": "Revisar y aceptar",
 	"Run in background": "Ejecutar en segundo plano",
 	"Run your own Engram server": "Ejecuta tu propio servidor de Engram",
-	"Rust/Java build output": "Salida de compilación de Rust/Java",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Opción segura: combina ambos lados, nada se elimina.",
 	Save: "Guardar",
@@ -553,6 +554,7 @@ const es: Dict = {
 	"Sign-in expired": "Sesión expirada",
 	"Sign-in required to load vaults": "Inicio de sesión requerido para cargar las bóvedas",
 	"Signed in as {email}": "Iniciado sesión como {email}",
+	"Skip new files": "Omitir archivos nuevos",
 	Skipped: "Omitido",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Algunos podrían ser originales que fueron movidos allí. Abre la carpeta para revisarlos y mueve los que correspondan a su lugar. Engram no los modificará.",
@@ -566,6 +568,7 @@ const es: Dict = {
 	"Switch vault": "Cambiar bóveda",
 	"Switched to {mode}.": "Cambiado a {mode}.",
 	Sync: "Sincronizar",
+	"Sync anyway": "Sincronizar de todos modos",
 	"Sync complete": "Sincronización completa",
 	"Sync failed": "Sincronización fallida",
 	"Sync in progress...": "Sincronización en curso...",
@@ -631,6 +634,8 @@ const es: Dict = {
 		"Este tipo de archivo no es aceptado por este servidor.",
 	"This note could not be processed and was skipped.":
 		"Esta nota no se pudo procesar y se omitió.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Esta nota es diferente a la que está en el servidor, y guardar una copia de tu versión falló. Nada se sobrescribió. Libera espacio o acorta el nombre de la nota, y luego sincroniza de nuevo.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Este servidor es autohospedado, por lo que los comentarios no se recopilan aquí. ",
 	"This server isn't accepting this attachment for your account.":

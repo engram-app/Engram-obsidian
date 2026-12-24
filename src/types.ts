@@ -11,6 +11,7 @@ export const BACKEND_SCOPED_FIELDS = [
 	"apiUrl",
 	"apiKey",
 	"refreshToken",
+	"pendingRefreshToken",
 	"userEmail",
 	"authMethod",
 	"vaultId",
@@ -36,6 +37,8 @@ export interface EngramSyncSettings {
 	 *  suffixes (".pdf"); neither glob nor regex (see SyncEngine.shouldIgnore).
 	 *  Defaults: .obsidian/, .trash/, .git/ */
 	ignorePatterns: string;
+	/** Machine-made folders (machine-folders.ts) the user chose to sync anyway. */
+	syncAnywayFolders: string[];
 	/** Debounce delay in ms for modify events */
 	debounceMs: number;
 	/** Single diagnostics switch. When on: ship sync/error events AND verbose
@@ -71,6 +74,11 @@ export interface EngramSyncSettings {
 	clientId: string;
 	/** OAuth refresh token (device flow). When set, OAuth takes precedence over apiKey. */
 	refreshToken?: string;
+	/** The refresh token this device chose to replace `refreshToken`, tied to it
+	 *  by `bindPending` (read it with `pendingFor`, never directly), saved
+	 *  before the server is asked. Set only while no definite answer has come:
+	 *  a lost reply is recovered by sending the same pair again. */
+	pendingRefreshToken?: string;
 	/** Cached OAuth access token, persisted so a reload within its lifetime can
 	 *  reuse it instead of refreshing (which would consume the single-use
 	 *  refresh token on every restart). */
@@ -127,6 +135,7 @@ export const DEFAULT_SETTINGS: EngramSyncSettings = {
 	apiUrl: "",
 	apiKey: "",
 	ignorePatterns: "",
+	syncAnywayFolders: [],
 	debounceMs: 2000,
 	diagnosticsEnabled: false,
 	diagnosticsEnabledAt: null,
@@ -504,12 +513,19 @@ export interface FileSyncState {
 	/** Set by a LOCAL rename until its relocating `crdt_create` is acked: the
 	 *  server still holds the note at the old path (see SyncEngine.renamePath). */
 	relocating?: true;
+	/** With `relocating`: the note and the paths it left. A restart loses the
+	 *  rename's fence and claim; they are rebuilt from this
+	 *  (SyncEngine.restoreLocalMoves). Absent on rows from 1.46.1 and older. */
+	movedFrom?: { id: string; paths: string[] };
 	/** `hash: 0` set on purpose, not a head-only placeholder. `true`: the
 	 *  server dropped a frame, so re-send (`clearPushedBaselineForId`).
 	 *  `"never_sent"`: a kept note queued for its first upload
-	 *  (`resendUnprovenNotes`, SyncEngine.awaitsUpload). Cleared by the next
-	 *  recorded hash (`patchSyncedRow`, or a whole-row stamp). */
-	unbanked?: true | "never_sent";
+	 *  (`resendUnprovenNotes`, SyncEngine.awaitsUpload). `"undecided"`: the
+	 *  doc holds the server's first text and the file this device's own, not
+	 *  settled yet. Only `SyncEngine.settleUndecided` clears that one; the
+	 *  others end with the next recorded hash (`patchSyncedRow`, or a
+	 *  whole-row stamp). */
+	unbanked?: true | "never_sent" | "undecided";
 	/** This note holds local text the server has not confirmed. `hash` says only
 	 *  what the note's doc took from disk, never that the server has it. Written
 	 *  with the row, so a crash cannot keep one without the other. Cleared only
@@ -536,6 +552,8 @@ export type SyncIssueCategory =
 	| "server"
 	| "network"
 	| "conflict"
+	/** The copy that keeps this device's text could not be written. */
+	| "copy_failed"
 	/** The server already holds this name (another note or folder). */
 	| "name_taken"
 	| "needs_pro"

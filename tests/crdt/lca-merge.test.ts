@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { merge3, mergeDiskOntoDoc } from "../../src/crdt/lca-merge";
+import { keptBothSides, merge3, mergeDiskOntoDoc, mergeSure } from "../../src/crdt/lca-merge";
 
 describe("mergeDiskOntoDoc", () => {
 	test("applies a disk-side edit that the doc has not seen", () => {
@@ -218,4 +218,235 @@ test("merge3: an appended line plus an edit elsewhere is not duplicated", () => 
 	expect(
 		merge3("# T\n\nbody\n", "# T\n\nbody\n- [ ] task\n", "# T\n\nintro\nbody\n- [ ] task\n"),
 	).toEqual({ text: "# T\n\nintro\nbody\n- [ ] task\n", clean: true });
+});
+
+// Each is a clean `merge3` that is wrong, found by random moves and edits (#835).
+for (const [what, base, mine, theirs, wrong] of [
+	[
+		"a paragraph moved here, moved and edited there, stands twice",
+		[
+			"p0 zipper candle",
+			"p1 ladder zipper",
+			"p2 needle ocean",
+			"p3 ocean candle",
+			"p4 zipper needle",
+			"p5 needle candle",
+		],
+		[
+			"p0 zipper candle",
+			"p3 ocean candle",
+			"p2 needle ocean",
+			"p4 zipper needle",
+			"p5 needle candle",
+			"p1 ladder zipper",
+		],
+		[
+			"p0 zipper candle",
+			"p1 ladder zipper",
+			"p2 needle ocean",
+			"p4 zipper needle",
+			"p5 needle candle",
+			"p3 ocean candle X",
+		],
+		"p3 ocean candle\n",
+	],
+	[
+		"as above, and both added one same line",
+		["p0 ocean candle", "", "p1 ladder candle", "", "p2 ladder candle", "", "p3 zipper needle"],
+		["new", "", "p0 ocean candle <A>", "", "p2 ladder candle", "", "p3 zipper needle"],
+		[
+			"new",
+			"",
+			"p1 ladder candle",
+			"",
+			"p2 ladder candle",
+			"",
+			"<B> p0 ocean candle",
+			"",
+			"p3 zipper needle",
+		],
+		"p0 ocean candle <A>\n",
+	],
+	[
+		"one new line put in at two places",
+		["p0 ladder", "p1 ocean", "p2 needle", "p3 candle"],
+		["new", "p0 ladder", "p1 ocean", "p2 needle", "p3 candle"],
+		["p0 ladder", "p1 ocean", "p2 needle", "new", "p3 candle"],
+		"new\np3 candle\n",
+	],
+	[
+		"words added to a line the other side dropped go to its neighbour",
+		["- p0 summer summer", "- p1 summer needle", "- p2 ladder candle", "- p3 zipper candle"],
+		["- p0 summer summer", "- qA2 new", "- p1 summer needle", "- <A1> p3 zipper candle"],
+		["- p0 summer summer", "- <B2> p2 ladder candle", "- p3 zipper candle"],
+		"- <B2> <A1> p3 zipper candle\n",
+	],
+	[
+		"words added to a line the other side moved go to the line now there",
+		["- p0 ocean needle", "- p1 ocean zipper", "- p2 ocean summer", "- p3 summer summer"],
+		["- qA1 new", "- p0 ocean needle", "- p3 summer summer", "- p1 ocean zipper"],
+		["- <B1> p0 ocean needle", "- p1 ocean zipper", "- p2 ocean summer", "- p3 summer summer"],
+		"- <B1> qA1 new\n",
+	],
+	[
+		"words added there to a line replaced here",
+		["- p0 candle candle", "- p1 zipper ocean", "- p2 summer candle", "- p3 needle ocean"],
+		["- qS new", "- p1 zipper ocean", "- p2 summer candle", "- p3 needle ocean"],
+		["- <B1> p0 candle candle", "- p1 zipper ocean", "- p3 needle ocean", "- p2 summer candle"],
+		"- <B1> qS new\n",
+	],
+	[
+		"words added here to a line replaced there",
+		["- p0 ocean needle", "- p1 needle candle", "- p2 ladder ocean", "- p3 ladder summer"],
+		["- p0 ocean needle", "- <A1> p1 needle candle", "- p2 ladder ocean", "- p3 ladder summer"],
+		["- p0 ocean needle", "- qS new", "- p2 ladder ocean", "- p3 ladder summer"],
+		"- <A1> qS new\n",
+	],
+	[
+		"the words of two lines end up in one",
+		["- p0 ocean candle", "- p1 ladder ocean", "- p2 needle summer", "- p3 summer ocean"],
+		[
+			"- p0 ocean candle",
+			"- p1 ladder ocean",
+			"- <A2> p2 needle summer",
+			"- p3 summer ocean <A1>",
+		],
+		[
+			"- p0 ocean candle",
+			"- qS new",
+			"- p2 needle summer",
+			"- p1 ladder ocean",
+			"- <B3> p3 summer ocean",
+		],
+		"- <A2> <B3> p3 summer ocean <A1>\n",
+	],
+	[
+		"each side took out what the other kept",
+		["one", "two", "three", "four"],
+		["two", "three"],
+		["one", "", "four"],
+		"\n",
+	],
+	[
+		"a word of the line next to it, almost the same",
+		["- p0 ladder ocean", "- p2 zipper zipper", "- p3 zipper ocean"],
+		["- p0 ladder ocean", "- p3 zipper ocean <A3>", "- p2 zipper zipper <A2>"],
+		["- p0 ladder ocean", "- p2 zipper zipper", "- p3 B1 ocean"],
+		"- p2 B1 zipper <A2>\n",
+	],
+	[
+		"the same, with the sides changed",
+		["- p0 ladder ocean", "- p2 zipper zipper", "- p3 zipper ocean"],
+		["- p0 ladder ocean", "- p2 zipper zipper", "- p3 B1 ocean"],
+		["- p0 ladder ocean", "- p3 zipper ocean <A3>", "- p2 zipper zipper <A2>"],
+		"- p2 B1 zipper <A2>\n",
+	],
+] as const)
+	test(`mergeSure refuses: ${what}`, () => {
+		const [b, m, t] = [base, mine, theirs].map((l) => `${l.join("\n")}\n`) as [
+			string,
+			string,
+			string,
+		];
+		const { text, clean } = merge3(b, m, t);
+		expect(clean).toBe(true);
+		expect(text).toContain(wrong);
+		expect(mergeSure(b, m, t)).toBeNull();
+	});
+
+for (const [what, base, mine, theirs] of [
+	[
+		"words added to both ends of one line",
+		"a\none two\nb\n",
+		"a\nX one two\nb\n",
+		"a\none two Y\nb\n",
+	],
+	["a line dropped here, another edited there", "a\nb\nc\nd\n", "a\nc\nd\n", "a\nb\nc\nd Y\n"],
+	["the same line dropped on both sides", "a\nb\nc\n", "a\nc\n", "a\nc\n"],
+	["the same line added on both sides", "a\nb\n", "a\nb\nc\n", "a\nb\nc\n"],
+	["each side adds a line of its own", "a\nb\n", "a\nb\nx\n", "y\na\nb\n"],
+] as const)
+	test(`mergeSure takes: ${what}`, () => {
+		const { text, clean } = merge3(base, mine, theirs);
+		expect(clean).toBe(true);
+		expect(mergeSure(base, mine, theirs)).toBe(text);
+	});
+
+for (const [what, now, base, mine, theirs, kept] of [
+	["the merge of the texts", "a X\nb\nc Y\n", "a\nb\nc\n", "a X\nb\nc\n", "a\nb\nc Y\n", true],
+	["both sides' additions, in the doc's order", "a<1><2>\n", "a\n", "a<2>\n", "a<1>\n", true],
+	["a new line in one side's rewrite", "x\nnew\ny\n", "a\nb\n", "a\nnew\nb\n", "x\ny\n", true],
+	["a new line cut up", "x\nn\new\ny\n", "a\nb\n", "a\nnew\nb\n", "x\ny\n", false],
+	["words of two rewrites mixed", "kite tree\n", "a dog\n", "kite sun\n", "blue tree\n", false],
+	["one side's edit, the other put its line back", "a X\n", "a\n", "a X\n", "a\n", true],
+	["a word on a line they typed again", " Xa\n", "a\n", "a X\n", "a\n", false],
+	["a line typed again under their word", " Xa\n", "a\n", "a\n", "a X\n", false],
+	["two additions, one line typed again", "2 X1\n1\n", "1\n", "1 X\n", "2\n1\n", false],
+	["two additions, and a line twice", "a<1><2>\na\n", "a\n", "a<2>\n", "a<1>\n", false],
+	[
+		"a word on a line, theirs with a line after it",
+		"a<1><2>\nx\n",
+		"a\n",
+		"a<2>\n",
+		"a<1>\nx\n",
+		true,
+	],
+	["two additions, one cut up", "a<<1>2>\n", "a\n", "a<2>\n", "a<1>\n", false],
+	[
+		"a new line, and their lines in another order",
+		"y\nx\nnew\n",
+		"a\nb\n",
+		"a\nnew\nb\n",
+		"x\ny\n",
+		false,
+	],
+	[
+		"two new lines in another order",
+		"x\nn2\nn1\ny\n",
+		"a\nb\n",
+		"a\nn1\nn2\nb\n",
+		"x\ny\n",
+		false,
+	],
+	// Both moved "p"; `theirs` still shows it at its old place as well.
+	["a line both moved, twice", "b\np\nc\np\n", "p\nb\nc\n", "b\np\nc\n", "p\nb\nc\np\n", false],
+	// The same, and their line lost its start where both deleted text.
+	[
+		"a line both moved, cut",
+		"a\n2 b\np\nc\np X\n",
+		"a\np\n- 2 b\nc\n",
+		"a\n- 2 b\nc\np X\n",
+		"a\np\n2 b\np\nc\n",
+		false,
+	],
+	[
+		"another empty task",
+		"- [ ] \nx\n- [ ] \ny Z\n",
+		"- [ ] \ny\n",
+		"- [ ] \ny Z\n",
+		"- [ ] \nx\n- [ ] \ny\n",
+		true,
+	],
+] as const)
+	test(`keptBothSides: ${what} is ${kept ? "fine" : "a mix"}`, () => {
+		expect(keptBothSides(base, mine, theirs, now)).toBe(kept);
+	});
+
+const numbered = (tag: string, n: number) =>
+	Array.from({ length: n }, (_, i) => `${tag}${i} ${tag.repeat(9)}\n`).join("");
+for (const [what, theirs, kept, fine] of [
+	["a new line like one we typed again", "a dog and a cat\nb\na dog and a cow\n", "b\n", false],
+	["a new line like one we never touched", "a dog and a cat\nb\na dog and a cow\n", null, true],
+	["another new line", "a dog and a cat\nb\nsomething else\n", "b\n", true],
+] as const)
+	test(`keptBothSides, both may have deleted the same: ${what} is ${fine ? "fine" : "a mix"}`, () => {
+		const base = "a dog and a cat\nb\n";
+		expect(keptBothSides(base, base, theirs, theirs, kept)).toBe(fine);
+	});
+
+test("keptBothSides, both may have deleted the same: too many lines to compare is a mix", () => {
+	const base = numbered("x", 60);
+	const theirs = base + numbered("y", 60);
+	expect(keptBothSides(base, base, theirs, theirs, base)).toBe(true);
+	expect(keptBothSides(base, base, theirs, theirs, "")).toBe(false);
 });

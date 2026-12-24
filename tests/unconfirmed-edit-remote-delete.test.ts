@@ -12,10 +12,9 @@ async function folded(by: "capture" | "startup", mode: "up" | "refused" | "lost"
 	const n = await setup();
 	n.append(" T1.");
 	await n.push();
-	const echo = await n.docState();
 	n.net.mode = mode;
 	n.append(" T2.");
-	if (by === "capture") await n.selfEcho(echo);
+	if (by === "capture") await n.capture();
 	else await n.coldEdit();
 	return n;
 }

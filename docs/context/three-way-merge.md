@@ -70,7 +70,7 @@ when the doc has not diverged from the base, or when **any** hunk fails to apply
 
 ## The other LCA consumer: the disk ingest (`applyLocalEdit`)
 
-_Updated 2026-11-06 (Engram#2480, PR 683, after two adversarial reviews)._ `ProviderRegistry.applyLocalEdit` merges a disk edit with `merge3(base, disk, doc)`, so a remote edit that disk never got survives.
+_Updated 2026-11-06 (Engram#2480, PR 683, after two adversarial reviews)._ `ProviderRegistry.applyLocalEdit` merges a disk edit with `mergeSure(base, disk, doc)` (`merge3`, refused when it overlaps or when a clean merge is in doubt, see `mergeInDoubt`), so a remote edit that disk never got survives.
 
 - **Base.** NOT `BaseStore`. It is the per-note merge base the engine records with every disk baseline (`recordCrdtBaseline` -> `ProviderRegistry.setMergeBase`), the last text disk and doc agreed on (Relay's per-doc LCA). It lives in the doc's own IndexedDB store as one `{ text, hash }` record (key `merge-base`), written when it changes.
 - **Self-validating.** It is never checked against `syncState.hash`, because that hash reaches data.json lazily (hide/unload) while the base is written at once, so after a crash they disagree. The record's own hash only guards against a torn write. A deferred create (a hash-only claim about disk) passes `mergeBase: false`, which CLEARS the base (a tombstone record). An open editor's autosave passes `"if-doc-holds"`: it becomes the base when the doc holds exactly that text (the binding forwards every keystroke, so it normally does), otherwise it clears it. A failed record write deletes the older record, so a stale base is never trusted after a restart.
@@ -95,3 +95,23 @@ The live binding's drift repair is unchanged from main (only remote paints skip 
   different questions. The reconcile only answers the first; the second is
   `needsColdReconcile`, and the disk-drift class is already handled by
   `reconcileColdStart` / `captureDiskDriftBeforeRemote`.
+## Writing a doc's text over the file (#813)
+
+The file can change between the read and the write. So a write names the text it
+may replace, and `SyncEngine.replaceIfStill` compares and writes in one
+`vault.process` step. Every write of server text over a note goes through it.
+
+- Before each try, `takeInUnseen` asks whether the file holds an edit that no doc
+  and no copy has. Such an edit is merged from the merge base
+  (`ProviderRegistry.takeInUnderFlush`), or kept in one copy when it overlaps.
+- The compare fails: read the file again, past Obsidian's cache, and start over.
+  At most `HELD_TEXT_ROUNDS` tries. After that the file stays as it is and the
+  update is not acknowledged; the save's own modify event brings both together.
+- An open note: a save by its editor is in the doc already
+  (`holdsEditorSave`). Another program's line is not, and is merged. A save that
+  still has the old properties while new ones are being written is no edit of them
+  (`Entry.replacedFm`).
+- Not covered: `restoreLocalText` writes the user's own text without a compare.
+
+Tests: `tests/late-line-before-write.test.ts`.
+

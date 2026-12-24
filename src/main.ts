@@ -19,7 +19,9 @@ import { EngramApi, withTimeout } from "./api";
 import {
 	ApiKeyAuth,
 	type AuthProvider,
+	bindPending,
 	OAuthAuth,
+	pendingFor,
 	type RefreshFn,
 	seededAccessToken,
 } from "./auth";
@@ -56,6 +58,7 @@ import {
 	secretStoreOf,
 	settingsForDisk,
 	signedOutBySync,
+	storePendingRefresh,
 } from "./secret-store";
 import { PromiseTracker, setActiveTracker } from "./track-promise";
 
@@ -1457,6 +1460,9 @@ export default class EngramSyncPlugin extends Plugin {
 							if (!this.syncEngine.needsColdReconcile(file.path, diskContent)) return;
 							// Never uploaded: the sweep creates it, like a fresh note.
 							if (this.syncEngine.awaitsUpload(file.path)) return;
+							// Its first load was cut off: keep both texts, do not diff.
+							if (this.syncEngine.isLoadUndecided(noteId))
+								return this.syncEngine.settleUndecided(noteId).then(() => {});
 							return reconcileColdStart(
 								{
 									path: file.path,
@@ -2264,6 +2270,8 @@ export default class EngramSyncPlugin extends Plugin {
 	private async clearAuthAndPromptRelink(reason: string, notify: boolean): Promise<void> {
 		if (!this.settings.refreshToken && !this.settings.apiKey) return;
 		rlog().info("auth", `Clearing auth + prompting re-link (${reason})`);
+		// First: an answer landing during the awaits below would restore the login.
+		this.retireAuthProvider();
 		Object.assign(this.settings, withClearedAuth(this.settings));
 		// `withClearedAuth` nulls `vaultId` — which makes this a vault change,
 		// and every one of those has to wipe the vault-scoped identity state.
@@ -2300,6 +2308,18 @@ export default class EngramSyncPlugin extends Plugin {
 		void this.clearAuthAndPromptRelink("server rejected refresh token", true);
 	}
 
+	/** Fired once by OAuthAuth when a refresh was answered with another account's
+	 *  tokens. Nothing was saved and nobody is signed out: only the user can tell
+	 *  which account belongs here. Stays until dismissed, because sync is off. */
+	private handleWrongAccount(): void {
+		new Notice(
+			t(
+				"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.",
+			),
+			0,
+		);
+	}
+
 	/**
 	 * Rework #6: file-open keeps the instant local bind (unchanged, always
 	 * synchronous), then fires the mid-session divergence heal for the opened
@@ -2317,7 +2337,7 @@ export default class EngramSyncPlugin extends Plugin {
 
 	private createAuthProvider(): AuthProvider | null {
 		if (this.settings.refreshToken) {
-			const refreshFn: RefreshFn = async (token) => {
+			const refreshFn: RefreshFn = async (token, next) => {
 				const apiUrl = EngramApi.normalizeBaseUrl(this.settings.apiUrl);
 				// Bounded: getToken() serializes EVERY api call behind this refresh,
 				// so a wedged half-open refresh silences the whole plugin (no HTTP
@@ -2329,7 +2349,10 @@ export default class EngramSyncPlugin extends Plugin {
 						url: `${apiUrl}/auth/token/refresh`,
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ refresh_token: token }),
+						body: JSON.stringify({
+							refresh_token: token,
+							next_refresh_token: next,
+						}),
 						throw: false,
 					}),
 					15_000,
@@ -2384,6 +2407,8 @@ export default class EngramSyncPlugin extends Plugin {
 					// so a restart/update no longer consumes the single-use
 					// refresh token (the cause of the load-time 401 loop).
 					this.settings.refreshToken = refreshToken;
+					// Answered: the same save drops the pending token.
+					this.settings.pendingRefreshToken = undefined;
 					this.settings.accessToken = accessToken;
 					this.settings.accessTokenExpiresAt = expiresAt;
 					// Bind the cached token to the vault it was minted for, so a
@@ -2395,6 +2420,23 @@ export default class EngramSyncPlugin extends Plugin {
 				seed.token,
 				seed.expiresAt,
 				() => this.handleAuthInvalidated(),
+				{
+					initial: pendingFor(
+						this.settings.pendingRefreshToken,
+						this.settings.refreshToken,
+					),
+					save: async (next, refreshToken) => {
+						// Not next to a login this provider does not own.
+						if (this.settings.refreshToken !== refreshToken) return;
+						this.settings.pendingRefreshToken = bindPending(next, refreshToken);
+						// The keychain is enough: data.json grows with the vault, and
+						// this runs before every refresh.
+						if (storePendingRefresh(this.settings, this.secretStore)) return;
+						// Not saveSettings, for the reason given above.
+						await this.savePluginData(this.syncEngine.getLastSync());
+					},
+				},
+				() => this.handleWrongAccount(),
 			);
 		}
 
@@ -2517,7 +2559,11 @@ export default class EngramSyncPlugin extends Plugin {
 		if (this.settings.userEmail && this.settings.userEmail !== userEmail) {
 			this.syncEngine.dropHeldDeletes("account_changed");
 		}
+		// Before the first write: an answer landing during the awaits below would
+		// put the old login's tokens over the new one.
+		this.retireAuthProvider();
 		this.settings.refreshToken = refreshToken;
+		this.settings.pendingRefreshToken = undefined;
 		this.settings.userEmail = userEmail;
 		this.settings.authMethod = "oauth";
 		// A device link or account swap moves us to a DIFFERENT vault, so the
@@ -2570,6 +2616,9 @@ export default class EngramSyncPlugin extends Plugin {
 		// on switch-back and trip reuse detection (revoking the whole family).
 		if (this.authProvider instanceof OAuthAuth) await this.authProvider.settle();
 		if (!switchMode(this.settings, target, ENGRAM_CLOUD_URL)) return false;
+		// Now, not after the awaits below: a refresh started there would send the
+		// outgoing backend's token to the incoming one.
+		this.retireAuthProvider();
 
 		// `BACKEND_SCOPED_FIELDS` includes `vaultId`, so `switchMode` just moved
 		// us to a different vault on a different SERVER. Nothing here reset the
@@ -2595,6 +2644,7 @@ export default class EngramSyncPlugin extends Plugin {
 		// data.json: that file replicates to every machine syncing .obsidian.
 		this.settings.inactiveBackend = undefined;
 		this.settings.refreshToken = undefined;
+		this.settings.pendingRefreshToken = undefined;
 		this.settings.userEmail = undefined;
 		this.settings.authMethod = null;
 		this.settings.accessToken = undefined;
@@ -2637,7 +2687,7 @@ export default class EngramSyncPlugin extends Plugin {
 	 *  keeps a refresh already in flight on the OLD instance from persisting
 	 *  its (forked) result over the NEW instance's tokens on disk. */
 	private retireAuthProvider(): void {
-		if (this.authProvider instanceof OAuthAuth) {
+		if (this.authProvider instanceof OAuthAuth && !this.authProvider.isDisposed()) {
 			this.authProvider.dispose();
 		}
 	}
@@ -3279,7 +3329,12 @@ export default class EngramSyncPlugin extends Plugin {
 							resolveId: (path) => this.noteIdMap.getOrMint(path),
 							resolveExistingId: (path) => this.noteIdMap.get(path),
 							flushToDisk: (path, content) =>
-								this.syncEngine.flushFromCrdt(path, content).then(() => {}),
+								this.syncEngine.flushReleased(path, content),
+							isLoadUndecided: (id) => this.syncEngine.isLoadUndecided(id),
+							openUndecided: (id, editor) =>
+								this.syncEngine.openUndecided(id, editor),
+							keepFileEdit: (id) => this.syncEngine.keepFileEdit(id),
+							editorSettled: (id) => this.syncEngine.editorSettled(id),
 							loadMergeBase: (path, server) =>
 								this.syncEngine.loadMergeBase(path, server),
 							keepConflictCopy: (path, text) =>

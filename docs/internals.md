@@ -28,6 +28,7 @@ Orientation only. Line counts and per-field tables drift, so read the code for s
 One `Y.Doc` per note, persisted to IndexedDB (`y-indexeddb`) and **keyed by stable `note_id`, not vault path**, so a rename is a metadata change. The client was rebuilt on Relay's model in July 2026 (#331).
 
 - `provider-registry.ts`: `ProviderRegistry`, owns the docs/providers, routes local edits and remote updates, projects docs to file text (`projectedText`, never the body alone, see `context/crdt-teardown-flush-strips-frontmatter.md`). Inbound server bytes carry `REMOTE_ORIGIN` so they flush to disk without re-broadcast.
+- `early-edits.ts`: `EarlyEdits`, file edits taken into a doc before the device has caught up; checks each server change, as the server sent it, against them and asks for a copy when the two mixed.
 - `note-provider.ts`: per-doc y-protocols framing (STEP1/STEP2/UPDATE) with a `FrameKind` of `"handshake"` or `"op"`; only ops are subject to the create-before-edit gate (`context/crdt-pull-gated-by-create-ack.md`).
 - `wiring.ts`: structural `CrdtWiringDeps` seam so tests wire the CRDT layer without a whole `SyncEngine`.
 - `sync-store.ts` / `index-room.ts` / `note-id-map.ts`: the shared per-vault index (`filemeta_v0`) and the path to note_id sidecar. The index wire currently ships off (#1401); local hide-sets must expire (`context/crdt-sync-store-hiding-layers.md`).
@@ -51,6 +52,10 @@ One `Y.Doc` per note, persisted to IndexedDB (`y-indexeddb`) and **keyed by stab
 ### File types and ignore patterns
 
 `src/mime.ts` and `src/file-kind.ts` define what syncs: `.md` and `.canvas` (both CRDT-eligible), plus binary attachments (png jpg jpeg gif bmp svg webp pdf mp3 wav ogg m4a webm flac mp4 mov zip). Always ignored: `.obsidian/` (via `app.vault.configDir`), `.trash/`, `.git/`. User patterns (Advanced tab, one per line): a trailing `/` is a folder pattern (prefix or `/`-contained), otherwise a file pattern (exact or `endsWith("/" + name)`); see `SyncEngine.shouldIgnore`. Per-file *Ignore* from the Sync Center is a separate store (`ignored-files.ts`).
+
+**Machine-made folders** (`src/machine-folders.ts`, the only owner of the rules) are held back from upload, not ignored. Names only tools use (`node_modules`, `__pycache__`, `.venv` and so on) match at any depth. Names people also use (`build`, `dist`, `target`, `vendor`, `venv`, `env`, `out`, `bin`, `obj`, `Pods`) match only with a file that proves it, for example `Cargo.toml` beside `target`. `SyncEngine.skipsUpload` asks these rules for upload decisions and "local only" lists; inbound rows and deletes ask `shouldIgnore` alone, and a file that already synced keeps syncing. So a folder that turns machine-made later never reads as a delete. Never add these rules to `shouldIgnore`. The user's override is `syncAnywayFolders`.
+
+**Empty folders** become explicit folders on the server only when the subtree holds no file. One holding only files that do not sync is not uploaded, whatever its name. A live folder create waits `debounceMs` first, so a folder a tool is filling is judged by its contents.
 
 ### Time handling
 

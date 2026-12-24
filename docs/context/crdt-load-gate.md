@@ -24,8 +24,23 @@ hazard").
 A note the server holds, whose doc has no history on this device, accepts NO
 local input until it has loaded the server's state. One predicate decides it:
 `ProviderRegistry.awaitsServerState(noteId)` = resident doc,
-`!docHasAnyHistory`, and `serverHolds` (wired to `canSendLive`, i.e.
-`SyncEngine.hasServerNote`, the same oracle the create-ack gate reads).
+`!docHasAnyHistory`, and `serverHolds` (`SyncEngine.serverHoldsNote`: the note's
+row has a server head).
+
+`hasServerNote`, which the create-ack gate reads, is narrower: it also says no
+while a local rename waits for its create (`relocating` on the row), because the
+server would refuse an op then. The gate must not ask that one. It did until
+#833: after a restart the startup pass found the renamed file's edit, the gate
+was open, and the file's text was seeded beside the server's.
+
+The row is looked up at the note's path HERE (`livePathOf`), not at the one the
+shared index names. The index room is in memory only: every start loads it
+afresh, and the server names the old path until it has the rename. So a restart
+with an unconfirmed rename must rebuild the claim on the new path and the fence
+(`restoreLocalMoves`, from `relocating` and `movedFrom` on the row), as
+`restoreFolderOps` does for folder ops. Without it the gate finds no row, the
+text doubles, the file goes back to its old name, and a new note made at the old
+name gets the renamed note's id.
 
 Both disk-to-doc entry points check it:
 
@@ -64,9 +79,32 @@ had no history before this update). Wiring passes it to `flushFromCrdt` as
 disk drifted from the recorded baseline it is held input, and the write
 becomes the merge (seeded into the doc so it syncs) or the server text after
 one conflict copy. A failed copy forces the merge in (base known) or leaves
-disk alone (no base): never overwritten. Flushes after the first wait for it
-(`loadFlush`) and project afresh, so a fan-out racing the merge cannot write
-first. `adoptHistoryLessNote` no longer handles drift itself: it applies, and
+disk alone (no base): never overwritten. Every flush waits for the one before
+it (`pendingFlush`) and projects afresh, so a fan-out racing the merge cannot write
+first. A file with no baseline counts as held input only when it was created this
+session and its text really differs (a create race, #804); an older one is a first
+sync or reinstall and takes the server's text with no copy.
+Under an id this device minted, the server's text is our own create coming back:
+what we sent is the base, so typing during the create merges and needs no copy.
+A create sent after the server announced its note goes out under that note's id
+and proves nothing. The pull and the create's answer can both write a first load:
+one at a time (`fileLoads`), so the second sees what the first left and recorded.
+Text that lands while the interlock works gets another round
+(at most 5) and goes into the same copy, and the write itself only replaces the
+text the interlock saw.
+A copy is an ordinary file: the user may edit, rename or delete it while the note
+still waits, and another plugin may add an id to every new note. So a remembered
+copy proves nothing. `keepHeldText` and `captureDiskDriftBeforeRemote` read the file
+(`copyHolds`) before they count a text as kept: it must hold the whole text in one
+piece, whatever was added around it. `growCopy` compares exactly and writes in one
+step, so a copy anyone touched is never written again. A copy that is gone or lacks
+the text gets a new one beside it, at most two per text (`MAX_COPIES_PER_TEXT`):
+after that the note waits, unwritten, and the Sync Center says so.
+Until that is settled the row says `unbanked: "undecided"`: no disk text is
+diffed into the doc, and whoever writes the file next, also after a restart,
+runs the interlock first. A file typed here and closed before its upload is not
+recorded as synced by its autosave or by the flush on close.
+`adoptHistoryLessNote` no longer handles drift itself: it applies, and
 this one choke point resolves.
 
 This is what makes the offline case safe: B opens a discovered note offline

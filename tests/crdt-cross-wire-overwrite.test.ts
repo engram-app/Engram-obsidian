@@ -44,6 +44,7 @@ const mockApp = {
 	vault: {
 		configDir: ".obsidian",
 		cachedRead: mock().mockResolvedValue("B body — do not lose"),
+		read: mock().mockResolvedValue("B body — do not lose"),
 		getAbstractFileByPath: mock().mockReturnValue(null),
 		getFileByPath: mock().mockReturnValue(null),
 		modify: mock().mockResolvedValue(undefined),

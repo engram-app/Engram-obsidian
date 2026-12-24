@@ -22,6 +22,8 @@ const ja: Dict = {
 	"A note with that name already exists: {path}": "同じ名前のノートが既に存在します: {path}",
 	"A temporary server problem — retrying automatically.":
 		"一時的なサーバーの問題です。自動的に再試行します。",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"ツールがこのフォルダを作成しました。選択したため、同期されます。",
 	"AI / MCP setup guide": "AI / MCP 設定ガイド",
 	"AI searches": "AI検索",
 	"API key": "APIキー",
@@ -66,7 +68,6 @@ const ja: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"サーバーに接続できません。自動的に再試行します。",
 	Cancel: "キャンセル",
-	"Cargo cache": "Cargoキャッシュ",
 	Change: "変更",
 	"Change vault": "保管庫を変更",
 	"Check again": "再度確認",
@@ -82,7 +83,6 @@ const ja: Dict = {
 	"Click to sync": "同期を開始",
 	Close: "閉じる",
 	"Cloud server": "クラウドサーバー",
-	"CocoaPods dependencies": "CocoaPodsの依存関係",
 	"Code copied!": "コードをコピーしました！",
 	"Comparing your vault with the cloud…": "保管庫とクラウドを比較しています…",
 	Complete: "完了",
@@ -105,6 +105,7 @@ const ja: Dict = {
 	"Could not reach Engram — check connection": "Engramに接続できません。接続を確認してください",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"保管庫の作成に失敗しました。名前が無効であるか、すでに使用されている可能性があります。",
+	"Couldn't save a second copy": "二番目のコピーを保存できませんでした",
 	"Couldn't send your feedback, please try again.":
 		"フィードバックの送信に失敗しました。再度お試しください。",
 	Create: "作成",
@@ -115,7 +116,6 @@ const ja: Dict = {
 	"Custom patterns": "カスタムパターン",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"AI検索の無料利用上限に達しました。無料検索はObsidian、ウェブアプリ、およびMCPで共有されます。無制限の利用にはアップグレードが必要です。",
-	"Dart tool cache": "Dartツールのキャッシュ",
 	"Debug (verbose)": "デバッグ（詳細）",
 	"Delete all local files, then download from remote":
 		"ローカルファイルをすべて削除し、リモートからダウンロードします",
@@ -138,7 +138,6 @@ const ja: Dict = {
 	"Disconnect (clear login)": "接続解除 (ログイン情報を削除)",
 	Disconnected: "接続解除",
 	Dismiss: "閉じる",
-	"Distribution build output": "ディストリビューションビルド出力",
 	Documentation: "ドキュメント",
 	Done: "完了",
 	"Download everything": "すべてをダウンロード",
@@ -148,6 +147,8 @@ const ja: Dict = {
 	Downloading: "ダウンロード中",
 	"Downloading {count}.": "ダウンロード中 {count}.",
 	"Engram Cloud": "Engram クラウド",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		"Engram 同期: {folder}内の新しいノートはアップロードされません。{file}が、このフォルダはツールによって作成されたことを示しています。同期する場合は、詳細設定で「強制的に同期」を選択してください。",
 	"Engram Sync: pulled {count} changes": "Engram 同期: {count}つの変更を適用しました",
 	"Engram Sync: pulled {count} files from server":
 		"Engram 同期: サーバーから{count}つのファイルを取得しました",
@@ -233,6 +234,8 @@ const ja: Dict = {
 	"Engram: syncing ({count})": "Engram: 同期中 ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: サーバーがこのデバイスを再度許可しました。同期を再開します。",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: サーバーが別のアカウントとして応答したため、同期を一時停止しています。ログイン情報はそのまま保持されています。解決するには、Engram の設定でサインアウトしてから、もう一度サインインしてください。",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: サーバーから送信されたサインインリンクがhttpsでないため、開けませんでした。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -289,11 +292,9 @@ const ja: Dict = {
 		'YAML として解析できない Frontmatter キー "{key}" があります。',
 	"Frontmatter needs a fix": "フロントマターに修正が必要です",
 	"Generate new code": "新しいコードを生成",
-	"Generic cache directory": "一般的なキャッシュディレクトリ",
 	"Getting set up": "セットアップ",
 	"Getting started…": "開始します…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Gradleビルドキャッシュ",
 	"How do you feel about Engram?": "Engramについて、どう感じますか？",
 	Idea: "アイデア",
 	"If this plugin saves you time, consider supporting development.":
@@ -331,9 +332,12 @@ const ja: Dict = {
 	"Name already taken": "その名前は既に使用されています",
 	"Needs attention ({count})": "注意が必要です ({count})",
 	"Network unavailable": "ネットワークに接続できません",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"ここにある新しいファイルはアップロードされません: このフォルダ名はツールのみが使用します。すでに同期されているファイルは引き続き同期されます。",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"ここにある新しいファイルはアップロードされません:{file}は、ツールが作成したフォルダであることを示しています。すでに同期されているファイルは引き続き同期されます。",
 	"New here? Watch the setup video": "初めての方はこちら。セットアップ動画をご覧ください",
 	"New vault": "新しい保管庫",
-	"Next.js build output": "Next.jsビルド出力",
 	"No activity yet. Push or pull to see entries here.":
 		"まだ何もありません。プッシュまたはプルでエントリを表示します。",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -346,7 +350,6 @@ const ja: Dict = {
 		"保管庫が選択されていません。Engram の設定で保管庫を選択してください。",
 	"No vaults found — first sync will create one":
 		"保管庫が見つかりません。初回同期時に作成されます",
-	"Node.js dependencies": "Node.jsの依存関係",
 	"Not configured": "設定されていません",
 	"Not connected yet. Click to open settings and link this vault.":
 		"まだ接続されていません。設定を開いて、この保管庫をリンクしてください。",
@@ -417,7 +420,6 @@ const ja: Dict = {
 	Pulled: "取得",
 	"Push entire vault": "保管庫全体を送信",
 	Pushed: "推送",
-	"Python bytecode cache": "Pythonバイトコードキャッシュ",
 	"Python virtual environment": "Python仮想環境",
 	"Read it": "詳しくはこちら",
 	"Real-time sync": "リアルタイム同期",
@@ -438,7 +440,6 @@ const ja: Dict = {
 	"Review and accept": "確認と同意",
 	"Run in background": "バックグラウンドで実行",
 	"Run your own Engram server": "独自のEngramサーバーを構築",
-	"Rust/Java build output": "Rust/Javaビルド出力",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"安全な選択肢：両方を組み合わせ、何も削除しません。",
 	Save: "保存",
@@ -479,6 +480,7 @@ const ja: Dict = {
 	"Sign-in expired": "ログインセッションが切れました",
 	"Sign-in required to load vaults": "保管庫を読み込むにはサインインが必要です",
 	"Signed in as {email}": "{email} としてサインインしました",
+	"Skip new files": "新しいファイルをスキップ",
 	Skipped: "スキップ",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"一部は、移動された元のファイルである可能性があります。フォルダを開いて確認し、必要に応じて元の場所に移動してください。Engram は変更しません。",
@@ -492,6 +494,7 @@ const ja: Dict = {
 	"Switch vault": "保管庫を切り替え",
 	"Switched to {mode}.": "{mode} に切り替えました。",
 	Sync: "同期",
+	"Sync anyway": "同期を実行",
 	"Sync complete": "同期完了",
 	"Sync failed": "同期に失敗しました",
 	"Sync in progress...": "同期処理中...",
@@ -555,6 +558,8 @@ const ja: Dict = {
 		"このファイル形式はサーバーでサポートされていません。",
 	"This note could not be processed and was skipped.":
 		"このノートの処理に失敗し、スキップされました。",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"このノートはサーバー上のものと異なり、お客様のバージョンのコピーを保存できませんでした。内容は上書きされませんでした。空き容量を増やしたり、ノートの名前を短くしたりして、再度同期してください。",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"このサーバーは自己ホスト型なので、フィードバックはここで収集されません。",
 	"This server isn't accepting this attachment for your account.":

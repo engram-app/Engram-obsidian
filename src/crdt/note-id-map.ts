@@ -231,6 +231,11 @@ export class NoteIdMap {
 		this.flush();
 	}
 
+	/** See `SyncStore.restoreMove`. */
+	restoreMove(id: string, to: string): void {
+		this.store.restoreMove(id, to);
+	}
+
 	/** Called when `clear()` runs, so the vault-change backstop replaces the
 	 *  index room rather than only dropping local layers. Set by main.ts. */
 	onReset: (() => void) | null = null;

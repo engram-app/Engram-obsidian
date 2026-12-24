@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.47.0](https://github.com/engram-app/Engram-obsidian/compare/1.46.3...1.47.0) (2026-12-24)
+
+
+### Features
+
+* skip machine-made folders on upload ([#853](https://github.com/engram-app/Engram-obsidian/issues/853)) ([a7028d4](https://github.com/engram-app/Engram-obsidian/commit/a7028d4a15fba8b5c3b2222ca552efa1c0d9857c))
+
+## [1.46.3](https://github.com/engram-app/Engram-obsidian/compare/1.46.2...1.46.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* keep a card added to an empty-looking board ([#851](https://github.com/engram-app/Engram-obsidian/issues/851)) ([e1da5cb](https://github.com/engram-app/Engram-obsidian/commit/e1da5cb88483d4c0fe7b6caa21f64ed51b2f7b39))
+
+## [1.46.2](https://github.com/engram-app/Engram-obsidian/compare/1.46.1...1.46.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* keep a line saved during a server update ([#848](https://github.com/engram-app/Engram-obsidian/issues/848)) ([b0c34b0](https://github.com/engram-app/Engram-obsidian/commit/b0c34b0ee5bc8dd064011daba1341507b53c1cdc))
+* keep both texts when two devices create a note ([#814](https://github.com/engram-app/Engram-obsidian/issues/814)) ([7862e1c](https://github.com/engram-app/Engram-obsidian/commit/7862e1c245a5e7c557350e8c9c7a31a6a8513ae8))
+* keep unsynced edits in the orphan sweep ([#839](https://github.com/engram-app/Engram-obsidian/issues/839)) ([2395d6c](https://github.com/engram-app/Engram-obsidian/commit/2395d6cdfde8c111adffe47cc0f6c22cc47066dd))
+* rename then restart doubles the text ([#844](https://github.com/engram-app/Engram-obsidian/issues/844)) ([7bbe0d8](https://github.com/engram-app/Engram-obsidian/commit/7bbe0d8d4e7e871448383b53650c4f2ace9c334f))
+
+## [1.46.1](https://github.com/engram-app/Engram-obsidian/compare/1.46.0...1.46.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* batch live folder creates ([#821](https://github.com/engram-app/Engram-obsidian/issues/821)) ([caf73d3](https://github.com/engram-app/Engram-obsidian/commit/caf73d3b14967f643ce9ef40097c5aadde109151))
+* keep login when a refresh reply is lost ([#826](https://github.com/engram-app/Engram-obsidian/issues/826)) ([1226200](https://github.com/engram-app/Engram-obsidian/commit/1226200c914549ce2ef294a8ca1f8cc3576375ec))
+* keep offline edits of a renamed note ([#829](https://github.com/engram-app/Engram-obsidian/issues/829)) ([76d58e7](https://github.com/engram-app/Engram-obsidian/commit/76d58e7376b27a13a2a88e5c760f0f707d16558a))
+* keep offline edits when a room catches up ([#831](https://github.com/engram-app/Engram-obsidian/issues/831)) ([8dfdcef](https://github.com/engram-app/Engram-obsidian/commit/8dfdcef78ecee3e6a211a10d2512669dc39ed004))
+* keep one index path per note on moves ([#816](https://github.com/engram-app/Engram-obsidian/issues/816)) ([8a7bad9](https://github.com/engram-app/Engram-obsidian/commit/8a7bad95bf46074924ef852c26cec0c1bb31a3d7))
+* look up a note's path without a vault scan ([#828](https://github.com/engram-app/Engram-obsidian/issues/828)) ([e948205](https://github.com/engram-app/Engram-obsidian/commit/e948205c4cb43190ad771abcd8255a67bd3764db))
+* wait for the file before binding a note ([#836](https://github.com/engram-app/Engram-obsidian/issues/836)) ([d26dd1b](https://github.com/engram-app/Engram-obsidian/commit/d26dd1b4dabeb564b6f1f492a620ca3029120061))
+
 ## [1.46.0](https://github.com/engram-app/Engram-obsidian/compare/1.45.2...1.46.0) (2026-12-22)
 
 

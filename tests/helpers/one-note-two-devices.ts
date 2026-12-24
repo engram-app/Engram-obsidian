@@ -12,6 +12,7 @@ import { fromB64, toB64 } from "../../src/crdt/wire";
 import { createCrdtWiring } from "../../src/crdt/wiring";
 import { fnv1a, SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
+import { fakeProcess } from "./fake-process";
 
 export const PATH = "ticks.md";
 export const START = "ticks start";
@@ -82,8 +83,7 @@ export async function setup(serverHash?: string, kept?: Kept) {
 			cachedRead: async (f: TFile) => disk.get(f.path) ?? "",
 			read: async (f: TFile) => disk.get(f.path) ?? "",
 			modify: async (f: TFile, c: string) => void disk.set(f.path, c),
-			process: async (f: TFile, fn: (s: string) => string) =>
-				void disk.set(f.path, fn(disk.get(f.path) ?? "")),
+			process: fakeProcess(() => app.vault),
 			create: async (p: string, c: string) => {
 				disk.set(p, c);
 				return fileFor(p);
@@ -183,6 +183,9 @@ export async function setup(serverHash?: string, kept?: Kept) {
 		converged: () => engine.commitCrdtConvergence(ID),
 		append: (s: string) => disk.set(PATH, disk.get(PATH) + s),
 		push: () => engine.pushFile(fileFor(PATH)),
+		/** The file's edit goes into the doc because server text is about to be
+		 *  written (the merge guard's own call), before the edit's push runs. */
+		capture: () => engine.captureDiskDrift(ID),
 		/** The server sends back ops this device already holds. */
 		selfEcho: (update: Uint8Array) => engine.applyPushedNoteUpdate(ID, update, "h"),
 		/** Another device replaced the whole text while this one was away. */

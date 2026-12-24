@@ -30,13 +30,16 @@
 // server room heals it (a doc from before that rule, or a live update from an
 // old plugin); only the room removes those, so meanwhile the binding reads the
 // doc through its LF view and maps its own edits back to raw offsets.
+
 import { Annotation, type ChangeSpec, Transaction } from "@codemirror/state";
 import { type EditorView, type PluginValue, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { editorInfoField } from "obsidian";
 import type * as Y from "yjs";
 import { noteRef } from "../../note-ref";
 import { rlog } from "../../remote-log";
+import type { UndecidedEditor } from "../../sync";
 import { isDestroyedError } from "../destroyed-error";
+import { fenceGap } from "../frontmatter-codec";
 import { merge3 } from "../lca-merge";
 import { hasCr, lfEditsToRaw, toLf } from "../line-endings";
 import { liftBodyFence } from "../note-seed";
@@ -62,12 +65,17 @@ import {
 /** Interval for the drift backstop. */
 const DRIFT_CHECK_MS = 3000;
 
-/** Shift CM change offsets by `n` (0 leaves them untouched). Used to map body-Y.Text
- *  coordinates to the editor's coordinates when a frontmatter block occupies the
- *  first `n` chars of the CM document (Source mode). */
-function shiftChanges(changes: CmChangeSpec[], n: number): CmChangeSpec[] {
+/** Shift CM change offsets past `block` ("" leaves them untouched). Used to map
+ *  body-Y.Text coordinates to the editor's coordinates when a frontmatter block
+ *  starts the CM document (Source mode). */
+function shiftChanges(changes: CmChangeSpec[], block: string): CmChangeSpec[] {
+	const n = block.length;
 	if (n === 0) return changes;
-	return changes.map((c) => ({ from: c.from + n, to: c.to + n, insert: c.insert }));
+	const shifted = changes.map((c) => ({ from: c.from + n, to: c.to + n, insert: c.insert }));
+	// A block with no line break at its end is the whole text: the first insert follows it.
+	const first = shifted.find((c) => c.insert !== "");
+	if (first) first.insert = fenceGap(block, first.insert) + first.insert;
+	return shifted;
 }
 
 /** Editor (LF view) forward edits mapped onto a doc that may hold a CR. */
@@ -125,6 +133,16 @@ export interface LiveBindingCoordinator {
 	enroll(noteId: string): void;
 	/** The load gate holds this doc (`ProviderRegistry.awaitsServerState`). */
 	awaitsServer(noteId: string): boolean;
+	/** This note's first load is not settled (`SyncEngine.isLoadUndecided`): the
+	 *  editor and the doc hold two texts. */
+	isLoadUndecided?(noteId: string): boolean;
+	/** `SyncEngine.openUndecided`: `editor.show` binds it once both are stored. */
+	openUndecided?(noteId: string, editor: UndecidedEditor): () => void;
+	/** `SyncEngine.keepFileEdit`: asked before the doc's text may replace the
+	 *  editor's, and so the file's. */
+	keepFileEdit?(noteId: string): Promise<string | null | false>;
+	/** `SyncEngine.editorSettled`: an editor that asked is live now, or gone. */
+	editorSettled?(noteId: string): void;
 	/** Run `cb` once if the load gate opens on an empty server state
 	 *  (`ProviderRegistry.onLoadGateOpen`); returns the unsubscribe. */
 	onLoadGateOpen(noteId: string, cb: () => void): () => void;
@@ -148,12 +166,41 @@ export function setLiveBindingCoordinator(c: LiveBindingCoordinator | null): voi
 
 let viewSeq = 0;
 
+function editorOwner(editor: EditorView): EditorOwnerInfo | undefined {
+	return editor.state.field(editorInfoField, false) as EditorOwnerInfo | undefined;
+}
+
 /** The markdown file path this editor currently shows, or null when it is not the
  *  leaf's own markdown editor (non-md, no file, or a nested editor such as the
  *  Live Preview table cell — see ownedMarkdownPath). */
 function editorPath(editor: EditorView): string | null {
-	const info = editor.state.field(editorInfoField, false) as EditorOwnerInfo | undefined;
-	return ownedMarkdownPath(editor, info);
+	return ownedMarkdownPath(editor, editorOwner(editor));
+}
+
+/** Obsidian has no loaded text for this note: the unload save of a note with
+ *  unsaved typing sets `data` to null, empties the editor and rebuilds this
+ *  plugin on it (Engram#3239). Anything in the editor then was typed after. */
+function editorIsBlanked(editor: EditorView): boolean {
+	return editorOwner(editor)?.data === null;
+}
+
+/** This update put the note's loaded text in the editor. Obsidian sets `data`
+ *  first and tags an in-place load "set", so an undo, a line move or another
+ *  plugin's edit on the previous file's text is not a load. An owner without
+ *  `data` (not a TextFileView) only has the event to go by. */
+function isFileLoad(u: ViewUpdate): boolean {
+	if (!u.docChanged) return false;
+	const byUser = u.transactions.some((tr) => {
+		const event = tr.annotation(Transaction.userEvent);
+		return event !== undefined && event !== "set";
+	});
+	if (byUser) return false;
+	const data = editorOwner(u.view)?.data;
+	return data === undefined || (data !== null && toLf(data) === u.state.doc.toString());
+}
+
+function hasUserEdit(u: ViewUpdate): boolean {
+	return u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete"));
 }
 
 export class LiveBindingValue implements PluginValue {
@@ -184,6 +231,18 @@ export class LiveBindingValue implements PluginValue {
 	 *  (CRDT delivery advances the syncState hash alone), so it goes stale for
 	 *  live-synced notes. Null = unknown -> two-way fallback. */
 	private preEditText: string | null = null;
+	/** The editor's text is not the note's yet, so nothing may be read from it or
+	 *  painted into it: what we paint, Obsidian mirrors to the note's other panes
+	 *  and can save. Either the editor is blanked (`editorIsBlanked`), or it was
+	 *  reused and still holds the previous file's text while the new one is read.
+	 *  Obsidian ends both by rebuilding the plugin on the loaded text; an in-place
+	 *  load (`isFileLoad`) ends them too. */
+	private awaitingFile = false;
+	/** The file whose text the editor is known to hold (a rename keeps the same
+	 *  object). Outlives a re-attach: it is how a reused editor is told apart. */
+	private loadedFile: object | null = null;
+	/** `ready` of the resident doc has resolved for this attach. */
+	private hydrated = false;
 	private destroyed = false;
 	/** The permanent delta->editor observer, once live. */
 	private observer: ((event: Y.YTextEvent, tr: Y.Transaction) => void) | null = null;
@@ -191,6 +250,12 @@ export class LiveBindingValue implements PluginValue {
 	private deferObserver: ((event: Y.YTextEvent, tr: Y.Transaction) => void) | null = null;
 	/** Unsubscribe from the load gate's empty-server opening (gated defer). */
 	private gateOpenUnsub: (() => void) | null = null;
+	/** Withdraws this editor from an undecided note (`waitUndecided`). */
+	private undecidedUnsub: (() => void) | null = null;
+	/** The coordinator's `keepFileEdit`, asked at attach: a save of what is typed
+	 *  here would hide the file's own edit from it. */
+	private fileEdit: Promise<string | null | false> | null = null;
+	private keepFileTimer: number | null = null;
 	/** Periodic drift-check timer (self-heal backstop); null when not scheduled. */
 	private driftTimer: number | null = null;
 	/** The bound doc may hold a CR (see the header): paint and forward through
@@ -229,9 +294,7 @@ export class LiveBindingValue implements PluginValue {
 			// doc after its content was transferred to serverId). Carry the dirty flag
 			// so the reconcile FORWARDS the editor into the new doc instead of reverting
 			// that keystroke. A programmatic file-load re-attach is not a user event.
-			const carriedUserEdit =
-				u.docChanged &&
-				u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete"));
+			const carriedUserEdit = u.docChanged && hasUserEdit(u);
 			// Typing already held from an earlier unbound stretch on this same file
 			// (a re-attach that found the doc mid-reset left the binding unbound):
 			// keep it and its base, or this attach adopts the doc over it.
@@ -239,6 +302,11 @@ export class LiveBindingValue implements PluginValue {
 			const heldBase = this.preEditText;
 			this.detach();
 			this.attach();
+			if (this.awaitingFile) {
+				// The update that showed us the new file can be its load.
+				if (isFileLoad(u)) this.onFileLoaded();
+				return;
+			}
 			if (carriedUserEdit || held) {
 				this.dirtySinceAttach = true;
 				// attach() snapshotted the base AFTER that keystroke, which would make
@@ -251,12 +319,17 @@ export class LiveBindingValue implements PluginValue {
 			}
 			return;
 		}
+		if (this.awaitingFile) {
+			// Typing here is not in the note: Obsidian's load replaces it.
+			if (isFileLoad(u)) this.onFileLoaded();
+			return;
+		}
 		if (!u.docChanged) return;
 		if (!this.ready || !this.ytext) {
 			// Typed before the doc finished hydrating: remember it so the reconcile
 			// FORWARDS these edits into the doc instead of reverting them. Only real
 			// user edits count — Obsidian's programmatic file load is not a user event.
-			if (u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete"))) {
+			if (hasUserEdit(u)) {
 				this.dirtySinceAttach = true;
 			} else if (!this.dirtySinceAttach) {
 				// Obsidian's programmatic file load lands here (it is not a user event),
@@ -358,7 +431,15 @@ export class LiveBindingValue implements PluginValue {
 		this.dirtySinceAttach = false;
 		this.preEditText = this.editor.state.doc.toString();
 		this.boundCoordinator = coordinator;
-		if (!path || !coordinator) return;
+		this.hydrated = false;
+		if (!path) return;
+		const file = editorOwner(this.editor)?.file ?? null;
+		// A re-attach (an id change, a new doc) does not load the file: a wait goes
+		// on, or text typed into it would pass for the note's and replace the doc.
+		this.awaitingFile ||=
+			this.loadedFile === null ? editorIsBlanked(this.editor) : this.loadedFile !== file;
+		if (!this.awaitingFile) this.loadedFile = file;
+		if (!coordinator) return;
 		const noteId = coordinator.resolveId(path);
 		let resident: { text: Y.Text; ready: Promise<void> };
 		try {
@@ -375,13 +456,85 @@ export class LiveBindingValue implements PluginValue {
 		this.ytext = text;
 		coordinator.enroll(noteId);
 		coordinator.onBind(path, this.viewId);
+		this.fileEdit = coordinator.keepFileEdit?.(noteId) ?? null;
 		void ready.then(() => this.onReady(noteId, text));
 	}
 
 	private onReady(noteId: string, text: Y.Text): void {
 		// A newer attach (file switch / adopt) or destroy superseded this.
 		if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
-		this.reconcileAndGoLive(text);
+		if (this.fileEdit) this.keepFileEdit(noteId, text, this.fileEdit);
+		else this.hydrate(noteId, text);
+	}
+
+	private hydrate(noteId: string, text: Y.Text): void {
+		this.hydrated = true;
+		if (!this.awaitingFile) this.bindLoaded(noteId, text);
+	}
+
+	/** The file may hold an edit the doc lacks (made by another program, or while
+	 *  Obsidian was closed). Bind only when that is in the doc or in a copy; what
+	 *  is typed meanwhile stays in the editor and its file. */
+	private keepFileEdit(
+		noteId: string,
+		text: Y.Text,
+		asked: Promise<string | null | false>,
+	): void {
+		void asked.then((file) => {
+			if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
+			if (file === false) {
+				this.keepFileTimer = window.setTimeout(() => {
+					const again = this.boundCoordinator?.keepFileEdit?.(noteId);
+					if (again) this.keepFileEdit(noteId, text, again);
+				}, DRIFT_CHECK_MS);
+				return;
+			}
+			if (file !== null && !this.awaitingFile) {
+				// The doc has all of that text, saved typing too: only what was
+				// typed after it is still to be forwarded.
+				this.preEditText = toLf(file);
+				this.dirtySinceAttach &&= this.editor.state.doc.toString() !== this.preEditText;
+			}
+			this.hydrate(noteId, text);
+		});
+	}
+
+	/** Doc and editor both hold this note's text now: bind them, or wait while
+	 *  the engine has two texts of it to store first. */
+	private bindLoaded(noteId: string, text: Y.Text): void {
+		if (this.boundCoordinator?.isLoadUndecided?.(noteId)) this.waitUndecided(noteId, text);
+		else this.reconcileAndGoLive(text);
+	}
+
+	/** Not live until the engine has stored both texts, however long that takes. */
+	private waitUndecided(noteId: string, text: Y.Text): void {
+		const read = () =>
+			this.destroyed || this.ytext !== text ? null : this.editor.state.doc.toString();
+		const show = (now: string) => {
+			this.undecidedUnsub = null;
+			this.paintEditor(textDiffToChangeSpec(this.editor.state.doc.toString(), now), 0);
+			this.goLive(text);
+		};
+		this.undecidedUnsub =
+			this.boundCoordinator?.openUndecided?.(noteId, { read, show }) ?? null;
+	}
+
+	/** The note's text just replaced whatever the editor held, typing included:
+	 *  that text is the merge base now, and nothing is typed on top of it. */
+	private onFileLoaded(): void {
+		this.awaitingFile = false;
+		this.loadedFile = editorOwner(this.editor)?.file ?? null;
+		this.dirtySinceAttach = false;
+		this.preEditText = this.editor.state.doc.toString();
+		const text = this.ytext;
+		const noteId = this.noteId;
+		if (!text || !noteId || !this.hydrated) return; // onReady binds
+		// Not here: CM6 refuses a dispatch from inside an update.
+		queueMicrotask(() => {
+			// A re-attach since then binds from its own `onReady`.
+			if (this.destroyed || this.ready || !this.hydrated || this.ytext !== text) return;
+			this.bindLoaded(noteId, text);
+		});
 	}
 
 	/** Initial reconcile then activate. Delegates the decision to decideReconcile
@@ -458,7 +611,8 @@ export class LiveBindingValue implements PluginValue {
 	 *  frontmatter block, annotated so update() does not echo them back. */
 	private paintEditor(changes: CmChangeSpec[], prefix: number): void {
 		if (changes.length === 0) return;
-		syncDispatch(this.editor, shiftChanges(changes, prefix));
+		const block = this.editor.state.doc.toString().slice(0, prefix);
+		syncDispatch(this.editor, shiftChanges(changes, block));
 	}
 
 	/** Apply BODY-coordinate changes into the Y.Text under our own origin (so the
@@ -560,7 +714,10 @@ export class LiveBindingValue implements PluginValue {
 					const merged = merge3(docText, now.slice(p), editorText);
 					const target = merged.clean ? merged.text : editorText;
 					this.editor.dispatch({
-						changes: shiftChanges(textDiffToChangeSpec(now.slice(p), target), p),
+						changes: shiftChanges(
+							textDiffToChangeSpec(now.slice(p), target),
+							now.slice(0, p),
+						),
 					});
 				});
 			});
@@ -606,6 +763,7 @@ export class LiveBindingValue implements PluginValue {
 		this.docMayHoldCr = hasCr(text.toJSON());
 		text.observe(this.observer);
 		this.ready = true;
+		if (this.fileEdit && this.noteId) this.boundCoordinator?.editorSettled?.(this.noteId);
 		this.scheduleDriftCheck();
 	}
 
@@ -645,7 +803,10 @@ export class LiveBindingValue implements PluginValue {
 			);
 			try {
 				this.editor.dispatch({
-					changes: shiftChanges(textDiffToChangeSpec(editorText, docText), prefix),
+					changes: shiftChanges(
+						textDiffToChangeSpec(editorText, docText),
+						fullText.slice(0, prefix),
+					),
 					annotations: [ySyncAnnotation.of(this.editor)],
 				});
 			} catch (err) {
@@ -665,8 +826,14 @@ export class LiveBindingValue implements PluginValue {
 		}
 		if (this.observer && this.ytext) this.ytext.unobserve(this.observer);
 		if (this.deferObserver && this.ytext) this.ytext.unobserve(this.deferObserver);
+		if (this.keepFileTimer !== null) window.clearTimeout(this.keepFileTimer);
+		this.keepFileTimer = null;
+		const asked = this.fileEdit !== null && !this.ready;
+		this.fileEdit = null;
 		this.gateOpenUnsub?.();
 		this.gateOpenUnsub = null;
+		this.undecidedUnsub?.();
+		this.undecidedUnsub = null;
 		this.observer = null;
 		this.deferObserver = null;
 		// Release against the coordinator we BOUND to, not the current module one:
@@ -674,6 +841,7 @@ export class LiveBindingValue implements PluginValue {
 		// leave the old one's refcount stuck (path forever "bound" -> flush skipped).
 		if (this.path && this.boundCoordinator)
 			this.boundCoordinator.onRelease(this.path, this.viewId);
+		if (asked && this.noteId) this.boundCoordinator?.editorSettled?.(this.noteId);
 		this.ytext = null;
 		this.noteId = null;
 		this.ready = false;

@@ -110,6 +110,10 @@ export class SyncStore {
 	private readonly renames = new Map<string, { to: string; id: string | null }>();
 	/** note_ids minted locally whose note the server has not acknowledged. */
 	private readonly pendingUpload = new Set<string>();
+	/** The ids in `pendingUpload` that were not minted here: a known note whose
+	 *  rename is held until the server confirms it. The held path is the note's
+	 *  only one meanwhile (see `leftBehind`). Cleared by `confirmUpload`. */
+	private readonly heldMoves = new Set<string>();
 
 	/** Locally-cached identity from `data.json`. Read-only fallback: consulted
 	 *  LAST, never staged, never published.
@@ -357,13 +361,32 @@ export class SyncStore {
 		if (this.deleteSet.has(path)) return null;
 		if (this.forgotten.has(path) && !this.overlay.has(path)) return null;
 		// Cache LAST: anything the shared doc knows outranks a local memory of it.
+		const cached = this.cache.get(path) ?? null;
+		const meta =
+			this.overlay.get(path) ?? this.map.get(path) ?? this.parked.get(path) ?? cached;
+		if (!meta || !this.leftBehind(path, meta.note_id)) return meta;
+		// The note left. The cache may know the one made here since.
+		return cached && !this.leftBehind(path, cached.note_id) ? cached : null;
+	}
+
+	/** Is `path` one a note with a held rename has left? The shared index still
+	 *  names it there until the server confirms the rename. Answering that id
+	 *  gave a new note made at the old name the renamed note's identity. */
+	private leftBehind(path: string, note_id: string): boolean {
 		return (
-			this.overlay.get(path) ??
-			this.map.get(path) ??
-			this.parked.get(path) ??
-			this.cache.get(path) ??
-			null
+			this.heldMoves.has(note_id) && this.overlay.byId.get(note_id).some((at) => at !== path)
 		);
+	}
+
+	/** Claim `to` for a note renamed here before a restart, as `rename` did then.
+	 *  The shared index is loaded afresh on every start and names the old path
+	 *  until the server confirms, so without this the note went back there.
+	 *  Held like a mint: published by the create's ack, never before. */
+	restoreMove(note_id: string, to: string): void {
+		this.forgotten.delete(to);
+		this.pendingUpload.add(note_id);
+		this.heldMoves.add(note_id);
+		this.overlay.set(to, { note_id });
 	}
 
 	/** Warm the local cache from `data.json`. Never staged and never published —
@@ -477,7 +500,8 @@ export class SyncStore {
 		// A staged rename of `resolved` itself is excluded for the same reason:
 		// the chain stopped there, so the entry is mid-move and not ours to read.
 		if (!this.deleteSet.has(resolved) && !this.renames.has(resolved)) {
-			const claimed = this.map.get(resolved)?.note_id ?? null;
+			const live = this.map.get(resolved)?.note_id;
+			const claimed = live && !this.leftBehind(resolved, live) ? live : null;
 			// A TOMBSTONED id is not a live claim, it is a headstone. `forgotten`
 			// is this guard's only production trigger, and every production
 			// `forget()` is a REMOTE delete — which also calls `removeDoc`, so the
@@ -718,6 +742,7 @@ export class SyncStore {
 			this.cache.get(oldPath) === meta
 		) {
 			this.pendingUpload.add(meta.note_id);
+			this.heldMoves.add(meta.note_id);
 		}
 
 		// An unknown path still records the REDIRECT — that is what stops a folder
@@ -765,9 +790,14 @@ export class SyncStore {
 		this.overlay.delete(from);
 	}
 
-	/** Whether `note_id` was minted here and is still unconfirmed. */
+	/** Whether the claim of `note_id` waits for the server's confirmation. */
 	isPendingUpload(note_id: string): boolean {
 		return this.pendingUpload.has(note_id);
+	}
+
+	/** Whether that claim is a rename of a note known before, not a mint. */
+	isHeldMove(note_id: string): boolean {
+		return this.heldMoves.has(note_id);
 	}
 
 	/** The server has acknowledged the note, so the id is no longer provisional,
@@ -776,6 +806,7 @@ export class SyncStore {
 	 *  which is a different fact from the server having stored the note. */
 	confirmUpload(note_id: string): void {
 		this.pendingUpload.delete(note_id);
+		this.heldMoves.delete(note_id);
 	}
 
 	/** Where `note_id` lives now. Asked on every `set`, so it looks only at the
@@ -813,11 +844,15 @@ export class SyncStore {
 		const out = new Map<string, FileMeta>();
 		// Cache first, so committed/overlay outrank it — same precedence as reads.
 		for (const [path, meta] of this.cache) {
-			if (!this.deleteSet.has(path)) out.set(path, meta);
+			if (!this.deleteSet.has(path) && !this.leftBehind(path, meta.note_id)) {
+				out.set(path, meta);
+			}
 		}
 		// (committed/overlay below overwrite by PATH, which is the right key here)
 		this.map.forEach((meta, path) => {
-			if (!this.deleteSet.has(path)) out.set(path, meta);
+			if (!this.deleteSet.has(path) && !this.leftBehind(path, meta.note_id)) {
+				out.set(path, meta);
+			}
 		});
 		for (const [path, meta] of this.overlay) {
 			if (!this.deleteSet.has(path)) out.set(path, meta);
@@ -847,6 +882,7 @@ export class SyncStore {
 		this.renames.clear();
 		this.renamedAway.clear();
 		this.pendingUpload.clear();
+		this.heldMoves.clear();
 		this.cache.clear();
 		this.forgotten.clear();
 		this.evicted.clear();

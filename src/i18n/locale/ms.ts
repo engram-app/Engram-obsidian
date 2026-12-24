@@ -22,6 +22,8 @@ const ms: Dict = {
 	"A note with that name already exists: {path}": "Nota dengan nama itu sudah wujud: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Masalah pelayan sementara — cuba semula secara automatik.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Alat mencipta folder ini. Ia disegerakkan kerana anda memilih untuk menyegerakkannya.",
 	"AI / MCP setup guide": "Panduan persediaan AI / MCP",
 	"AI searches": "Carian AI",
 	"API key": "Kunci API",
@@ -65,7 +67,6 @@ const ms: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Tidak dapat mencapai pelayan — cuba semula secara automatik.",
 	Cancel: "Batalkan",
-	"Cargo cache": "Cache Cargo",
 	Change: "Tukar",
 	"Change vault": "Tukar peti nota",
 	"Check again": "Semak sekali lagi",
@@ -81,7 +82,6 @@ const ms: Dict = {
 	"Click to sync": "Klik untuk menyegerakkan",
 	Close: "Tutup",
 	"Cloud server": "Pelayan awan",
-	"CocoaPods dependencies": "Ketergantungan CocoaPods",
 	"Code copied!": "Kod telah disalin!",
 	"Comparing your vault with the cloud…": "Membandingkan peti nota anda dengan awan…",
 	Complete: "Selesai",
@@ -104,6 +104,7 @@ const ms: Dict = {
 	"Could not reach Engram — check connection": "Tidak dapat mencapai Engram — semak sambungan",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Tidak dapat mencipta peti nota — nama tersebut mungkin tidak sah atau sudah digunakan.",
+	"Couldn't save a second copy": "Tidak dapat menyimpan salinan kedua",
 	"Couldn't send your feedback, please try again.":
 		"Tidak dapat menghantar maklum balas anda, sila cuba lagi.",
 	Create: "Buat",
@@ -114,7 +115,6 @@ const ms: Dict = {
 	"Custom patterns": "Corak khusus",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Had carian AI harian telah dicapai. Carian percuma dikongsi merentasi Obsidian, aplikasi web dan MCP. Tingkatkan untuk carian tanpa had.",
-	"Dart tool cache": "Cache alat Dart",
 	"Debug (verbose)": "Debug (terperinci)",
 	"Delete all local files, then download from remote":
 		"Padam semua fail tempatan, kemudian muat turun dari jauh",
@@ -137,7 +137,6 @@ const ms: Dict = {
 	"Disconnect (clear login)": "Putuskan sambungan (hapus log masuk)",
 	Disconnected: "Terputus",
 	Dismiss: "Tutup",
-	"Distribution build output": "Output binaan pengedaran",
 	Documentation: "Dokumentasi",
 	Done: "Selesai",
 	"Download everything": "Muat turun semua",
@@ -147,6 +146,8 @@ const ms: Dict = {
 	Downloading: "Memuat turun",
 	"Downloading {count}.": "Memukimkan {count}.",
 	"Engram Cloud": "Awan Engram",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		"Engram Segerakkan: nota baharu dalam {folder} tidak dimuat naik, kerana {file} menunjukkan bahawa alat mencipta folder ini. Untuk menyegerakkannya, pilih Segerakkan tetap dalam tetapan Lanjutan.",
 	"Engram Sync: pulled {count} changes": "Engram Segerakkan: telah mengambil {count} perubahan",
 	"Engram Sync: pulled {count} files from server":
 		"Engram Segerakkan: telah mengambil {count} fail daripada pelayan",
@@ -233,6 +234,8 @@ const ms: Dict = {
 	"Engram: syncing ({count})": "Engram: sedang disinkronkan ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: pelayan menerima peranti ini semula. Proses sync sedang disambung semula.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: pelayan menjawab untuk akaun lain, jadi penyegerakan dijeda. Log masuk anda dikekalkan. Untuk membetulkannya, log keluar dan log masuk semula dalam tetapan Engram.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: pelayan menghantar pautan log masuk yang bukan https, jadi ia tidak dibuka.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -291,11 +294,9 @@ const ms: Dict = {
 		'Kunci frontmatter "{key}" tidak dapat ditafsir sebagai YAML.',
 	"Frontmatter needs a fix": "Frontmatter memerlukan pembetulan",
 	"Generate new code": "Jana kod baharu",
-	"Generic cache directory": "Direktori cache umum",
 	"Getting set up": "Memulakan",
 	"Getting started…": "Memulakan…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Cache binaan Gradle",
 	"How do you feel about Engram?": "Bagaimana pendapat anda tentang Engram?",
 	Idea: "Idea",
 	"If this plugin saves you time, consider supporting development.":
@@ -332,9 +333,12 @@ const ms: Dict = {
 	"Name already taken": "Nama sudah digunakan",
 	"Needs attention ({count})": "Perlu perhatian ({count})",
 	"Network unavailable": "Rangkaian tidak tersedia",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Fail baharu di sini tidak dimuat naik: hanya alat yang menggunakan nama folder ini. Fail yang sudah disegerakkan akan terus disegerakkan.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Fail baharu di sini tidak dimuat naik: {file} menunjukkan bahawa alat mencipta folder ini. Fail yang sudah disegerakkan akan terus disegerakkan.",
 	"New here? Watch the setup video": "Baru di sini? Tonton video panduan",
 	"New vault": "Peti nota baharu",
-	"Next.js build output": "Output binaan Next.js",
 	"No activity yet. Push or pull to see entries here.":
 		"Tiada aktiviti setakat ini. Tekan atau tarik untuk melihat entri di sini.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -347,7 +351,6 @@ const ms: Dict = {
 		"Tiada peti nota dipilih. Pilih peti nota dalam tetapan Engram.",
 	"No vaults found — first sync will create one":
 		"Tiada peti nota ditemui — sync pertama akan mencipta satu",
-	"Node.js dependencies": "Ketergantungan Node.js",
 	"Not configured": "Belum dikonfigurasikan",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Belum disambungkan. Klik untuk membuka tetapan dan pautkan peti nota ini.",
@@ -421,7 +424,6 @@ const ms: Dict = {
 	Pulled: "Ditarik",
 	"Push entire vault": "Hantar keseluruhan peti nota",
 	Pushed: "Ditolak",
-	"Python bytecode cache": "Cache bytecode Python",
 	"Python virtual environment": "Persekitaran maya Python",
 	"Read it": "Baca ia",
 	"Real-time sync": "Sync masa nyata",
@@ -443,7 +445,6 @@ const ms: Dict = {
 	"Review and accept": "Semak dan terima",
 	"Run in background": "Jalankan di latar belakang",
 	"Run your own Engram server": "Jalankan pelayan Engram anda sendiri",
-	"Rust/Java build output": "Output binaan Rust/Java",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Pilihan selamat: menggabungkan kedua-dua, tiada yang dipadam.",
 	Save: "Simpan",
@@ -484,6 +485,7 @@ const ms: Dict = {
 	"Sign-in expired": "Sesi telah tamat",
 	"Sign-in required to load vaults": "Sediakan log masuk untuk memuatkan peti nota",
 	"Signed in as {email}": "Log masuk sebagai {email}",
+	"Skip new files": "Lewati fail baharu",
 	Skipped: "Dilewatkan",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Sesetengah mungkin adalah fail asal yang telah dipindahkan ke sana. Buka folder untuk menyemak dan pindahkan mana-mana fail kembali ke tempat yang sepatutnya. Engram tidak akan mengubahnya.",
@@ -497,6 +499,7 @@ const ms: Dict = {
 	"Switch vault": "Tukar peti nota",
 	"Switched to {mode}.": "Beralih ke {mode}.",
 	Sync: "Segerakkan",
+	"Sync anyway": "Segerakkan juga",
 	"Sync complete": "Sync selesai",
 	"Sync failed": "Kegagalan penyegerakan",
 	"Sync in progress...": "Proses sync sedang berjalan...",
@@ -562,6 +565,8 @@ const ms: Dict = {
 		"Jenis fail ini tidak diterima oleh pelayan ini.",
 	"This note could not be processed and was skipped.":
 		"Nota ini tidak dapat diproses dan telah dilepaskan.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Nota ini berbeza dengan yang ada di server, dan menyimpan salinan versi anda gagal. Tiada apa yang ditimpa. Kosongkan ruang atau pendekkan nama nota, kemudian segerakkan semula.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Pelayan ini dikendalikan sendiri, jadi maklum balas tidak dikumpul di sini. ",
 	"This server isn't accepting this attachment for your account.":

@@ -22,6 +22,8 @@ const vi: Dict = {
 	"A note with that name already exists: {path}": "Một ghi chú với tên đó đã tồn tại: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Một vấn đề tạm thời với máy chủ — đang thử lại tự động.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Một công cụ đã tạo thư mục này. Nó đồng bộ hóa vì bạn đã chọn đồng bộ hóa nó.",
 	"AI / MCP setup guide": "Hướng dẫn thiết lập AI / MCP",
 	"AI searches": "Tìm kiếm AI",
 	"API key": "Khóa API",
@@ -64,7 +66,6 @@ const vi: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Không thể kết nối với máy chủ — đang thử lại tự động.",
 	Cancel: "Hủy bỏ",
-	"Cargo cache": "Bộ nhớ đệm Cargo",
 	Change: "Thay đổi",
 	"Change vault": "Thay đổi kho lưu trữ",
 	"Check again": "Kiểm tra lại",
@@ -80,7 +81,6 @@ const vi: Dict = {
 	"Click to sync": "Nhấp để đồng bộ hóa",
 	Close: "Đóng",
 	"Cloud server": "Máy chủ đám mây",
-	"CocoaPods dependencies": "Các thư viện CocoaPods",
 	"Code copied!": "Đã sao chép mã!",
 	"Comparing your vault with the cloud…": "Đang so sánh kho lưu trữ của bạn với đám mây…",
 	Complete: "Hoàn tất",
@@ -103,6 +103,7 @@ const vi: Dict = {
 	"Could not reach Engram — check connection": "Không thể kết nối với Engram — kiểm tra kết nối",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Không thể tạo kho lưu trữ — tên có thể không hợp lệ hoặc đã được sử dụng.",
+	"Couldn't save a second copy": "Không thể lưu bản sao thứ hai",
 	"Couldn't send your feedback, please try again.":
 		"Không thể gửi phản hồi của bạn, vui lòng thử lại.",
 	Create: "Tạo",
@@ -113,7 +114,6 @@ const vi: Dict = {
 	"Custom patterns": "Mẫu tùy chỉnh",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Giới hạn tìm kiếm AI hàng ngày đã đạt. Số lượt tìm kiếm miễn phí được chia sẻ giữa Obsidian, ứng dụng web và MCP. Nâng cấp để có số lượt không giới hạn.",
-	"Dart tool cache": "Bộ nhớ đệm công cụ Dart",
 	"Debug (verbose)": "Gỡ lỗi (chi tiết)",
 	"Delete all local files, then download from remote":
 		"Xóa tất cả các tệp cục bộ, sau đó tải xuống từ máy chủ",
@@ -136,7 +136,6 @@ const vi: Dict = {
 	"Disconnect (clear login)": "Ngắt kết nối (xóa thông tin đăng nhập)",
 	Disconnected: "Đã ngắt kết nối",
 	Dismiss: "Đóng",
-	"Distribution build output": "Đầu ra biên dịch phân phối",
 	Documentation: "Tài liệu",
 	Done: "Hoàn thành",
 	"Download everything": "Tải xuống tất cả",
@@ -146,6 +145,8 @@ const vi: Dict = {
 	Downloading: "Đang tải xuống",
 	"Downloading {count}.": "Đang tải xuống {count}.",
 	"Engram Cloud": "Engram Cloud",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram Đồng bộ hóa: các ghi chú mới trong {folder} chưa được tải lên, vì {file} cho biết một công cụ đã tạo thư mục này. Để đồng bộ hóa chúng, hãy chọn "Đồng bộ hóa dù sao" trong cài đặt nâng cao.',
 	"Engram Sync: pulled {count} changes": "Engram Sync: đã tải {count} thay đổi",
 	"Engram Sync: pulled {count} files from server": "Engram Sync: đã tải {count} tệp từ máy chủ",
 	"Engram Sync: pulled {pulled}": "Engram Sync: đã tải {pulled}",
@@ -230,6 +231,8 @@ const vi: Dict = {
 	"Engram: syncing ({count})": "Engram: đang đồng bộ hóa ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: máy chủ chấp nhận thiết bị này. Quá trình đồng bộ hóa đang được tiếp tục.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: máy chủ đã trả lời cho một tài khoản khác, nên đồng bộ hóa đang tạm dừng. Thông tin đăng nhập của bạn được giữ nguyên. Để khắc phục, hãy đăng xuất rồi đăng nhập lại trong phần cài đặt Engram.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: máy chủ đã gửi một liên kết đăng nhập không phải là https, vì vậy nó không được mở.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -289,11 +292,9 @@ const vi: Dict = {
 		'Không thể phân tích khóa frontmatter "{key}" thành YAML.',
 	"Frontmatter needs a fix": "Cần sửa phần frontmatter",
 	"Generate new code": "Tạo mã mới",
-	"Generic cache directory": "Thư mục bộ nhớ đệm chung",
 	"Getting set up": "Thiết lập",
 	"Getting started…": "Bắt đầu…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Bộ nhớ đệm Gradle",
 	"How do you feel about Engram?": "Bạn cảm thấy thế nào về Engram?",
 	Idea: "Ý tưởng",
 	"If this plugin saves you time, consider supporting development.":
@@ -330,9 +331,12 @@ const vi: Dict = {
 	"Name already taken": "Tên đã được sử dụng",
 	"Needs attention ({count})": "Cần xử lý ({count})",
 	"Network unavailable": "Mạng không khả dụng",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Các tệp mới ở đây không được tải lên: chỉ các công cụ sử dụng tên thư mục này. Các tệp đã đồng bộ hóa vẫn tiếp tục đồng bộ hóa.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Các tệp mới ở đây không được tải lên: {file} cho biết một công cụ đã tạo thư mục này. Các tệp đã đồng bộ hóa vẫn tiếp tục đồng bộ hóa.",
 	"New here? Watch the setup video": "Bạn mới bắt đầu? Xem video hướng dẫn",
 	"New vault": "Kho lưu trữ mới",
-	"Next.js build output": "Đầu ra biên dịch Next.js",
 	"No activity yet. Push or pull to see entries here.":
 		"Chưa có hoạt động nào. Nhấn nút đẩy hoặc kéo để xem các mục ở đây.",
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -345,7 +349,6 @@ const vi: Dict = {
 		"Chưa chọn kho lưu trữ. Chọn một kho lưu trữ trong phần Engram.",
 	"No vaults found — first sync will create one":
 		"Không tìm thấy kho lưu trữ nào — lần đồng bộ hóa đầu tiên sẽ tạo một kho",
-	"Node.js dependencies": "Các thư viện Node.js",
 	"Not configured": "Chưa được cấu hình",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Chưa kết nối. Nhấp để mở cài đặt và liên kết kho lưu trữ này.",
@@ -418,7 +421,6 @@ const vi: Dict = {
 	Pulled: "Đã kéo",
 	"Push entire vault": "Đẩy toàn bộ kho lưu trữ",
 	Pushed: "Đã đẩy",
-	"Python bytecode cache": "Bộ nhớ đệm bytecode Python",
 	"Python virtual environment": "Môi trường ảo Python",
 	"Read it": "Đọc nó",
 	"Real-time sync": "Đồng bộ hóa theo thời gian thực",
@@ -440,7 +442,6 @@ const vi: Dict = {
 	"Review and accept": "Xem xét và chấp nhận",
 	"Run in background": "Chạy trong nền",
 	"Run your own Engram server": "Chạy máy chủ Engram của riêng bạn",
-	"Rust/Java build output": "Đầu ra biên dịch Rust/Java",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Lựa chọn an toàn: kết hợp cả hai, không có gì bị xóa.",
 	Save: "Lưu",
@@ -481,6 +482,7 @@ const vi: Dict = {
 	"Sign-in expired": "Phiên đăng nhập đã hết hạn",
 	"Sign-in required to load vaults": "Đăng nhập là cần thiết để tải kho lưu trữ",
 	"Signed in as {email}": "Đã đăng nhập với tư cách {email}",
+	"Skip new files": "Bỏ qua các tệp mới",
 	Skipped: "Bỏ qua",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Một số có thể là bản gốc đã được chuyển đến đó. Mở thư mục để kiểm tra chúng và di chuyển bất kỳ tệp nào về đúng vị trí. Engram sẽ không thay đổi chúng.",
@@ -494,6 +496,7 @@ const vi: Dict = {
 	"Switch vault": "Chuyển đổi kho lưu trữ",
 	"Switched to {mode}.": "Đã chuyển sang {mode}.",
 	Sync: "Đồng bộ hóa",
+	"Sync anyway": "Đồng bộ hóa anyway",
 	"Sync complete": "Đã hoàn thành đồng bộ hóa",
 	"Sync failed": "Đồng bộ hóa thất bại",
 	"Sync in progress...": "Đang đồng bộ hóa...",
@@ -558,6 +561,8 @@ const vi: Dict = {
 		"Loại tệp này không được chấp nhận bởi máy chủ này.",
 	"This note could not be processed and was skipped.":
 		"Ghi chú này không thể xử lý và đã bị bỏ qua.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Ghi chú này khác với bản trên máy chủ, và việc lưu bản sao của bạn không thành công. Không có gì bị ghi đè. Giải phóng một chút dung lượng hoặc rút ngắn tên ghi chú, sau đó đồng bộ hóa lại.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Máy chủ này được tự lưu trữ, vì vậy phản hồi không được thu thập ở đây. ",
 	"This server isn't accepting this attachment for your account.":

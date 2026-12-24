@@ -8,10 +8,12 @@ import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { type FileMeta, SyncStore } from "../../src/crdt/sync-store";
 
-/** Every id's path, the way the whole-vault rebuild worked it out. */
-function rebuild(s: any): Map<string, string> {
+/** Every id's path, the way the whole-vault rebuild worked it out. `cache` is
+ *  the test's own copy of the seeded claims, so a wrong order or a stale entry
+ *  in the store's cache cannot leak into the expected answer. */
+function rebuild(s: any, cache: Map<string, FileMeta>): Map<string, string> {
 	const index = new Map<string, string>();
-	for (const [path, meta] of s.cache) {
+	for (const [path, meta] of cache) {
 		if (s.deleteSet.has(path)) continue;
 		const live = s.overlay.get(path)?.note_id ?? s.map.get(path)?.note_id;
 		if (live && live !== meta.note_id) continue;
@@ -23,56 +25,110 @@ function rebuild(s: any): Map<string, string> {
 		});
 	}
 	for (const path of [...s.renames.keys(), ...s.forgotten]) {
-		const meta = s.map.get(path) ?? s.cache.get(path);
+		const meta = s.map.get(path) ?? cache.get(path);
 		if (meta && index.get(meta.note_id) === path) index.delete(meta.note_id);
 	}
 	for (const id of s.evicted) index.delete(id);
 	return index;
 }
 
+/** Where the seeded cache says `id` was, the way the whole-vault index did. */
+function rebuildPrior(s: any, cache: Map<string, FileMeta>, id: string, now: string | undefined) {
+	return [...cache]
+		.filter(([, meta]) => meta.note_id === id)
+		.map(([path]) => s.resolvePath(path) as string)
+		.filter((path) => path !== now);
+}
+
 test("looking up one id agrees with a whole-vault rebuild after any operations", () => {
 	const paths = ["a.md", "b.md", "c.md", "d/e.md", "d/f.md"];
 	const ids = ["1", "2", "3", "4"];
 	let compared = 0;
-	let parked = 0;
-	for (let seed = 1; seed <= 400; seed++) {
+	const reached = { parked: 0, twoPublished: 0, evicted: 0, prior: 0, replaced: 0 };
+	const seeds = Number(process.env.SYNC_STORE_SEEDS ?? 400);
+	for (let seed = 1; seed <= seeds; seed++) {
 		let r = seed * 7919;
 		const pick = <T>(from: readonly T[]): T => {
 			r = (r * 1103515245 + 12345) & 0x7fffffff;
 			return from[(r >> 8) % from.length]!;
 		};
-		const docs = [new Y.Doc(), new Y.Doc()];
-		docs.forEach((d, i) => {
-			d.clientID = i + 1;
-		});
-		const stores = docs.map((d) => new SyncStore(d.getMap<FileMeta>("m")));
+		const docs: Y.Doc[] = [];
+		const stores: SyncStore[] = [];
+		const caches: Map<string, FileMeta>[] = [];
 		// One update per transaction, delivered in any order, so claims also get
 		// parked behind a gap.
 		const late: { to: number; update: Uint8Array }[] = [];
-		docs.forEach((d, i) => {
+		let held = "";
+		let clients = 0;
+		/** A new device, or a device whose vault switch replaced the index doc. */
+		const open = (i: number, from?: Y.Doc) => {
+			const d = new Y.Doc();
+			d.clientID = ++clients;
+			// Loaded before the store sees it: the index is built from a full map.
+			if (from) Y.applyUpdate(d, Y.encodeStateAsUpdate(from));
 			d.on("update", (update: Uint8Array, origin: unknown) => {
 				if (origin !== "peer") late.push({ to: 1 - i, update });
 			});
-		});
-		let held = "";
-		for (const s of stores) s.holdsCommit = (path) => path === held;
+			docs[i] = d;
+			stores[i] = new SyncStore(d.getMap<FileMeta>("m"));
+			stores[i].holdsCommit = (path) => path === held;
+			caches[i] = new Map();
+		};
+		open(0);
+		open(1);
 		const log: string[] = [];
 		for (let step = 0; step < 40; step++) {
 			const at = pick([0, 1]);
 			const s = stores[at]!;
+			const cache = caches[at]!;
 			const [p, q, id] = [pick(paths), pick(paths), pick(ids)];
 			const ops: Record<string, () => void> = {
 				set: () => s.set(p, { note_id: id }),
-				seed: () => s.seed(p, { note_id: id }),
+				seed: () => {
+					s.seed(p, { note_id: id });
+					cache.delete(p);
+					cache.set(p, { note_id: id });
+				},
 				rename: () => s.rename(p, q),
 				delete: () => s.delete(p),
-				forget: () => s.forget(p),
+				forget: () => {
+					s.forget(p);
+					cache.delete(p);
+				},
+				remoteDelete: () => {
+					const { overlay, pendingUpload } = s as any;
+					const mine = overlay.get(p)?.note_id;
+					s.forgetRemoteDelete(p, id);
+					if (!(mine && mine !== id && pendingUpload.has(mine))) cache.delete(p);
+				},
 				mint: () => void s.getOrMint(p),
 				hold: () => {
 					held = pick(["", p]);
 				},
+				confirm: () => {
+					for (const mine of [...(s as any).pendingUpload]) s.confirmUpload(mine);
+				},
 				commit: () => s.commit(),
 				rollback: () => s.rollback(),
+				clear: () => {
+					s.clear();
+					cache.clear();
+				},
+				// Another client's writes: two claims for one id, and a key set,
+				// removed and set again inside one transaction.
+				raw: () => {
+					const map = docs[at]!.getMap<FileMeta>("m");
+					docs[at]!.transact(() => {
+						map.set(p, { note_id: id });
+						map.delete(q);
+						map.set(q, { note_id: id });
+					});
+				},
+				merge: () => Y.applyUpdate(docs[at]!, Y.encodeStateAsUpdate(docs[1 - at]!), "peer"),
+				replace: () => {
+					open(at, pick([docs[1 - at], undefined]));
+					reached.replaced++;
+				},
 				receive: () => {
 					const [next] = late.splice(pick([0, late.length - 1]), 1);
 					if (next) Y.applyUpdate(docs[next.to]!, next.update, "peer");
@@ -81,23 +137,34 @@ test("looking up one id agrees with a whole-vault rebuild after any operations",
 			const op = pick([...Object.keys(ops), "set", "commit", "rename", "receive", "receive"]);
 			ops[op]!();
 			log.push(`${at}:${op} ${p} ${q} ${id}`);
-			for (const store of stores) {
-				const want = rebuild(store);
-				parked += (store as any).parked.size;
+			// Not after every step: the lookup index is built on first use, so when
+			// that happens has to vary too.
+			if (pick([0, 1, 2]) > 0) continue;
+			for (const [i, store] of stores.entries()) {
+				const state = store as any;
+				const want = rebuild(state, caches[i]!);
+				reached.parked += state.parked.size;
+				reached.evicted += state.evicted.size;
 				for (const each of new Set([...ids, ...want.keys()])) {
 					compared++;
-					const got = store.pathForId(each);
-					if (got !== (want.get(each) ?? null)) {
+					const wantPath = want.get(each);
+					const wantPrior = rebuildPrior(state, caches[i]!, each, wantPath);
+					reached.prior += wantPrior.length;
+					const got = [store.pathForId(each), store.priorPathsForId(each)];
+					if (state.committedPaths(each).length > 1) reached.twoPublished++;
+					if (JSON.stringify(got) !== JSON.stringify([wantPath ?? null, wantPrior])) {
 						throw new Error(
-							`seed ${seed} id ${each}: ${got}, want ${want.get(each)}\n${log.join("\n")}`,
+							`seed ${seed} store ${i} id ${each}: ${got}, want ${wantPath}, ${wantPrior}\n${log.join("\n")}`,
 						);
 					}
 				}
 			}
 		}
 	}
-	expect(compared).toBeGreaterThan(50_000);
-	expect(parked).toBeGreaterThan(0);
+	expect(compared).toBeGreaterThan(seeds * 50);
+	for (const [state, times] of Object.entries(reached)) {
+		expect(times, state).toBeGreaterThan(0);
+	}
 });
 
 test("claims, renames and lookups never walk the vault once per note", () => {

@@ -23,6 +23,8 @@ const de: Dict = {
 		"Eine Notiz mit diesem Namen existiert bereits: {path}",
 	"A temporary server problem — retrying automatically.":
 		"Ein vorübergehendes Serverproblem – wird automatisch erneut versucht.",
+	"A tool made this folder. It syncs because you chose to sync it.":
+		"Ein Tool hat diesen Ordner erstellt. Er wird synchronisiert, weil du dies gewählt hast.",
 	"AI / MCP setup guide": "Anleitung zur AI / MCP-Einrichtung",
 	"AI searches": "KI-Suchen",
 	"API key": "API-Schlüssel",
@@ -66,7 +68,6 @@ const de: Dict = {
 	"Can't reach the server — retrying automatically.":
 		"Verbindung zum Server konnte nicht hergestellt werden – wird automatisch erneut versucht.",
 	Cancel: "Abbrechen",
-	"Cargo cache": "Cargo-Cache",
 	Change: "Ändern",
 	"Change vault": "Vault ändern",
 	"Check again": "Nochmal prüfen",
@@ -82,7 +83,6 @@ const de: Dict = {
 	"Click to sync": "Zum Synchronisieren klicken",
 	Close: "Schließen",
 	"Cloud server": "Cloud-Server",
-	"CocoaPods dependencies": "CocoaPods-Abhängigkeiten",
 	"Code copied!": "Code kopiert!",
 	"Comparing your vault with the cloud…": "Dein Vault wird mit dem Cloud-Server verglichen…",
 	Complete: "Fertig",
@@ -106,6 +106,7 @@ const de: Dict = {
 	"Could not reach Engram — check connection": "Engram nicht erreichbar – Verbindung prüfen",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Vault konnte nicht erstellt werden – der Name ist möglicherweise ungültig oder bereits verwendet.",
+	"Couldn't save a second copy": "Konnte eine zweite Kopie nicht speichern",
 	"Couldn't send your feedback, please try again.":
 		"Dein Feedback konnte nicht gesendet werden, bitte versuche es erneut.",
 	Create: "Erstellen",
@@ -116,7 +117,6 @@ const de: Dict = {
 	"Custom patterns": "Benutzerdefinierte Muster",
 	"Daily AI search limit reached. Free searches are shared across Obsidian, the web app and MCP. Upgrade for unlimited.":
 		"Tägliches Limit für KI-Suchen erreicht. Kostenlose Suchvorgänge werden zwischen Obsidian, der Web-App und MCP geteilt. Upgrade für unbegrenzte Nutzung.",
-	"Dart tool cache": "Dart-Tool-Cache",
 	"Debug (verbose)": "Debug (ausführlich)",
 	"Delete all local files, then download from remote":
 		"Lösche alle lokalen Dateien und lade sie dann von der Ferne herunter",
@@ -149,7 +149,6 @@ const de: Dict = {
 	"Disconnect (clear login)": "Verbindung trennen (Login löschen)",
 	Disconnected: "Getrennt",
 	Dismiss: "Schließen",
-	"Distribution build output": "Distribution-Build-Ausgabe",
 	Documentation: "Dokumentation",
 	Done: "Fertig",
 	"Download everything": "Alles herunterladen",
@@ -162,6 +161,8 @@ const de: Dict = {
 	Downloading: "Herunterladen",
 	"Downloading {count}.": { one: "Herunterladen {count}.", other: "Herunterladen {count}." },
 	"Engram Cloud": "Engram Cloud",
+	"Engram Sync: new notes in {folder} are not uploaded, because {file} shows that a tool made this folder. To sync them, choose Sync anyway in the Advanced settings.":
+		'Engram Synchronisierung: Neue Notizen in {folder} werden nicht hochgeladen, weil {file} anzeigt, dass ein Tool diesen Ordner erstellt hat. Um sie zu synchronisieren, wähle "Trotzdem synchronisieren" in den erweiterten Einstellungen.',
 	"Engram Sync: pulled {count} changes": {
 		one: "Engram Sync: {count} Änderung synchronisiert",
 		other: "Engram Sync: {count} Änderungen wurden übertragen",
@@ -264,6 +265,8 @@ const de: Dict = {
 	"Engram: syncing ({count})": "Engram: Synchronisieren ({count})",
 	"Engram: the server accepts this device again. Sync is resuming.":
 		"Engram: Der Server akzeptiert dieses Gerät wieder. Die Synchronisierung wird fortgesetzt.",
+	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
+		"Engram: Der Server hat für ein anderes Konto geantwortet, daher ist die Synchronisierung pausiert. Deine Anmeldung wurde beibehalten. Um das zu beheben, melde dich in den Engram-Einstellungen ab und wieder an.",
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: Der Server hat einen Anmelde-Link gesendet, der kein https-Link war, daher wurde er nicht geöffnet.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -331,11 +334,9 @@ const de: Dict = {
 		'Der Frontmatter-Schlüssel "{key}" konnte nicht als YAML geparst werden.',
 	"Frontmatter needs a fix": "Frontmatter benötigt eine Korrektur",
 	"Generate new code": "Neuen Code generieren",
-	"Generic cache directory": "Allgemeines Cache-Verzeichnis",
 	"Getting set up": "Einrichtung",
 	"Getting started…": "Starte…",
 	"GitHub Sponsors": "GitHub Sponsors",
-	"Gradle build cache": "Gradle-Build-Cache",
 	"How do you feel about Engram?": "Wie findest du Engram?",
 	Idea: "Idee",
 	"If this plugin saves you time, consider supporting development.":
@@ -372,9 +373,12 @@ const de: Dict = {
 	"Name already taken": "Name bereits vergeben",
 	"Needs attention ({count})": "Benötigt Aufmerksamkeit ({count})",
 	"Network unavailable": "Netzwerk nicht verfügbar",
+	"New files here are not uploaded: only tools use this folder name. Files already synced keep syncing.":
+		"Neue Dateien hier werden nicht hochgeladen: Nur Tools verwenden diesen Ordnernamen. Bereits synchronisierte Dateien bleiben synchron.",
+	"New files here are not uploaded: {file} shows that a tool made this folder. Files already synced keep syncing.":
+		"Neue Dateien hier werden nicht hochgeladen: {file} zeigt, dass ein Tool diesen Ordner erstellt hat. Bereits synchronisierte Dateien bleiben synchron.",
 	"New here? Watch the setup video": "Neu hier? Sieh dir das Einrichtungs-Video an",
 	"New vault": "Neues Vault",
-	"Next.js build output": "Next.js-Build-Ausgabe",
 	"No activity yet. Push or pull to see entries here.":
 		'Noch keine Aktivitäten. Drücke "Push" oder "Pull", um Einträge anzuzeigen.',
 	"No files ignored. Use the ignore button on a failure row to stop syncing it.":
@@ -387,7 +391,6 @@ const de: Dict = {
 		"Es wurde kein Vault ausgewählt. Wähle einen Vault in den Engram-Einstellungen.",
 	"No vaults found — first sync will create one":
 		"Keine Vaults gefunden – die erste Synchronisierung erstellt eines",
-	"Node.js dependencies": "Node.js-Abhängigkeiten",
 	"Not configured": "Nicht konfiguriert",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Noch keine Verbindung. Klicke, um die Einstellungen zu öffnen und dieses Vault zu verknüpfen.",
@@ -461,7 +464,6 @@ const de: Dict = {
 	Pulled: "Empfangen",
 	"Push entire vault": "Gesamten Vault synchronisieren",
 	Pushed: "Gesendet",
-	"Python bytecode cache": "Python-Bytecode-Cache",
 	"Python virtual environment": "Python-virtuelle Umgebung",
 	"Read it": "Lies es",
 	"Real-time sync": "Echtzeit-Synchronisierung",
@@ -483,7 +485,6 @@ const de: Dict = {
 	"Review and accept": "Überprüfen und akzeptieren",
 	"Run in background": "Im Hintergrund ausführen",
 	"Run your own Engram server": "Betreibe deinen eigenen Engram-Server",
-	"Rust/Java build output": "Rust/Java-Build-Ausgabe",
 	"Safe choice: combines both sides, nothing is deleted.":
 		"Sichere Wahl: Kombiniert beide Seiten, nichts wird gelöscht.",
 	Save: "Speichern",
@@ -525,6 +526,7 @@ const de: Dict = {
 	"Sign-in expired": "Anmeldung abgelaufen",
 	"Sign-in required to load vaults": "Anmeldung erforderlich, um Vaults zu laden",
 	"Signed in as {email}": "Angemeldet als {email}",
+	"Skip new files": "Neue Dateien überspringen",
 	Skipped: "Übersprungen",
 	"Some may be originals that were moved there. Open the folder to check them and move any back where they belong. Engram will not change them.":
 		"Einige könnten Originale sein, die dorthin verschoben wurden. Öffne den Ordner, um sie zu prüfen und verschiebe sie gegebenenfalls zurück an ihren ursprünglichen Ort. Engram ändert sie nicht.",
@@ -538,6 +540,7 @@ const de: Dict = {
 	"Switch vault": "Vault wechseln",
 	"Switched to {mode}.": "Umgestellt auf {mode}.",
 	Sync: "Synchronisieren",
+	"Sync anyway": "Trotzdem synchronisieren",
 	"Sync complete": "Synchronisierung abgeschlossen",
 	"Sync failed": "Synchronisierung fehlgeschlagen",
 	"Sync in progress...": "Synchronisierung läuft...",
@@ -603,6 +606,8 @@ const de: Dict = {
 		"Dieser Dateityp wird von diesem Server nicht akzeptiert.",
 	"This note could not be processed and was skipped.":
 		"Diese Notiz konnte nicht verarbeitet und wurde übersprungen.",
+	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
+		"Diese Notiz unterscheidet sich von der auf dem Server, und das Speichern einer Kopie deiner Version ist fehlgeschlagen. Nichts wurde überschrieben. Schaffe etwas Speicherplatz oder verkürze den Namen der Notiz, dann synchronisiere erneut.",
 	"This server is self-hosted, so feedback is not collected here. ":
 		"Dieser Server ist selbst gehostet, daher werden hier keine Daten gesammelt. ",
 	"This server isn't accepting this attachment for your account.":

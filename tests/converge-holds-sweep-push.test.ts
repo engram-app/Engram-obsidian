@@ -6,7 +6,7 @@
  * server's edit, and deleted it. While a convergence is staged the disk is
  * known-stale, so the push must wait for the commit and then re-read disk.
  */
-import { expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import "fake-indexeddb/auto";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
@@ -26,7 +26,14 @@ const BASE = "# a\nbase\n";
 const SERVER_EDIT = "server edit\n";
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+let landWrite: () => void = () => {};
+// Left open, the write fails at its 30 s limit, in whichever test runs then.
+afterEach(() => landWrite());
+
 async function device(time?: ManualTimeProvider) {
+	const written = new Promise<void>((r) => {
+		landWrite = r;
+	});
 	ID = `id-converge-${++deviceSeq}`;
 	const server = new Y.Doc();
 	server.getText(CONTENT_KEY).insert(0, BASE);
@@ -39,10 +46,9 @@ async function device(time?: ManualTimeProvider) {
 			getFileByPath: mock((p: string) => (disk.has(p) ? file : null)),
 			cachedRead: mock(async (f: TFile) => disk.get(f.path) ?? ""),
 			read: mock(async (f: TFile) => disk.get(f.path) ?? ""),
-			// The converge's own write never lands in this test: the sweep wins the race.
-			modify: mock(async () => {
-				await tick(10_000);
-			}),
+			// The converge's own write is still running when the sweep pushes, so the
+			// sweep wins the race. A push of the note waits for that write (#804).
+			modify: mock(() => written),
 			getMarkdownFiles: mock(() => [file]),
 			getFiles: mock(() => [file]),
 			getName: mock().mockReturnValue("Test Vault"),
@@ -97,6 +103,7 @@ test("a sweep push waits for a staged convergence and never deletes the server e
 	expect(await reg.projectedText(ID)).toContain(SERVER_EDIT);
 
 	// Convergence commits: the held push is not lost, it runs against re-read disk.
+	landWrite();
 	disk.set(PATH, `${BASE}${SERVER_EDIT}kept local\n`);
 	await engine.commitCrdtConvergence(ID);
 	await tick(80);
@@ -106,7 +113,7 @@ test("a sweep push waits for a staged convergence and never deletes the server e
 	await reg.destroyAll();
 });
 
-/** Stage a convergence, merge the server edit into the doc (flush never lands),
+/** Stage a convergence, merge the server edit into the doc (flush still running),
  *  and let a sweep push of the stale disk try to run. */
 async function heldDevice(time?: ManualTimeProvider) {
 	const d = await device(time);
@@ -131,6 +138,7 @@ test("a stage that never commits stops holding: the held push re-runs when it ex
 	expect(engine.heldForConvergence.size).toBe(1);
 	expect(await reg.projectedText(ID)).not.toContain("kept local");
 
+	landWrite();
 	time.advance(90_000); // past the ceiling
 	await tick(80);
 	time.advance(1_000); // the re-armed debounce
@@ -149,6 +157,7 @@ test("a rename between hold and commit still re-arms the held push", async () =>
 	const moved = new TFile(NEW);
 	disk.delete(PATH);
 	disk.set(NEW, `${BASE}${SERVER_EDIT}kept local\n`);
+	landWrite();
 	map.set(NEW, ID);
 	engine.importSyncState({ [NEW]: { hash: fnv1a(BASE), crdtHead: "h0" } });
 	engine.app.vault.getFileByPath.mockImplementation((p: string) => (disk.has(p) ? moved : null));
