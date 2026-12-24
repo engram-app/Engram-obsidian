@@ -10324,7 +10324,7 @@ export class SyncEngine {
 
 		// Before the slot, and again once it is granted: the reply that starts the
 		// hold can arrive while this file waits.
-		if (isBinary && (await this.heldUpload(file))) return false;
+		if (isBinary && this.uploadsHeld()) return this.holdUpload(file);
 		await this.acquirePushSlot();
 		// Snapshot the path for the lifetime of this push. TFile.path is LIVE —
 		// a user rename landing while the request is in flight mutates it, and
@@ -10369,7 +10369,7 @@ export class SyncEngine {
 		try {
 			const mtime = msToSeconds(file.stat.mtime); // Obsidian uses ms, Engram uses seconds
 			if (isBinary) {
-				if (await this.heldUpload(file)) return false;
+				if (this.uploadsHeld()) return await this.holdUpload(file);
 				const buffer = await this.app.vault.readBinary(file);
 				// Track attachments in syncState the same way notes are. Without
 				// this, pushModifiedFiles sees every attachment as untracked and
@@ -19145,15 +19145,18 @@ export class SyncEngine {
 		};
 	}
 
-	/** While uploads are held, queue `file` unread for when the hold ends. */
-	private async heldUpload(file: TFile): Promise<boolean> {
-		if (this.uploadHoldUntil <= this.time.now()) return false;
+	private uploadsHeld(): boolean {
+		return this.uploadHoldUntil > this.time.now();
+	}
+
+	/** Queue `file` unread for when the hold ends. False: not pushed. */
+	private async holdUpload(file: TFile): Promise<false> {
 		await this.queue.enqueue({
 			...this.uploadEntry(file),
 			priority: this.priorityForPath(file.path),
 			nextAttemptAt: this.uploadHoldUntil,
 		});
-		return true;
+		return false;
 	}
 
 	/** The vault itself is gone, not this file: let the plugin layer check and
@@ -19618,11 +19621,7 @@ export class SyncEngine {
 			// the entries behind it (head-of-line blocking, 2026-10-09). The
 			// retry timer brings the drain back when it comes due.
 			if ((entry.nextAttemptAt ?? 0) > this.time.now()) continue;
-			if (
-				entry.kind === "attachment" &&
-				entry.action === "upsert" &&
-				this.uploadHoldUntil > this.time.now()
-			) {
+			if (entry.kind === "attachment" && entry.action === "upsert" && this.uploadsHeld()) {
 				await this.queue.enqueue({ ...entry, nextAttemptAt: this.uploadHoldUntil });
 				continue;
 			}
