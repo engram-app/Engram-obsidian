@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.48.1](https://github.com/engram-app/Engram-obsidian/compare/1.48.0...1.48.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* replay queued notes over the live channel ([#867](https://github.com/engram-app/Engram-obsidian/issues/867)) ([6ab2558](https://github.com/engram-app/Engram-obsidian/commit/6ab2558729b5593aabf0b598e1f563abea49e562))
+* stop syncing a vault the server deleted ([#863](https://github.com/engram-app/Engram-obsidian/issues/863)) ([3212a4c](https://github.com/engram-app/Engram-obsidian/commit/3212a4c927bdda717fb02bd3404fca5f2b425299))
+* stop upload sweeps that cannot succeed ([#864](https://github.com/engram-app/Engram-obsidian/issues/864)) ([f0387f1](https://github.com/engram-app/Engram-obsidian/commit/f0387f18f875673f60f7d010e9080259d0e8eb5a))
+
 ## [1.48.0](https://github.com/engram-app/Engram-obsidian/compare/1.47.0...1.48.0) (2026-12-24)
 
 
