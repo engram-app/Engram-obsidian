@@ -568,6 +568,8 @@ export type SyncIssueCategory =
  *  so the user has a stable list of "what's broken and why" instead of
  *  failures vanishing into the offline queue. */
 export interface SyncIssue {
+	/** Listed by the storage hold, never sent: tried again once the hold ends. */
+	unsent?: boolean;
 	path: string;
 	kind: "note" | "attachment";
 	category: SyncIssueCategory;
