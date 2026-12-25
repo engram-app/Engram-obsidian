@@ -285,6 +285,12 @@ const pt: Dict = {
 		"Engram: o servidor aceitou novamente este dispositivo. A sincronização está a ser retomada.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: o servidor respondeu para outra conta, por isso a sincronização está em pausa. A sua sessão foi mantida. Para corrigir, termine a sessão e inicie-a novamente nas definições de Engram.",
+	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+		{
+			one: 'Engram: o servidor tem uma versão mais recente de {count} nota. As versões antigas estão em "{folder}". Pode eliminar essa pasta.',
+			many: 'Engram: o servidor tem uma versão mais recente de {count} de notas. As versões antigas estão em "{folder}". Pode eliminar essa pasta.',
+			other: 'Engram: o servidor tem uma versão mais recente de {count} notas. As versões antigas estão em "{folder}". Pode eliminar essa pasta.',
+		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: o servidor enviou um link de início de sessão que não é HTTPS, pelo que não foi aberto.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -451,6 +457,8 @@ const pt: Dict = {
 		"Ainda não há nada para sincronizar: todos os ficheiros aqui estão na sua lista de ignorados. Comece a sincronizar e tudo o que escreve aparece nos seus outros dispositivos.",
 	"Nothing will be deleted.": "Nada será eliminado.",
 	"Nothing will be removed from this device.": "Nada será removido deste dispositivo.",
+	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
+		'As versões antigas de notas que uma sincronização substituiu estão na pasta "{folder}" no topo do seu cofre. O Engram nunca as sincroniza, e pode eliminar a pasta. Para sincronizar um ficheiro como uma nova nota, mova-o para fora da pasta.',
 	Open: "Abrir",
 	"Open Connection": "Abrir ligação",
 	"Open Engram": "Abrir Engram",
