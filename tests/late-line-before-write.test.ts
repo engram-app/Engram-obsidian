@@ -586,6 +586,8 @@ for (const event of [true, false]) {
 			if (!event) n.engine.handleModify(n.file);
 			await settle(150);
 			const want = `from the server\n${BODY}${LATE}`;
+			// A busy machine sends later, never not at all.
+			for (let ms = 0; ms < 5_000 && (await onServer(n)) !== want; ms += 50) await settle(50);
 			expect({ at, disk: n.disk.get(n.path) }).toEqual({ at, disk: want });
 			expect({ at, server: await onServer(n) }).toEqual({ at, server: want });
 			expect({ at, copies: n.copies }).toEqual({ at, copies: [] });

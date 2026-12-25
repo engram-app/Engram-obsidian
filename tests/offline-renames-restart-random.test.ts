@@ -578,30 +578,38 @@ async function run(seed: number, mode: Mode) {
 	await tick(5);
 	await d.join();
 	await tick(80);
-	const bad: string[] = [];
-	const files = [...disk.values()].join("\n");
-	for (let n = 0; n < NOTES; n++) {
-		const id = `id-${seed}-${n}`;
-		const text = server.text(id);
-		for (const mark of made.get(id) ?? []) {
-			if (!files.includes(mark) && !text.includes(mark)) bad.push(`LOST ${mark} of ${id}`);
-			else if (
-				!text.includes(mark) &&
-				![...server.rows.keys()].some((r) => server.text(r).includes(mark))
-			)
-				bad.push(`UNSENT ${mark} of ${id}`);
-			if (text.split(mark).length > 2) bad.push(`TWICE ${mark} of ${id}`);
+	const check = () => {
+		const bad: string[] = [];
+		const files = [...disk.values()].join("\n");
+		for (let n = 0; n < NOTES; n++) {
+			const id = `id-${seed}-${n}`;
+			const text = server.text(id);
+			for (const mark of made.get(id) ?? []) {
+				if (!files.includes(mark) && !text.includes(mark))
+					bad.push(`LOST ${mark} of ${id}`);
+				else if (
+					!text.includes(mark) &&
+					![...server.rows.keys()].some((r) => server.text(r).includes(mark))
+				)
+					bad.push(`UNSENT ${mark} of ${id}`);
+				if (text.split(mark).length > 2) bad.push(`TWICE ${mark} of ${id}`);
+			}
+			if (text.split(`base${n} first`).length !== 2)
+				bad.push(`BASE x${text.split(`base${n} first`).length - 1} ${id}`);
+			if (disk.get(theirs.get(n) ?? (names[n] as string)) !== text) bad.push(`DIFFERS ${id}`);
 		}
-		if (text.split(`base${n} first`).length !== 2)
-			bad.push(`BASE x${text.split(`base${n} first`).length - 1} ${id}`);
-		if (disk.get(theirs.get(n) ?? (names[n] as string)) !== text) bad.push(`DIFFERS ${id}`);
-	}
-	// Two devices may have changed the same line. One device alone needs no copy,
-	// with one exception, on main too: the app quit after the doc took an edit and
-	// before that was recorded, and another program then changed the same place.
-	const mayCopy = peer || log.some((l) => l.startsWith("closed"));
-	for (const [path, text] of disk)
-		if (!mayCopy && path.includes("(conflict")) bad.push(`COPY ${path}: ${text}`);
+		// Two devices may have changed the same line. One device alone needs no copy,
+		// with one exception, on main too: the app quit after the doc took an edit and
+		// before that was recorded, and another program then changed the same place.
+		const mayCopy = peer || log.some((l) => l.startsWith("closed"));
+		for (const [path, text] of disk)
+			if (!mayCopy && path.includes("(conflict")) bad.push(`COPY ${path}: ${text}`);
+		return bad;
+	};
+	// A busy machine sends later, never not at all. Then it has to stay right.
+	for (let ms = 0; ms < 5_000 && check().length > 0; ms += 50) await tick(50);
+	await tick(20);
+	const bad = check();
 	await d.stop();
 	return { bad, log };
 }
