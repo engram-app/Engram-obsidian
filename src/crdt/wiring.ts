@@ -48,6 +48,7 @@ type WiringSyncEngine = Pick<
 			| "editAwaitsServer"
 			| "serverChanged"
 			| "baselineDiffers"
+			| "baseOfFile"
 		>
 	>;
 
@@ -436,6 +437,10 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			if (syncEngine.serverChanged?.(noteId) !== true) return false;
 			const path = noteIdMap.pathForId(noteId);
 			return path === null || !deps.isBound(path); // an open note's room has it live
+		},
+		baseOfFile: (noteId, docText) => {
+			const path = noteIdMap.pathForId(noteId);
+			return path === null ? undefined : syncEngine.baseOfFile?.(path, docText);
 		},
 		baselineDiffers: (noteId, text) => {
 			const path = noteIdMap.pathForId(noteId);

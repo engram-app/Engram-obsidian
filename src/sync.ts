@@ -3093,6 +3093,15 @@ export class SyncEngine {
 		return hash !== 0 && hash !== fnv1a(content);
 	}
 
+	/** The text the file at `path` was made from, for a doc that has text and no
+	 *  merge base (`provableBase`). Null: not known, so what the doc has more may be
+	 *  another device's. Undefined when no text is recorded. */
+	baseOfFile(path: string, docText: string): string | null | undefined {
+		const normalized = normalizePath(path);
+		if (!this.syncState.get(normalized)?.hash) return undefined;
+		return this.provableBase(normalized, docText);
+	}
+
 	/** A row that records no text (hash 0: the server did not know the note, or only
 	 *  its head came in). Nothing then shows that the merge base is what the file was
 	 *  made from: after a restore of the vault folder it can be newer, and a merge

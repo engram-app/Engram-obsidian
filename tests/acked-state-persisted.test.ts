@@ -253,6 +253,8 @@ describe("the acked mark is checked, scoped and cheap (Engram#2242 review)", () 
 			onFlushToDisk: async () => true,
 		});
 		const server = new Y.Doc();
+		// The first text is marked at once, one write per doc (#873).
+		server.getText(CONTENT_KEY).insert(0, "first");
 		await reg.applyRemoteUpdate(ID, Y.encodeStateAsUpdate(server));
 		const persistence = reg.docs.get(ID)!.persistence;
 		const set = spyOn(persistence, "set");
