@@ -373,6 +373,11 @@ function start(server: Server, kept: Kept, prefix: string, wait: () => number, u
 		await engine.pushModifiedFiles().catch(() => {});
 	};
 	return {
+		/** The shared path list comes in before anything else ran. */
+		listFirst: () => {
+			life.up = true;
+			index.connect();
+		},
 		engine,
 		reg,
 		map,
@@ -410,7 +415,12 @@ function start(server: Server, kept: Kept, prefix: string, wait: () => number, u
 
 const NOTES = 6;
 
-async function run(seed: number, peer: boolean) {
+/** `peer`: another device edits the same notes. `peer renames`: it moves some of
+ *  them. `no head`: some rows came from a live broadcast without text (#846). */
+type Mode = "alone" | "peer" | "peer renames" | "no head";
+
+async function run(seed: number, mode: Mode) {
+	const peer = mode === "peer";
 	const rnd = mulberry32(seed);
 	const upTo = (n: number) => Math.floor(rnd() * n);
 	const slow = [0, 3, 12][upTo(3)] as number;
@@ -478,8 +488,23 @@ async function run(seed: number, peer: boolean) {
 		await d.move(from, to);
 	};
 	const steps: (() => Promise<void>)[] = [];
+	const theirs = new Map<number, string>();
 	for (let n = 0; n < NOTES; n++) {
 		const kind = upTo(4);
+		if (mode === "peer renames" && n % 2) {
+			steps.push(() => edit(n, "off"));
+			steps.push(async () => {
+				theirs.set(n, `their${n}.md`);
+				log.push(`peer renames ${n}`);
+				server.create(`id-${seed}-${n}`, `their${n}.md`);
+			});
+			continue;
+		}
+		if (mode === "no head") {
+			if (kind < 2) steps.push(() => edit(n, "off"));
+			if (kind === 0) steps.push(() => rename(n));
+			continue;
+		}
 		if (kind !== 1) steps.push(() => rename(n));
 		steps.push(() => edit(n, "off"));
 		if (kind === 1) steps.push(() => rename(n));
@@ -512,13 +537,23 @@ async function run(seed: number, peer: boolean) {
 		if (rnd() < 0.3) {
 			const at = upTo(NOTES);
 			const path = names[at] as string;
+			if (!disk.has(path)) continue; // moved by the other device
 			const mark = `<closed${n}${at}>`;
 			made.get(`id-${seed}-${at}`)?.push(mark);
 			disk.set(path, `${disk.get(path)}${mark}\n`);
 			log.push(`closed ${path}`);
 		}
+		if (mode === "no head" && n === 0)
+			for (const path of names.slice(0, 4))
+				if (kept.rows[path]) kept.rows[path].crdtHead = undefined;
 		d = start(server, kept, prefix, wait, false);
 		log.push("restart");
+		if (mode === "peer renames" && rnd() < 0.7) {
+			log.push("list first");
+			d.listFirst();
+			await tick(30);
+			d.offline();
+		}
 		const last = n === restarts - 1;
 		const order = last ? upTo(4) : 0;
 		log.push(`order ${order}`);
@@ -559,7 +594,7 @@ async function run(seed: number, peer: boolean) {
 		}
 		if (text.split(`base${n} first`).length !== 2)
 			bad.push(`BASE x${text.split(`base${n} first`).length - 1} ${id}`);
-		if (disk.get(names[n] as string) !== text) bad.push(`DIFFERS ${id}`);
+		if (disk.get(theirs.get(n) ?? (names[n] as string)) !== text) bad.push(`DIFFERS ${id}`);
 	}
 	// Two devices may have changed the same line. One device alone needs no copy,
 	// with one exception, on main too: the app quit after the doc took an edit and
@@ -572,13 +607,13 @@ async function run(seed: number, peer: boolean) {
 }
 
 describe("notes renamed and edited offline, then a restart", () => {
-	const runs = Number(process.env.RUNS ?? 25);
+	const runs = Number(process.env.RUNS ?? 15);
 	const first = Number(process.env.SEED ?? 1);
-	for (const peer of [false, true])
-		test(`${runs} random runs from seed ${first}, ${peer ? "another device edits too" : "one device"}`, async () => {
+	for (const mode of ["alone", "peer", "peer renames", "no head"] as const)
+		test(`${runs} random runs from seed ${first}, ${mode}`, async () => {
 			const failed: string[] = [];
 			for (let seed = first; seed < first + runs; seed++) {
-				const r = await run(seed, peer);
+				const r = await run(seed, mode);
 				if (r.bad.length)
 					failed.push(`seed ${seed}: ${r.bad.join("; ")}\n${r.log.join(", ")}`);
 			}
