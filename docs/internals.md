@@ -40,7 +40,7 @@ One `Y.Doc` per note, persisted to IndexedDB (`y-indexeddb`) and **keyed by stab
 
 **Offline durability on iOS/Android** assumes a normal vault stays under the WKWebView per-origin IndexedDB quota (historically ~50 MB, subject to OS eviction). On eviction `onPersistError` logs a warning via `rlog()` and sync continues in memory and over the socket; only local offline durability degrades. Real-device validation was never completed. There is no structural flatten: `flattenIfBloated` is a stub returning false and the syncStep1 diff keeps the wire bounded.
 
-**Cold start:** `reconcileColdStart` runs after `setReady()` for every markdown file and diffs on-disk content into the doc for notes that changed while the app was closed. Only a Y.Doc decode failure fires `onCorruption`; a transient storage write error is swallowed.
+**Cold start:** `reconcileColdStart` runs after `setReady()`, or once the channel setup has made the docs if that is later, for every markdown file (four reads at a time) and diffs on-disk content into the doc for notes that changed while the app was closed. Only a Y.Doc decode failure fires `onCorruption`; a transient storage write error is swallowed.
 
 ### Sync flows worth knowing
 

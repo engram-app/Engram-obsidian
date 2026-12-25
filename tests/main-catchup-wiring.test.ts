@@ -21,7 +21,17 @@
  * internal), so the cast bypasses the compile-time visibility check without
  * loosening it for production callers.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	mock,
+	spyOn,
+	test,
+} from "bun:test";
 import { TFile } from "obsidian";
 import { emitFrontmatter } from "../src/crdt/frontmatter-codec";
 import { LiveBindingValue } from "../src/crdt/live/live-binding";
@@ -217,34 +227,89 @@ describe("the engine's document manager", () => {
 });
 
 describe("the startup check of files edited while the app was closed (#845)", () => {
+	const settle = () => new Promise((r) => setTimeout(r, 60));
+	const setup = () => {
+		const fake = makeFakeThis(
+			() => Promise.resolve(),
+			() => Promise.resolve(0),
+		) as any;
+		fake.app.vault = {
+			getMarkdownFiles: () => [new TFile("a.md")],
+			cachedRead: () => Promise.resolve("edited"),
+		};
+		const fold = mock((_f: unknown, _id: string, text: string) => Promise.resolve(text));
+		const mint = mock((p: string) => p);
+		fake.noteIdMap.getOrMint = mint;
+		Object.assign(fake.syncEngine, {
+			needsColdReconcile: () => true,
+			awaitsUpload: () => false,
+			isLoadUndecided: () => false,
+			foldColdEdit: fold,
+			resetForVaultChange: () => Promise.resolve(),
+		});
+		fake.api = { ...fake.api, setVaultId: () => {} };
+		return { fake, fold, mint };
+	};
+	let doc: { mockRestore: () => void };
+	beforeEach(() => {
+		doc = spyOn(ProviderRegistry.prototype, "projectedText").mockResolvedValue("old");
+	});
+	afterEach(() => doc.mockRestore());
+
 	for (const docsFirst of [true, false])
 		test(`runs once, the docs ${docsFirst ? "first" : "after it was asked for"}`, async () => {
-			const fake = makeFakeThis(
-				() => Promise.resolve(),
-				() => Promise.resolve(0),
-			) as any;
-			const file = new TFile("a.md");
-			fake.app.vault = {
-				getMarkdownFiles: () => [file],
-				cachedRead: () => Promise.resolve("edited"),
-			};
-			const fold = mock((_f: unknown, _id: string, text: string) => Promise.resolve(text));
-			Object.assign(fake.syncEngine, {
-				needsColdReconcile: () => true,
-				awaitsUpload: () => false,
-				isLoadUndecided: () => false,
-				foldColdEdit: fold,
-			});
-			const doc = spyOn(ProviderRegistry.prototype, "projectedText").mockResolvedValue("old");
-			const settle = () => new Promise((r) => setTimeout(r, 60));
-			if (!docsFirst) fake.reconcileColdNotes();
+			const { fake, fold } = setup();
+			if (!docsFirst) void fake.reconcileColdNotes();
 			runConnectChannel(fake);
 			await settle();
-			if (docsFirst) fake.reconcileColdNotes();
+			if (docsFirst) void fake.reconcileColdNotes();
 			await settle();
 			expect(fold.mock.calls.map((c) => c.slice(1))).toEqual([["a.md", "edited"]]);
-			doc.mockRestore();
 		});
+
+	test("does not run while the user still has to pick a direction", async () => {
+		const { fake, fold, mint } = setup();
+		void fake.reconcileColdNotes();
+		fake.syncEngine.isSyncBlocked = () => true;
+		runConnectChannel(fake);
+		await settle();
+		expect(fold).not.toHaveBeenCalled();
+		expect(mint).not.toHaveBeenCalled();
+	});
+
+	for (const blockedFirst of [false, true])
+		test(`a check that waited is not run for another vault (gate shut before: ${blockedFirst})`, async () => {
+			const { fake, mint } = setup();
+			void fake.reconcileColdNotes();
+			if (blockedFirst) {
+				fake.syncEngine.isSyncBlocked = () => true;
+				runConnectChannel(fake);
+				await settle();
+				fake.crdtManager = null;
+				fake.syncEngine.isSyncBlocked = () => false;
+			}
+			await fake.discardVaultScopedState("vault-2");
+			runConnectChannel(fake);
+			await settle();
+			expect(mint).not.toHaveBeenCalled();
+		});
+
+	test("reads few files at once, and stops at a vault change", async () => {
+		const { fake, mint } = setup();
+		const reads: (() => void)[] = [];
+		fake.app.vault.getMarkdownFiles = () =>
+			Array.from({ length: 50 }, (_, i) => new TFile(`${i}.md`));
+		fake.app.vault.cachedRead = () => new Promise<string>((r) => reads.push(() => r("edited")));
+		fake.crdtManager = { getText: () => {}, projectedText: () => Promise.resolve("old") };
+		const pass = fake.reconcileColdNotes();
+		await settle();
+		expect(reads.length).toBe(4);
+		fake.crdtManager = null;
+		for (const done of reads) done();
+		await pass;
+		expect(reads.length).toBe(4);
+		expect(mint).not.toHaveBeenCalled();
+	});
 });
 
 describe("connectChannel reconnect catch-up", () => {

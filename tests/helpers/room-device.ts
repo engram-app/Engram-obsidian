@@ -15,7 +15,8 @@ import { seedContentInto } from "../../src/crdt/note-seed";
 import type { ProviderRegistry } from "../../src/crdt/provider-registry";
 import { encodeUpdateFrame, fromB64, toB64 } from "../../src/crdt/wire";
 import { createCrdtWiring } from "../../src/crdt/wiring";
-import { fnv1a, reconcileColdStart, SyncEngine } from "../../src/sync";
+import EngramSyncPlugin from "../../src/main";
+import { fnv1a, SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
 export const PATH = "a.md";
@@ -236,23 +237,16 @@ export async function device(
 			(engine as any).pendingConvergence.clear();
 			(engine as any).copiedDisk.clear();
 		},
-		/** Obsidian's startup check of the note, wired as in main.ts. */
-		startup: async () => {
-			const path = map.pathForId(id) ?? at;
-			const file = find(path) as TFile;
-			const diskContent = await read(file);
-			if (!engine.needsColdReconcile(path, diskContent)) return;
-			if (engine.isLoadUndecided(id)) return void (await engine.settleUndecided(id));
-			await reconcileColdStart(
-				{ path, noteId: id, diskContent },
-				{
-					getText: (i) => reg.getText(i),
-					projectedText: (i) => reg.projectedText(i),
-					applyLocalEdit: (i, text) => engine.foldColdEdit(file, i, text),
-				},
-				() => {},
-			);
-		},
+		/** Obsidian's startup check of the files, main.ts's own. */
+		startup: (): Promise<void> =>
+			(EngramSyncPlugin.prototype as any).reconcileColdNotes.call(
+				Object.assign(Object.create(EngramSyncPlugin.prototype), {
+					app,
+					crdtManager: reg,
+					noteIdMap: map,
+					syncEngine: engine,
+				}),
+			),
 		updateFrame: encodeUpdateFrame,
 		text: () => serverText.toString(),
 		remote: () => serverText.insert(0, REMOTE),

@@ -306,6 +306,9 @@ export function shouldFailPreviewOnJoinRejection(reason: string | undefined): re
 	return reason === "crdt_proto_too_old" || isPlanJoinReason(reason);
 }
 
+/** Files the startup pass reads at once. */
+const COLD_READS = 4;
+
 export default class EngramSyncPlugin extends Plugin {
 	settings: EngramSyncSettings = DEFAULT_SETTINGS;
 	api: EngramApi = new EngramApi("", "");
@@ -1442,7 +1445,7 @@ export default class EngramSyncPlugin extends Plugin {
 			// Also warms the manifest snapshot the destructive-op guard uses.
 			if (gateOpen) await this.reconcileThenReplayGateJournal();
 
-			if (gateOpen) this.reconcileColdNotes();
+			if (gateOpen) void this.reconcileColdNotes();
 
 			if (gateOpen) {
 				// User has already accepted a direction for this fingerprint —
@@ -2437,6 +2440,8 @@ export default class EngramSyncPlugin extends Plugin {
 		if (vaultChanged && vaultId === null) {
 			this.syncEngine.setSyncBlocked(true, "vault_cleared");
 		}
+		// A startup pass still waiting was for the outgoing vault's files.
+		this.coldPassWaits = false;
 		await this.syncEngine.resetForVaultChange();
 		this.syncGateAcceptedFor = null;
 		this.lastMapReconcileAt = 0;
@@ -2783,69 +2788,84 @@ export default class EngramSyncPlugin extends Plugin {
 	 *
 	 *  The docs come with the channel setup, which can still wait for a reply when
 	 *  the startup gets here: then the pass runs once they exist (#845). */
-	private reconcileColdNotes(): void {
+	private async reconcileColdNotes(): Promise<void> {
 		const crdt = this.crdtManager;
 		this.coldPassWaits = !crdt;
 		if (!crdt) {
 			rlog().info("crdt", "startup pass waits for the docs");
 			return;
 		}
-		for (const file of this.coldReconcileFiles()) {
+		const failed = (file: TFile) => (e: unknown) =>
+			rlog().warn(
+				"crdt",
+				`reconcileColdStart: failed for ${noteRef(file.path)}: ${errMsg(e, file.path)}`,
+			);
+		const folds: Promise<void>[] = [];
+		const check = async (file: TFile): Promise<void> => {
+			const diskContent = await this.app.vault.cachedRead(file);
+			// Another vault or account meanwhile: not its files to look at.
+			if (this.crdtManager !== crdt) return;
 			// Resolve-or-mint the note_id up front — reconcileColdStart (Task 6)
 			// routes every CRDT call by id, not path.
 			const noteId = this.noteIdMap.getOrMint(file.path);
-			this.app.vault
-				.cachedRead(file)
-				.then((diskContent) => {
-					// Cheap drift gate BEFORE opening any Y.Doc.
-					if (!this.syncEngine.needsColdReconcile(file.path, diskContent)) return;
-					// Never uploaded: the sweep creates it, like a fresh note.
-					if (this.syncEngine.awaitsUpload(file.path)) return;
-					// Its first load was cut off: keep both texts, do not diff.
-					if (this.syncEngine.isLoadUndecided(noteId))
-						return this.syncEngine.settleUndecided(noteId).then(() => {});
-					return reconcileColdStart(
-						{
-							path: file.path,
-							noteId,
-							diskContent,
+			// Cheap drift gate BEFORE opening any Y.Doc.
+			if (!this.syncEngine.needsColdReconcile(file.path, diskContent)) return;
+			// Never uploaded: the sweep creates it, like a fresh note.
+			if (this.syncEngine.awaitsUpload(file.path)) return;
+			// Its first load was cut off: keep both texts, do not diff.
+			if (this.syncEngine.isLoadUndecided(noteId)) {
+				folds.push(this.syncEngine.settleUndecided(noteId).then(() => {}, failed(file)));
+				return;
+			}
+			folds.push(
+				reconcileColdStart(
+					{
+						path: file.path,
+						noteId,
+						diskContent,
+					},
+					{
+						applyLocalEdit: (id, content) =>
+							this.syncEngine.foldColdEdit(file, id, content),
+						getText: crdt.getText.bind(crdt),
+						projectedText: crdt.projectedText.bind(crdt),
+						// STEP1 only for a live-bound (open) note. A drifted-but-idle
+						// note propagates its captured edit via the room-free /updates
+						// send (applyLocalEdit → manager.onUpdate) — no enrollment storm.
+						enroll: (id) => {
+							if (this.crdtLiveViews?.isBound(file.path)) {
+								this.crdtEnrollment?.enroll(id, "drift");
+							}
 						},
-						{
-							applyLocalEdit: (id, content) =>
-								this.syncEngine.foldColdEdit(file, id, content),
-							getText: crdt.getText.bind(crdt),
-							projectedText: crdt.projectedText.bind(crdt),
-							// STEP1 only for a live-bound (open) note. A drifted-but-idle
-							// note propagates its captured edit via the room-free /updates
-							// send (applyLocalEdit → manager.onUpdate) — no enrollment storm.
-							enroll: (id) => {
-								if (this.crdtLiveViews?.isBound(file.path)) {
-									this.crdtEnrollment?.enroll(id, "drift");
-								}
-							},
-						},
-						() => {
-							rlog().warn(
-								"crdt",
-								`reconcileColdStart: Y.Doc corrupted for ${noteRef(file.path)} — falling back to disk content`,
-							);
-							new Notice(
-								t(
-									'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.',
-									{ name: file.path.split("/").pop() ?? file.path },
-								),
-								8000,
-							);
-						},
-					);
-				})
-				.catch((e) => {
-					rlog().warn(
-						"crdt",
-						`reconcileColdStart: failed to read ${noteRef(file.path)}: ${errMsg(e, file.path)}`,
-					);
-				});
-		}
+					},
+					() => {
+						rlog().warn(
+							"crdt",
+							`reconcileColdStart: Y.Doc corrupted for ${noteRef(file.path)} — falling back to disk content`,
+						);
+						new Notice(
+							t(
+								'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.',
+								{ name: file.path.split("/").pop() ?? file.path },
+							),
+							8000,
+						);
+					},
+				).catch(failed(file)),
+			);
+		};
+		// A few reads at a time: an open note's own read must not wait behind a
+		// whole vault's. The server's text would come in first, and the file's
+		// edit then be diffed against it.
+		const files = this.coldReconcileFiles().values();
+		const reader = async () => {
+			for (const file of files) {
+				if (this.crdtManager !== crdt) return;
+				await check(file).catch(failed(file));
+			}
+		};
+		await Promise.all(Array.from({ length: COLD_READS }, reader));
+		await Promise.all(folds);
 	}
 
 	private coldPassWaits = false;
@@ -3390,7 +3410,7 @@ export default class EngramSyncPlugin extends Plugin {
 						// switch), never on a plain transport reconnect.
 						this.crdtStackKey = channelConnectionKey(this.settings);
 						if (this.coldPassWaits && !this.syncEngine.isSyncBlocked())
-							this.reconcileColdNotes();
+							void this.reconcileColdNotes();
 					}
 					// Bind whatever leaves are open now — a fresh stack saw none at build;
 					// a reconnect re-checks in case the open set changed while offline.

@@ -4,6 +4,8 @@
  * without the startup check, which a slow channel setup used to skip (#845).
  */
 import { expect, test } from "bun:test";
+import { TFile } from "obsidian";
+import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick } from "./helpers/room-device";
 
 const TEXT = "one\ntwo\nthree\n";
@@ -38,3 +40,52 @@ for (const history of [true, false])
 					server: want,
 				});
 			});
+
+/** The note is open, and the check reads a big vault meanwhile: the open note's
+ *  own read has to be done before the server's text comes in. */
+test("both edits stay in an open note while the check reads 500 others", async () => {
+	const d: any = await device(TEXT, { discovered: true });
+	d.connect(true);
+	await tick(30);
+	d.connect(false);
+	d.disk.set(PATH, `${TEXT}MINE\n`);
+	d.server.getText("content").insert(0, "THEIRS\n");
+	await d.restart();
+	// A disk that does 4 reads at a time, 2 ms each.
+	const queue: (() => void)[] = [];
+	let busy = 0;
+	const pump = () => {
+		while (busy < 4 && queue.length > 0) {
+			const done = queue.shift() as () => void;
+			busy++;
+			setTimeout(() => {
+				busy--;
+				done();
+				pump();
+			}, 2);
+		}
+	};
+	d.app.vault.cachedRead = (f: { path: string }) =>
+		new Promise<string>((r) => {
+			queue.push(() => r(d.disk.get(f.path) ?? ""));
+			pump();
+		});
+	const files = d.app.vault.getMarkdownFiles();
+	d.app.vault.getMarkdownFiles = () => [
+		...Array.from({ length: 500 }, (_, i) => new TFile(`${i}.md`)),
+		...files,
+	];
+	const check = d.startup();
+	const { open, end } = openEditors(d);
+	const pane = open(PATH);
+	await tick(100);
+	d.connect(true);
+	d.reg.enroll(d.id, "test");
+	await check;
+	await tick(300);
+	pane.save();
+	pane.close();
+	await tick(100);
+	end();
+	expect(d.text()).toBe(`THEIRS\n${TEXT}MINE\n`);
+});
