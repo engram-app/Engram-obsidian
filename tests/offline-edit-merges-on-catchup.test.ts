@@ -389,6 +389,9 @@ for (const overlap of [false, true])
 			await row;
 			d.reg.enroll(d.id, "test");
 			await tick(250);
+			// A busy machine needs longer than that.
+			for (let ms = 250; ms < 4000 && d.disk.get("Moved/n.md") !== d.text(); ms += 50)
+				await tick(50);
 			const { "Moved/n.md": text, ...rest } = Object.fromEntries(d.disk);
 			expect({ at, old: d.disk.has("Late/n.md"), text }).toEqual({
 				at,

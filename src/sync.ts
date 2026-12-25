@@ -15678,9 +15678,10 @@ export class SyncEngine {
 				// with that (#868). Whoever renamed it found no file at `to`, so the
 				// file is still ours to bring to where the note is now.
 				const next = noteAt();
+				const outcome = next === to ? "falling back to copy+trash" : "the note moved on";
 				rlog().warn(
 					"pull",
-					`True rename failed, ${next === to ? "falling back to copy+trash" : "the note moved on"}: ${noteRef(from)} -> ${noteRef(to)} — ${errMsg(e, [from, to])}`,
+					`True rename failed, ${outcome}: ${noteRef(from)} -> ${noteRef(to)} — ${errMsg(e, [from, to])}`,
 				);
 				// Renamed back: the file is where it belongs. Or nowhere it may go.
 				if (next === from || this.refusesInboundFile(next)) return;
