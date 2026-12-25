@@ -286,6 +286,7 @@ describe("the startup check of files edited while the app was closed (#845)", ()
 				runConnectChannel(fake);
 				await settle();
 				fake.crdtManager = null;
+				fake.crdtWiring = null;
 				fake.syncEngine.isSyncBlocked = () => false;
 			}
 			await fake.discardVaultScopedState("vault-2");
