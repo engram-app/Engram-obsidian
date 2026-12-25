@@ -237,7 +237,7 @@ export async function setup(serverHash?: string, kept?: Kept) {
 		},
 		serverText: () => server.getText("content").toString(),
 		/** An edit made while the app was closed, found at startup. */
-		coldEdit: () => engine.foldColdEdit(fileFor(PATH), ID, disk.get(PATH) ?? ""),
+		coldEdit: () => engine.foldColdEdit(fileFor(PATH), ID, disk.get(PATH) ?? "", reg),
 		/** The crdt topic joined again. */
 		rejoin: async () => {
 			net.mode = "up";

@@ -4599,9 +4599,24 @@ export class SyncEngine {
 	}
 
 	/** An edit made while the app was closed, found at startup. In the note's
-	 *  lane, so it never interleaves with a fan-out or a push. */
-	foldColdEdit(file: TFile, noteId: string, disk: string): Promise<string | null> {
-		return this.serial.run(noteId, () => this.foldAndQueue(file, noteId, disk));
+	 *  lane, so it never interleaves with a fan-out or a push.
+	 *  `docs`: the manager is ours only from the first join on. Before that the
+	 *  doc takes the edit in and the row stays as it is: nobody could mark it
+	 *  unconfirmed, so a recorded baseline would read as synced. The file still
+	 *  reads as edited, and the join's push settles it. */
+	foldColdEdit(
+		file: TFile,
+		noteId: string,
+		disk: string,
+		docs: Pick<ProviderRegistry, "applyLocalEdit">,
+	): Promise<string | null> {
+		return this.serial.run(noteId, () =>
+			this.crdt
+				? this.foldAndQueue(file, noteId, disk)
+				: docs.applyLocalEdit(noteId, disk, undefined, () =>
+						this.readWithBaseline(file, noteId),
+					),
+		);
 	}
 
 	/** Capture an un-pushed on-disk edit into the Y.Doc BEFORE a fanned-out or

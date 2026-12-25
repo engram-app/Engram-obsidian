@@ -1482,7 +1482,7 @@ export default class EngramSyncPlugin extends Plugin {
 								},
 								{
 									applyLocalEdit: (id, content) =>
-										this.syncEngine.foldColdEdit(file, id, content),
+										this.syncEngine.foldColdEdit(file, id, content, crdt),
 									getText: crdt.getText.bind(crdt),
 									projectedText: crdt.projectedText.bind(crdt),
 									// STEP1 only for a live-bound (open) note. A drifted-but-idle
