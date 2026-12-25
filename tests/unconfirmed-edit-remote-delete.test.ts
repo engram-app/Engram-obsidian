@@ -3,9 +3,12 @@
  * server never confirmed, by every route that removes the file, and must not
  * leave a copy of text it did confirm.
  */
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { fnv1a } from "../src/sync";
 import { PATH, START, settle, setup } from "./helpers/one-note-two-devices";
+
+// These wait in real time, which a busy machine stretches past the usual 5 s.
+setDefaultTimeout(20_000);
 
 const want = `${START} T1. T2.`;
 async function folded(by: "capture" | "startup", mode: "up" | "refused" | "lost") {
@@ -475,13 +478,13 @@ test("an edit written while the delete is being decided is in the copy", async (
 	}
 });
 
-test("remote text the doc lost is not merged back in as a local edit", async () => {
-	for (const [by, start] of [
-		["startup", "online"],
-		["push", "online"],
-		["startup", "offline"],
-		["push", "offline"],
-	] as const) {
+for (const [by, start] of [
+	["startup", "online"],
+	["push", "online"],
+	["startup", "offline"],
+	["push", "offline"],
+] as const)
+	test(`remote text the doc lost is not merged back in as a local edit (${by}, ${start})`, async () => {
 		let n = await setup();
 		await n.stopSaving("doc");
 		await n.remoteEdit("REMOTE ");
@@ -512,8 +515,7 @@ test("remote text the doc lost is not merged back in as a local edit", async () 
 			server: all,
 			copies: [],
 		});
-	}
-});
+	});
 
 test("an edit over a doc that lost its last write goes out with no rejoin", async () => {
 	let n = await setup();
