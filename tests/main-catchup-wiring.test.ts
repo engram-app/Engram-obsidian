@@ -22,8 +22,10 @@
  * loosening it for production callers.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { TFile } from "obsidian";
 import { emitFrontmatter } from "../src/crdt/frontmatter-codec";
 import { LiveBindingValue } from "../src/crdt/live/live-binding";
+import { ProviderRegistry } from "../src/crdt/provider-registry";
 import EngramSyncPlugin from "../src/main";
 import { loadWasmCore, wasmCore, whenWasmCore } from "../src/wasm-core";
 import { slowWasm } from "./helpers/slow-wasm";
@@ -212,6 +214,37 @@ describe("the engine's document manager", () => {
 		expect(coordinator() === views).toBe(true);
 		expect(poke).toHaveBeenCalledTimes(2);
 	});
+});
+
+describe("the startup check of files edited while the app was closed (#845)", () => {
+	for (const docsFirst of [true, false])
+		test(`runs once, the docs ${docsFirst ? "first" : "after it was asked for"}`, async () => {
+			const fake = makeFakeThis(
+				() => Promise.resolve(),
+				() => Promise.resolve(0),
+			) as any;
+			const file = new TFile("a.md");
+			fake.app.vault = {
+				getMarkdownFiles: () => [file],
+				cachedRead: () => Promise.resolve("edited"),
+			};
+			const fold = mock((_f: unknown, _id: string, text: string) => Promise.resolve(text));
+			Object.assign(fake.syncEngine, {
+				needsColdReconcile: () => true,
+				awaitsUpload: () => false,
+				isLoadUndecided: () => false,
+				foldColdEdit: fold,
+			});
+			const doc = spyOn(ProviderRegistry.prototype, "projectedText").mockResolvedValue("old");
+			const settle = () => new Promise((r) => setTimeout(r, 60));
+			if (!docsFirst) fake.reconcileColdNotes();
+			runConnectChannel(fake);
+			await settle();
+			if (docsFirst) fake.reconcileColdNotes();
+			await settle();
+			expect(fold.mock.calls.map((c) => c.slice(1))).toEqual([["a.md", "edited"]]);
+			doc.mockRestore();
+		});
 });
 
 describe("connectChannel reconnect catch-up", () => {
