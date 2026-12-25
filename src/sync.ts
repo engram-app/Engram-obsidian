@@ -18983,12 +18983,15 @@ export class SyncEngine {
 			return { ...idle, ran: true };
 		}
 		const untracked = candidates.filter((f) => !this.isTracked(f.path)).length;
+		const wired = this.crdt;
 		const { pushed, failed } = await this.pushModifiedFiles(
 			new Date(this.selfHealSince).toISOString(),
 		);
 		// A failed file keeps its old mtime; leave the window open so the next
 		// sweep re-reads it instead of stepping past it.
-		if (failed === 0) this.selfHealSince = startedAt;
+		// The same while no note can go out (`setCrdtRefused` in main.ts): that is no
+		// failure, but nothing was sent.
+		if (failed === 0 && wired && this.crdt) this.selfHealSince = startedAt;
 		// Only when the sweep actually healed or hit something: a converged
 		// vault re-reading its own edits is not news. Counts only, never a path.
 		if (pushed > 0 || failed > 0) {

@@ -201,3 +201,47 @@ test("server text written while refused is in the note once after a join, open o
 		expect([...d.disk.values()].join("\n").split("MINE")).toHaveLength(2);
 	}
 });
+
+/** A note open in an editor while the server refuses the crdt: topic, wired as
+ *  `setCrdtRefused` does it. `join` is what main.ts runs on the next join. */
+async function refusedWithOpenNote() {
+	const d: any = await device(OLD);
+	const ed = openEditors(d);
+	d.connect(true);
+	d.engine.selfHealSince = Date.now();
+	await tick(20);
+	const pane = ed.open(PATH);
+	await tick(40);
+	d.engine.setCrdtManager(null);
+	setLiveBindingCoordinator(null);
+	pane.poke();
+	d.connect(false);
+	await tick(20);
+	const join = async () => {
+		d.engine.setCrdtManager(d.reg);
+		setLiveBindingCoordinator(ed.views as any);
+		pane.poke();
+		d.engine.reopenRoomsOnRejoin([d.id]);
+		d.connect(true);
+		await tick(30);
+		d.engine.retryHeldLocalEdits();
+		await d.engine.flushQueue();
+		await d.engine.selfHealSweep();
+		await tick(200);
+	};
+	return { d, ed, pane, join };
+}
+
+test("typed while refused, note closed, the 5 minute poll runs: a later join sends it", async () => {
+	const { d, ed, pane, join } = await refusedWithOpenNote();
+	pane.type(pane.text().length, "TYPED\n");
+	d.app.vault.getFileByPath(PATH).stat.mtime = Date.now();
+	pane.close();
+	await tick(60);
+	await d.engine.selfHealSweep(); // main.ts startSyncInterval
+	await tick(10);
+	await join();
+	ed.end();
+	expect(d.disk.get(PATH)).toContain("TYPED");
+	expect(d.text()).toContain("TYPED");
+});
