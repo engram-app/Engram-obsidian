@@ -519,7 +519,7 @@ export class NoteChannel {
 	 *  if absent). `min` is the server's minimum supported proto version, present
 	 *  only when `reason === "crdt_proto_too_old"`.
 	 *
-	 *  main.ts takes the rooms offline; edits wait in the docs for a join. */
+	 *  main.ts takes the rooms offline and unwires the docs (`setCrdtRefused`). */
 	onCrdtJoinError: ((reason: string | undefined, min?: number) => void) | null = null;
 	/** Server-pushed Yjs update for a note, fanned out over the per-vault
 	 *  `sync:{userId}:{vaultId}` topic regardless of CRDT-room enrollment

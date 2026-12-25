@@ -1520,7 +1520,8 @@ export class ProviderRegistry {
 		// rest: no base, but nothing the doc lost either (`holdsText`).
 		const now = this.project(e);
 		const base = sameNoteMeaning(now, text) ? text : null;
-		this.setMergeBase(noteId, base, differsInRefusedProperties(now, text) ? text : base);
+		const has = differsInRefusedProperties(now, text) || this.holdsEditorSave(noteId, text);
+		this.setMergeBase(noteId, base, has ? text : base);
 	}
 
 	/** Does the resident doc hold keys that were hidden when it loaded and that

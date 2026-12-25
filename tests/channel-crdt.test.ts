@@ -758,75 +758,9 @@ describe("NoteChannel.isCrdtConnected and onCrdtJoined", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Graceful degradation integration: SyncEngine + NoteChannel join gate
-// The key invariant: CRDT routing is only active when onCrdtJoined has fired.
-// Against a non-CRDT backend the join errors; setCrdtManager is never called;
-// legacy pushNote handles all markdown saves.
-// ---------------------------------------------------------------------------
-
-describe("Graceful degradation: setCrdtManager deferred to onCrdtJoined", () => {
-	test("onCrdtJoined wires setCrdtManager; before join, manager is not wired", async () => {
-		// Simulate the pattern from main.ts: wire onCrdtJoined to call setCrdtManager
-		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
-		await channel.connect();
-		simulateOpen(lastWsInstance);
-
-		let managerWired = false;
-		channel.onCrdtJoined = () => {
-			managerWired = true;
-		};
-
-		// Before join acknowledgement: manager not wired
-		expect(managerWired).toBe(false);
-		expect(channel.isCrdtConnected()).toBe(false);
-
-		// Server acknowledges crdt: join
-		simulateMessage(lastWsInstance, [
-			"3",
-			"2",
-			"crdt:u1:v1",
-			"phx_reply",
-			{ status: "ok", response: {} },
-		]);
-
-		// After join: callback fired, manager wired
-		expect(managerWired).toBe(true);
-		expect(channel.isCrdtConnected()).toBe(true);
-
-		channel.disconnect();
-	});
-
-	test("crdt: join error → onCrdtJoined never fires → manager stays null (non-CRDT backend)", async () => {
-		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
-		await channel.connect();
-		simulateOpen(lastWsInstance);
-
-		let managerWired = false;
-		channel.onCrdtJoined = () => {
-			managerWired = true;
-		};
-
-		// Backend does not support CRDT: join error
-		simulateMessage(lastWsInstance, [
-			"3",
-			"2",
-			"crdt:u1:v1",
-			"phx_reply",
-			{ status: "error", response: { reason: "unmatched topic" } },
-		]);
-
-		// Graceful degradation: onCrdtJoined never fired, manager stays null
-		expect(managerWired).toBe(false);
-		expect(channel.isCrdtConnected()).toBe(false);
-
-		channel.disconnect();
-	});
-});
-
-// ---------------------------------------------------------------------------
 // Task 7 (Part A — T4 folded finding): onCrdtJoinError callback
 // The callback fires for an error reply to the crdt: join, so main.ts can take
-// the rooms offline. The docs stay wired: edits wait there for a join.
+// the rooms offline and unwire the docs (`setCrdtRefused`).
 // ---------------------------------------------------------------------------
 
 describe("onCrdtJoinError: crdt join error fires callback with reason", () => {

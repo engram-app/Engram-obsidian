@@ -572,7 +572,7 @@ export class Replica {
 		});
 		const manager = wiring.manager;
 		// main.ts hands the docs over when it creates them, and keeps them wired
-		// through a drop or a refused join.
+		// through a drop.
 		engine.setCrdtManager(manager);
 		engine.setCrdtEnrollment(wiring.enrollment); // main.ts:1900
 		// Tell the engine which paths have a live editor binding so handleModify
@@ -615,6 +615,7 @@ export class Replica {
 		// server-acked (main.ts:1945-1968). Wiring it here — not the sync-topic
 		// onStatusChange — is the deaf-note-race fix.
 		channel.onCrdtJoined = () => {
+			engine.setCrdtManager(manager); // again, after a refused join
 			// Provider model: topic joined — re-advertise every resident doc via syncStep1 and
 			// flush frames buffered while offline (the reconnect convergence trigger).
 			manager.setConnected(true);
@@ -625,6 +626,7 @@ export class Replica {
 			})();
 		};
 		channel.onCrdtJoinError = () => {
+			engine.setCrdtManager(null); // main.ts setCrdtRefused
 			manager.clearSynced();
 			manager.setConnected(false); // Provider model: no topic → providers offline
 			wiring.enrollment.resetAll();

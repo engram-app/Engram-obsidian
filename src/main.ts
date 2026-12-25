@@ -508,6 +508,8 @@ export default class EngramSyncPlugin extends Plugin {
 	 *  strand-heal), extracted from the inline setupNoteStream block. Rebuilt on
 	 *  each channel setup; disposed on teardown/unload to clear its heal timer. */
 	private crdtWiring: CrdtWiring | null = null;
+	/** The server refused the crdt: topic, and no join has worked since. */
+	private crdtRefused = false;
 	/** localeToReport: the account language is reported at most once per session. */
 	private localeReported = false;
 	/** Guards the "plugin needs update" Notice from firing more than once per
@@ -2792,6 +2794,7 @@ export default class EngramSyncPlugin extends Plugin {
 			// transition-gated and can no-op under offline retention), so a destroyed
 			// manager never outlives its session as a zombie.
 			this.syncEngine.setCrdtPorts({ manager: null, enrollment: null });
+			this.crdtRefused = false;
 		}
 
 		// Disconnect existing channel + invalidate any in-flight connectChannel()
@@ -2863,6 +2866,19 @@ export default class EngramSyncPlugin extends Plugin {
 	 * idle notes and notes another device created during the disconnect never
 	 * converged. CRDT socket only, no REST fallback.
 	 */
+	/** While the server refuses the crdt: topic, notes sync by file: the server's
+	 *  text arrives in full with each change, edits wait on disk, and an open
+	 *  editor is plain Obsidian. A doc could not keep up (a change it missed only
+	 *  comes over that topic), and its older text would end up in the file. Not for
+	 *  a dropped or a not yet made connection: then the docs hold the edits. */
+	private setCrdtRefused(refused: boolean): void {
+		if (this.crdtRefused === refused) return;
+		this.crdtRefused = refused;
+		this.syncEngine.setCrdtPorts({ manager: refused ? null : this.crdtManager });
+		setLiveBindingCoordinator(refused ? null : this.crdtLiveViews);
+		this.crdtLiveViews?.pokeEditors();
+	}
+
 	private async onCrdtTopicJoined(): Promise<void> {
 		// A join finally succeeded, so the plan-reason toasts are re-armed: if the
 		// backend starts refusing us again later, that is new information and the
@@ -3200,12 +3216,8 @@ export default class EngramSyncPlugin extends Plugin {
 				// topic join is silently a no-op, and CRDT updates go
 				// nowhere, so this.crdt must stay null: note edits then wait on disk.
 				//
-				// Graceful degradation: the CrdtManager and CrdtChannel are wired
-				// eagerly (so they're ready to handle frames), but `setCrdtManager`
-				// is deferred to `channel.onCrdtJoined` — only called once the
-				// server acknowledges the `crdt:` topic join. Against a non-CRDT
-				// backend the join errors out, onCrdtJoined never fires, and the
-				// SyncEngine's `this.crdt` stays null → note edits wait on disk.
+				// The docs are wired here, before any join (an offline start needs them),
+				// and unwired while the server refuses the topic (`setCrdtRefused`).
 				if (this.settings.vaultId) {
 					const dbPrefix = this.settings.vaultId;
 					// One-time schema upgrade: wipe v1 CRDT stores if needed.
@@ -3326,8 +3338,12 @@ export default class EngramSyncPlugin extends Plugin {
 							// on open, even for a brand-new never-pushed note.
 							resolveId: (path) => this.noteIdMap.getOrMint(path),
 							resolveExistingId: (path) => this.noteIdMap.get(path),
-							flushToDisk: (path, content) =>
-								this.syncEngine.flushReleased(path, content),
+							// Refused: the editor let go of the doc but stays open, and
+							// Obsidian saves it.
+							flushToDisk: async (path, content) => {
+								if (!this.crdtRefused)
+									await this.syncEngine.flushReleased(path, content);
+							},
 							isLoadUndecided: (id) => this.syncEngine.isLoadUndecided(id),
 							openUndecided: (id, editor) =>
 								this.syncEngine.openUndecided(id, editor),
@@ -3411,17 +3427,11 @@ export default class EngramSyncPlugin extends Plugin {
 							);
 						};
 					}
-					// Deferred activation: only engage CRDT routing in the SyncEngine
-					// after the server confirms the crdt: topic join. Against a non-CRDT
-					// backend this never fires and setCrdtManager stays null → every
-					// markdown save waits on disk.
 					channel.onCrdtJoined = () => {
 						this.syncEngine.setCrdtJoinRejected(null);
+						this.setCrdtRefused(false);
 						joinReporter.joined();
-						rlog().info(
-							"crdt",
-							"crdt: topic joined — activating CRDT routing in SyncEngine",
-						);
+						rlog().info("crdt", "crdt: topic joined");
 						// Advertise syncStep1 for the index doc HERE, not when the socket
 						// was assigned. `sendIndexCrdt` refuses until the crdt: topic join
 						// is acked, so connecting earlier guaranteed a refused frame (and
@@ -3499,8 +3509,8 @@ export default class EngramSyncPlugin extends Plugin {
 							await step("catch-up", () => this.onCrdtTopicJoined());
 						})();
 					};
-					// A refused crdt: join (a plan reason, a transient error, or this
-					// plugin being too old): nothing goes out, so the rooms go offline.
+					// A refused crdt: join: a plan reason, a transient error, or this
+					// plugin being too old.
 					channel.onCrdtJoinError = (reason, min) => {
 						joinReporter.rejected(reason, min);
 						// Tell the preview so it fails fast with the real reason.
@@ -3525,7 +3535,7 @@ export default class EngramSyncPlugin extends Plugin {
 								offersUpgrades(this.settings),
 							);
 						}
-						// The docs stay wired: edits wait there, as after a disconnect.
+						this.setCrdtRefused(true);
 						// Invalidate any handshake marks so a future re-join starts clean.
 						this.crdtManager?.clearSynced();
 						// Provider model: no crdt: topic → providers offline (buffer, don't send).

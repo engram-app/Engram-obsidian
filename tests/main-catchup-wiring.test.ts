@@ -174,7 +174,7 @@ function runConnectChannel(fakeThis: unknown): void {
 describe("the engine's document manager", () => {
 	// Without one the engine cannot see an edit that is only in a note's file, and
 	// an editor opened after an offline start wrote its old text over it (#869).
-	test("is there before the first join, and stays when that join fails", async () => {
+	test("is there before the first join and through a drop, not while a join is refused", async () => {
 		const fake = makeFakeThis(
 			() => Promise.resolve(),
 			() => Promise.resolve(0),
@@ -190,7 +190,13 @@ describe("the engine's document manager", () => {
 
 		fake.noteStream?.onStatusChange?.(false);
 		expect(ports.manager === manager).toBe(true);
-		(fake.noteStream as any).onCrdtJoinError("transient");
+		(fake.noteStream as any).onCrdtJoinError("read_only_vault");
+		expect(ports.manager).toBeNull();
+		// The socket drops and comes back: still refused, until a join works.
+		fake.noteStream?.onStatusChange?.(false);
+		fake.noteStream?.onStatusChange?.(true);
+		expect(ports.manager).toBeNull();
+		fake.noteStream?.onCrdtJoined?.();
 		expect(ports.manager === manager).toBe(true);
 	});
 });

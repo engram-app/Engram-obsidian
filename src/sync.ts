@@ -3034,9 +3034,8 @@ export class SyncEngine {
 	}
 
 	/** Optional level-triggered check: is the `crdt:` topic JOINED right now?
-	 *  The `crdt` manager latch above is edge-triggered (set on join via
-	 *  onCrdtJoined, cleared on disconnect), so it can go STALE — set, but the
-	 *  channel dead-but-set after an auth swap. pushFile consults this before
+	 *  The `crdt` manager says nothing about that: it is set before the first join
+	 *  and through a drop. pushFile consults this before
 	 *  claiming a CRDT push succeeded, so a stale latch falls back to the durable
 	 *  REST path instead of dropping the Y.Doc update into a channel the server no
 	 *  longer routes by join_ref (#915). Unset → treated as live (backward
@@ -4161,16 +4160,27 @@ export class SyncEngine {
 		if (!file || !this.crdt) return null;
 		// Asked before a save of the editor can record a text the doc lacks.
 		const read = this.app.vault.cachedRead(file);
-		const recorded = this.syncState.get(this.rowPathOf(file, noteId))?.hash;
+		let recorded = this.syncState.get(this.rowPathOf(file, noteId))?.hash;
 		const disk = await read;
+		// Loading a doc whose store lost its last write clears that hash.
+		if (this.syncState.get(this.rowPathOf(file, noteId))?.unconfirmed) {
+			await this.crdt.hasHistory?.(noteId);
+			recorded = this.syncState.get(this.rowPathOf(file, noteId))?.hash;
+		}
 		const at = this.rowPathOf(file, noteId);
 		// No row: nothing tells an edit from a first sync. A row with hash 0 is no
 		// such case (`needsColdReconcile`): its file may well hold an edit.
 		if (disk.trim() === "" || recorded === undefined || recorded === fnv1a(disk)) return null;
 		if (this.isLoadUndecided(noteId)) return null;
 		if (await this.isKeptElsewhere(noteId, disk)) return null;
-		// The first load merges the file itself (`resolveDriftOnLoad`).
-		if (!(await this.crdt.hadHistory(noteId))) return null;
+		// The first load merges the file itself (`resolveDriftOnLoad`), but not text
+		// the doc once had and lost.
+		if (!(await this.crdt.hadHistory(noteId))) {
+			if ((this.crdt.lostTextBase?.(noteId) ?? null) === null) return null;
+			return (await this.keepConflictCopy(at, disk, "the note's doc lost this text"))
+				? disk
+				: false;
+		}
 		// It waits no longer. What the server sends now meets it in the doc, and is
 		// checked there (`EarlyEdits`).
 		const staged = this.pendingConvergence.get(noteId);
@@ -4232,7 +4242,6 @@ export class SyncEngine {
 	private async queueEditIfOffline(file: TFile, noteId: string): Promise<void> {
 		if (this.crdtLive?.() ?? true) return;
 		await this.enqueueCrdtEdit(file, noteId);
-		void this.flushQueue();
 	}
 
 	/** Why the doc behind `noteId` cannot authorize blanking a non-empty file,
@@ -7218,7 +7227,9 @@ export class SyncEngine {
 		//   they agree again and vault A's Yjs bytes land in vault B's note of
 		//   the same id. note_ids are unique only WITHIN a vault.
 		//
-		// NOT a socket drop or a refused join. Those deliberately RETAIN the
+		// - A REFUSED JOIN, which unwires the docs (`setCrdtRefused` in main.ts).
+		//
+		// NOT a socket drop. That deliberately RETAINS the
 		// manager so edits keep accumulating in the Y.Doc and IndexedDB, and the
 		// reconnect handshake carries them up. The fence must not fire there,
 		// and does not, because `this.crdt` is untouched.
