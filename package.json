@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build:wasm": "bash scripts/build-wasm.sh",
-    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "typecheck": "tsc -noEmit -skipLibCheck",
+    "build": "bun run typecheck && node esbuild.config.mjs production",
     "test": "bun test",
     "i18n:translate": "bun scripts/i18n-translate.ts",
     "test:coverage": "bun test --coverage",

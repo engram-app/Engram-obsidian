@@ -28,7 +28,7 @@ bun run build                   # tsc check + esbuild -> main.js
 bun run dev                     # watch mode
 ```
 
-These run only in CI, so run the relevant ones before pushing: `./node_modules/.bin/biome ci` (not `check`, not `bunx biome`: wrong version), `bun run lint:obsidian`, `bun run lint:css` (stylelint, pre-commit skips it), `bun run build`.
+The pre-push hook runs related tests, Biome, `bun run typecheck`, stylelint and the Obsidian lint rules on the pushed files. CI also runs the full suite, `bun run lint:obsidian` on the whole project and `bun run build`. By hand, use `./node_modules/.bin/biome` (not `bunx biome`: wrong version).
 
 ## Hard rules
 
