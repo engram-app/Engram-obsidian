@@ -4607,24 +4607,9 @@ export class SyncEngine {
 	}
 
 	/** An edit made while the app was closed, found at startup. In the note's
-	 *  lane, so it never interleaves with a fan-out or a push.
-	 *  `docs`: the manager is ours only from the first join on. Before that the
-	 *  doc takes the edit in and the row stays as it is: nobody could mark it
-	 *  unconfirmed, so a recorded baseline would read as synced. The file still
-	 *  reads as edited, and the join's push settles it. */
-	foldColdEdit(
-		file: TFile,
-		noteId: string,
-		disk: string,
-		docs: Pick<ProviderRegistry, "applyLocalEdit">,
-	): Promise<string | null> {
-		return this.serial.run(noteId, () =>
-			this.crdt
-				? this.foldAndQueue(file, noteId, disk)
-				: docs.applyLocalEdit(noteId, disk, undefined, () =>
-						this.readWithBaseline(file, noteId),
-					),
-		);
+	 *  lane, so it never interleaves with a fan-out or a push. */
+	foldColdEdit(file: TFile, noteId: string, disk: string): Promise<string | null> {
+		return this.serial.run(noteId, () => this.foldAndQueue(file, noteId, disk));
 	}
 
 	/** Capture an un-pushed on-disk edit into the Y.Doc BEFORE a fanned-out or
@@ -7232,13 +7217,8 @@ export class SyncEngine {
 		//   settings vault) read LIVE at call time, so once the switch completes
 		//   they agree again and vault A's Yjs bytes land in vault B's note of
 		//   the same id. note_ids are unique only WITHIN a vault.
-		// - A DOWNGRADE TO THE LEGACY PATH: a disconnect BEFORE the `crdt:` join,
-		//   or a join the server refuses — including a REJOIN refused after an
-		//   earlier successful one, which force-resets `crdtEverJoined`. Both
-		//   null the manager, and sending into one that is gone is not a
-		//   delivery — the room handshake this falls back to re-resolves the doc.
 		//
-		// NOT a plain post-join socket drop. That deliberately RETAINS the
+		// NOT a socket drop or a refused join. Those deliberately RETAIN the
 		// manager so edits keep accumulating in the Y.Doc and IndexedDB, and the
 		// reconnect handshake carries them up. The fence must not fire there,
 		// and does not, because `this.crdt` is untouched.

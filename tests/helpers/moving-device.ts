@@ -461,8 +461,7 @@ export async function movingDevice(
 		now: () => Date.now(),
 	});
 	engine.setDeviceId("me");
-	// As in main.ts: the engine gets it at the first join.
-	if (net.up) engine.setCrdtManager(reg);
+	engine.setCrdtManager(reg);
 	engine.setCrdtEnrollment(wiring.enrollment);
 	engine.setNoteIdMap(map);
 	engine.setLiveBoundCheck((p: string) => live.isBound(p));
@@ -542,7 +541,6 @@ export async function movingDevice(
 			return;
 		}
 		// The order main.ts runs at a join.
-		engine.setCrdtManager(reg);
 		engine.reopenRoomsOnRejoin(open);
 		reg.setConnected(true);
 		await engine.folderOps.onReconnect();
@@ -618,7 +616,7 @@ export async function movingDevice(
 							getText: (id) => reg.getText(id),
 							projectedText: (id) => reg.projectedText(id),
 							applyLocalEdit: (id, disk) =>
-								engine.foldColdEdit(file(path) as TFile, id, disk, reg),
+								engine.foldColdEdit(file(path) as TFile, id, disk),
 						},
 						() => {},
 					);

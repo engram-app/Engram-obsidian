@@ -98,7 +98,6 @@ function makeFakeThis(catchup: () => Promise<void>, pull: () => Promise<number>,
 		// Recently reconciled (now) by default: throttle window closed, so the
 		// manifest-reconcile branch is skipped unless a test opens it explicitly.
 		lastMapReconcileAt: opts?.lastMapReconcileAt ?? Date.now(),
-		crdtEverJoined: false,
 		crdtManager: null,
 		crdtEnrollment: undefined,
 		crdtWiring: undefined,
@@ -171,6 +170,30 @@ function runConnectChannel(fakeThis: unknown): void {
 		}
 	).connectChannel.call(fakeThis as never, 0, 0);
 }
+
+describe("the engine's document manager", () => {
+	// Without one the engine cannot see an edit that is only in a note's file, and
+	// an editor opened after an offline start wrote its old text over it (#869).
+	test("is there before the first join, and stays when that join fails", async () => {
+		const fake = makeFakeThis(
+			() => Promise.resolve(),
+			() => Promise.resolve(0),
+		);
+		const ports: { manager?: unknown } = {};
+		fake.syncEngine.setCrdtPorts = ((patch: object) => void Object.assign(ports, patch)) as any;
+		runConnectChannel(fake);
+		await flushMicrotasks();
+		await flushMicrotasks();
+		const manager = (fake as any).crdtManager;
+		expect(manager).toBeTruthy();
+		expect(ports.manager === manager).toBe(true);
+
+		fake.noteStream?.onStatusChange?.(false);
+		expect(ports.manager === manager).toBe(true);
+		(fake.noteStream as any).onCrdtJoinError("transient");
+		expect(ports.manager === manager).toBe(true);
+	});
+});
 
 describe("connectChannel reconnect catch-up", () => {
 	test("catch-up is deferred to onCrdtJoined, not fired on the sync-topic ack", async () => {

@@ -519,10 +519,7 @@ export class NoteChannel {
 	 *  if absent). `min` is the server's minimum supported proto version, present
 	 *  only when `reason === "crdt_proto_too_old"`.
 	 *
-	 *  In main.ts, wire this to reset `crdtEverJoined = false` and call
-	 *  `setCrdtManager(null)` so that a failed rejoin (e.g. backend downgrade or
-	 *  transient error after a previously successful join) leaves
-	 *  edits on disk rather than silently dropping them into a dead transport. */
+	 *  main.ts takes the rooms offline; edits wait in the docs for a join. */
 	onCrdtJoinError: ((reason: string | undefined, min?: number) => void) | null = null;
 	/** Server-pushed Yjs update for a note, fanned out over the per-vault
 	 *  `sync:{userId}:{vaultId}` topic regardless of CRDT-room enrollment
@@ -1807,10 +1804,7 @@ export class NoteChannel {
 							// that only informs is worth less than the sync that recovers.
 							this.ws?.close();
 						}
-						// Fire onCrdtJoinError so main.ts can unwire CRDT if its
-						// routing was previously active (the T4 folded finding: a REJOIN
-						// error while crdtEverJoined=true would otherwise leave routing
-						// active on a dead transport — every md edit silently dropped).
+						// main.ts takes the rooms offline: no frame may go to a dead topic.
 						this.onCrdtJoinError?.(reason, min);
 					} else {
 						// Per-message error reply (e.g. "rate_limited" or "frame_too_large"

@@ -825,13 +825,12 @@ describe("Graceful degradation: setCrdtManager deferred to onCrdtJoined", () => 
 
 // ---------------------------------------------------------------------------
 // Task 7 (Part A — T4 folded finding): onCrdtJoinError callback
-// A crdt: topic REJOIN error while crdtEverJoined=true must degrade to legacy.
-// The callback fires for any error reply on the crdt: topic, so main.ts can
-// reset crdtEverJoined + setCrdtManager(null) + clearSynced().
+// The callback fires for an error reply to the crdt: join, so main.ts can take
+// the rooms offline. The docs stay wired: edits wait there for a join.
 // ---------------------------------------------------------------------------
 
 describe("onCrdtJoinError: crdt join error fires callback with reason", () => {
-	// main.ts wires onCrdtJoinError to reset crdtEverJoined, setCrdtManager(null), clearSynced(),
+	// main.ts wires onCrdtJoinError to clearSynced(), setConnected(false)
 	// and crdtEnrollment.resetAll(). This last step is critical: a later same-socket rejoin must
 	// re-fire STEP1s; resetAll clears the once-per-session guard so enrollment can re-enroll paths
 	// that were previously marked as synced. Unit testing of this logic is via channel.ts tests below;

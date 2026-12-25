@@ -244,7 +244,7 @@ export async function device(
 				{
 					getText: (i) => reg.getText(i),
 					projectedText: (i) => reg.projectedText(i),
-					applyLocalEdit: (i, text) => engine.foldColdEdit(file, i, text, reg),
+					applyLocalEdit: (i, text) => engine.foldColdEdit(file, i, text),
 				},
 				() => {},
 			);

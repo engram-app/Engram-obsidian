@@ -283,7 +283,7 @@ function start(server: Server, kept: Kept, prefix: string, wait: () => number, u
 		}),
 		now: () => Date.now(),
 	});
-	// main.ts hands the manager over at the first join, not before.
+	engine.setCrdtManager(reg);
 	engine.setNoteIdMap(map);
 	engine.setLiveBoundCheck(() => false);
 	engine.setCrdtLiveCheck(() => life.up);
@@ -327,7 +327,6 @@ function start(server: Server, kept: Kept, prefix: string, wait: () => number, u
 	/** The crdt topic is joined: the order of main.ts. */
 	const join = async () => {
 		life.up = true;
-		engine.setCrdtManager(reg);
 		index.connect();
 		engine.reopenRoomsOnRejoin([]);
 		reg.setConnected(true);
@@ -362,7 +361,7 @@ function start(server: Server, kept: Kept, prefix: string, wait: () => number, u
 							projectedText: (i) => reg.projectedText(i),
 							applyLocalEdit: (i, text, _h, again) =>
 								fold
-									? fold(file, i, text, reg)
+									? fold(file, i, text)
 									: reg.applyLocalEdit(i, text, undefined, again),
 						},
 						() => {},

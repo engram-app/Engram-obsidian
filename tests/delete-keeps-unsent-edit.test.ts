@@ -71,7 +71,7 @@ test("a rename moved the row first: an edit of the file is recorded on that row"
 	d.save(path, EDITED, false);
 	d.map.rename(path, later);
 	d.engine.renamePath(path, later, "remote");
-	await d.engine.foldColdEdit(file, note.id, EDITED, d.reg);
+	await d.engine.foldColdEdit(file, note.id, EDITED);
 	const { syncState } = d.engine;
 	const drifted = d.engine.needsColdReconcile(later, EDITED);
 	const old = syncState.has(path);
@@ -84,22 +84,4 @@ test("a rename moved the row first: an edit of the file is recorded on that row"
 		drifted: false,
 		unconfirmed: true,
 	});
-});
-
-test("a restart with no connection: the startup check takes the edit in, and the row does not read as synced", async () => {
-	const path = "dir/a.md";
-	const server = makeServer("cold", { [path]: BASE });
-	const d = await movingDevice(server, () => 3);
-	const note = [...server.notes.values()][0]!;
-	await d.connect(false);
-	d.engine.setCrdtPorts({ manager: null }); // main.ts hands it over at the first join
-	d.save(path, EDITED, false);
-	await d.startupCheck();
-	const taken = await d.reg.projectedText(note.id);
-	const edited = d.engine.needsColdReconcile(path, EDITED);
-	await d.connect(true);
-	await tick(100);
-	const after = server.text(note);
-	await d.end();
-	expect({ taken, edited, after }).toEqual({ taken: EDITED, edited: true, after: EDITED });
 });
