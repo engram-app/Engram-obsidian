@@ -7,6 +7,9 @@
  * delete misses, the entry survives a successful 200 replay, flushed++ keeps
  * drainUntilStable looping, and the whole vault is re-POSTed forever.
  * Expected: each queued note is replayed once. Fails before the fix.
+ *
+ * `.txt` paths: a markdown or canvas note is replayed over the live channel
+ * (queue-replay-over-channel.test.ts); these tests are about the HTTP drain.
  */
 import { afterEach, expect, mock, test } from "bun:test";
 import "fake-indexeddb/auto";
@@ -23,7 +26,7 @@ afterEach(async () => {
 });
 
 test("a vaultId-less legacy note entry is replayed once, not forever", async () => {
-	const paths = Array.from({ length: N }, (_, i) => `Notes/n${i}.md`);
+	const paths = Array.from({ length: N }, (_, i) => `Notes/n${i}.txt`);
 	const files = new Map(paths.map((p) => [p, new TFile(p, 1000)]));
 	let posts = 0;
 	const api = {
@@ -125,26 +128,26 @@ test("empty queue: flush is a no-op", async () => {
 });
 
 test("stamped and vault-less entries both drain once", async () => {
-	const { engine, api } = build(["a.md", "b.md"], async (p: string) => ok(p)());
-	engine.queue.load([entry("a.md", "v1"), entry("b.md")]);
+	const { engine, api } = build(["a.txt", "b.txt"], async (p: string) => ok(p)());
+	engine.queue.load([entry("a.txt", "v1"), entry("b.txt")]);
 	await engine.flushQueue();
 	expect((api.pushNote as any).mock.calls.length).toBe(2);
 	expect(engine.queue.size).toBe(0);
 });
 
 test("a failing push stays queued and is not retried in a tight loop", async () => {
-	const { engine, api } = build(["a.md"], async () => {
+	const { engine, api } = build(["a.txt"], async () => {
 		throw new Error("boom");
 	});
-	engine.queue.load([entry("a.md")]);
+	engine.queue.load([entry("a.txt")]);
 	await engine.flushQueue();
 	expect(engine.queue.size).toBe(1);
 	expect((api.pushNote as any).mock.calls.length).toBeLessThanOrEqual(2);
 });
 
 test("persistence round trip of a vault-less entry still drains", async () => {
-	const { engine } = build(["a.md"], async (p: string) => ok(p)());
-	engine.queue.load([entry("a.md")]);
+	const { engine } = build(["a.txt"], async (p: string) => ok(p)());
+	engine.queue.load([entry("a.txt")]);
 	const saved = JSON.parse(JSON.stringify(engine.queue.persistable()));
 	engine.queue.load(saved);
 	await engine.flushQueue();
@@ -221,8 +224,8 @@ test("M1: a settled CRDT delivery leaves the queue, so it is not re-nudged", asy
 });
 
 test("legacy vault-less data.json round trip keeps one entry per path and drains", async () => {
-	const { engine, api } = build(["a.md"], async (p: string) => ok(p)());
-	const legacy = JSON.parse(JSON.stringify([entry("a.md")]));
+	const { engine, api } = build(["a.txt"], async (p: string) => ok(p)());
+	const legacy = JSON.parse(JSON.stringify([entry("a.txt")]));
 	engine.queue.load(legacy);
 	const saved = JSON.parse(JSON.stringify(engine.queue.persistable()));
 	expect(saved[0].vaultId).toBe("v1");
@@ -235,7 +238,7 @@ test("legacy vault-less data.json round trip keeps one entry per path and drains
 
 // ---- delta check: link AFTER load, same-ms edit ----
 test("queue loaded while unlinked, then linked: exactly one POST per note, queue empties", async () => {
-	const paths = Array.from({ length: 5 }, (_, i) => `n${i}.md`);
+	const paths = Array.from({ length: 5 }, (_, i) => `n${i}.txt`);
 	let posts = 0;
 	const { engine } = build(paths, async (p: string) => {
 		if (++posts > 50) throw new Error("loop guard");
@@ -288,55 +291,55 @@ test("a backoff re-enqueue keeps its generation, so the replay's dequeue still r
 // ---- spam minimisation: identical-push skip, retry-after, pass cap ----
 test("identical content is not POSTed twice; changed content is", async () => {
 	let body = "same";
-	const { engine, api } = build(["a.md"], async (p: string) => ok(p)());
+	const { engine, api } = build(["a.txt"], async (p: string) => ok(p)());
 	(engine as any).app.vault.cachedRead = mock(async () => body);
-	engine.queue.load([entry("a.md")]);
+	engine.queue.load([entry("a.txt")]);
 	await engine.flushQueue();
 	expect((api.pushNote as any).mock.calls.length).toBe(1);
-	engine.queue.load([{ ...entry("a.md"), timestamp: 2 }]);
+	engine.queue.load([{ ...entry("a.txt"), timestamp: 2 }]);
 	await engine.flushQueue();
 	expect((api.pushNote as any).mock.calls.length).toBe(1); // identical: zero POSTs
 	expect(engine.queue.size).toBe(0);
 	body = "changed";
-	engine.queue.load([{ ...entry("a.md"), timestamp: 3 }]);
+	engine.queue.load([{ ...entry("a.txt"), timestamp: 3 }]);
 	await engine.flushQueue();
 	expect((api.pushNote as any).mock.calls.length).toBe(2);
 });
 
 test("a failed push is not recorded: the retry still POSTs", async () => {
 	let fail = true;
-	const { engine, api } = build(["a.md"], async (p: string) => {
+	const { engine, api } = build(["a.txt"], async (p: string) => {
 		if (fail) throw new Error("boom");
 		return ok(p)();
 	});
-	engine.queue.load([entry("a.md")]);
+	engine.queue.load([entry("a.txt")]);
 	await engine.flushQueue();
 	fail = false;
-	engine.queue.load([{ ...entry("a.md"), timestamp: 2 }]);
+	engine.queue.load([{ ...entry("a.txt"), timestamp: 2 }]);
 	await engine.flushQueue();
 	expect(engine.queue.size).toBe(0);
 	expect((api.pushNote as any).mock.calls.length).toBe(2);
 });
 
 test("a stuck entry is bounded by the drain pass cap", async () => {
-	const { engine, api } = build(["a.md"], async (p: string) => ok(p)());
+	const { engine, api } = build(["a.txt"], async (p: string) => ok(p)());
 	// Simulate an unforeseen dequeue miss: the entry never leaves the queue.
 	(engine.queue as any).dequeue = async () => {};
 	(engine.queue as any).has = () => false; // and the progress check is fooled too
-	engine.queue.load([entry("a.md")]);
+	engine.queue.load([entry("a.txt")]);
 	await engine.flushQueue();
 	expect((api.pushNote as any).mock.calls.length).toBeLessThanOrEqual(MAX_DRAIN_PASSES);
 });
 
 test("a forced entry replays even when disk equals the synced hash; a non-forced one does not", async () => {
-	const { engine, api } = build(["a.md"], async (p: string) => ok(p)());
-	engine.queue.load([entry("a.md")]);
+	const { engine, api } = build(["a.txt"], async (p: string) => ok(p)());
+	engine.queue.load([entry("a.txt")]);
 	await engine.flushQueue();
 	expect((api.pushNote as any).mock.calls.length).toBe(1);
-	engine.queue.load([{ ...entry("a.md"), timestamp: 2 }]);
+	engine.queue.load([{ ...entry("a.txt"), timestamp: 2 }]);
 	await engine.flushQueue();
 	expect((api.pushNote as any).mock.calls.length).toBe(1); // non-forced: zero POSTs
-	engine.queue.load([{ ...entry("a.md"), timestamp: 3, forced: true }]);
+	engine.queue.load([{ ...entry("a.txt"), timestamp: 3, forced: true }]);
 	await engine.flushQueue();
 	expect((api.pushNote as any).mock.calls.length).toBe(2); // forced repair POSTs once
 	expect(engine.queue.size).toBe(0);
