@@ -45,7 +45,8 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 | Delete in the feed or live, note missing from the manifest | Yes, `keepUnconfirmedText`. An edit already merged into the doc also counts until the server has confirmed it (`unconfirmed` on the row, cleared only by `settleRow`): the row is at its baseline then. A file with no row, because renames crossed, is compared with the merge base (`offBase`). A save after that question gets its own copy for the two deletes (`readBeforeDelete`); for the manifest it does not, as before #835 |
 | `putAwayOldCopy`, `sweepPendingOrphans` (old copy of a moved note) | They ask `keepText`: is this text synced, or in the note? If not, a copy. `trashKeeping` rereads the file, again after each copy, until it stays the same. Only a save during the trash call itself is missed; it is in the trash |
 | `resolveStuckMove` | No need: it always makes a copy when the texts differ |
-| `moveIfIdRelocated`, fallback after a failed rename | Asks `keepText`, but after the trash. A save in between is lost, as before #835 |
+| `moveIfIdRelocated`, fallback after a failed rename | Yes, `putAwayOldCopy`: the text is safe first, then the trash. No copy possible: the file stays as a stuck move. First the move is tried again when the note was renamed again meanwhile (its first target folder can be gone), #868 |
+| `pushFile` of a file whose rename still runs | It pushes to the note the file belongs to (`noteOnItsWay`), never to a new id. A new id made a second note, then a second file, and this one was trashed as an old copy (#868) |
 | `pushFile`, server says `recently_deleted` | Yes, `keepUnconfirmedText` (#818) |
 | Wipe before a full pull | No: the user chose it |
 | `renamePath`, `rekeyMoved` | No need: the row moves with its baseline and `unconfirmed`. The caller lets a running write end first (`moveIfIdRelocated`), or the write follows its file |
