@@ -27,9 +27,13 @@ export const MINE = "folder note mine LOCAL";
 export const THEIRS = "folder note theirs LOCAL";
 export const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const registries: ProviderRegistry[] = [];
+const open: { reg: ProviderRegistry; engine: SyncEngine }[] = [];
+// The engine too, or its timers open rooms in whichever test file runs next.
 afterEach(async () => {
-	for (const reg of registries.splice(0)) await reg.destroyAll();
+	for (const { reg, engine } of open.splice(0)) {
+		engine.destroy();
+		await reg.destroyAll();
+	}
 });
 
 let runs = 0;
@@ -173,7 +177,7 @@ export async function device(
 		},
 	} as any);
 	const reg = wiring.manager as ProviderRegistry;
-	registries.push(reg);
+	open.push({ reg, engine });
 	engine.setCrdtManager(reg);
 	engine.setCrdtEnrollment(wiring.enrollment);
 	engine.setNoteIdMap(map);

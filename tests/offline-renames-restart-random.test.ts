@@ -400,6 +400,8 @@ function start(server: Server, kept: Kept, prefix: string, wait: () => number, u
 			};
 			life.over = true;
 			server.onIndex = () => {};
+			// Or its timers open rooms in whichever test file runs next.
+			engine.destroy();
 			await reg.destroyAll();
 			return next;
 		},
