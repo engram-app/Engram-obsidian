@@ -1450,8 +1450,11 @@ export class ProviderRegistry {
 			return;
 		}
 		e.mergeBaseTouched = true;
-		// A real base supersedes any invalidation asked for before it.
-		if (text !== null) this.pendingInvalidation.delete(noteId);
+		if (text !== null) {
+			// A real base supersedes any invalidation asked for before it.
+			this.pendingInvalidation.delete(noteId);
+			e.filledByServer = false; // the file has that text now
+		}
 		const wasInvalid = e.mergeBaseInvalid;
 		// A cleared base stays invalid; only a real base lifts it.
 		if (text !== null) e.mergeBaseInvalid = false;
