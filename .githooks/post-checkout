@@ -16,8 +16,8 @@ set -euo pipefail
 
 [ "${3:-0}" = "1" ] || exit 0
 
-GIT_COMMON_DIR=$(git rev-parse --git-common-dir)
-CANONICAL=$(cd "$(dirname "$GIT_COMMON_DIR")" && pwd)
+. "$(dirname "$0")/main-checkout.sh"
+CANONICAL=$main_checkout
 THIS_DIR=$(git rev-parse --show-toplevel)
 
 [ "$CANONICAL" = "$THIS_DIR" ] && exit 0
@@ -34,7 +34,10 @@ link_if_missing() {
     echo "post-checkout: hardlinked $rel from $CANONICAL"
     linked=1
   else
-    echo "post-checkout: skipped $rel (cp -al failed — likely cross-filesystem)" >&2
+    # cp leaves an empty tree behind, which would pass for an installed one.
+    rm -rf "$dst"
+    echo "post-checkout: could not hardlink $rel (another filesystem?), installing it" >&2
+    linked=1
   fi
 }
 

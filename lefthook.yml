@@ -54,13 +54,16 @@ pre-commit:
 # reads the rest.
 pre-push:
   parallel: true
+  # CI runs these itself, and its tag pushes must not repeat them.
+  skip:
+    - run: test -n "${CI:-}" || test ! -d node_modules/.bin
+  # lefthook skips a job when every pushed file was deleted, and a deletion can
+  # break types and tests. `files` gives those two a file that always exists.
   jobs:
     - name: tests
+      files: echo package.json
       run: |
-        if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
-          exit 0
-        fi
-
+        true {files}
         # Fast path: skip the tests if no test-affecting files changed vs
         # origin/main. Doc-only / YAML-only PRs finish the hook in seconds
         # instead of ~8s of jest warm-up + run. (No version-bump gate: under
@@ -100,15 +103,15 @@ pre-push:
 
     - name: biome
       glob: "{src,tests}/**/*.ts"
-      run: nice -n 19 bunx biome check {push_files}
+      run: nice -n 19 ./node_modules/.bin/biome check {push_files}
 
     - name: types
-      glob: "{src/**/*.ts,package.json,bun.lock,tsconfig*.json}"
-      run: nice -n 19 bunx tsc -noEmit -skipLibCheck
+      files: git diff --name-only --no-renames origin/main...HEAD | grep -qE '\.ts$|^(package|tsconfig[^/]*)\.json$|^bun\.lock$' && echo package.json || true
+      run: "true {files} && nice -n 19 bun run typecheck"
 
     - name: obsidian-rules
       glob: "src/**/*.ts"
-      run: nice -n 19 bunx eslint --max-warnings 0 {push_files}
+      run: nice -n 19 ./node_modules/.bin/eslint --max-warnings 0 {push_files}
 
     - name: css
       glob: "styles.css"

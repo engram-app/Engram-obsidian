@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
 	chmodSync,
 	cpSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -17,7 +18,11 @@ const root = join(import.meta.dir, "..");
 describe("lefthook in a worktree with nothing installed", () => {
 	let dir = "";
 	const run = (cwd: string, ...cmd: string[]) => {
-		const env: Record<string, string | undefined> = { ...process.env, LEFTHOOK_BIN: "" };
+		const env: Record<string, string | undefined> = {
+			...process.env,
+			LEFTHOOK_BIN: "",
+			CI: "",
+		};
 		for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
 		const { exitCode, stdout, stderr } = Bun.spawnSync(cmd, { cwd, env });
 		if (exitCode !== 0) throw new Error(`${stdout}${stderr}`);
@@ -42,7 +47,7 @@ describe("lefthook in a worktree with nothing installed", () => {
 			"-c",
 			"core.hooksPath=/dev/null",
 		];
-		run(main, "git", "init", "-q");
+		run(main, "git", "init", "-q", "-b", "main");
 		run(main, ...git, "add", "-A");
 		run(main, ...git, "commit", "-qm", "base");
 		const arch = process.arch === "x64" ? "x64" : "arm64";
@@ -76,5 +81,66 @@ describe("lefthook in a worktree with nothing installed", () => {
 		expect(run(repo, join(root, "node_modules/.bin/lefthook"), "run", "probe")).toContain(
 			"src/top.ts",
 		);
+	});
+
+	test("type-checks a push that only deletes files", () => {
+		const repo = join(dir, "main");
+		const g = (...args: string[]) =>
+			run(
+				repo,
+				"git",
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@example.com",
+				"-c",
+				"commit.gpgsign=false",
+				"-c",
+				"core.hooksPath=/dev/null",
+				...args,
+			);
+		cpSync(join(root, "lefthook.yml"), join(repo, "lefthook.yml"));
+		writeFileSync(join(repo, "src/gone.ts"), "");
+		writeFileSync(join(repo, "package.json"), '{"scripts":{"typecheck":"tsc"}}');
+		g("add", "-A");
+		g("commit", "-qm", "add");
+		run(dir, "git", "init", "-q", "--bare", join(dir, "remote.git"));
+		g("remote", "add", "origin", join(dir, "remote.git"));
+		g("push", "-q", "-u", "origin", "HEAD");
+		g("rm", "-q", "src/gone.ts");
+		g("commit", "-qm", "delete");
+		mkdirSync(join(repo, "node_modules/.bin"), { recursive: true });
+		writeFileSync(join(repo, "node_modules/.bin/tsc"), "#!/bin/sh\necho types-ran\n");
+		chmodSync(join(repo, "node_modules/.bin/tsc"), 0o755);
+		const out = run(
+			repo,
+			"env",
+			"LEFTHOOK_EXCLUDE=tests",
+			join(root, "node_modules/.bin/lefthook"),
+			"run",
+			"pre-push",
+		);
+		expect(out).toContain("types-ran");
+	});
+
+	test("leaves no empty node_modules when it cannot be hardlinked", () => {
+		const wt = join(dir, "wt");
+		rmSync(join(wt, "node_modules"), { recursive: true, force: true });
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(join(bin, "cp"), '#!/bin/sh\nmkdir -p "$3"\nexit 1\n');
+		writeFileSync(join(bin, "bun"), "#!/bin/sh\nexit 1\n");
+		for (const name of ["cp", "bun"]) chmodSync(join(bin, name), 0o755);
+		run(
+			wt,
+			"env",
+			`PATH=${bin}:${process.env.PATH}`,
+			"bash",
+			".githooks/post-checkout",
+			"0",
+			"0",
+			"1",
+		);
+		expect(existsSync(join(wt, "node_modules"))).toBe(false);
 	});
 });
