@@ -45,10 +45,13 @@ export type FrameKind = "handshake" | "op";
 /** Transport: hand a base64 y-protocols frame to the wire. Returns false when
  *  the frame could NOT be delivered (socket not joined) so the provider holds it
  *  and flushes on reconnect — a connected-gated buffer. */
-export type ProviderSend = (frame: string, kind: FrameKind) => boolean;
+export type ProviderSend = (frame: string, kind: FrameKind, era: number) => boolean;
 
 export interface NoteProviderOpts {
 	send?: ProviderSend;
+	/** Read when a frame is MADE and handed back to `send` with it, however long
+	 *  it was buffered: which confirmed state its edit came after. */
+	era?: () => number;
 	/** Fired the first time an inbound syncStep2 lands (the `synced` transition)
 	 *  — op-level proof the doc holds the peer's content. */
 	onSynced?: () => void;
@@ -90,12 +93,14 @@ export class NoteProvider {
 	 *  keeps its own kind: a buffered frame must be re-offered under the SAME
 	 *  classification it was produced with, or the flush would re-gate a
 	 *  handshake reply as an op and strand it in the buffer forever. */
-	private readonly buffer: { frame: string; kind: FrameKind }[] = [];
+	private readonly buffer: { frame: string; kind: FrameKind; era: number }[] = [];
+	private readonly era: () => number;
 	private readonly updateHandler: (update: Uint8Array, origin: unknown) => void;
 
 	constructor(doc: Y.Doc, opts: NoteProviderOpts = {}) {
 		this.doc = doc;
 		this.send = opts.send ?? (() => false);
+		this.era = opts.era ?? (() => 0);
 		this.onSynced = opts.onSynced;
 		this.active = !opts.deferActivation;
 		// Update handler: a LOCAL edit (origin !== this) becomes a sync
@@ -167,9 +172,10 @@ export class NoteProvider {
 	/** Broadcast a frame: send now if connected, else buffer for the next reopen
 	 *  flush. A refused send (transport down mid-flight) also buffers. */
 	private broadcast(frame: string, kind: FrameKind): void {
-		const sent = this.connected && this.send(frame, kind);
+		const era = this.era();
+		const sent = this.connected && this.send(frame, kind, era);
 		if (sent) return;
-		this.buffer.push({ frame, kind });
+		this.buffer.push({ frame, kind, era });
 	}
 
 	/** Put a frame BACK in the offline buffer without sending it.
@@ -180,7 +186,7 @@ export class NoteProvider {
 	 *  now — a refusal is usually a rate limit, and re-sending into one is how the
 	 *  2026-07 re-handshake storm worked. It rides the next connect flush instead. */
 	requeue(frame: string, kind: FrameKind): void {
-		this.buffer.push({ frame, kind });
+		this.buffer.push({ frame, kind, era: this.era() });
 	}
 
 	/** (Re)connect the transport. */
@@ -228,7 +234,7 @@ export class NoteProvider {
 		// pins the doc resident via isFullySynced/closeDoc).
 		const pending = this.buffer.splice(0);
 		for (const held of pending) {
-			if (!this.send(held.frame, held.kind)) this.buffer.push(held);
+			if (!this.send(held.frame, held.kind, held.era)) this.buffer.push(held);
 		}
 	}
 
@@ -243,7 +249,7 @@ export class NoteProvider {
 		const encoder = encoding.createEncoder();
 		encoding.writeVarUint(encoder, MESSAGE_SYNC);
 		syncProtocol.writeSyncStep1(encoder, this.doc);
-		if (this.send(toB64(encoding.toUint8Array(encoder)), "handshake")) {
+		if (this.send(toB64(encoding.toUint8Array(encoder)), "handshake", this.era())) {
 			this.peerStep1sOwed++;
 		}
 	}

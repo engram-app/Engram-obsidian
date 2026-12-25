@@ -16,7 +16,7 @@
 //   - the four vault events -> engine methods                  (main.ts:575-627, 851-857)
 //   - connectChannel's order: getMe -> new NoteChannel -> onEvent/onStatusChange
 //       -> setCrdtCreate/Batch/Delete/CatchupSince -> createCrdtWiring +
-//       setCrdtEnrollment + channel.onCrdt* handlers + onCrdtJoined(setCrdtManager)
+//       setCrdtEnrollment + channel.onCrdt* handlers + setCrdtManager when the docs are created
 //       -> channel.connect()                                   (main.ts:1666-2013)
 //
 // WHAT IS OMITTED (control plane, NOT the wiring order this task guards):
@@ -516,15 +516,11 @@ export class Replica {
 			void engine.handleStreamEvent(event); // main.ts:1710-1712
 		};
 
-		let crdtEverJoined = false;
 		channel.onStatusChange = (connected) => {
 			engine.folderOps.onSyncStatus(connected); // main.ts onStatusChange
 			if (connected) {
 				engine.clearConfirmedNoteIds(); // main.ts:1734
-			} else if (!crdtEverJoined) {
-				engine.setCrdtManager(null); // main.ts:1757-1758
-			}
-			if (!connected) {
+			} else {
 				manager.clearSynced(); // main.ts:1776
 				manager.setConnected(false); // Provider model: buffer offline, don't send on a dead socket
 			}
@@ -566,7 +562,8 @@ export class Replica {
 		const wiring = createCrdtWiring({
 			noteIdMap,
 			syncEngine: engine,
-			sendCrdt: (docId, frame) => channel.sendCrdt(docId, frame),
+			sendCrdt: (docId, frame, gen, onStored) =>
+				channel.sendCrdt(docId, frame, gen, onStored),
 			isBound: (path) => boundPaths.has(normalizePath(path)), // main.ts:1912
 			onBoundUpdate: (path) => boundFlush(path), // main.ts:1916
 			canSendLive: (noteId) => engine.hasServerNote(noteId), // main.ts:1890
@@ -574,6 +571,9 @@ export class Replica {
 			dbPrefix: id,
 		});
 		const manager = wiring.manager;
+		// main.ts hands the docs over when it creates them, and keeps them wired
+		// through a drop.
+		engine.setCrdtManager(manager);
 		engine.setCrdtEnrollment(wiring.enrollment); // main.ts:1900
 		// Tell the engine which paths have a live editor binding so handleModify
 		// skips re-feeding disk content into the Y.Text for open notes (main.ts:1962).
@@ -615,8 +615,7 @@ export class Replica {
 		// server-acked (main.ts:1945-1968). Wiring it here — not the sync-topic
 		// onStatusChange — is the deaf-note-race fix.
 		channel.onCrdtJoined = () => {
-			crdtEverJoined = true;
-			engine.setCrdtManager(manager);
+			engine.setCrdtManager(manager); // again, after a refused join
 			// Provider model: topic joined — re-advertise every resident doc via syncStep1 and
 			// flush frames buffered while offline (the reconnect convergence trigger).
 			manager.setConnected(true);
@@ -627,8 +626,7 @@ export class Replica {
 			})();
 		};
 		channel.onCrdtJoinError = () => {
-			crdtEverJoined = false;
-			engine.setCrdtManager(null);
+			engine.setCrdtManager(null); // main.ts setCrdtRefused
 			manager.clearSynced();
 			manager.setConnected(false); // Provider model: no topic → providers offline
 			wiring.enrollment.resetAll();

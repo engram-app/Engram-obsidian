@@ -219,10 +219,15 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 	 *  to a microtask because the caller may be inside a CM update, where a
 	 *  dispatch throws. */
 	rebindPath(path: string): void {
-		if (!this.isBound(path)) return;
+		if (this.isBound(path)) this.pokeEditors((p) => p === path);
+	}
+
+	/** Have the open editors (those `which` picks) look again at what they should
+	 *  be bound to: another doc, or none (`setLiveBindingCoordinator(null)`). */
+	pokeEditors(which: (path: string | null) => boolean = () => true): void {
 		queueMicrotask(() => {
 			for (const leaf of this.deps.app.workspace.getLeavesOfType("markdown")) {
-				if (getMarkdownFilePath(leaf.view) !== path) continue;
+				if (!which(getMarkdownFilePath(leaf.view))) continue;
 				getEditorViewForLeaf(leaf.view)?.dispatch({});
 			}
 		});

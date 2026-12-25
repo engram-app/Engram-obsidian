@@ -277,6 +277,9 @@ describe("server delete then restore of a note", () => {
 		for (let i = 0; i < N; i++) {
 			h.disk.set(`n${i}.md`, `body ${i}`);
 			h.map.set(`n${i}.md`, `id-${i}`);
+			// Synced before, as a note the server deletes is: one with no row has its
+			// doc opened to look for an edit.
+			h.e.recordCrdtBaseline(`n${i}.md`, `body ${i}`);
 			await h.e.applySyncChange(row(`id-${i}`, `n${i}.md`, 100 + i, "", true));
 		}
 		for (let i = 0; i < N; i++)

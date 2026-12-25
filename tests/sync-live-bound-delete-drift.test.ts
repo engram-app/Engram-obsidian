@@ -43,13 +43,18 @@ async function liveBoundScenario(opts: {
 	/** Reopen a registry over this prefix's existing IndexedDB instead of
 	 *  seeding a fresh doc. The doc is left un-hydrated. */
 	reopen?: boolean;
+	/** The server never answers a live frame (the socket took it and lost it). */
+	noReply?: boolean;
 }) {
 	const disk = new Map<string, string>([["a.md", "BASE typed-in-obsidian"]]);
 	const created: string[] = [];
 
 	const mgr = new ProviderRegistry({
 		dbPrefix: opts.dbPrefix,
-		send: () => opts.deliverable,
+		send: (_id, _frame, _kind, _gen, onStored) => {
+			if (opts.deliverable && !opts.noReply) void Promise.resolve().then(onStored); // the server's reply
+			return opts.deliverable;
+		},
 		onFlushToDisk: async (_id, content) => {
 			disk.set("a.md", content);
 		},
@@ -221,6 +226,7 @@ describe("delete after a socket resume", () => {
 		const { e, mgr, disk, conflictCopies } = await liveBoundScenario({
 			dbPrefix: "lb-resumed-undelivered-edit",
 			deliverable: true,
+			noReply: true,
 		});
 		e.setLiveBoundCheck(() => false);
 		// Offline: the edit lands in the doc and is flushed to disk identically,

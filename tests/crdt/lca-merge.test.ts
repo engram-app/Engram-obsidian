@@ -521,3 +521,30 @@ test("keptBothSides, both may have deleted the same: too much text to compare is
 	expect(keptBothSides(base, base, theirs, theirs, "")).toBe(false);
 	expect(performance.now() - start).toBeLessThan(1000);
 });
+
+describe("an edit the other side already has", () => {
+	// The merge reached the server, and the file was not written before the
+	// connection dropped: the server's next text holds both edits.
+	const base = "# Trip\n\nBook the train.\n\nPack the tent.\n\nWater the plants.\n";
+	const mine = base.replace("train.", "train MINE.");
+	const both = mine.replace("plants.", "plants THEIRS.");
+
+	test("merges in either order, once", () => {
+		expect(mergeSure(base, mine, both)).toBe(both);
+		expect(mergeSure(base, both, mine)).toBe(both);
+	});
+
+	test("merges when both took out the same line", () => {
+		const cut = base.replace("Pack the tent.\n\n", "");
+		const cutAndMore = cut.replace("plants.", "plants THEIRS.");
+		expect(mergeSure(base, cut, cutAndMore)).toBe(cutAndMore);
+	});
+
+	test("still doubts a paragraph that would stand there twice", () => {
+		const lines = base.split("\n\n");
+		const [a, b, c, d] = lines as [string, string, string, string];
+		expect(
+			mergeSure(base, [a, c, b, d].join("\n\n"), [a, b, d.trimEnd(), `${c}\n`].join("\n\n")),
+		).toBeNull();
+	});
+});

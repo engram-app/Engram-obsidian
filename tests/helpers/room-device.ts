@@ -15,7 +15,7 @@ import { seedContentInto } from "../../src/crdt/note-seed";
 import type { ProviderRegistry } from "../../src/crdt/provider-registry";
 import { encodeUpdateFrame, fromB64, toB64 } from "../../src/crdt/wire";
 import { createCrdtWiring } from "../../src/crdt/wiring";
-import { fnv1a, SyncEngine } from "../../src/sync";
+import { fnv1a, reconcileColdStart, SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
 export const PATH = "a.md";
@@ -27,9 +27,13 @@ export const MINE = "folder note mine LOCAL";
 export const THEIRS = "folder note theirs LOCAL";
 export const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const registries: ProviderRegistry[] = [];
+const open: { reg: ProviderRegistry; engine: SyncEngine }[] = [];
+// The engine too, or its timers open rooms in whichever test file runs next.
 afterEach(async () => {
-	for (const reg of registries.splice(0)) await reg.destroyAll();
+	for (const { reg, engine } of open.splice(0)) {
+		engine.destroy();
+		await reg.destroyAll();
+	}
 });
 
 let runs = 0;
@@ -163,8 +167,9 @@ export async function device(
 		canSendLive: () => true,
 		isBound: (p: string) => live.isBound(p),
 		onBoundUpdate: () => {},
-		sendCrdt: (docId: string, b64: string) => {
+		sendCrdt: (docId: string, b64: string, _gen: number, onStored: () => void) => {
 			if (!net.up) return false;
+			setTimeout(() => net.up && onStored(), 1); // the reply to the frame itself
 			if (docId !== id) return true;
 			for (const out of roomReplies(server, b64))
 				setTimeout(() => net.up && wiring.onCrdtMessage(id, out, 0), 1);
@@ -172,7 +177,7 @@ export async function device(
 		},
 	} as any);
 	const reg = wiring.manager as ProviderRegistry;
-	registries.push(reg);
+	open.push({ reg, engine });
 	engine.setCrdtManager(reg);
 	engine.setCrdtEnrollment(wiring.enrollment);
 	engine.setNoteIdMap(map);
@@ -223,6 +228,31 @@ export async function device(
 		/** The file part of a folder's move: the caller tells the engine. */
 		carry,
 		row,
+		/** Obsidian closed: what is only in memory is gone, the stores and rows stay. */
+		restart: async () => {
+			const rows = structuredClone(engine.exportSyncState());
+			await reg.destroyAll();
+			engine.importSyncState(rows);
+			(engine as any).pendingConvergence.clear();
+			(engine as any).copiedDisk.clear();
+		},
+		/** Obsidian's startup check of the note, wired as in main.ts. */
+		startup: async () => {
+			const path = map.pathForId(id) ?? at;
+			const file = find(path) as TFile;
+			const diskContent = await read(file);
+			if (!engine.needsColdReconcile(path, diskContent)) return;
+			if (engine.isLoadUndecided(id)) return void (await engine.settleUndecided(id));
+			await reconcileColdStart(
+				{ path, noteId: id, diskContent },
+				{
+					getText: (i) => reg.getText(i),
+					projectedText: (i) => reg.projectedText(i),
+					applyLocalEdit: (i, text) => engine.foldColdEdit(file, i, text),
+				},
+				() => {},
+			);
+		},
 		updateFrame: encodeUpdateFrame,
 		text: () => serverText.toString(),
 		remote: () => serverText.insert(0, REMOTE),

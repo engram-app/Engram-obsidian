@@ -185,6 +185,61 @@ describe("NoteChannel.sendCrdt", () => {
 		channel.disconnect();
 	});
 
+	test("runs onStored only on the server's ok to that frame", async () => {
+		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
+		await channel.connect();
+		simulateOpen(lastWsInstance);
+		ackCrdtJoin();
+		const stored: string[] = [];
+		const send = (name: string): string => {
+			channel.sendCrdt(name, "dGVzdA==", 0, () => stored.push(name));
+			return (JSON.parse(lastWsInstance.sent.at(-1) as string) as string[])[1] as string;
+		};
+		const reply = (ref: string, status: string, response = {}) =>
+			simulateMessage(lastWsInstance, [
+				"3",
+				ref,
+				"crdt:u1:v1",
+				"phx_reply",
+				{ status, response },
+			]);
+		const [a, b, c] = [send("a"), send("b"), send("c")];
+		expect(stored).toEqual([]);
+		reply(b, "ok");
+		reply(b, "ok"); // a repeated reply counts once
+		reply(a, "error", { reason: "rate_limited" });
+		reply(a, "ok");
+		expect(stored).toEqual(["b"]);
+		channel.disconnect();
+		reply(c, "ok"); // the socket that carried it is gone
+		expect(stored).toEqual(["b"]);
+	});
+
+	test("a reply naming an unknown or built-in ref confirms nothing and throws nothing", async () => {
+		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
+		await channel.connect();
+		simulateOpen(lastWsInstance);
+		ackCrdtJoin();
+		let stored = 0;
+		channel.sendCrdt("a", "dGVzdA==", 0, () => stored++);
+		const own = (JSON.parse(lastWsInstance.sent.at(-1) as string) as string[])[1];
+		const reply = (ref: unknown) =>
+			simulateMessage(lastWsInstance, [
+				"3",
+				ref,
+				"crdt:u1:v1",
+				"phx_reply",
+				{ status: "ok", response: {} },
+			]);
+		for (const ref of ["constructor", "__proto__", "toString", "get", "999999", "", null, {}]) {
+			expect(() => reply(ref)).not.toThrow();
+		}
+		expect(stored).toBe(0);
+		reply(own);
+		expect(stored).toBe(1);
+		channel.disconnect();
+	});
+
 	test("emits (returns true) a crdt_msg event with doc_id and b64 after the crdt: join is acked", async () => {
 		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
 		await channel.connect();
@@ -703,80 +758,13 @@ describe("NoteChannel.isCrdtConnected and onCrdtJoined", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Graceful degradation integration: SyncEngine + NoteChannel join gate
-// The key invariant: CRDT routing is only active when onCrdtJoined has fired.
-// Against a non-CRDT backend the join errors; setCrdtManager is never called;
-// legacy pushNote handles all markdown saves.
-// ---------------------------------------------------------------------------
-
-describe("Graceful degradation: setCrdtManager deferred to onCrdtJoined", () => {
-	test("onCrdtJoined wires setCrdtManager; before join, manager is not wired", async () => {
-		// Simulate the pattern from main.ts: wire onCrdtJoined to call setCrdtManager
-		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
-		await channel.connect();
-		simulateOpen(lastWsInstance);
-
-		let managerWired = false;
-		channel.onCrdtJoined = () => {
-			managerWired = true;
-		};
-
-		// Before join acknowledgement: manager not wired
-		expect(managerWired).toBe(false);
-		expect(channel.isCrdtConnected()).toBe(false);
-
-		// Server acknowledges crdt: join
-		simulateMessage(lastWsInstance, [
-			"3",
-			"2",
-			"crdt:u1:v1",
-			"phx_reply",
-			{ status: "ok", response: {} },
-		]);
-
-		// After join: callback fired, manager wired
-		expect(managerWired).toBe(true);
-		expect(channel.isCrdtConnected()).toBe(true);
-
-		channel.disconnect();
-	});
-
-	test("crdt: join error → onCrdtJoined never fires → manager stays null (non-CRDT backend)", async () => {
-		const channel = new NoteChannel("http://localhost:4000", "key", "u1", "v1");
-		await channel.connect();
-		simulateOpen(lastWsInstance);
-
-		let managerWired = false;
-		channel.onCrdtJoined = () => {
-			managerWired = true;
-		};
-
-		// Backend does not support CRDT: join error
-		simulateMessage(lastWsInstance, [
-			"3",
-			"2",
-			"crdt:u1:v1",
-			"phx_reply",
-			{ status: "error", response: { reason: "unmatched topic" } },
-		]);
-
-		// Graceful degradation: onCrdtJoined never fired, manager stays null
-		expect(managerWired).toBe(false);
-		expect(channel.isCrdtConnected()).toBe(false);
-
-		channel.disconnect();
-	});
-});
-
-// ---------------------------------------------------------------------------
 // Task 7 (Part A — T4 folded finding): onCrdtJoinError callback
-// A crdt: topic REJOIN error while crdtEverJoined=true must degrade to legacy.
-// The callback fires for any error reply on the crdt: topic, so main.ts can
-// reset crdtEverJoined + setCrdtManager(null) + clearSynced().
+// The callback fires for an error reply to the crdt: join, so main.ts can take
+// the rooms offline and unwire the docs (`setCrdtRefused`).
 // ---------------------------------------------------------------------------
 
 describe("onCrdtJoinError: crdt join error fires callback with reason", () => {
-	// main.ts wires onCrdtJoinError to reset crdtEverJoined, setCrdtManager(null), clearSynced(),
+	// main.ts wires onCrdtJoinError to clearSynced(), setConnected(false)
 	// and crdtEnrollment.resetAll(). This last step is critical: a later same-socket rejoin must
 	// re-fire STEP1s; resetAll clears the once-per-session guard so enrollment can re-enroll paths
 	// that were previously marked as synced. Unit testing of this logic is via channel.ts tests below;

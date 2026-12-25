@@ -611,13 +611,13 @@ export async function movingDevice(
 				if (engine.isLoadUndecided(noteId)) await engine.settleUndecided(noteId);
 				else
 					await reconcileColdStart(
+						{ path, noteId, diskContent: text },
 						{
-							path,
-							noteId,
-							diskContent: text,
-							reread: async () => disk.get(path) ?? text,
+							getText: (id) => reg.getText(id),
+							projectedText: (id) => reg.projectedText(id),
+							applyLocalEdit: (id, disk) =>
+								engine.foldColdEdit(file(path) as TFile, id, disk),
 						},
-						reg,
 						() => {},
 					);
 			}

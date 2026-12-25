@@ -526,9 +526,13 @@ export interface FileSyncState {
 	 *  others end with the next recorded hash (`patchSyncedRow`, or a
 	 *  whole-row stamp). */
 	unbanked?: true | "never_sent" | "undecided";
-	/** An edit found in the file was merged into the doc. Only the doc
-	 *  knows whether the server has it (`SyncEngine.holdsUnsentEdit`). */
-	unsent?: true;
+	/** This note holds local text the server has not confirmed. `hash` says only
+	 *  what the note's doc took from disk, never that the server has it. Written
+	 *  with the row, so a crash cannot keep one without the other. Cleared only
+	 *  by a server confirmation (see SyncEngine.settleRow), never by a send or
+	 *  a skipped push. Absent on rows of older versions: confirmed, unless the
+	 *  registry's resend list has the note. */
+	unconfirmed?: true;
 }
 
 /** A single entry in the sync log ring buffer. */

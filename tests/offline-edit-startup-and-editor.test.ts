@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { merge3 } from "../src/crdt/lca-merge";
 import { decideLoadedReconcile } from "../src/crdt/live/live-binding-decisions";
-import { reconcileColdStart } from "../src/sync";
+import { makeServer, movingDevice } from "./helpers/moving-device";
 import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick } from "./helpers/room-device";
 import { waitFor } from "./helpers/wait-for";
@@ -26,21 +26,9 @@ async function two(base: string, mine: string, theirs: string) {
 		a.reg.enroll(a.id, "test");
 		await tick(150);
 	};
-	/** The startup check of main.ts. */
-	const startup = () =>
-		reconcileColdStart(
-			{
-				path: PATH,
-				noteId: a.id,
-				diskContent: mine,
-				reread: async () => a.disk.get(PATH) as string,
-			},
-			a.reg,
-			() => {},
-		);
 	const update = () => a.engine.applyPushedNoteUpdate(a.id, Y.encodeStateAsUpdate(a.server), "h");
 	const copies = () => [...a.disk].filter(([p]) => p !== PATH).map(([, t]) => t);
-	return { a, b, meet, startup, update, copies };
+	return { a, b, meet, startup: a.startup, update, copies };
 }
 
 const L = "one\ntwo\nthree\nfour\nfive\n";
@@ -357,8 +345,7 @@ test("the update comes in two parts: the second is checked too", async () => {
 test("an edit the doc took in before a restart is copied, not merged unchecked", async () => {
 	const t = await two(MOVED.base, MOVED.mine, MOVED.theirs);
 	await t.startup();
-	(t.a.reg as any).earlyEdits.clear(); // what a restart forgets
-	(t.a.reg as any).takenIn.clear();
+	await t.a.restart();
 	await t.a.row(MOVED.theirs, "s2", 2);
 	await t.meet();
 	expect(t.copies()).toEqual([MOVED.mine]);
@@ -383,8 +370,7 @@ test("both sides add one line, and the doc took it in before a restart: a copy",
 	const [mine, theirs] = [`${MINE}same\n`, `${THEIRS}same\n`];
 	const t = await two(L, mine, theirs);
 	await t.startup();
-	(t.a.reg as any).earlyEdits.clear();
-	(t.a.reg as any).takenIn.clear();
+	await t.a.restart();
 	await t.a.row(theirs, "s2", 2);
 	await t.meet();
 	expect(t.copies()).toEqual([mine]);
@@ -684,3 +670,34 @@ test("a text already in a copy does not grow another copy into the same", async 
 		expect(await a.engine.keepConflictCopy(PATH, text)).toBe(true);
 	expect(new Set(copies()).size).toBe(copies().length);
 });
+
+/** `keepFileEdit` still merges the file's edit when its editor is gone (a rename
+ *  binds a new one). A save then is not in the doc: recorded, it cleared the merge
+ *  base, and the merge took the other device's words out. */
+for (const [when, readMs] of [
+	["before the save", 3],
+	["while the save is read", 12],
+] as const)
+	test(`the editor that asked is gone ${when}: the other device's words stay`, async () => {
+		const path = "dir/a.md";
+		const server = makeServer(`gone${readMs}`, { [path]: "# Trip\n\nBook the train.\n" });
+		const d = await movingDevice(server, (what) => (what === "read" ? readMs : 3));
+		await d.connect(false);
+		const note = [...server.notes.values()][0]!;
+		server.edit(note, 0, " THEIRS");
+		d.live.isBound = () => true;
+		d.save(path, "# Trip\n\nBook the train. MINE\n", false);
+		await d.reg.applyRemoteUpdate(note.id, Y.encodeStateAsUpdate(note.doc));
+		const typed = "# Trip\n\nBook the train. MINE\nTYPED\n";
+		if (when === "while the save is read") d.save(path, typed);
+		const kept = d.engine.keepFileEdit(note.id);
+		if (when === "before the save") {
+			d.engine.editorSettled(note.id);
+			d.save(path, typed);
+		}
+		await kept;
+		const text = await d.reg.projectedText(note.id);
+		await d.end();
+		expect(text).toContain("THEIRS");
+		expect(text).toContain("MINE");
+	});

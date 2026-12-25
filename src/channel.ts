@@ -326,6 +326,9 @@ export class NoteChannel {
 			timer: number;
 		}
 	>();
+	/** `sendCrdt` frames the server has not answered, by ref. Dropped with the
+	 *  socket: a frame with no reply was not confirmed. */
+	private readonly awaitingStored = new Map<string, { stored: () => void }>();
 	private readonly joinRef = "1";
 	private readonly userJoinRef = "2";
 	private readonly crdtJoinRef = "3";
@@ -516,10 +519,7 @@ export class NoteChannel {
 	 *  if absent). `min` is the server's minimum supported proto version, present
 	 *  only when `reason === "crdt_proto_too_old"`.
 	 *
-	 *  In main.ts, wire this to reset `crdtEverJoined = false` and call
-	 *  `setCrdtManager(null)` so that a failed rejoin (e.g. backend downgrade or
-	 *  transient error after a previously successful join) leaves
-	 *  edits on disk rather than silently dropping them into a dead transport. */
+	 *  main.ts takes the rooms offline and unwires the docs (`setCrdtRefused`). */
 	onCrdtJoinError: ((reason: string | undefined, min?: number) => void) | null = null;
 	/** Server-pushed Yjs update for a note, fanned out over the per-vault
 	 *  `sync:{userId}:{vaultId}` topic regardless of CRDT-room enrollment
@@ -664,7 +664,7 @@ export class NoteChannel {
 	 *  Returns false without sending until the crdt: join is server-acked —
 	 *  a frame with a stale/absent join_ref is silently dropped server-side
 	 *  (the plugin #179 failure shape), so refusing locally is the honest signal. */
-	sendCrdt(docId: string, b64: string, gen = 0): boolean {
+	sendCrdt(docId: string, b64: string, gen = 0, onStored?: () => void): boolean {
 		const t = this.crdtTopic;
 		if (!t || !this.crdtJoined) {
 			// The frame is HELD, not lost: the edit stays in the Y.Doc and the durable
@@ -694,9 +694,11 @@ export class NoteChannel {
 		// boolean, so
 		// returning true here dropped a note-content op with nothing left to
 		// re-offer it. Fixing only the index path left the larger caller broken.
+		const ref = String(++this.ref);
+		if (onStored) this.awaitingStored.set(ref, { stored: onStored });
 		return this.send([
 			this.crdtJoinRef,
-			String(++this.ref),
+			ref,
 			t,
 			"crdt_msg",
 			{ doc_id: docId, b64, gen, ...this.editTimes(docId, b64) },
@@ -1116,7 +1118,8 @@ export class NoteChannel {
 	 *  before the bump must abandon the open when it resumes (see disconnect). */
 	private connectEpoch = 0;
 
-	/** Reject + clear every in-flight sendRequest reply slot. Shared by
+	/** Reject + clear every in-flight sendRequest reply slot, and drop the edit
+	 *  frames still waiting for theirs. Shared by
 	 *  disconnect() and the socket onclose handler. */
 	private rejectPendingReplies(reason: string): void {
 		for (const [, p] of this.pendingReplies) {
@@ -1124,6 +1127,7 @@ export class NoteChannel {
 			p.reject(new Error(reason));
 		}
 		this.pendingReplies.clear();
+		this.awaitingStored.clear();
 	}
 
 	/** Replace-never-stack: arm the reconnect timer, clearing any pending one
@@ -1541,6 +1545,7 @@ export class NoteChannel {
 					`phx_error on ${topic} — dropping ${this.inFlightIndexFrames.size} in-flight index frame(s)`,
 				);
 				this.inFlightIndexFrames.clear();
+				this.awaitingStored.clear();
 			}
 			// Resetting crdtJoined is the load-bearing half. This client has NO
 			// per-topic rejoin, so after a channel crash the socket stays OPEN
@@ -1566,6 +1571,17 @@ export class NoteChannel {
 					if (status === "ok") pending.resolve(response);
 					else pending.reject(new Error(`request failed: ${JSON.stringify(response)}`));
 					return;
+				}
+
+				// An edit frame's own reply. The server says ok only once the edit is
+				// stored. A refusal goes on to the shared handling below.
+				const waiting = this.awaitingStored.get(ref);
+				if (waiting) {
+					this.awaitingStored.delete(ref);
+					if ((payload as { status?: string })?.status === "ok") {
+						waiting.stored();
+						return;
+					}
 				}
 
 				// An index frame's own reply, handled before the join-error cascade
@@ -1788,10 +1804,7 @@ export class NoteChannel {
 							// that only informs is worth less than the sync that recovers.
 							this.ws?.close();
 						}
-						// Fire onCrdtJoinError so main.ts can unwire CRDT if its
-						// routing was previously active (the T4 folded finding: a REJOIN
-						// error while crdtEverJoined=true would otherwise leave routing
-						// active on a dead transport — every md edit silently dropped).
+						// main.ts takes the rooms offline: no frame may go to a dead topic.
 						this.onCrdtJoinError?.(reason, min);
 					} else {
 						// Per-message error reply (e.g. "rate_limited" or "frame_too_large"
@@ -1971,6 +1984,7 @@ export class NoteChannel {
 				// markdown edits wait on disk.
 				this.crdtJoined = false;
 				this.inFlightIndexFrames.clear();
+				this.awaitingStored.clear();
 			}
 			this.onStatusChange?.(value);
 		}

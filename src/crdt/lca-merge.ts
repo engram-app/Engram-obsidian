@@ -268,7 +268,9 @@ function madeOfAnother(line: string, from: string, base: string[], side: Count):
  *    words may have gone to another line.
  *  Texts in LF. */
 function mergeInDoubt(base: string, local: string, remote: string, merged: string): boolean {
-	if (local === remote) return false; // one edit, made twice
+	// One edit, made twice, or a side that already has all of the other's edit: a
+	// merge that was sent, and cut off before the file was written.
+	if (merged === remote || merged === local) return false;
 	const [was, mine, theirs, now] = [
 		linesOf(base),
 		linesOf(local),

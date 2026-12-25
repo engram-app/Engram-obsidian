@@ -48,3 +48,28 @@ The first tests spied on calls and stayed green with the guards removed. They pr
 - dropping the `syncState.has` gate: "first-sync discovery with no syncState row"
 
 Rule: for any echo or guard fix, mutate the guard away and confirm a test goes red before calling it covered.
+
+## A fold must record its baseline (#817)
+
+Every disk edit folded into the doc goes through `foldDiskEdit`, which records what the doc took as the baseline and merge base. Before #817 the drift capture (`captureDiskDriftBeforeRemote`) and the cold-start reconcile dropped that value. When the server's echo of our own edit arrived after the next disk edit, the capture took that edit, the echo changed nothing, and no flush recorded it. If the edit's own push was then held behind a staged convergence or skipped, the base stayed one edit behind the doc, and the following edit looked like a clash: a `(conflict <stamp>)` copy with one writer, and the edit missing from the note.
+
+Recording makes the edit's push skip as an echo, so the doc's own delivery must carry it: refused frames are queued, unacked ones are re-sent. `tests/rapid-disk-edits-self-echo.test.ts` covers channel up, down, frame dropped and app restart.
+
+## The baseline does not say the server has the text (#818)
+
+Two facts, never one:
+
+- **baseline and merge base** (`hash`): what the note's doc took from disk. Every fold sets it.
+- **`unconfirmed`** on the same sync row: the note holds local text the server has not confirmed. Any local doc change sets it. Only `SyncEngine.settleRow` clears it, after a server confirmation: a full-state ack, a handshake proving coverage, or the server's `ok` to every live edit frame since the last confirmed state (`opStored`). A send, a skipped push, a row rewrite and a restart do not.
+
+A confirmation proves only what the **doc** holds, and a loaded doc can lack the row's text (a failed IndexedDB write, an evicted store). So each baseline is saved beside the doc with the doc's snapshot (`held`), and `settleRow` asks `holdsText`. A doc that lost the text drops the row's baseline, and the edit is taken in again: merged from the doc as loaded when that is a known older state, else kept as a conflict copy. A lost store with nothing unconfirmed changes nothing. Tests: `tests/lost-doc-store.test.ts`.
+
+A doc with no stored server mark (written before the mark existed) cannot count its older work by live replies, so once its live edits are all stored it is sent whole once (`onUnsettled`), or its handshake settles it.
+
+`keepUnconfirmedText` is the one question before the server's word removes a note's file: live delete, catch-up delete, the manifest delete pass, a refused create. A new path that trashes a note must call it. When the note lives on elsewhere (a rename's old copy, the orphan sweep) `keepText` asks instead: a matching hash counts as synced only without the mark, and text the moved note's doc took in is safe.
+
+Three questions, one answer each: does the doc or a copy have the file's text (`isKeptElsewhere`), does the server have it (`unconfirmed`), did a loaded doc lose it (`holdsText`).
+
+The mark is written with the row, so it costs no extra `data.json` save, and a crash loses mark and baseline together: disk then differs from the old baseline and the copy is kept. A memory-only version of this mark was tried first and lost edits across a restart. The registry's resend list is stored apart from the row and can be lost on its own, so marked rows are added to it on rejoin.
+
+Test doubles for `sendCrdt` must call `onStored` when their "server" keeps the frame. Without it every edit stays unconfirmed. Tests: `tests/unconfirmed-edit-remote-delete.test.ts`.

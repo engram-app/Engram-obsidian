@@ -26,6 +26,7 @@ import { DISK_LIMIT_MS } from "./disk-limit";
 import { EarlyEdits } from "./early-edits";
 import {
 	CONTENT_KEY,
+	differsInRefusedProperties,
 	frontmatterOf,
 	keepDiskFrontmatter,
 	parseFrontmatterBlock,
@@ -46,7 +47,7 @@ import {
 	seedContentInto,
 	seedFrontmatterInto,
 } from "./note-seed";
-import { fromB64, MESSAGE_SYNC } from "./wire";
+import { fromB64, MESSAGE_SYNC, toB64 } from "./wire";
 import { type DeleteRanges, dsCovers, svCovers } from "./yjs-covers";
 
 export type DocKind = "note" | "canvas";
@@ -74,16 +75,17 @@ function projectNoteDoc(doc: Y.Doc): string {
 
 /** IndexedDB key, in the doc's own store, of the note's merge base. */
 const MERGE_BASE_KEY = "merge-base";
+/** IndexedDB key, same store: the doc's state from before a file edit that is not
+ *  yet checked against the server's changes (`EarlyEdits`). */
+const EARLY_EDIT_KEY = "early-edit";
 /** The note's lineage generation (`notes.crdt_generation`, wire `gen`), kept
  *  in the doc's own IndexedDB database so it is cleared together with the doc
  *  state and can never outlive it (docs/context/crdt-lineage-generation.md).
  *  A missing record is generation 0. */
 const GEN_KEY = "lineage-gen";
-/** Mark a non-resident note's stored base invalid when it does not hash to
- *  `hash`, in one IndexedDB transaction on y-indexeddb's `custom` store,
- *  without loading the doc. A missing database is never created: the
- *  upgrade is aborted. Best effort; any failure leaves the record as it is. */
-function invalidateStoredBase(dbName: string, hash: number): Promise<void> {
+/** Change the record store of a doc that is not loaded, in one transaction.
+ *  Best effort; a doc that has no store gets none. */
+function editStored(dbName: string, change: (store: IDBObjectStore) => void): Promise<void> {
 	return new Promise((resolve) => {
 		let req: IDBOpenDBRequest;
 		try {
@@ -107,28 +109,36 @@ function invalidateStoredBase(dbName: string, hash: number): Promise<void> {
 					return;
 				}
 				const tx = db.transaction("custom", "readwrite");
-				const store = tx.objectStore("custom");
-				const get = store.get(MERGE_BASE_KEY);
-				get.onsuccess = () => {
-					try {
-						const raw: unknown = get.result;
-						const rec: unknown = typeof raw === "string" ? JSON.parse(raw) : null;
-						const text = (rec as { text?: unknown } | null)?.text;
-						if (typeof text === "string" && fnv1a(text) !== hash) {
-							store.put(
-								JSON.stringify({ text: null, invalid: true }),
-								MERGE_BASE_KEY,
-							);
-						}
-					} catch {
-						// unreadable record: leave it; loadMergeBase ignores it
-					}
-				};
+				change(tx.objectStore("custom"));
 				tx.oncomplete = done;
 				tx.onerror = done;
 				tx.onabort = done;
 			} catch {
 				done();
+			}
+		};
+	});
+}
+
+const forgetEarlyEdit = (store: IDBObjectStore) => void store.delete(EARLY_EDIT_KEY);
+
+/** Mark a non-resident note's stored base invalid when it does not hash to
+ *  `hash`, in one IndexedDB transaction on y-indexeddb's `custom` store,
+ *  without loading the doc. A missing database is never created: the
+ *  upgrade is aborted. Best effort; any failure leaves the record as it is. */
+function invalidateStoredBase(dbName: string, hash: number): Promise<void> {
+	return editStored(dbName, (store) => {
+		const get = store.get(MERGE_BASE_KEY);
+		get.onsuccess = () => {
+			try {
+				const raw: unknown = get.result;
+				const rec: unknown = typeof raw === "string" ? JSON.parse(raw) : null;
+				const text = (rec as { text?: unknown } | null)?.text;
+				if (typeof text === "string" && fnv1a(text) !== hash) {
+					store.put(JSON.stringify({ text: null, invalid: true }), MERGE_BASE_KEY);
+				}
+			} catch {
+				// unreadable record: leave it; loadMergeBase ignores it
 			}
 		};
 	});
@@ -291,10 +301,22 @@ interface Entry {
 	 *  this session. A remote flush may adopt only these, once each, so an old
 	 *  device that drops the key again cannot start a loop. */
 	hiddenAtLoad: Set<string>;
+	/** The last baseline this doc took in: its hash, and the doc's snapshot
+	 *  then. Saved in the merge base's record, beside the doc. After a load it
+	 *  tells whether the doc still has that text (`holdsText`). */
+	held: { hash: number; snap: string } | null;
+	/** The loaded doc lacks what `held` says it took: its last writes, or its
+	 *  whole store, were lost. */
+	heldLost: boolean;
+	/** A baseline was recorded since the load. A doc in memory loses nothing,
+	 *  so only a loaded doc can lack the row's text. */
+	agreedSinceLoad: boolean;
 	/** `loadMergeBase` has run (or there is nothing to load). */
 	mergeBaseLoaded: boolean;
 	/** The in-flight write of `mergeBase`; awaited before the store closes. */
 	mergeBaseWrite: Promise<void> | null;
+	/** The same for `EARLY_EDIT_KEY`. */
+	earlyEditWrite: Promise<void> | null;
 	/** Snapshot (state vector + delete set) of state the server is known to
 	 *  hold: the last `crdt_doc_update` ack (#1493), advanced by every remote
 	 *  merge into a doc that held nothing beyond it. PERSISTED in the doc's own
@@ -317,6 +339,19 @@ interface Entry {
 	 *  hydration and on each ack. While true a remote merge does not advance
 	 *  the receipt, because the doc holds work the server may lack. */
 	localSinceAck: boolean;
+	/** Local changes since the server last confirmed the whole doc, and how many
+	 *  of their live frames it replied it stored. Equal: the server has them all
+	 *  (`opStored`). A lost frame, or work from before this load (counted as one
+	 *  change with no frame), keeps them apart until a full-state ack. */
+	opsSinceConfirm: number;
+	opsStored: number;
+	/** The part of `opsSinceConfirm` that has no live frame to be answered: work
+	 *  from before the load, or a dropped confirmation. Only a full-state ack
+	 *  settles it, asked for once all live frames are answered. */
+	opsWithoutFrame: number;
+	settleAsked: boolean;
+	/** Bumped on each confirmation, so a late reply cannot count twice. */
+	confirmEra: number;
 	/** The delete set of the peer's last syncStep2, held until its syncStep1
 	 *  arrives so the pair can prove coverage (`ackIfPeerCovers`). */
 	peerDeletes?: DeleteRanges;
@@ -364,7 +399,23 @@ export interface ProviderRegistryOpts {
 	 *  call time so a reconnect is transparent. `kind` separates peer-vouched
 	 *  `"handshake"` traffic from an originated `"op"` so the create-ack gate
 	 *  holds ops only. */
-	send: (noteId: string, frame: string, kind: FrameKind, gen: number) => boolean;
+	/** `onStored` must be called when the server replies that it STORED this
+	 *  frame, and never on a mere send. */
+	send: (
+		noteId: string,
+		frame: string,
+		kind: FrameKind,
+		gen: number,
+		onStored: () => void,
+	) => boolean;
+	/** The server confirmed everything this doc holds (true), or a local edit
+	 *  went past that (false). Fired on each such event, not only on a change. */
+	onConfirmed?: (noteId: string, confirmed: boolean) => void;
+	/** A doc finished loading, before anyone can read or change it. */
+	onLoaded?: (noteId: string) => void;
+	/** Every live edit is stored, but older work is not known to be: send the
+	 *  whole doc once. */
+	onUnsettled?: (noteId: string) => void;
 	/** Server bytes of ANOTHER generation reached this note (dropped). Newer:
 	 *  this doc is an old lineage. Older: a late frame, or a server restored
 	 *  from before a compaction. `LineageRecovery` tells which and recovers. */
@@ -629,6 +680,23 @@ export class ProviderRegistry {
 		return !docHasAnyHistory(e.doc, e.kind);
 	}
 
+	/** True while the loaded doc is known to have lost its last writes and no
+	 *  server state has come in since. Disk may hold remote text the doc lost:
+	 *  merged now, it goes out as a new local edit beside the server's own copy
+	 *  of it. So a disk edit waits, as for an empty doc (`awaitsServerState`). */
+	awaitsLostText(noteId: string): boolean {
+		const e = this.entries.get(noteId);
+		if (!e?.heldLost || e.hadHistory || e.serverEmpty) return false;
+		return this.opts.serverHolds?.(noteId) === true;
+	}
+
+	/** The doc as it loaded without its last writes: what disk was made from,
+	 *  so the base for merging disk with the server's text. Null otherwise. */
+	lostTextBase(noteId: string): string | null {
+		const e = this.entries.get(noteId);
+		return e?.heldLost && !e.agreedSinceLoad ? e.mergeBase : null;
+	}
+
 	/** The loaded server state `update` carries no lineage: open the gate so
 	 *  the held edit seeds. False (gate stays shut) when it does carry one. */
 	async openLoadGate(noteId: string, update: Uint8Array): Promise<boolean> {
@@ -699,9 +767,13 @@ export class ProviderRegistry {
 			// here could silently drift from the shipped one (it did: the suite
 			// exercised only the duplicate, so #1130 could regress green).
 			// The frame is this doc's bytes, so it carries this doc's generation.
-			send: (frame, kind) => {
-				return this.opts.send(noteId, frame, kind, entry.gen);
-			},
+			send: (frame, kind, era) =>
+				this.opts.send(noteId, frame, kind, entry.gen, () => {
+					if (kind === "op") this.opStored(noteId, entry, era);
+				}),
+			// Taken when the edit is made: a frame held back past a full-state ack
+			// was covered by that ack and must not count for newer edits.
+			era: () => entry.confirmEra,
 
 			onSynced: () => {
 				this.opts.onSynced?.(noteId);
@@ -736,8 +808,12 @@ export class ProviderRegistry {
 			mergeBaseCleared: false,
 			mergeBaseInvalid: false,
 			mergeBaseLoaded: false,
+			held: null,
+			heldLost: false,
+			agreedSinceLoad: false,
 			hiddenAtLoad: new Set(),
 			mergeBaseWrite: null,
+			earlyEditWrite: null,
 			pendingFlush: null,
 			flushWaiting: false,
 			firstLoadOpen: false,
@@ -746,6 +822,11 @@ export class ProviderRegistry {
 			hadHistory: false,
 			gateWaiters: new Set(),
 			localSinceAck: true,
+			opsSinceConfirm: 1,
+			opsStored: 0,
+			opsWithoutFrame: 1,
+			settleAsked: false,
+			confirmEra: 0,
 			ackedIsDoc: false,
 			ackedDirty: false,
 			ackedTimer: null,
@@ -775,7 +856,9 @@ export class ProviderRegistry {
 				if (origin !== persistence) this.earlyEdits.add(noteId, _u);
 				// Not the IndexedDB replay: loadAcked decides that one against the mark.
 				if (origin !== persistence) {
+					entry.opsSinceConfirm += 1;
 					this.trackResend(noteId, true);
+					this.opts.onConfirmed?.(noteId, false);
 					if (origin !== DISK) entry.localDirty = true;
 				}
 				return;
@@ -806,9 +889,12 @@ export class ProviderRegistry {
 			// vector of the hydrated doc), so the server returns only the diff.
 			provider.activate();
 			if (this.connected) provider.setConnected(true);
-			await this.loadAcked(noteId, entry);
+			// The base first: a confirmation asks what the loaded doc holds.
 			await this.loadMergeBase(noteId, entry);
+			await this.loadAcked(noteId, entry);
+			await this.loadEarlyEdit(noteId, entry);
 			entry.loaded = true;
+			if (entry.lifetime.active) this.opts.onLoaded?.(noteId);
 		});
 		this.entries.set(noteId, entry);
 		return entry;
@@ -1030,7 +1116,7 @@ export class ProviderRegistry {
 		// input at all. Anything else is held on disk, unconsumed, while the
 		// engine loads the server state and merges it.
 		if (this.opts.loadUndecided?.(noteId) && docHasAnyHistory(e.doc, e.kind)) return null;
-		if (this.awaitsServerState(noteId)) {
+		if (this.awaitsServerState(noteId) || this.awaitsLostText(noteId)) {
 			if (this.opts.isUnchangedSynced?.(noteId, diskContent)) return diskContent;
 			this.opts.onAwaitingServer?.(noteId);
 			return null;
@@ -1040,9 +1126,11 @@ export class ProviderRegistry {
 		// 40253955588). `diskContent` was read before this resolved: our own flush
 		// may still be writing over it, and the LCA branch would merge that
 		// pre-flush snapshot against a base that already holds the flush, reading
-		// the flushed remote lines as user deletes. Wait out the flush, re-read,
-		// and go again if disk (or a new flush) moved meanwhile, up to 3 times.
-		if (reread && e.pendingFlush) {
+		// the flushed remote lines as user deletes. A flush that finished while
+		// this waited for the doc or the note's lane did the same, so always
+		// re-read (#818): wait out any flush, read, and go again if disk (or a new
+		// flush) moved meanwhile, up to 3 times.
+		if (reread) {
 			for (let attempt = 0; attempt < 3; attempt++) {
 				const flush = e.pendingFlush;
 				if (flush !== null) {
@@ -1303,7 +1391,7 @@ export class ProviderRegistry {
 	 *  sides, and must not hold them all.
 	 *  Null as well when the doc took in `disk`, the file's text, in an earlier
 	 *  session: the server's change would meet it there with nothing to check the
-	 *  result (`EarlyEdits` is only in memory). */
+	 *  result, if `EarlyEdits` could not save its state. */
 	async mergeBaseOf(noteId: string, disk?: string): Promise<string | null | undefined> {
 		const loaded = !this.entries.has(noteId);
 		const e = await this.entry(noteId);
@@ -1322,10 +1410,25 @@ export class ProviderRegistry {
 	 *  Kept only for a resident doc (every caller just flushed, ingested or
 	 *  saved it), and written to the doc's own IndexedDB store at once, text
 	 *  and hash in one record, so a crash or a force-quit keeps them together. */
-	setMergeBase(noteId: string, text: string | null): void {
+	setMergeBase(
+		noteId: string,
+		text: string | null,
+		/** The file's text, when the doc took in all of it that it can hold. */
+		held = text,
+	): void {
 		const e = this.entries.get(noteId);
 		this.takenIn.delete(noteId); // the baseline moved: that text would be a new edit
-		if (!e?.lifetime.active || e.kind !== "note") return;
+		if (!e?.lifetime.active) return;
+		e.agreedSinceLoad = true;
+		const newlyHeld = held !== null && (e.heldLost || e.held?.hash !== fnv1a(held));
+		if (held !== null && newlyHeld) {
+			e.held = { hash: fnv1a(held), snap: toB64(snapshotOf(e.doc)) };
+			e.heldLost = false;
+		}
+		if (e.kind !== "note") {
+			if (newlyHeld) this.persistMergeBase(noteId, e);
+			return;
+		}
 		e.mergeBaseTouched = true;
 		// A real base supersedes any invalidation asked for before it.
 		if (text !== null) this.pendingInvalidation.delete(noteId);
@@ -1336,7 +1439,7 @@ export class ProviderRegistry {
 			e.mergeBase === text &&
 			e.mergeBaseCleared === (text === null) &&
 			e.mergeBaseInvalid === wasInvalid;
-		if (unchanged) return;
+		if (unchanged && !newlyHeld) return;
 		e.mergeBase = text;
 		e.mergeBaseCleared = text === null;
 		this.persistMergeBase(noteId, e);
@@ -1349,12 +1452,13 @@ export class ProviderRegistry {
 	 *  it, merging the next disk edit from a stale text. Not lifetime-gated. */
 	private persistMergeBase(noteId: string, e: Entry): void {
 		const text = e.mergeBase;
+		const held = e.held;
 		const rec =
 			text !== null
-				? { text, hash: fnv1a(text) }
+				? { text, hash: fnv1a(text), held }
 				: e.mergeBaseInvalid
-					? { text, invalid: true }
-					: { text };
+					? { text, invalid: true, held }
+					: { text, held };
 		const write = e.persistence
 			.set(MERGE_BASE_KEY, JSON.stringify(rec))
 			.then(() => undefined)
@@ -1364,7 +1468,7 @@ export class ProviderRegistry {
 				// restart as a STALE base: drop it (best effort), so no base
 				// (the two-way path, or a later seed) is used instead. Unless a
 				// newer write already replaced it.
-				if (e.mergeBase === text)
+				if (e.mergeBase === text && e.held === held)
 					await e.persistence.del(MERGE_BASE_KEY).catch(() => undefined);
 			});
 		e.mergeBaseWrite = write;
@@ -1387,11 +1491,7 @@ export class ProviderRegistry {
 		}
 		if (e) {
 			if (e.kind !== "note" || e.mergeBase === null || fnv1a(e.mergeBase) === hash) return;
-			e.mergeBaseTouched = true;
-			e.mergeBase = null;
-			e.mergeBaseCleared = true;
-			e.mergeBaseInvalid = true;
-			this.persistMergeBase(noteId, e);
+			this.dropInvalidBase(noteId, e);
 			return;
 		}
 		// A load may start before this mark commits: it applies the pending hash.
@@ -1409,10 +1509,19 @@ export class ProviderRegistry {
 	 *  is cleared. One O(n) compare per autosave. */
 	recordEditorSave(noteId: string, text: string): void {
 		const e = this.entries.get(noteId);
-		if (!e?.lifetime.active || e.kind !== "note") return;
+		if (!e?.lifetime.active) return;
+		if (e.kind !== "note") {
+			this.setMergeBase(noteId, fnv1a(this.project(e)) === fnv1a(text) ? text : null);
+			return;
+		}
 		// By meaning: the doc re-serialises the user's YAML, and the RAW text is
 		// what later disk edits are diffed against.
-		this.setMergeBase(noteId, sameNoteMeaning(this.project(e), text) ? text : null);
+		// Properties still being typed are in the file only, and the doc has the
+		// rest: no base, but nothing the doc lost either (`holdsText`).
+		const now = this.project(e);
+		const base = sameNoteMeaning(now, text) ? text : null;
+		const has = differsInRefusedProperties(now, text) || this.holdsEditorSave(noteId, text);
+		this.setMergeBase(noteId, base, has ? text : base);
 	}
 
 	/** Does the resident doc hold keys that were hidden when it loaded and that
@@ -1458,12 +1567,22 @@ export class ProviderRegistry {
 	}
 
 	private async readMergeBase(noteId: string, e: Entry): Promise<void> {
-		if (e.kind !== "note") return;
 		try {
 			const stored: unknown = await e.persistence.get(MERGE_BASE_KEY);
-			if (!e.lifetime.active || e.mergeBaseTouched || typeof stored !== "string") return;
+			if (!e.lifetime.active || e.agreedSinceLoad || typeof stored !== "string") return;
 			const rec: unknown = JSON.parse(stored);
 			if (typeof rec !== "object" || rec === null) return;
+			this.readHeld(e, (rec as { held?: unknown }).held);
+			if (e.kind !== "note" || e.mergeBaseTouched) return;
+			if (e.heldLost) {
+				// The base text is not in this doc, so it is no ancestor of it. The
+				// doc as loaded is: disk was made from it plus what was lost.
+				e.mergeBase = docHasAnyHistory(e.doc, e.kind) ? this.project(e) : null;
+				// The next server state is a first load again: what was lost may be
+				// the server's own text (`awaitsLostText`).
+				e.hadHistory = false;
+				return;
+			}
 			const { text, hash } = rec as { text?: unknown; hash?: unknown };
 			if (text === null) {
 				e.mergeBaseCleared = true;
@@ -1472,6 +1591,48 @@ export class ProviderRegistry {
 		} catch (err) {
 			this.opts.onPersistError?.(noteId, err);
 		}
+	}
+
+	/** Take the saved `held` and check it against the doc as loaded. */
+	private readHeld(e: Entry, held: unknown): void {
+		const { hash, snap } = (held ?? {}) as { hash?: unknown; snap?: unknown };
+		if (typeof hash !== "number" || typeof snap !== "string") return;
+		const took = Y.decodeSnapshot(fromB64(snap));
+		const doc = Y.snapshot(e.doc);
+		e.held = { hash, snap };
+		e.heldLost = !(svCovers(doc.sv, took.sv) && dsCovers(doc.ds.clients, took.ds.clients));
+	}
+
+	/** Does the doc have the text that hashes to `hash`, a row's baseline?
+	 *  `yes`: now, or it took it and moved on. `behind`: the doc lost it, and is
+	 *  itself an older state that text was made from (it is the merge base).
+	 *  `no`: it lacks it, or nothing shows it does. Undefined: not loaded, or
+	 *  not a question (a baseline was recorded since the load). */
+	holdsText(noteId: string, hash: number): "yes" | "behind" | "no" | undefined {
+		const e = this.entries.get(noteId);
+		if (!e?.lifetime.active || !e.mergeBaseLoaded) return undefined;
+		if (e.held?.hash === hash && !e.heldLost) return "yes";
+		const now = fnv1a(this.project(e));
+		if (now === hash) return "yes";
+		if (e.agreedSinceLoad) return undefined;
+		if (!docHasAnyHistory(e.doc, e.kind)) return "no";
+		return e.held && (e.heldLost || e.held.hash === now) ? "behind" : "no";
+	}
+
+	/** Nothing shows what the loaded doc and disk last agreed on: the next disk
+	 *  edit that differs from the doc is kept beside it, never merged. */
+	distrustMergeBase(noteId: string): void {
+		const e = this.entries.get(noteId);
+		if (!e?.lifetime.active || e.kind !== "note" || !docHasAnyHistory(e.doc, e.kind)) return;
+		this.dropInvalidBase(noteId, e);
+	}
+
+	private dropInvalidBase(noteId: string, e: Entry): void {
+		e.mergeBaseTouched = true;
+		e.mergeBase = null;
+		e.mergeBaseCleared = true;
+		e.mergeBaseInvalid = true;
+		this.persistMergeBase(noteId, e);
 	}
 
 	/** Has the doc already taken in `disk`: is it the merge base, was it merged
@@ -1729,8 +1890,57 @@ export class ProviderRegistry {
 		e.ackedIsDoc = false;
 		this.markAckedDirty(noteId, e);
 		// An edit (or a merge) may have landed between the receipt and the ack.
-		e.localSinceAck = !eqBytes(snapshotOf(e.doc), receipt);
-		this.trackResend(noteId, e.localSinceAck);
+		const covered = eqBytes(snapshotOf(e.doc), receipt);
+		this.settleAck(noteId, e, covered);
+		if (covered) return;
+		// It still proves the work that had no frame, all older than the receipt.
+		e.opsSinceConfirm -= e.opsWithoutFrame;
+		e.opsWithoutFrame = 0;
+		this.settleIfAllStored(noteId, e);
+	}
+
+	/** The one place that decides "the server holds this whole doc" (or not),
+	 *  after an ack or the stored mark was compared with it. */
+	private settleAck(noteId: string, e: Entry, covered: boolean): void {
+		e.localSinceAck = !covered;
+		this.trackResend(noteId, !covered);
+		if (!covered) return;
+		e.opsSinceConfirm = 0;
+		e.opsStored = 0;
+		e.opsWithoutFrame = 0;
+		e.settleAsked = false;
+		e.confirmEra += 1;
+		this.opts.onConfirmed?.(noteId, true);
+	}
+
+	/** The server stored one live edit frame. Once it stored every local change
+	 *  since the last confirmed state, it holds the whole doc: what else the doc
+	 *  has came from the server. */
+	private opStored(noteId: string, e: Entry, era: number): void {
+		if (!e.lifetime.active || e.confirmEra !== era) return;
+		e.opsStored += 1;
+		this.settleIfAllStored(noteId, e);
+	}
+
+	private settleIfAllStored(noteId: string, e: Entry): void {
+		if (e.opsStored !== e.opsSinceConfirm) {
+			if (!e.settleAsked && e.opsStored === e.opsSinceConfirm - e.opsWithoutFrame) {
+				e.settleAsked = true;
+				this.opts.onUnsettled?.(noteId);
+			}
+			return;
+		}
+		e.ackedIsDoc = true;
+		e.deliveredReceipt = undefined;
+		this.markAckedDirty(noteId, e);
+		this.settleAck(noteId, e, true);
+	}
+
+	/** Does the server hold everything this note's doc does? Undefined when
+	 *  nothing says either way (a doc not loaded, or one with no stored mark). */
+	confirmed(noteId: string): boolean | undefined {
+		if (this.resendIds.has(noteId)) return false;
+		return this.entries.get(noteId)?.localSinceAck === false ? true : undefined;
 	}
 
 	/** The acked mark as a snapshot, or undefined when none is known. */
@@ -1814,11 +2024,9 @@ export class ProviderRegistry {
 		if (stored instanceof ArrayBuffer) {
 			const acked = new Uint8Array(stored);
 			e.deliveredReceipt = acked;
-			e.localSinceAck = !eqBytes(snapshotOf(e.doc), acked);
-			this.trackResend(noteId, e.localSinceAck);
+			this.settleAck(noteId, e, eqBytes(snapshotOf(e.doc), acked));
 		} else if (isEmptyDoc(e.doc)) {
-			e.localSinceAck = false;
-			this.trackResend(noteId, false);
+			this.settleAck(noteId, e, true);
 		}
 	}
 
@@ -1854,7 +2062,12 @@ export class ProviderRegistry {
 		e.deliveredReceipt = undefined;
 		e.ackedIsDoc = false;
 		e.localSinceAck = true;
+		// Whatever was stored may be gone: only a full-state ack settles it now.
+		e.opsSinceConfirm += 1;
+		e.opsWithoutFrame += 1;
+		e.settleAsked = false;
 		this.trackResend(noteId, true);
+		this.opts.onConfirmed?.(noteId, false);
 		// The safety-direction write goes out now, not on the debounce.
 		e.ackedDirty = true;
 		void this.persistAcked(noteId, e);
@@ -1963,9 +2176,9 @@ export class ProviderRegistry {
 		if (!e || this.resetting.has(noteId)) return;
 		// A frame of another lineage is dropped whole (#958), handshake or not.
 		if (!this.sameGeneration(noteId, e, gen)) return;
-		// Only a note on the resend list needs the coverage proof; skip the
-		// decode (a whole STEP2 update) for every other frame.
-		const peer = this.resendIds.has(noteId) ? readHandshakeFrame(frameB64) : null;
+		// Only a doc not known to be on the server needs the coverage proof (its
+		// own edits, or one with no stored mark); skip the decode (a whole STEP2 update) for every other frame.
+		const peer = e.localSinceAck ? readHandshakeFrame(frameB64) : null;
 		if (peer?.step === 2) e.peerDeletes = peer.deletes;
 		const update = this.earlyEdits.has(noteId) ? updateInFrame(frameB64) : null;
 		if (update) this.earlyEdits.receive(noteId, update);
@@ -2265,7 +2478,38 @@ export class ProviderRegistry {
 	}
 
 	/** File edits taken in before this device had the server's changes. */
-	private readonly earlyEdits = new EarlyEdits();
+	private readonly earlyEdits = new EarlyEdits((noteId, before) => {
+		const e = this.entries.get(noteId);
+		if (!e) {
+			if (!before) void editStored(this.storeName(noteId), forgetEarlyEdit);
+			return;
+		}
+		// A failed write: a restart then does not check this edit, as before.
+		const write = (
+			before
+				? e.persistence.set(EARLY_EDIT_KEY, before.slice().buffer)
+				: e.persistence.del(EARLY_EDIT_KEY)
+		).then(
+			() => undefined,
+			(err: unknown) => this.opts.onPersistError?.(noteId, err),
+		);
+		const prior = e.earlyEditWrite;
+		e.earlyEditWrite = prior ? prior.then(() => write) : write;
+	});
+
+	/** Take up a check that an earlier session left open. Not when the server has
+	 *  all of the doc: then there is nothing left to check. */
+	private async loadEarlyEdit(noteId: string, e: Entry): Promise<void> {
+		if (e.kind !== "note" || this.earlyEdits.has(noteId)) return;
+		try {
+			const saved: unknown = await e.persistence.get(EARLY_EDIT_KEY);
+			if (!(saved instanceof ArrayBuffer) || !e.lifetime.active) return;
+			if (e.localSinceAck) this.earlyEdits.resume(noteId, new Uint8Array(saved), e.doc);
+			else await e.persistence.del(EARLY_EDIT_KEY);
+		} catch (err) {
+			this.opts.onPersistError?.(noteId, err);
+		}
+	}
 	/** This device has seen every server change since it last connected. */
 	private caughtUp = false;
 
@@ -2540,6 +2784,7 @@ export class ProviderRegistry {
 		e.doc.destroy();
 		await markWrite;
 		await e.mergeBaseWrite?.catch(() => undefined);
+		await e.earlyEditWrite;
 		if (clearData) await e.persistence.clearData();
 		await e.persistence.destroy();
 	}

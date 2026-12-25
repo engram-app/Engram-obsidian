@@ -41,6 +41,8 @@ function setup(opts: SetupOpts = {}) {
 		throw new Error(opts.createError ?? "timeout");
 	});
 	const pending = new Set<string>();
+	/** Text of each file the engine made: the conflict copies. */
+	const copies: string[] = [];
 	const enqueue = mock((op: { docId: string }) => void pending.add(op.docId));
 	const app = {
 		vault: {
@@ -50,6 +52,13 @@ function setup(opts: SetupOpts = {}) {
 			getFileByPath: (p: string) => files.get(p) ?? null,
 			getAbstractFileByPath: (p: string) => files.get(p) ?? null,
 			getName: () => "Test Vault",
+			create: mock(async (p: string, text: string) => {
+				const made = new TFile(p, 1000);
+				files.set(p, made);
+				copies.push(text);
+				return made;
+			}),
+			createFolder: mock(async () => undefined),
 		},
 		fileManager: { trashFile: mock(async (f: TFile) => void files.delete(f.path)) },
 		workspace: { getActiveViewOfType: () => null },
@@ -109,6 +118,7 @@ function setup(opts: SetupOpts = {}) {
 		applyLocalEdit,
 		create,
 		pending,
+		copies,
 	};
 }
 
@@ -263,6 +273,8 @@ describe("a queued note edit leaves the queue exactly when it is safe", () => {
 		await h.queue();
 		await h.flushes(3);
 		expect(h.engine.queue.size).toBe(0);
+		// The server never had this edit, so the trash is not its only place.
+		expect(h.copies).toEqual(["edited offline"]);
 		expect(h.engine.issues.get(h.path)).toBeUndefined();
 	});
 

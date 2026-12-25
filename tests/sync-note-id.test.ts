@@ -1201,13 +1201,15 @@ describe("moveIfIdRelocated's disk-content flush must be create-only (final revi
 		// exists) reads as whatever the concurrent flush already wrote —
 		// distinct content, so flushFromCrdt's idempotency check (skip when
 		// disk already holds exactly `content`) can't mask a real overwrite.
-		(mockApp.vault.cachedRead as ReturnType<typeof mock>).mockImplementation((f: TFile) =>
+		const onDisk = (f: TFile) =>
 			Promise.resolve(
 				f.path === "Old.md"
 					? "# stale content read before the rename"
 					: "# newer content the concurrent flush already wrote",
-			),
-		);
+			);
+		(mockApp.vault.cachedRead as ReturnType<typeof mock>).mockImplementation(onDisk);
+		// Read once more right before the trash, for a save in between (#868).
+		(mockApp.vault.read as ReturnType<typeof mock>).mockImplementation(onDisk);
 		(mockApp.vault.getAbstractFileByPath as ReturnType<typeof mock>).mockReturnValue(null);
 		(mockApp.vault.create as ReturnType<typeof mock>).mockClear();
 		(mockApp.vault.modify as ReturnType<typeof mock>).mockClear();

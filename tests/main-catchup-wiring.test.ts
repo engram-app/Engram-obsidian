@@ -21,8 +21,9 @@
  * internal), so the cast bypasses the compile-time visibility check without
  * loosening it for production callers.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { emitFrontmatter } from "../src/crdt/frontmatter-codec";
+import { LiveBindingValue } from "../src/crdt/live/live-binding";
 import EngramSyncPlugin from "../src/main";
 import { loadWasmCore, wasmCore, whenWasmCore } from "../src/wasm-core";
 import { slowWasm } from "./helpers/slow-wasm";
@@ -98,7 +99,6 @@ function makeFakeThis(catchup: () => Promise<void>, pull: () => Promise<number>,
 		// Recently reconciled (now) by default: throttle window closed, so the
 		// manifest-reconcile branch is skipped unless a test opens it explicitly.
 		lastMapReconcileAt: opts?.lastMapReconcileAt ?? Date.now(),
-		crdtEverJoined: false,
 		crdtManager: null,
 		crdtEnrollment: undefined,
 		crdtWiring: undefined,
@@ -171,6 +171,48 @@ function runConnectChannel(fakeThis: unknown): void {
 		}
 	).connectChannel.call(fakeThis as never, 0, 0);
 }
+
+describe("the engine's document manager", () => {
+	// Without one the engine cannot see an edit that is only in a note's file, and
+	// an editor opened after an offline start wrote its old text over it (#869).
+	test("is there before the first join and through a drop, not while a join is refused", async () => {
+		const fake = makeFakeThis(
+			() => Promise.resolve(),
+			() => Promise.resolve(0),
+		);
+		const ports: { manager?: unknown } = {};
+		fake.syncEngine.setCrdtPorts = ((patch: object) => void Object.assign(ports, patch)) as any;
+		runConnectChannel(fake);
+		await flushMicrotasks();
+		await flushMicrotasks();
+		const manager = (fake as any).crdtManager;
+		expect(manager).toBeTruthy();
+		const views = (fake as any).crdtLiveViews;
+		const poke = spyOn(views, "pokeEditors");
+		// What an editor opened now would bind through.
+		const editor = { state: { doc: "", field: () => undefined } };
+		const coordinator = () => (new LiveBindingValue(editor as any) as any).boundCoordinator;
+		expect(coordinator() === views).toBe(true);
+		expect(ports.manager === manager).toBe(true);
+
+		fake.noteStream?.onStatusChange?.(false);
+		expect(ports.manager === manager).toBe(true);
+		(fake.noteStream as any).onCrdtJoinError("read_only_vault");
+		expect(ports.manager).toBeNull();
+		// The editors let go as well: the coordinator is what they bind through.
+		expect(coordinator()).toBeNull();
+		expect(poke).toHaveBeenCalledTimes(1);
+		// The socket drops and comes back: still refused, until a join works.
+		fake.noteStream?.onStatusChange?.(false);
+		fake.noteStream?.onStatusChange?.(true);
+		expect(ports.manager).toBeNull();
+		expect(coordinator()).toBeNull();
+		fake.noteStream?.onCrdtJoined?.();
+		expect(ports.manager === manager).toBe(true);
+		expect(coordinator() === views).toBe(true);
+		expect(poke).toHaveBeenCalledTimes(2);
+	});
+});
 
 describe("connectChannel reconnect catch-up", () => {
 	test("catch-up is deferred to onCrdtJoined, not fired on the sync-topic ack", async () => {
