@@ -4948,6 +4948,9 @@ export class SyncEngine {
 	 *  be written, so the file must stay; the next sync tries again. */
 	private async saveReplaced(normalized: string, disk: string): Promise<boolean> {
 		try {
+			// A conflict copy beside the note holds it already.
+			if (await this.keptCopyStands(normalized, disk)) return true;
+			if ((await this.savedCopy(normalized, disk)) !== null) return true;
 			await this.replaced.save(normalized, disk);
 		} catch (e) {
 			rlog().error(

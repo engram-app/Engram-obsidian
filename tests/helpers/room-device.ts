@@ -125,6 +125,7 @@ export async function device(
 			getAbstractFileByPath: find,
 			getFileByPath: find,
 			getFolderByPath: () => ({}),
+			getRoot: () => ({ children: [] }),
 			createFolder: async () => undefined,
 			cachedRead: read,
 			read,

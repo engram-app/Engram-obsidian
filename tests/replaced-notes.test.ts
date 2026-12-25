@@ -150,6 +150,19 @@ test("three notes: one notice with the count and the folder", async () => {
 	expect(notices()[0]).toContain(`"${REPLACED_NOTES_FOLDER}"`);
 }, 10_000);
 
+test("a conflict copy beside the note holds the text already: not saved again", async () => {
+	for (const earlierSession of [false, true]) {
+		const d = fmVault({ [PATH]: OLD }, LONG_AGO);
+		expect(await d.engine.keepConflictCopy(PATH, OLD)).toBe(true);
+		if (earlierSession) d.engine.heldCopies.clear();
+		await arrives(d, PATH, NEW);
+		await settle();
+		expect(d.disk.get(PATH)).toBe(NEW);
+		expect(d.copies).toEqual([OLD]);
+		expect(saved(d)).toEqual([]);
+	}
+});
+
 test("the old text cannot be saved: the file stays, the next sync does it once", async () => {
 	const d = fmVault({ [PATH]: OLD }, LONG_AGO);
 	const create = d.app.vault.create;
