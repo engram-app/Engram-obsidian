@@ -4,6 +4,12 @@
 # Manual install: `bunx lefthook install`.
 # Bypass once:    `git commit --no-verify` or `git push --no-verify`.
 
+# Finds lefthook and node_modules for a worktree that has neither.
+rc: ./.githooks/lefthook-rc.sh
+
+# The default matcher needs a folder for `**`, so src/**/*.ts missed src/main.ts.
+glob_matcher: doublestar
+
 # post-checkout fires on every branch checkout, including `git worktree add`.
 # The hook hardlinks node_modules from the canonical checkout into the new
 # worktree so the first build doesn't take ~30sec re-downloading ~500MB of
@@ -42,14 +48,22 @@ pre-commit:
           exit 1
         fi
 
+# The checks CI fails on, before the push. They run side by side, and a job
+# with a glob runs only when a pushed file matches it. The whole-project
+# Obsidian lint takes over a minute, so it reads the pushed files here and CI
+# reads the rest.
 pre-push:
+  parallel: true
+  # CI runs these itself, and its tag pushes must not repeat them.
+  skip:
+    - run: test -n "${CI:-}" || test ! -d node_modules/.bin
+  # lefthook skips a job when every pushed file was deleted, and a deletion can
+  # break types and tests. `files` gives those two a file that always exists.
   jobs:
     - name: tests
+      files: echo package.json
       run: |
-        if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
-          exit 0
-        fi
-
+        true {files}
         # Fast path: skip the tests if no test-affecting files changed vs
         # origin/main. Doc-only / YAML-only PRs finish the hook in seconds
         # instead of ~8s of jest warm-up + run. (No version-bump gate: under
@@ -86,3 +100,19 @@ pre-push:
             $CAP nice -n 19 bun test $RELATED
           fi
         fi
+
+    - name: biome
+      glob: "{src,tests}/**/*.ts"
+      run: nice -n 19 ./node_modules/.bin/biome check {push_files}
+
+    - name: types
+      files: git diff --name-only --no-renames origin/main...HEAD | grep -qE '\.ts$|^(package|tsconfig[^/]*)\.json$|^bun\.lock$' && echo package.json || true
+      run: "true {files} && nice -n 19 bun run typecheck"
+
+    - name: obsidian-rules
+      glob: "src/**/*.ts"
+      run: nice -n 19 ./node_modules/.bin/eslint --max-warnings 0 {push_files}
+
+    - name: css
+      glob: "styles.css"
+      run: nice -n 19 bun run lint:css
