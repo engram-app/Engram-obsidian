@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.48.2](https://github.com/engram-app/Engram-obsidian/compare/1.48.1...1.48.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* keep edits the server has not confirmed ([#818](https://github.com/engram-app/Engram-obsidian/issues/818)) ([6726ae9](https://github.com/engram-app/Engram-obsidian/commit/6726ae952619568805f72077a47058be7e8038fc))
+
 ## [1.48.1](https://github.com/engram-app/Engram-obsidian/compare/1.48.0...1.48.1) (2026-12-25)
 
 
