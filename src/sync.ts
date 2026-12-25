@@ -4082,6 +4082,14 @@ export class SyncEngine {
 		return waits ? file : null;
 	}
 
+	/** The note whose file this is while the rename that takes it to the note's
+	 *  path still runs (`fileOnItsWay`): the path it has now names no note. */
+	private noteOnItsWay(file: TFile): string | null {
+		for (const [noteId, moving] of this.followingFiles)
+			if (moving === file && this.fileOnItsWay(noteId)) return noteId;
+		return null;
+	}
+
 	/** Has the note moved on to a path that has a file of its own? Then `file` is
 	 *  what it left behind, older than the doc: neither written nor pushed. */
 	private isOldCopy(file: TFile, noteId: string): boolean {
@@ -10793,7 +10801,9 @@ export class SyncEngine {
 		// Attachments keep their check inside the slot: theirs needs the base64
 		// body, which is the expensive part — hoisting it would not avoid it.
 		const isBinary = this.isBinaryFile(file);
-		const pushedId = isBinary ? null : (this.noteIdMap?.get(file.path) ?? null);
+		const pushedId = isBinary
+			? null
+			: (this.noteIdMap?.get(file.path) ?? this.noteOnItsWay(file));
 		if (pushedId !== null && !(await this.settleUndecided(pushedId))) {
 			devLog().log("push", `hold (two texts not settled): ${file.path}`);
 			return false;
@@ -10821,7 +10831,7 @@ export class SyncEngine {
 				devLog().log("push", `skip (gone): ${file.path} | ${errMsg(e, file.path)}`);
 				return false;
 			}
-			const existing = this.syncState.get(normalizePath(file.path));
+			const existing = this.syncState.get(this.rowPathOf(file, pushedId));
 			// The plugin's OWN write is never a local edit: disk equal to the
 			// synced baseline, or to bytes an in-flight flushFromCrdt is writing
 			// (`flushingHash`, the same self-write identity needsColdReconcile
@@ -10988,6 +10998,14 @@ export class SyncEngine {
 				if (noteId && this.isOldCopy(file, noteId)) {
 					rlog().info("push", `Not pushed, the note has moved on: ${noteRef(file.path)}`);
 					return false;
+				}
+				// Its rename still runs: the edit is that note's. A new id here made a
+				// second note of it, and the note then got a second file, so this one
+				// was trashed as an old copy, with whatever was saved into it (#868).
+				if (!noteId) {
+					noteId = this.noteOnItsWay(file);
+					// Only as an op on the id: a create would send the old path.
+					if (noteId && !(this.crdt && this.hasServerNote(noteId))) return false;
 				}
 				if (!noteId && this.noteIdMap) {
 					// MINT REFUSAL (issue #972, e2e test_34) — see shouldDeferMint.
@@ -15627,40 +15645,53 @@ export class SyncEngine {
 		// already did that (`genesis_relocate_live` enqueues the rewrite for
 		// non-obsidian origins). Rewriting again here would break the
 		// exactly-one-rewriter invariant and double-apply.
-		if (oldFile && !this.app.vault.getAbstractFileByPath(normalizePath(newPath))) {
+		const from = normalizePath(priorPath);
+		let to = normalizePath(newPath);
+		const noteAt = () => normalizePath(this.noteIdMap?.pathForId(id) ?? to);
+		while (oldFile && !this.app.vault.getAbstractFileByPath(to)) {
+			const target = to;
 			try {
-				const parent = normalizePath(newPath).includes("/")
-					? normalizePath(newPath).substring(0, normalizePath(newPath).lastIndexOf("/"))
-					: "";
+				const parent = parentFolder(to);
 				if (parent) await this.ensureFolder(parent);
 				// Both paths: Obsidian's rename event carries old and new, and the
 				// guard in `handleRename` keys off the OLD one. Marked before the
 				// call because the event can dispatch synchronously inside it.
-				this.files.mark(normalizePath(priorPath), "remotelyRenamed", ECHO_COOLDOWN_MS);
-				this.files.mark(normalizePath(newPath), "remotelyRenamed", ECHO_COOLDOWN_MS);
-				this.assertInboundPath(normalizePath(newPath), "file");
-				await this.renameInVault(oldFile, normalizePath(newPath));
+				this.files.mark(from, "remotelyRenamed", ECHO_COOLDOWN_MS);
+				this.files.mark(to, "remotelyRenamed", ECHO_COOLDOWN_MS);
+				this.assertInboundPath(to, "file");
+				await this.renameInVault(oldFile, to);
 				rlog().info(
 					"pull",
-					`Id-keyed move (true rename): ${noteRef(priorPath)} -> ${noteRef(newPath)} (id=${id})`,
+					`Id-keyed move (true rename): ${noteRef(from)} -> ${noteRef(to)} (id=${id})`,
 				);
 				// The per-note half of a server folder move: remove the folder it
 				// emptied (removeEmptyFolders keeps user-intended empty folders).
-				await this.removeEmptyFolders(normalizePath(priorPath));
+				await this.removeEmptyFolders(from);
 				return;
 			} catch (e) {
 				// Destination appeared underneath us, a permission error, whatever —
 				// clear the echo markers so a LATER genuine user rename of either
 				// path is not swallowed, then fall through to the copy/trash path.
-				this.files.clearMarker(normalizePath(priorPath), "remotelyRenamed");
-				this.files.clearMarker(normalizePath(newPath), "remotelyRenamed");
+				this.files.clearMarker(from, "remotelyRenamed");
+				this.files.clearMarker(to, "remotelyRenamed");
+				if (switched()) return;
+				// Moved by someone else meanwhile: not at its old path, not ours.
+				if (normalizePath(oldFile.path) !== from) return;
+				// Renamed again meanwhile, and the folder it was to go to can be gone
+				// with that (#868). Whoever renamed it found no file at `to`, so the
+				// file is still ours to bring to where the note is now.
+				const next = noteAt();
 				rlog().warn(
 					"pull",
-					`True rename failed, falling back to copy+trash: ${noteRef(priorPath)} -> ${noteRef(newPath)} — ${errMsg(e, [priorPath, newPath])}`,
+					`True rename failed, ${next === to ? "falling back to copy+trash" : "the note moved on"}: ${noteRef(from)} -> ${noteRef(to)} — ${errMsg(e, [from, to])}`,
 				);
+				// Renamed back: the file is where it belongs. Or nowhere it may go.
+				if (next === from || this.refusesInboundFile(next)) return;
+				if (next === to) break;
+				to = next;
 			} finally {
 				// Moved, or trashed below. Renamed again meanwhile: still on its way.
-				if (this.noteIdMap?.pathForId(id) === newPath) this.followingFiles.delete(id);
+				if (noteAt() === target) this.followingFiles.delete(id);
 			}
 		}
 
@@ -15689,8 +15720,7 @@ export class SyncEngine {
 			// still flush the content we read; a failed read means no local
 			// content — fall through to the caller's isSynced-gated
 			// materializeRelocated backstop.
-			const from = normalizePath(priorPath);
-			const note = { path: normalizePath(newPath), noteId: id, synced };
+			const note = { path: to, noteId: id, synced };
 			const redirectLeaves = () => {
 				const newFile = this.app.vault.getAbstractFileByPath(note.path);
 				if (!(newFile instanceof TFile)) return;
@@ -15712,17 +15742,20 @@ export class SyncEngine {
 					if (gone) redirectLeaves();
 					return;
 				}
-				// Read before trashing — the content must be captured while the
-				// file still exists at its old location.
-				const content = await this.app.vault.cachedRead(oldFile);
-				try {
-					await this.trashRemotelyDeleted(oldFile);
-				} catch {
-					// Already gone — the concurrent tombstone won the race.
+				// Its text is safe first, and only then is the file trashed: the
+				// copy can fail, and a save can land in between (#868). Before the
+				// flush, which can write the doc's own text instead of this one, or
+				// record this one as synced though the server never got it.
+				let content: string | undefined;
+				const gone = await this.putAwayOldCopy(from, oldFile, note, switched, (text) => {
+					content = text;
+					return this.trashKeeping(oldFile, text, note.path, switched);
+				});
+				if (switched()) return;
+				if (content === undefined) {
+					if (gone) throw new Error("the old file is gone");
+					return; // not kept anywhere else: it stays, as a stuck move
 				}
-				// Before the flush, which can write the doc's own text instead of this
-				// one, or record this one as synced though the server never got it.
-				await this.keepText(from, content, switched, note);
 				// CREATE-ONLY GUARD (final review CRITICAL-1): the cachedRead/
 				// trashFile awaits above are a suspend window. flushFromCrdt's
 				// modify-if-exists semantics would overwrite content a CONCURRENT
@@ -15744,25 +15777,25 @@ export class SyncEngine {
 				//
 				// "Exists" is not "has content". Yielding to a non-empty target keeps
 				// the original protection intact.
-				const existingAtNew = this.app.vault.getAbstractFileByPath(normalizePath(newPath));
+				const existingAtNew = this.app.vault.getAbstractFileByPath(note.path);
 				if (existingAtNew && !(existingAtNew instanceof TFile)) {
 					// A folder squatting the note path: not ours to overwrite, and
 					// flushFromCrdt would fail on it. Same skip as before.
 					rlog().info(
 						"pull",
-						`Id-keyed move: skipping disk flush for ${noteRef(newPath)} — a non-file already occupies the path`,
+						`Id-keyed move: skipping disk flush for ${noteRef(note.path)} — a non-file already occupies the path`,
 					);
 				} else if (await this.holdsContent(note.path)) {
 					rlog().info(
 						"pull",
-						`Id-keyed move: skipping stale disk flush for ${noteRef(newPath)} — already holds content (a concurrent flush won the race)`,
+						`Id-keyed move: skipping stale disk flush for ${noteRef(note.path)} — already holds content (a concurrent flush won the race)`,
 					);
 				} else {
-					await this.flushFromCrdt(newPath, content);
+					await this.flushFromCrdt(note.path, content);
 				}
 				rlog().info(
 					"pull",
-					`Id-keyed move: ${noteRef(priorPath)} -> ${noteRef(newPath)} (id=${id})`,
+					`Id-keyed move: ${noteRef(from)} -> ${noteRef(note.path)} (id=${id})`,
 				);
 				// Point any leaf the trash just orphaned at the note's new home. The
 				// leaf reference was captured before the trash on purpose (see
@@ -15772,7 +15805,7 @@ export class SyncEngine {
 			} catch (e) {
 				rlog().warn(
 					"pull",
-					`Id-keyed move file ops failed (old file vanished mid-flight?): ${noteRef(priorPath)} -> ${noteRef(newPath)} — ${errMsg(e, [priorPath, newPath])}`,
+					`Id-keyed move file ops failed (old file vanished mid-flight?): ${noteRef(from)} -> ${noteRef(note.path)} — ${errMsg(e, [from, note.path])}`,
 				);
 				// No disk content to flush here, and the caller's isSynced-gated
 				// materializeRelocated backstop may ALSO decline (fresh-boot
