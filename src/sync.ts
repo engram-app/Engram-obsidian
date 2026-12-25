@@ -10940,6 +10940,8 @@ export class SyncEngine {
 							MAX_CRDT_NOTE_BYTES,
 						),
 					);
+					// The baseline below belongs to the vault this push started in.
+					if (switched()) return false;
 					if (consumed !== null) {
 						// Record the transmitted content's hash as the echo-hash baseline
 						// (final review IMPORTANT-4). Without this, the hoisted echo-hash
@@ -19702,6 +19704,41 @@ export class SyncEngine {
 		return true;
 	}
 
+	/** Send a queued note edit as a live push would, and say what is left to do.
+	 *  `done`: the file is at its synced baseline, is gone, or something durable
+	 *  sends it. `parked`: refused or given up, its issue stays. `wait`: keep it. */
+	private async replayOverChannel(
+		entry: QueueEntry,
+		file: TFile,
+	): Promise<"done" | "parked" | "wait"> {
+		if (!this.crdt || !(this.crdtLive?.() ?? true)) return "wait";
+		// The drain is a bulk caller: the create backoff holds it like a sweep.
+		if (this.bulkCreateHeld(file)) return this.capHoldsNote(file.path) ? "done" : "wait";
+		let report: PushReport | undefined;
+		const forced = entry.forced === true;
+		const answer = await this.pushFile(file, forced, false, undefined, (r) => {
+			report = r;
+		});
+		const id = this.noteIdMap?.get(normalizePath(file.path)) ?? null;
+		// The op queue holds its create, or a plan cap holds the file for the
+		// self-heal sweep.
+		if ((id !== null && this.crdtHasPendingOp?.(id)) || this.capHoldsNote(file.path))
+			return "done";
+		if (this.isParked(file)) return "parked";
+		// pushFile queues its own retry, a new generation. This one is still here:
+		// it gave up.
+		if (report?.kind === "failed") return this.queue.has(entry) ? "parked" : "wait";
+		if (this.app.vault.getFileByPath(file.path) !== file) return "done";
+		// A forced send goes out even when the text is the synced one, so a
+		// matching baseline does not prove it went.
+		if (forced && !answer) return "wait";
+		// The baseline is the proof, not pushFile's answer: false is also "already
+		// synced", true is also "held on disk by the load gate".
+		const row = this.syncState.get(this.rowPathOf(file, id));
+		const text = await this.app.vault.cachedRead(file);
+		return row && !row.relocating && row.hash === fnv1a(text) ? "done" : "wait";
+	}
+
 	/** Decide the fate of a queue entry whose flush just failed, and act on it.
 	 *  runFlushQueue's legacy note/attachment catch routes here (the crdt drain
 	 *  branch stopped making HTTP calls in Phase E3). Terminal
@@ -20448,6 +20485,24 @@ export class SyncEngine {
 						replayCtime = fileTimes(file).ctime;
 					}
 					if (switched()) break;
+					// A note the live channel can carry goes the way a live edit goes,
+					// never over HTTP: a whole-body POST of an edit made offline can
+					// overwrite, or double, what others wrote meanwhile (Engram#2489).
+					const noteFile = this.app.vault.getFileByPath(entry.path);
+					if (
+						noteFile &&
+						this.isCrdtEligible(noteFile) &&
+						!exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES)
+					) {
+						const sent = await this.replayOverChannel(entry, noteFile);
+						if (switched()) break;
+						if (sent === "wait") continue;
+						await this.queue.dequeue(entry);
+						if (sent === "parked") continue;
+						this.issues.clear(entry.path);
+						flushed++;
+						continue;
+					}
 					// Mint-and-send the client id like a live push — and adopt the id
 					// the server echoes back. The replay path never adopted, so a
 					// create-race during the offline window left the CRDT receive
