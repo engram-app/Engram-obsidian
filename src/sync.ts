@@ -3606,6 +3606,13 @@ export class SyncEngine {
 		return this.isUnconfirmed(normalized, noteId) || this.crdt.hasUndeliveredOps(noteId);
 	}
 
+	/** Is a text that landed after the first one was asked about an edit the server
+	 *  may lack? Without a row nothing shows it is the server's, so yes. */
+	private asksAboutLateText(path: string, noteId: string | null) {
+		return async (text: string): Promise<boolean> =>
+			!this.syncState.has(path) || (await this.shouldKeepDriftCopy(path, text, noteId));
+	}
+
 	/** Ask before removing a note's file because of the server: when it holds
 	 *  text the server may not have, write that text as a conflict copy first.
 	 *  False: the file must stay, the copy failed and the server never had the
@@ -3628,11 +3635,11 @@ export class SyncEngine {
 			safe = { text: disk, copyAt: path, switched };
 			// Text that lands while that loads the doc is asked about too: an edit was
 			// never sent, but our own write of the server's text needs no copy (#885).
-			const asks = (text: string) => this.shouldKeepDriftCopy(path, text, noteId);
-			let keep = neverSynced || (await asks(disk));
+			const asks = this.asksAboutLateText(path, noteId);
+			let keep = neverSynced || (await this.shouldKeepDriftCopy(path, disk, noteId));
 			const now = await this.app.vault.cachedRead(file);
 			if (!keep && now !== disk) keep = await asks(now);
-			if (!keep) return { ...safe, text: now, asks };
+			if (!keep || switched()) return { ...safe, text: now, asks };
 			const copy = await this.keepHeldText(path, now);
 			rlog().info(
 				"conflict",
@@ -10152,7 +10159,9 @@ export class SyncEngine {
 			const now = await this.app.vault.read(file);
 			if (switched()) return;
 			if (now === kept) break;
-			if (await isEdit(now)) await this.writeDriftConflictCopy(to, now);
+			const edit = await isEdit(now);
+			if (switched()) return; // asking can load the doc
+			if (edit) await this.writeDriftConflictCopy(to, now);
 			if (switched()) return;
 			kept = now;
 		}
@@ -16777,6 +16786,7 @@ export class SyncEngine {
 				// what we last synced?"
 				const localContent = await this.app.vault.cachedRead(existing);
 				let kept: SafeText | undefined = this.readBeforeDelete(normalized, localContent);
+				if (kept && crdtManaged) kept.asks = this.asksAboutLateText(normalized, crdtNoteId);
 				const localHash = fnv1a(localContent);
 				const lastSynced = this.syncState.get(normalized);
 				const hasUnsyncedEdits =
