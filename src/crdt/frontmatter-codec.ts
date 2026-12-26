@@ -350,6 +350,7 @@ export function holdsRefusedProperties(
 	const { fmBlock } = splitFrontmatter(toLf(disk));
 	const known = splitFrontmatter(toLf(text)).fmBlock;
 	if (fmBlock === null || fmBlock === known) return false;
+	if (parseFrontmatterBlock(fmBlock).kind !== "degraded") return false;
 	let [mine, theirs] = [`\n${fmBlock}`, `\n${known ?? ""}`];
 	for (const raw of raws) {
 		const line = `\n${toLf(raw).trimEnd()}\n`;
@@ -357,7 +358,9 @@ export function holdsRefusedProperties(
 		mine = mine.replace(line, () => "\n");
 		theirs = theirs.replace(line, () => "\n");
 	}
-	return mine !== theirs && parseFrontmatterBlock(mine).kind === "degraded";
+	// By meaning, not "does the rest parse": the doc skips the block as a whole,
+	// so an edit to a good property beside such a line is in the file only.
+	return !sameFrontmatterMeaning(mine, theirs);
 }
 
 /** Is such a block all that sets `disk` apart from the doc's `text`? */

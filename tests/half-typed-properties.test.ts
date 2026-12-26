@@ -221,3 +221,23 @@ test("a server body edit beside a property that never parses: it is kept", async
 	expect([d.disk.get(PATH), ...copies(d)].join("")).toContain("title: Foo: Bar");
 	expect(d.disk.get(PATH)).toContain("THEIRS");
 });
+
+for (const [what, props, edit] of [
+	["changed", ["status: mine", "title: Foo: Bar"], "status: mine"],
+	["added", ["status: a", "title: Foo: Bar", "due: today"], "due: today"],
+] as const)
+	test(`a good property ${what} beside one the doc holds word for word is kept`, async () => {
+		for (const change of [null, body, status]) {
+			const d = await synced();
+			await arrives(d, ({ server: s }) =>
+				s.transact(() => {
+					s.getMap("frontmatter_raw").set("title", "title: Foo: Bar\n");
+					s.getArray("frontmatter_order").push(["title"]);
+				}),
+			);
+			await d.save(PATH, note(...props));
+			await tick(100);
+			if (change) await arrives(d, change);
+			expect([...d.disk.values()].join("")).toContain(edit);
+		}
+	});
