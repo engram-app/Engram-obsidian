@@ -4,10 +4,29 @@
 import { expect, spyOn, test } from "bun:test";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
 
 const TEXT = "# Trip\n\nBook the train.\n\nPack the tent.\n";
 const MINE = TEXT.replace("train.", "train. <MINE>");
 let runs = 0;
+
+type Device = Awaited<ReturnType<typeof movingDevice>>;
+type StreamEvent = { id: string; path: string; event_type: string };
+
+/** The stream events the device has finished handling, as "type path". Those
+ *  `hold` picks are kept back instead, for the test to hand over later. */
+function streamEvents(d: Device, hold: (e: StreamEvent) => boolean = () => false) {
+	const handle = d.engine.handleStreamEvent.bind(d.engine);
+	const done = new Set<string>();
+	const held: StreamEvent[] = [];
+	d.engine.handleStreamEvent = async (e: StreamEvent) => {
+		if (hold(e)) return void held.push(e);
+		await handle(e);
+		done.add(`${e.event_type} ${e.path}`);
+	};
+	const handled = (key: string) => waitFor(() => done.has(key), key);
+	return { handle, held, handled };
+}
 
 async function failedMove(
 	how: "renamed again" | "copy fails" | "saved before the trash",
@@ -123,4 +142,351 @@ test("an edit pushed while the file moves goes to its note, not to a new one", a
 	expect(text).toBe(MINE.replace("# Trip", "# Trip <AGAIN>").replace("tent.", "tent. <THEIRS>"));
 	expect(files).toEqual([[note.path, text]]);
 	expect(notes).toBe(1);
+});
+
+/** An edit made offline, and two renames by another device: the second one comes
+ *  while the first is on its way to the disk. */
+async function editMeetsTwoRenames(during: "createFolder" | "rename", opened: boolean) {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	// Slow reads: the server's text is being written when the note is opened.
+	let d = await movingDevice(server, (what) => (what === "read" ? 12 : 0));
+	await d.connect(false);
+	server.edit(note, 4, " <THEIRS>");
+	d.save("dir/a.md", MINE, false);
+	d = await d.restart(false);
+	const { vault } = d.app;
+	const call = vault[during];
+	let again = false;
+	vault[during] = async (...args: unknown[]) => {
+		if (!again) {
+			again = true;
+			server.renameNote(note, "moved/b.md", true);
+			await tick(30);
+		}
+		return call(...args);
+	};
+	server.renameNote(note, "moved/sub/c.md", false);
+	const up = d.connect(true);
+	for (let n = 0; n < 500 && !again; n++) await tick(1);
+	await tick(50);
+	if (opened) d.reg.enroll(note.id, "test");
+	await up;
+	await tick(60);
+	for (let round = 0; round < 3; round++) {
+		await d.catchUp();
+		d.reg.enroll(note.id, "test");
+		await d.engine.pushModifiedFiles(new Date(0).toISOString()).catch(() => undefined);
+		await tick(60);
+	}
+	const out = { again, note: server.text(note), files: new Map(d.disk) };
+	await d.end();
+	return out;
+}
+
+for (const during of ["createFolder", "rename"] as const) {
+	test(`an offline edit, renamed again during ${during}: both edits are in the note`, async () => {
+		const { again, note, files } = await editMeetsTwoRenames(during, false);
+		expect(again).toBe(true);
+		expect(note).toBe(MINE.replace("tent.", "tent. <THEIRS>"));
+		expect([...files]).toEqual([["moved/b.md", note]]);
+	});
+
+	// Opened before the merge is done, the edit may get a copy instead.
+	test(`the same during ${during}, and the note is opened: the edit is not lost`, async () => {
+		const { again, note, files } = await editMeetsTwoRenames(during, true);
+		expect(again).toBe(true);
+		expect(files.get("moved/b.md")).toBe(note);
+		expect(note).toContain("<THEIRS>");
+		expect([...files.values()].join("\n")).toContain("<MINE>");
+	});
+}
+
+test("a folder is renamed back while its first rename is on its way to the disk: no rename of ours is sent", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT, "dir/b.md": TEXT });
+	const d = await movingDevice(server, () => 0);
+	const { vault } = d.app;
+	const { rename } = vault;
+	const folder = server.manifest().folders.find((f) => f.name === "dir") as { id: string };
+	let back = false;
+	vault.rename = async (f: unknown, to: string) => {
+		if (!back && to === "up/dir") {
+			back = true;
+			server.renameFolder("up/dir", "dir", true);
+			await tick(30);
+		}
+		return rename(f, to);
+	};
+	server.renameFolder("dir", "up/dir", false);
+	await d.catchUp();
+	await tick(100);
+	const ours = d.engine.folderOps.hasPending(folder.id);
+	await d.catchUp();
+	await tick(60);
+	const files = [...d.disk.keys()].sort();
+	await d.end();
+	expect(back).toBe(true);
+	expect(ours).toBe(false);
+	expect(files).toEqual(["dir/a.md", "dir/b.md"]);
+});
+
+test("a file whose row a rename left behind holds an edit: a sync that ends takes it into the note", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	d.save("dir/a.md", MINE, false);
+	d.engine.syncState.delete("dir/a.md");
+	d.engine.stageConvergence(note.id, "dir/a.md", "h", TEXT, 1, 1);
+	await d.engine.commitCrdtConvergence(note.id);
+	const taken = await d.reg.projectedText(note.id);
+	server.edit(note, 4, " <THEIRS>");
+	await tick(100);
+	await d.catchUp();
+	d.reg.enroll(note.id, "test");
+	await tick(60);
+	const [text, files] = [server.text(note), [...d.disk]];
+	await d.end();
+	expect(taken).toBe(MINE);
+	expect(text).toBe(MINE.replace("tent.", "tent. <THEIRS>"));
+	expect(files).toEqual([["dir/a.md", text]]);
+});
+
+test("the file follows its note while the event for its old path is handled: it is not trashed", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	let d = await movingDevice(server, (what) => (what === "read" ? 12 : 0));
+	await d.connect(false);
+	server.edit(note, 4, " <THEIRS>");
+	d.save("dir/a.md", MINE, false);
+	d = await d.restart(false);
+	const { vault, fileManager } = d.app;
+	const { rename } = vault;
+	const { trashFile } = fileManager;
+	const tries: string[] = [];
+	vault.rename = async (f: unknown, to: string) => {
+		tries.push(to);
+		if (to === "moved/c.md") server.renameNote(note, "moved/b.md", true);
+		// Two go for the note's new path. The first is refused, and looks at the file
+		// it has left while the second one moves it.
+		if (to === "moved/b.md") {
+			if (tries.filter((t) => t === to).length === 1) {
+				for (let n = 0; n < 100 && tries.length < 3; n++) await tick(1);
+				throw new Error("EIO");
+			}
+			await tick(2);
+		}
+		return rename(f, to);
+	};
+	fileManager.trashFile = async (f: { path: string }) => {
+		if (f.path === "dir") await tick(15); // the emptied folder
+		return trashFile(f);
+	};
+	server.renameNote(note, "moved/c.md", false);
+	await d.connect(true);
+	await tick(100);
+	for (let round = 0; round < 3; round++) {
+		await d.catchUp();
+		d.reg.enroll(note.id, "test");
+		await d.engine.pushModifiedFiles(new Date(0).toISOString()).catch(() => undefined);
+		await tick(60);
+	}
+	const [text, files] = [server.text(note), new Map(d.disk)];
+	await d.end();
+	expect(tries).toEqual(["moved/c.md", "moved/b.md", "moved/b.md"]);
+	expect(files.get("moved/b.md")).toBe(text);
+	expect(text).toContain("<THEIRS>");
+	expect([...files.values()].join("\n")).toContain("<MINE>");
+});
+
+/** The server's text comes for a file while its create is on the way and nothing
+ *  says what the file was made from. */
+async function writeWithoutBase(d: Awaited<ReturnType<typeof movingDevice>>, id: string) {
+	const [path] = [...d.disk.keys()] as [string];
+	d.reg.setMergeBase(id, null);
+	d.engine.beginCreate(path);
+	await d.engine.flushFromCrdt(path, TEXT.replace("tent.", "tent. <THEIRS>"), undefined, id);
+	d.engine.endCreate(path);
+	return [...d.disk.values()].join("\n");
+}
+
+test("the user renames the file while another device's folder move is on its way to the disk: its row comes along", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	const { vault } = d.app;
+	const { rename } = vault;
+	await d.connect(false);
+	d.save("dir/a.md", MINE, false);
+	let seen: { text: string; at: string; notes: number; rowLeft: boolean } | null = null;
+	vault.rename = async (f: { path: string }, to: string) => {
+		if (f.path === "dir" && !seen) {
+			d.rename("dir/a.md", "dir/mine.md");
+			// The folder waits until the edit is sent, however long that takes.
+			for (let n = 0; n < 500 && server.text(note) !== MINE; n++) await tick(1);
+			seen = {
+				text: server.text(note),
+				at: note.path,
+				notes: server.notes.size,
+				rowLeft: d.engine.syncState.has("up/dir/a.md"),
+			};
+		}
+		return rename(f, to);
+	};
+	server.renameFolder("dir", "up/dir", false);
+	await d.connect(true);
+	await d.end();
+	expect(seen).toEqual({ text: MINE, at: "dir/mine.md", notes: 1, rowLeft: false });
+});
+
+test("the note is at another path and its file has no row and no known base: the file's text is kept", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	d.save("dir/a.md", MINE, false);
+	d.map.rename("dir/a.md", "dir2/c.md");
+	d.engine.syncState.delete("dir/a.md");
+	const files = await writeWithoutBase(d, note.id);
+	await d.end();
+	expect(files).toContain("<MINE>");
+});
+
+test("renamed again, and the emptied folder cannot be removed: the file still follows", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	await d.connect(false);
+	const { vault, fileManager } = d.app;
+	const { rename } = vault;
+	const { trashFile } = fileManager;
+	let again = false;
+	let refused = false;
+	vault.rename = async (f: unknown, to: string) => {
+		if (!again) {
+			again = true;
+			server.renameNote(note, "moved/b.md", true);
+			await tick(30);
+		}
+		return rename(f, to);
+	};
+	fileManager.trashFile = async (f: { path: string }) => {
+		if (f.path !== "dir" || refused) return trashFile(f);
+		refused = true;
+		throw new Error("EBUSY");
+	};
+	server.renameNote(note, "moved/sub/c.md", false);
+	await d.connect(true);
+	for (let n = 0; n < 3; n++) {
+		await d.catchUp();
+		await tick(60);
+	}
+	const files = [...d.disk.keys()];
+	await d.end();
+	expect(refused).toBe(true);
+	expect(files).toEqual(["moved/b.md"]);
+});
+
+test("a manifest read before a live folder move does not move the folder back", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT, "dir/b.md": TEXT });
+	const d = await movingDevice(server, () => 0);
+	const { vault } = d.app;
+	const { rename } = vault;
+	const before = server.manifest();
+	const id = before.folders.find((f) => f.name === "dir")?.id;
+	const moves: string[] = [];
+	let run: Promise<void> | null = null;
+	vault.rename = async (f: { path: string }, to: string) => {
+		moves.push(`${f.path} -> ${to}`);
+		run ??= d.engine.syncManifestFolders(before);
+		await tick(20);
+		return rename(f, to);
+	};
+	server.renameFolder("dir", "up/dir", true);
+	await tick(100);
+	await run;
+	const at = d.engine.folderOps.index.pathFor(id);
+	await d.end();
+	expect(moves).toEqual(["dir -> up/dir"]);
+	expect(at).toBe("up/dir");
+});
+
+test("an older event does not take the note back to the path it left", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	server.renameNote(note, "dir/b.md", false);
+	const older = server.row(note);
+	server.renameNote(note, "dir/c.md", true);
+	await tick(60);
+	await d.engine.applyOp(older);
+	await tick(60);
+	const [at, files] = [d.map.pathForId(note.id), [...d.disk.keys()]];
+	await d.end();
+	expect(at).toBe("dir/c.md");
+	expect(files).toEqual(["dir/c.md"]);
+});
+
+test("a row from before the user's rename does not move the file back to the folder's new path", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	// The echoes of the user's rename are held until the server has them all, so
+	// the older row lands after them however busy the machine is.
+	const events = streamEvents(
+		d,
+		(e) =>
+			e.path.endsWith("mine.md") || (e.event_type === "delete" && e.path === "up/dir/a.md"),
+	);
+	const { vault } = d.app;
+	const { rename } = vault;
+	const moves: string[] = [];
+	let older: unknown = null;
+	vault.rename = async (f: { path: string }, to: string) => {
+		moves.push(`${f.path} -> ${to}`);
+		if (f.path === "dir" && !older) {
+			older = server.row(note);
+			d.rename("dir/a.md", "dir/mine.md");
+			// Only until the engine has taken the rename in: its push waits for
+			// this folder move.
+			await waitFor(() => d.engine.pendingLocalMoves.has(note.id), "the user's rename");
+		}
+		return rename(f, to);
+	};
+	server.renameFolder("dir", "up/dir", true);
+	await waitFor(() => events.held.length === 4, "the echoes of the user's rename");
+	for (const e of events.held) await events.handle(e);
+	await d.engine.applyOp(older);
+	await tick(20);
+	const files = [...d.disk.keys()];
+	await d.end();
+	expect(moves).toEqual(["dir -> up/dir"]);
+	expect(files).toEqual(["up/dir/mine.md"]);
+});
+
+test("a late event for a name the note only passed through does not put two notes at one path", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT, "dir/b.md": "# B\n" });
+	const [a, b] = [...server.notes.values()] as Parameters<typeof server.text>[0][];
+	const d = await movingDevice(server, () => 0);
+	const events = streamEvents(
+		d,
+		(e) => e.id === b.id && e.path === "dir/q.md" && e.event_type === "upsert",
+	);
+	// Each rename waits until the server's answer to the one before is in.
+	const renamed = async (from: string, note: typeof a, to: string) => {
+		d.rename(from, to);
+		await waitFor(() => note.path === to && d.engine.hasServerNote(note.id), `${to} is sent`);
+	};
+	await renamed("dir/b.md", b, "dir/q.md");
+	await renamed("dir/q.md", b, "dir/r.md");
+	await events.handled("upsert dir/r.md");
+	await d.engine.applyOp(server.row(b));
+	await renamed("dir/a.md", a, "dir/q.md");
+	await events.handled("upsert dir/q.md");
+	expect(events.held).toHaveLength(1);
+	for (const e of events.held) await events.handle(e);
+	await tick(20);
+	const at = [d.map.pathForId(a.id), d.map.pathForId(b.id)];
+	const files = [...d.disk.keys()].sort();
+	await d.end();
+	expect(at).toEqual(["dir/q.md", "dir/r.md"]);
+	expect(files).toEqual(["dir/q.md", "dir/r.md"]);
 });
