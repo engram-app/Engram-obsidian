@@ -11,7 +11,7 @@
  * Real ProviderRegistry, wired the way `createCrdtWiring` wires it, so every
  * outcome is a genuine Yjs merge.
  */
-import { expect, mock, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import "fake-indexeddb/auto";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
@@ -321,6 +321,15 @@ test("server state with no data, editor open: the gate opens and tells the bindi
 	expect(opened).toBe(1);
 	expect(mgr.awaitsServerState(ID)).toBe(false);
 	expect((e as any).heldForServer.size).toBe(0);
+});
+
+test("a gap in the server's own state is counted apart from a missed live edit", async () => {
+	const { e, mgr, edit, settle } = await scenario("gate-state-gap");
+	(mgr as any).hasPendingGap = async () => true;
+	const converge = spyOn(e as any, "socketConverge");
+	await edit(C2);
+	await settle();
+	expect(converge.mock.calls.map((c) => c[2])).toContain("server_state_gap");
 });
 
 test("server state with no data, note closed: the held edit seeds once", async () => {

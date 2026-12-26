@@ -270,9 +270,19 @@ type HealRoomReason =
 	| "gap"
 	/** A live edit for a note this device has no history of. */
 	| "no_history"
-	/** The server's copy differs from the one last synced here. */
-	| "diverged"
-	/** The same, found by comparing against the server's list of notes. */
+	/** The server's own full state has a gap, so a held edit cannot load on it. */
+	| "server_state_gap"
+	/** A note found on the server: its doc here is older than the server's row,
+	 *  because a live edit was lost. */
+	| "doc_behind_row"
+	/** Catch-up: an open note differs from the server's row. */
+	| "diverged_open"
+	/** Catch-up: the row still has the text last synced here. Our own edit coming
+	 *  back, or a row that lags; not proof of a change elsewhere. */
+	| "baseline_row"
+	/** Catch-up: changed here and on the server, so a copy was kept. */
+	| "conflict_copy"
+	/** An open note differs from the server's list of notes. */
 	| "manifest"
 	/** A merge was refused because the file held an edit it would have lost. */
 	| "kept_disk_edit"
@@ -1082,13 +1092,17 @@ export class SyncEngine {
 	);
 	/** Heals asked for while the note's room was still open; queued again when
 	 *  it closes. Cleared by that re-queue. */
-	private readonly idleHealRefire = this.track(["vault", "destroy"], new Set<string>());
+	private readonly idleHealRefire = this.track(
+		["vault", "destroy"],
+		new Map<string, HealRoomReason>(),
+	);
 	/** Idle heal rooms OPENED since the last report, by reason. */
 	private readonly healRoomsOpened = this.track(
 		["vault", "destroy"],
 		new Map<HealRoomReason, number>(),
 	);
 	private healRoomsUnreported = 0;
+	private healRoomsRetried = 0;
 	/** Heal rooms that timed out for a note since it last converged. Cleared by
 	 *  a STEP2 for it (`commitCrdtConvergence`). */
 	private readonly healRetries = this.track(["vault", "destroy"], new Map<string, number>());
@@ -4759,6 +4773,7 @@ export class SyncEngine {
 		head: string,
 		/** Lineage generation of `update`. */
 		gen: number,
+		reason: "no_history" | "server_state_gap",
 	): Promise<"applied" | "deferred"> {
 		if (!this.crdt) return "deferred";
 		const normalized = normalizePath(path);
@@ -4781,7 +4796,7 @@ export class SyncEngine {
 				"crdt",
 				`history-less delta pends for ${noteRef(normalized)} — socket converge`,
 			);
-			this.socketConverge(normalized, noteId, "no_history");
+			this.socketConverge(normalized, noteId, reason);
 			return "deferred";
 		}
 		this.forgetDiscoveryBase(normalized); // doc has history now
@@ -5160,8 +5175,14 @@ export class SyncEngine {
 			return;
 		}
 		if (
-			(await this.adoptHistoryLessNote(path, noteId, update, state.head, state.gen)) ===
-			"applied"
+			(await this.adoptHistoryLessNote(
+				path,
+				noteId,
+				update,
+				state.head,
+				state.gen,
+				"server_state_gap",
+			)) === "applied"
 		) {
 			this.heldForServer.delete(noteId);
 		}
@@ -13672,6 +13693,7 @@ export class SyncEngine {
 					update,
 					CRDT_HEAD_UNVERIFIED,
 					gen,
+					"no_history",
 				);
 				if (adopted !== "applied") return "deferred";
 			}
@@ -13786,7 +13808,7 @@ export class SyncEngine {
 		// A retry is already scheduled on its backoff; this request rides it.
 		if (this.healRetryTimers.has(noteId)) return;
 		if (this.idleHealSlots.has(noteId)) {
-			this.idleHealRefire.add(noteId);
+			this.refireHeal(noteId, reason);
 			return;
 		}
 		if (this.idleHealWaiting.has(noteId)) return;
@@ -13796,6 +13818,12 @@ export class SyncEngine {
 			return;
 		}
 		void this.idleHealRooms.acquire().then(() => this.startHeal(noteId));
+	}
+
+	/** Queue `noteId` again once its room closes. The first cause wins, as for
+	 *  every other merged request. */
+	private refireHeal(noteId: string, reason: HealRoomReason): void {
+		if (!this.idleHealRefire.has(noteId)) this.idleHealRefire.set(noteId, reason);
 	}
 
 	/** Holding a pool slot: claim it for `noteId`, then open the room as soon as
@@ -13831,6 +13859,8 @@ export class SyncEngine {
 			HEAL_SLOT_TIMEOUT_MS,
 		);
 		this.countHealRoom(slot.reason);
+		// The server did not answer the last one: a repeat, not a new repair.
+		if (this.healRetries.has(noteId)) this.healRoomsRetried++;
 		this.openHealRoom(slot.path, noteId);
 	}
 
@@ -13869,7 +13899,7 @@ export class SyncEngine {
 			this.pendingQueueDeliveries.has(noteId) ||
 			this.crdt?.needsResend?.(noteId)
 		) {
-			this.idleHealRefire.add(noteId);
+			this.refireHeal(noteId, slot.reason);
 		}
 		this.healRetries.set(noteId, (this.healRetries.get(noteId) ?? 0) + 1);
 		this.releaseHealRoom(noteId, null);
@@ -13883,7 +13913,9 @@ export class SyncEngine {
 		this.idleHealSlots.delete(noteId);
 		this.time.clearTimeout(slot.timer);
 		this.idleHealRooms.release();
-		if (!this.idleHealRefire.delete(noteId)) {
+		const reason = this.idleHealRefire.get(noteId);
+		this.idleHealRefire.delete(noteId);
+		if (reason === undefined) {
 			this.maybeReportHealRooms();
 			return;
 		}
@@ -13891,15 +13923,15 @@ export class SyncEngine {
 		// doubling, 10 min cap), so it cannot spend the whole start budget.
 		const retries = this.healRetries.get(noteId) ?? 0;
 		if (retries === 0) {
-			this.poolIdleHeal(slot.path, noteId, slot.reason);
+			this.poolIdleHeal(slot.path, noteId, reason);
 			return;
 		}
 		const delay = expBackoff(HEAL_SLOT_TIMEOUT_MS, retries - 1, HEAL_RETRY_MAX_MS);
 		const timer = this.time.setTimeout(() => {
 			this.healRetryTimers.delete(noteId);
-			this.poolIdleHeal(slot.path, noteId, slot.reason);
+			this.poolIdleHeal(slot.path, noteId, reason);
 		}, delay);
-		this.healRetryTimers.set(noteId, { timer, path: slot.path, reason: slot.reason });
+		this.healRetryTimers.set(noteId, { timer, path: slot.path, reason });
 	}
 
 	/** The note CONVERGED (a STEP2, or a room-free read, both of which commit
@@ -13943,6 +13975,8 @@ export class SyncEngine {
 		if (this.healRoomsOpened.size === 0) return;
 		const counts: Record<string, number> = Object.fromEntries(this.healRoomsOpened);
 		counts.queued = this.idleHealWaiting.size;
+		if (this.healRoomsRetried > 0) counts.retried = this.healRoomsRetried;
+		this.healRoomsRetried = 0;
 		this.healRoomsOpened.clear();
 		this.healRoomsUnreported = 0;
 		rlog().anomaly("crdt", "heal_room_fallback", counts);
@@ -16660,7 +16694,7 @@ export class SyncEngine {
 				// the same converge the existing-file leg fires for a diverged row.
 				if (body !== content && noteId && change.content_hash) {
 					this.stageAndConverge(
-						"diverged",
+						"doc_behind_row",
 						noteId,
 						normalized,
 						change.content_hash,
@@ -16795,7 +16829,7 @@ export class SyncEngine {
 							// `markServerKnown`: a non-empty staged content is proof the
 							// server holds a row for this note (#339).
 							this.stageAndConverge(
-								"diverged",
+								"diverged_open",
 								noteId,
 								normalized,
 								change.content_hash,
@@ -16854,7 +16888,7 @@ export class SyncEngine {
 								`CRDT catch-up: baseline-content row (echo/lagged), socket re-handshake ${noteRef(change.path)}`,
 							);
 							this.stageAndConverge(
-								"diverged",
+								"baseline_row",
 								noteId,
 								normalized,
 								change.content_hash,
@@ -16965,7 +16999,7 @@ export class SyncEngine {
 							);
 							if (noteId) {
 								this.stageAndConverge(
-									"diverged",
+									"conflict_copy",
 									noteId,
 									normalized,
 									change.content_hash,

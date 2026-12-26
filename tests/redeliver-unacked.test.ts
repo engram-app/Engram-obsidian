@@ -231,6 +231,7 @@ describe("a crdt join re-sends what the server never acked", () => {
 		await engine.selfHealSweep();
 
 		expect(converge).toHaveBeenCalledTimes(5);
+		for (const call of converge.mock.calls) expect(call[2]).toBe("redeliver");
 		await reg.destroyAll();
 	});
 

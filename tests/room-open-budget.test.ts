@@ -205,7 +205,7 @@ describe("room opens against a y_ex-shaped server (#658)", () => {
 		const { engine, reg, server, serverDoc, settle } = setup(["a"]);
 		serverDoc("a").getText(CONTENT_KEY).insert(0, "server body");
 
-		(engine as any).socketConverge("a.md", "a", "other");
+		(engine as any).socketConverge("a.md", "a", "gap");
 		await settle(() => server.starts === 1 && server.rooms.size === 0, "heal released");
 		await new Promise((r) => setTimeout(r, 20));
 
@@ -426,7 +426,7 @@ describe("room opens against a y_ex-shaped server (#658)", () => {
 			if (code === "room_opens") reports.push(counts ?? {});
 		});
 		const { engine, reg, settle, server } = setup(["a"]);
-		(engine as any).socketConverge("a.md", "a", "other");
+		(engine as any).socketConverge("a.md", "a", "gap");
 		await settle(() => server.starts === 1, "heal opened");
 		reg.flushRoomOpenCounts();
 		spy.mockRestore();

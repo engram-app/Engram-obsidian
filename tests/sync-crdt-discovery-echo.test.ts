@@ -193,7 +193,7 @@ test("#578: discovery behind the REST row re-handshakes so disk catches up to th
 	expect(disk.get(PATH)).toBe(body(2));
 	expect(converge).toHaveBeenCalledTimes(1);
 	expect(converge.mock.calls[0]).toEqual([
-		"diverged",
+		"doc_behind_row",
 		ID,
 		PATH,
 		"hash-row-3",
