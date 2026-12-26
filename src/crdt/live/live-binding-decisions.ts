@@ -155,12 +155,15 @@ export type ReconcileAction =
 	| { kind: "forward"; changes: CmChangeSpec[] }
 	/** BOTH sides diverged and merged cleanly: apply `toDoc` into the Y.Text and
 	 *  `toEditor` into the editor. Either may be empty. */
-	| { kind: "merge"; toDoc: CmChangeSpec[]; toEditor: CmChangeSpec[] };
+	| { kind: "merge"; toDoc: CmChangeSpec[]; toEditor: CmChangeSpec[] }
+	/** Both sides changed the same place: the note takes the doc's text, and the
+	 *  editor's goes to a conflict copy. */
+	| { kind: "conflict" };
 
 /** 3-way merge of the user's typed edits (`base` -> `editorText`) onto a doc that
  *  moved on independently (`base` -> `docText`). Returns the merged text, or null
  *  when any hunk fails to apply (a genuine conflict, or a base too stale to match)
- *  — the caller then falls back to the old two-way behavior rather than guessing.
+ *  — the caller then keeps both texts rather than guessing.
  *
  *  Patch-and-apply is the whole trick: `patch_make` captures ONLY what the user
  *  typed plus surrounding context, so every region of `docText` the editor never
@@ -205,16 +208,15 @@ export function decideReconcile(
 			// A typed hunk at the end of the note may not find its place by context.
 			const merged =
 				mergeTypedEdits(base, editorText, docText) ?? mergeSure(base, editorText, docText);
-			if (merged !== null) {
-				return {
-					kind: "merge",
-					toDoc: textDiffToChangeSpec(docText, merged),
-					toEditor: textDiffToChangeSpec(editorText, merged),
-				};
-			}
+			// Forwarding the editor here deleted the newer text it never saw (#806).
+			if (merged === null) return { kind: "conflict" };
+			return {
+				kind: "merge",
+				toDoc: textDiffToChangeSpec(docText, merged),
+				toEditor: textDiffToChangeSpec(editorText, merged),
+			};
 		}
-		// No base, or the merge conflicted: fall back to the two-way forward. The
-		// user's own keystrokes win over unseen remote ones.
+		// The doc is what the user typed on, or no base is known.
 		return { kind: "forward", changes: textDiffToChangeSpec(docText, editorText) };
 	}
 	// The user did NOT type; the editor is just stale disk while the doc holds
@@ -230,14 +232,12 @@ export function decideReconcile(
  *
  *  Same outcomes as the idle adopt: identical is synced, a sure merge (`mergeSure`) from
  *  the base converges both sides, anything else is ONE conflict (the caller
- *  keeps the editor's text in a copy and the note takes the server's). Never
- *  the two-way forward `decideReconcile` falls back to, which deletes server
- *  work the editor never saw. */
+ *  keeps the editor's text in a copy and the note takes the server's). */
 export function decideLoadedReconcile(
 	editorText: string,
 	docText: string,
 	base: string | null,
-): Exclude<ReconcileAction, { kind: "defer" }> | { kind: "conflict" } {
+): Exclude<ReconcileAction, { kind: "defer" }> {
 	if (editorText === docText) return { kind: "noop" };
 	if (base === null) return { kind: "conflict" };
 	const merged = mergeSure(base, editorText, docText);

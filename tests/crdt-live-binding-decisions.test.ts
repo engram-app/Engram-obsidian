@@ -265,16 +265,11 @@ describe("decideReconcile — base-aware 3-way merge (#3)", () => {
 		if (d.kind === "forward") expect(applyCm("base", d.changes)).toBe("base+typed");
 	});
 
-	it("falls back to plain forward on a CONFLICT (user's keystrokes win)", () => {
-		// Both sides rewrote the same region: no clean merge exists. Keep today's
-		// behavior — the user's live keystrokes win — rather than guessing.
+	it("reports a conflict when both sides changed the same place", () => {
+		// Forwarding the editor's text here deleted the newer text (#806).
 		const base = "the quick brown fox\n";
-		const editorText = "the quick RED fox\n";
-		const docText = "the quick GREEN fox\n";
-
-		const d = decideReconcile(editorText, docText, true, base);
-		expect(d.kind).toBe("forward");
-		if (d.kind === "forward") expect(applyCm(docText, d.changes)).toBe(editorText);
+		const d = decideReconcile("the quick RED fox\n", "the quick GREEN fox\n", true, base);
+		expect(d).toEqual({ kind: "conflict" });
 	});
 
 	it("falls back to plain forward when the base is unavailable (null)", () => {

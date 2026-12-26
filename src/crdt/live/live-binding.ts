@@ -568,13 +568,14 @@ export class LiveBindingValue implements PluginValue {
 			this.deferSeed(text, gated);
 			return;
 		}
-		this.applyAndGoLive(text, action, prefix);
+		if (action.kind === "conflict") this.keepBoth(text, fullText, docText, prefix);
+		else this.applyAndGoLive(text, action, prefix);
 	}
 
 	/** Run a reconcile action, then go live. */
 	private applyAndGoLive(
 		text: Y.Text,
-		action: Exclude<ReconcileAction, { kind: "defer" }>,
+		action: Exclude<ReconcileAction, { kind: "defer" | "conflict" }>,
 		prefix: number,
 	): void {
 		// NOTE: everything below runs BEFORE goLive(), so neither echo guard is live
@@ -702,32 +703,35 @@ export class LiveBindingValue implements PluginValue {
 				const baseBody =
 					lfBase === null ? null : lfBase.slice(frontmatterPrefixLen(lfBase));
 				const action = decideLoadedReconcile(editorText, docText, baseBody);
-				if (action.kind !== "conflict") {
-					this.applyAndGoLive(text, action, prefix);
-					return;
-				}
-				// One conflict: the note takes the server's text now, with no await
-				// in between so no keystroke can land unseen, and the editor's text
-				// goes to a copy. If the copy cannot be written, the editor's text is
-				// merged back over the note (as an edit, so it syncs): never lost.
-				const adopt = textDiffToChangeSpec(editorText, docText);
-				this.applyAndGoLive(text, { kind: "adopt", changes: adopt }, prefix);
-				void c.keepConflictCopy(path, fullText).then((kept) => {
-					if (kept) return;
-					// Editor closed meanwhile: its text has no other home but disk.
-					if (stale()) return void c.restoreLocalText(path, fullText);
-					const now = this.editor.state.doc.toString();
-					const p = frontmatterPrefixLen(now);
-					const merged = merge3(docText, now.slice(p), editorText);
-					const target = merged.clean ? merged.text : editorText;
-					this.editor.dispatch({
-						changes: shiftChanges(
-							textDiffToChangeSpec(now.slice(p), target),
-							now.slice(0, p),
-						),
-					});
-				});
+				if (action.kind === "conflict") this.keepBoth(text, fullText, docText, prefix);
+				else this.applyAndGoLive(text, action, prefix);
 			});
+	}
+
+	/** One conflict: the note takes the doc's text now, with no await in between so
+	 *  no keystroke can land unseen, and the editor's text goes to a copy. If the
+	 *  copy cannot be written, the editor's text is merged back over the note (as
+	 *  an edit, so it syncs): never lost. */
+	private keepBoth(text: Y.Text, fullText: string, docText: string, prefix: number): void {
+		const c = this.boundCoordinator;
+		const path = this.path;
+		const editorText = fullText.slice(prefix);
+		const adopt = textDiffToChangeSpec(editorText, docText);
+		this.applyAndGoLive(text, { kind: "adopt", changes: adopt }, prefix);
+		if (!c || !path) return; // set for as long as a doc is bound
+		void c.keepConflictCopy(path, fullText).then((kept) => {
+			if (kept) return;
+			// Editor closed meanwhile: its text has no other home but disk.
+			if (this.destroyed || this.ytext !== text)
+				return void c.restoreLocalText(path, fullText);
+			const now = this.editor.state.doc.toString();
+			const p = frontmatterPrefixLen(now);
+			const merged = merge3(docText, now.slice(p), editorText);
+			const target = merged.clean ? merged.text : editorText;
+			this.editor.dispatch({
+				changes: shiftChanges(textDiffToChangeSpec(now.slice(p), target), now.slice(0, p)),
+			});
+		});
 	}
 
 	private goLive(text: Y.Text): void {
