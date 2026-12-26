@@ -12,6 +12,7 @@
  * Pure string logic with no Obsidian imports, so tests and every layer share it.
  */
 import { BINARY_EXTENSIONS, isNotePath, TEXT_EXTENSIONS } from "./file-kind";
+import { isReplacedNotesPath } from "./replaced-notes-path";
 import { isVaultPath } from "./vault-path";
 
 /** Folders that sync never writes into, in folded form. The vault's own
@@ -105,6 +106,7 @@ export function ignoredPathProblem(path: string, configDir?: string): string | n
 	if (!isVaultPath(path)) return "not a vault path";
 	// No config dir means we cannot tell what to protect: refuse every write.
 	if (!configDir) return "no config dir";
+	if (isReplacedNotesPath(path)) return "replaced note copy";
 	const cfg = configSegments(configDir);
 	// Fast path for the common vault path: plain ASCII with no segment starting
 	// with "." and no "~" cannot be a dot segment, a short name or a dot-named

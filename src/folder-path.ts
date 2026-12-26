@@ -10,3 +10,6 @@ export function cleanFolderPath(path: string): string {
 export function movedPath(path: string, from: string, to: string): string | null {
 	return path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : null;
 }
+
+/** The folder part of `path`; "" at the vault root. */
+export const parentOf = (path: string): string => path.split("/").slice(0, -1).join("/");

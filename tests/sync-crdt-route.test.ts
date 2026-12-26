@@ -182,6 +182,7 @@ const mockApp = {
 		create: mock().mockResolvedValue(undefined),
 		createBinary: mock().mockResolvedValue(undefined),
 		createFolder: mock().mockResolvedValue(undefined),
+		getRoot: mock(() => ({ children: [] })),
 		trash: mock().mockResolvedValue(undefined),
 		rename: mock().mockResolvedValue(undefined),
 		getName: mock().mockReturnValue("Test Vault"),

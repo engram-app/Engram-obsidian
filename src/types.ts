@@ -526,6 +526,10 @@ export interface FileSyncState {
 	 *  others end with the next recorded hash (`patchSyncedRow`, or a
 	 *  whole-row stamp). */
 	unbanked?: true | "never_sent" | "undecided";
+	/** With `"undecided"`: the file's text is an older one no sync recorded, and it
+	 *  could not be saved yet. It goes to the folder for replaced notes, not into
+	 *  a conflict copy (`SyncEngine.saveReplaced`). */
+	oldText?: true;
 	/** This note holds local text the server has not confirmed. `hash` says only
 	 *  what the note's doc took from disk, never that the server has it. Written
 	 *  with the row, so a crash cannot keep one without the other. Cleared only

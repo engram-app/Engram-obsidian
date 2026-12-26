@@ -6,6 +6,7 @@ import {
 	findMachineFolders,
 	hintedFolderNames,
 } from "../machine-folders";
+import { REPLACED_NOTES_FOLDER } from "../replaced-notes-path";
 import type { EngramSyncSettings } from "../types";
 import type { TabContext } from "./types";
 
@@ -50,6 +51,12 @@ export function renderAdvancedTab(ctx: TabContext): void {
 			text.inputEl.addClass("engram-ignore-textarea");
 		});
 	ignoreSetting.settingEl.addClass("engram-ignore-setting");
+	ignoreSetting.descEl.createEl("p", {
+		text: t(
+			'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.',
+			{ folder: REPLACED_NOTES_FOLDER },
+		),
+	});
 
 	// ── Diagnostics ──
 	new Setting(containerEl).setName(t("Diagnostics")).setHeading();

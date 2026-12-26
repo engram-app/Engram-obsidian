@@ -283,6 +283,12 @@ const fr: Dict = {
 		"Engram: le serveur accepte à nouveau cet appareil. La synchronisation reprend.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram : le serveur a répondu pour un autre compte, la synchronisation est donc en pause. Ta connexion a été conservée. Pour corriger cela, déconnecte-toi puis reconnecte-toi dans les paramètres Engram.",
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
+		{
+			one: 'Engram : le serveur avait une version différente de {count} note. Tes versions sont dans "{folder}".',
+			many: 'Engram : le serveur avait une version différente de {count} de notes. Tes versions se trouvent dans "{folder}".',
+			other: 'Engram : le serveur avait une version différente de {count} notes. Tes versions sont dans "{folder}".',
+		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: le serveur a envoyé un lien de connexion qui n'est pas HTTPS, il n'a donc pas été ouvert.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -700,6 +706,8 @@ const fr: Dict = {
 	"What kind of feedback?": "Quel type de retour ?",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"Qu'est-ce qui fonctionne, qu'est-ce qui est frustrant, qu'est-ce que tu aimerais que Engram fasse ?",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		"Lorsqu'une synchronisation remplace une note par une version différente du serveur, ta version est enregistrée dans le dossier \"{folder}\" en haut de ton coffre. Engram ne synchronise jamais ce dossier, et tu peux le supprimer quand tu n'en as plus besoin. Déplace un fichier hors de ce dossier pour le synchroniser en tant que nouvelle note.",
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"L'emplacement de la synchronisation de ce coffre. Chaque serveur possède sa propre connexion.",
 	"Will download {count} files.": {

@@ -211,7 +211,7 @@ test("a folder is renamed back while its first rename is on its way to the disk:
 	expect(files).toEqual(["dir/a.md", "dir/b.md"]);
 });
 
-test("a file whose row a rename left behind holds an edit: a sync that ends does not record it", async () => {
+test("a file whose row a rename left behind holds an edit: a sync that ends takes it into the note", async () => {
 	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
 	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
 	const d = await movingDevice(server, () => 0);
@@ -219,14 +219,17 @@ test("a file whose row a rename left behind holds an edit: a sync that ends does
 	d.engine.syncState.delete("dir/a.md");
 	d.engine.stageConvergence(note.id, "dir/a.md", "h", TEXT, 1, 1);
 	await d.engine.commitCrdtConvergence(note.id);
-	const recorded = d.engine.isUnchangedSynced("dir/a.md", MINE);
+	const taken = await d.reg.projectedText(note.id);
 	server.edit(note, 4, " <THEIRS>");
 	await tick(100);
-	const files = [...d.disk.values()].join("\n");
+	await d.catchUp();
+	d.reg.enroll(note.id, "test");
+	await tick(60);
+	const [text, files] = [server.text(note), [...d.disk]];
 	await d.end();
-	expect(recorded).toBe(false);
-	expect(files).toContain("<MINE>");
-	expect(files).toContain("<THEIRS>");
+	expect(taken).toBe(MINE);
+	expect(text).toBe(MINE.replace("tent.", "tent. <THEIRS>"));
+	expect(files).toEqual([["dir/a.md", text]]);
 });
 
 test("the file follows its note while the event for its old path is handled: it is not trashed", async () => {
@@ -274,4 +277,130 @@ test("the file follows its note while the event for its old path is handled: it 
 	expect(files.get("moved/b.md")).toBe(text);
 	expect(text).toContain("<THEIRS>");
 	expect([...files.values()].join("\n")).toContain("<MINE>");
+});
+
+/** The server's text comes for a file while its create is on the way and nothing
+ *  says what the file was made from. */
+async function writeWithoutBase(d: Awaited<ReturnType<typeof movingDevice>>, id: string) {
+	const [path] = [...d.disk.keys()] as [string];
+	d.reg.setMergeBase(id, null);
+	d.engine.beginCreate(path);
+	await d.engine.flushFromCrdt(path, TEXT.replace("tent.", "tent. <THEIRS>"), undefined, id);
+	d.engine.endCreate(path);
+	return [...d.disk.values()].join("\n");
+}
+
+test("the user renames the file while another device's folder move is on its way to the disk: its row comes along", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	const { vault } = d.app;
+	const { rename } = vault;
+	await d.connect(false);
+	d.save("dir/a.md", MINE, false);
+	let seen: { edit: boolean; row: boolean; files: string } | null = null;
+	vault.rename = async (f: { path: string }, to: string) => {
+		if (f.path === "dir" && !seen) {
+			d.rename("dir/a.md", "dir/mine.md");
+			await tick(30);
+			seen = {
+				edit: d.engine.needsColdReconcile("dir/mine.md", MINE),
+				row: d.engine.syncState.has("up/dir/a.md"),
+				files: await writeWithoutBase(d, note.id),
+			};
+		}
+		return rename(f, to);
+	};
+	server.renameFolder("dir", "up/dir", false);
+	await d.connect(true);
+	await d.end();
+	expect(seen).toMatchObject({ edit: true, row: false });
+	expect((seen as unknown as { files: string }).files).toContain("<MINE>");
+});
+
+test("the note is at another path and its file has no row and no known base: the file's text is kept", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	d.save("dir/a.md", MINE, false);
+	d.map.rename("dir/a.md", "dir2/c.md");
+	d.engine.syncState.delete("dir/a.md");
+	const files = await writeWithoutBase(d, note.id);
+	await d.end();
+	expect(files).toContain("<MINE>");
+});
+
+test("renamed again, and the emptied folder cannot be removed: the file still follows", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	await d.connect(false);
+	const { vault, fileManager } = d.app;
+	const { rename } = vault;
+	const { trashFile } = fileManager;
+	let again = false;
+	let refused = false;
+	vault.rename = async (f: unknown, to: string) => {
+		if (!again) {
+			again = true;
+			server.renameNote(note, "moved/b.md", true);
+			await tick(30);
+		}
+		return rename(f, to);
+	};
+	fileManager.trashFile = async (f: { path: string }) => {
+		if (f.path !== "dir" || refused) return trashFile(f);
+		refused = true;
+		throw new Error("EBUSY");
+	};
+	server.renameNote(note, "moved/sub/c.md", false);
+	await d.connect(true);
+	for (let n = 0; n < 3; n++) {
+		await d.catchUp();
+		await tick(60);
+	}
+	const files = [...d.disk.keys()];
+	await d.end();
+	expect(refused).toBe(true);
+	expect(files).toEqual(["moved/b.md"]);
+});
+
+test("a manifest read before a live folder move does not move the folder back", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT, "dir/b.md": TEXT });
+	const d = await movingDevice(server, () => 0);
+	const { vault } = d.app;
+	const { rename } = vault;
+	const before = server.manifest();
+	const id = before.folders.find((f) => f.name === "dir")?.id;
+	const moves: string[] = [];
+	let run: Promise<void> | null = null;
+	vault.rename = async (f: { path: string }, to: string) => {
+		moves.push(`${f.path} -> ${to}`);
+		run ??= d.engine.syncManifestFolders(before);
+		await tick(20);
+		return rename(f, to);
+	};
+	server.renameFolder("dir", "up/dir", true);
+	await tick(100);
+	await run;
+	const at = d.engine.folderOps.index.pathFor(id);
+	await d.end();
+	expect(moves).toEqual(["dir -> up/dir"]);
+	expect(at).toBe("up/dir");
+});
+
+test("an older event does not take the note back to the path it left", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	server.renameNote(note, "dir/b.md", false);
+	const older = server.row(note);
+	server.renameNote(note, "dir/c.md", true);
+	await tick(60);
+	await d.engine.applyOp(older);
+	await tick(60);
+	const [at, files] = [d.map.pathForId(note.id), [...d.disk.keys()]];
+	await d.end();
+	expect(at).toBe("dir/c.md");
+	expect(files).toEqual(["dir/c.md"]);
 });

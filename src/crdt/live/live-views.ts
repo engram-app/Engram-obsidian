@@ -88,8 +88,9 @@ export interface CrdtLiveViewsDeps {
 	/** Optional: surface a last-release flush/projection failure (the doc is left
 	 *  resident in that case) instead of dropping the rejection on the floor. */
 	onReleaseError?: (path: string, err: unknown) => void;
-	/** `SyncEngine.isLoadUndecided` and `openUndecided`. */
+	/** `SyncEngine.isLoadUndecided`, `holdsUnrecorded` and `openUndecided`. */
 	isLoadUndecided?(noteId: string): boolean;
+	holdsUnrecorded?(noteId: string, shown: string): boolean;
 	openUndecided?(noteId: string, editor: UndecidedEditor): () => void;
 	/** `SyncEngine.keepFileEdit` and `editorSettled`. */
 	keepFileEdit?(noteId: string): Promise<string | null | false>;
@@ -162,6 +163,10 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 
 	isLoadUndecided(noteId: string): boolean {
 		return this.deps.isLoadUndecided?.(noteId) ?? false;
+	}
+
+	holdsUnrecorded(noteId: string, shown: string): boolean {
+		return this.deps.holdsUnrecorded?.(noteId, shown) ?? false;
 	}
 
 	openUndecided(noteId: string, editor: UndecidedEditor): () => void {

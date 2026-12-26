@@ -236,6 +236,7 @@ test("#578: a doc that moved on while discovery's write is cached is not reverte
 test("#578: an older flush finishing LAST does not overwrite the newer write's baseline", async () => {
 	const { e, disk, hooks } = await scenario("disc-echo-older-last");
 	disk.set(RAW, "old");
+	(e as any).recordCrdtBaseline(RAW, "old"); // synced and behind, not an unsent edit (#804)
 	hooks.onModify = async () => {
 		hooks.onModify = async () => {};
 		// B starts after A and finishes first; A resolves last.
@@ -249,6 +250,7 @@ test("#578: an older flush finishing LAST does not overwrite the newer write's b
 test("#578: a newer flush that THROWS does not stop the older one recording its baseline", async () => {
 	const { e, disk, hooks } = await scenario("disc-echo-newer-throws");
 	disk.set(RAW, "old");
+	(e as any).recordCrdtBaseline(RAW, "old"); // synced and behind, not an unsent edit (#804)
 	hooks.modifyThrowsFor = "B";
 	hooks.onModify = async () => {
 		hooks.onModify = async () => {};
@@ -281,6 +283,7 @@ test("#578: a real user edit after the discovery flush still reaches applyLocalE
 test("#578: overlapping flushes to one path each keep their own in-flight guard", async () => {
 	const { e, disk, hooks } = await scenario("disc-echo-overlap");
 	disk.set(RAW, "old");
+	(e as any).recordCrdtBaseline(RAW, "old"); // synced and behind, not an unsent edit (#804)
 	let releaseInner: () => void = () => {};
 	const innerHeld = new Promise<void>((r) => {
 		releaseInner = r;
@@ -342,6 +345,7 @@ test("#578: first-sync discovery with no syncState row opens no Y.Doc and enroll
 test("#578: an already-matching flush is newer than an older in-flight write", async () => {
 	const { e, disk, hooks } = await scenario("disc-echo-early-return");
 	disk.set(RAW, "old");
+	(e as any).recordCrdtBaseline(RAW, "old"); // synced and behind, not an unsent edit (#804)
 	hooks.onModify = async () => {
 		hooks.onModify = async () => {};
 		// While A is writing, disk moves to C and C's flush finds it already there.

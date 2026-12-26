@@ -42,6 +42,7 @@ beforeEach(() => {
 			modify: mock().mockResolvedValue(undefined),
 			create: mock().mockResolvedValue(undefined),
 			createFolder: mock().mockResolvedValue(undefined),
+			getRoot: mock(() => ({ children: [] })),
 			getName: mock().mockReturnValue("Test Vault"),
 		},
 		fileManager: { trashFile: mock().mockResolvedValue(undefined) },

@@ -230,6 +230,8 @@ const ko: Dict = {
 		"Engram: 서버가 이 장치를 다시 허용합니다. 동기화가 재개됩니다.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: 서버가 다른 계정으로 응답하여 동기화가 일시 중지되었습니다. 로그인 정보는 그대로 유지됩니다. 해결하려면 Engram 설정에서 로그아웃한 후 다시 로그인하세요.",
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
+		'Engram: 서버에 {count} 노트의 다른 버전이 있습니다. 고객님의 버전은 "{folder}"에 있습니다.',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: 서버에서 전송된 로그인 링크가 https가 아니어서 열리지 않았습니다.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -613,6 +615,8 @@ const ko: Dict = {
 	"What kind of feedback?": "어떤 종류의 피드백인가요?",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"어떤 점이 잘 되고, 어떤 점이 답답하며, Engram가 무엇을 해주기를 바라시나요?",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		'동기화 과정에서 서버의 다른 버전으로 노트가 대체되면, 사용자의 버전은 보관함 최상위 폴더 "{folder}"에 저장됩니다. Engram은 해당 폴더를 동기화하지 않으며, 필요 없으면 삭제할 수 있습니다. 파일을 해당 폴더에서 이동하면 새로운 노트로 동기화됩니다.',
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"이 보관함이 동기화되는 위치입니다. 각 백엔드는 자체 로그인 정보를 사용합니다.",
 	"Will download {count} files.": "{count}개의 파일을 다운로드합니다.",
