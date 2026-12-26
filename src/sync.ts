@@ -3861,6 +3861,7 @@ export class SyncEngine {
 						? this.app.vault.read(file)
 						: this.app.vault.cachedRead(file))
 				: null;
+		normalized = where(); // a rename may have landed during the read (#877)
 		// An empty canvas is no text of the server's: never over a file of ours.
 		if (
 			onDisk !== null &&
@@ -4883,6 +4884,9 @@ export class SyncEngine {
 			} catch {
 				return { text: server, base, handled }; // unreadable: nothing we can see
 			}
+			// Another device's rename may have landed during the read, with the row:
+			// under the old path this text would look like nobody's edit (#877).
+			normalized = this.rowPathOf(file, noteId);
 			// Text that landed while the last round was merging or copying gets
 			// its own round, or the write below would go over it.
 			const done = { text: server, base, handled, disk };
