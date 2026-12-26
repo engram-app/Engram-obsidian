@@ -672,7 +672,7 @@ describe("healDivergedLiveBoundNotes (cursor-independent live-bound re-converge)
 		);
 
 		expect(converge).toHaveBeenCalledTimes(1);
-		expect(converge.mock.calls[0]).toEqual(["Notes/a.md", "id-a"]);
+		expect(converge.mock.calls[0]).toEqual(["Notes/a.md", "id-a", "manifest"]);
 		// The manifest carries hashes only (keyed HMAC — uncomputable
 		// client-side), so this leg cannot verify convergence — serverHash
 		// stays unrecorded until a real STEP2/update commit lands (fix wave 1).
