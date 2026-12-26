@@ -31,6 +31,7 @@ import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import {
 	differsInRefusedProperties,
 	flushTarget,
+	holdsRefusedProperties,
 	keepDiskFrontmatter,
 	sameNoteMeaning,
 	sameNoteText,
@@ -3900,6 +3901,8 @@ export class SyncEngine {
 			const before = tried.seen;
 			tried.seen = onDisk ?? undefined;
 			const changed = before !== undefined && before !== onDisk;
+			// Only properties still being typed: the file has them, the doc nothing new.
+			if (loadId && onDisk && this.crdt?.lacksOnlyRefused?.(loadId, onDisk)) return onDisk;
 			const next = await this.takeInUnseen(normalized, file, loadId, onDisk ?? "", changed);
 			if (next !== "write") return next === "again" ? undefined : null;
 		}
@@ -4076,7 +4079,10 @@ export class SyncEngine {
 		if (disk.trim() === "") return "write"; // nothing to keep
 		const at = this.rowPathOf(file, noteId);
 		const own = this.flushingHash.get(normalized)?.has(fnv1a(disk)) === true;
+		// Recorded as synced, but the doc never took them in (#849).
+		const refused = noteId ? this.crdt?.holdsRefusedProperties?.(noteId, disk) === true : false;
 		const drifted =
+			refused ||
 			this.needsColdReconcile(at, disk) ||
 			(!own && !this.syncState.has(at) && (changed || (await this.offBase(noteId, disk))));
 		if (!drifted) return "write";
@@ -4086,7 +4092,7 @@ export class SyncEngine {
 		// Another file of this note is at its path already: this is the old one, and
 		// who puts that away keeps its edit (`putAwayOldCopy`).
 		if (noteId && this.isOldCopy(file, noteId)) return "leave";
-		if (noteId && !copied) {
+		if (noteId && !copied && !refused) {
 			// An open editor's save is in the doc already; another program's is not.
 			if (this.isLiveBound(at) && this.crdt?.holdsEditorSave(noteId, disk)) return "write";
 		}
@@ -4971,6 +4977,11 @@ export class SyncEngine {
 		// The codec re-formats a canvas: the same one is not a conflict.
 		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return false;
 		if (this.syncState.get(normalized)?.oldText) return false; // the write saves it
+		if (!this.isCanvasPath(normalized)) {
+			const id = this.noteIdMap?.get(normalized);
+			const raws = id ? this.crdt?.rawProperties?.(id) : undefined;
+			if (holdsRefusedProperties(server, disk, raws)) return true;
+		}
 		const unsent = own !== undefined ? disk !== own : this.isUnsyncedNewFile(normalized);
 		if (!unsent) return this.needsColdReconcile(normalized, disk);
 		return this.reallyDiffers(normalized, disk, server);
@@ -7148,6 +7159,18 @@ export class SyncEngine {
 			);
 			return null;
 		}
+		// Properties still being typed are in the file only: it stays as it is,
+		// or its text goes into a copy when the doc has news for it (#849).
+		const raws = noteId ? this.crdt?.rawProperties?.(noteId) : undefined;
+		if (!this.isCanvasPath(normalized) && holdsRefusedProperties(text, now, raws)) {
+			if (noteId && this.crdt?.lacksOnlyRefused?.(noteId, now)) return null;
+			try {
+				await this.keepHeldText(normalized, now);
+			} catch (e) {
+				this.reportCopyFailed(normalized, e);
+				return null;
+			}
+		}
 		const written = await this.writeCrdtNote(
 			normalized,
 			text,
@@ -8135,7 +8158,7 @@ export class SyncEngine {
 			!this.crdt.isMergeBase?.(noteId, disk) &&
 			!holdsAllOf(keepDiskFrontmatter(text, disk), toLf(disk))
 		) {
-			if (differsInRefusedProperties(text, disk)) return;
+			if (differsInRefusedProperties(text, disk, this.crdt.rawProperties?.(noteId))) return;
 			try {
 				await this.keepHeldText(normalized, disk);
 			} catch (e) {
