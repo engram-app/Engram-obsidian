@@ -21,8 +21,8 @@ afterEach(() => {
 	for (const d of live.splice(0)) d.engine.destroy();
 });
 
-function world() {
-	const d: any = fmVault({ [PATH]: OLD }, 1_000);
+function world(ctime = 1_000) {
+	const d: any = fmVault({ [PATH]: OLD }, ctime);
 	live.push(d);
 	const id = d.ids.get(PATH);
 	const server = new Y.Doc();
@@ -115,8 +115,8 @@ test("R3 a failed save: opening the note does not drop the old text", async () =
 	end();
 	expect(w.kept() || w.d.disk.get(PATH) === OLD).toBe(true);
 });
-async function switchedAwayAndBack() {
-	const w = world();
+async function switchedAwayAndBack(ctime?: number) {
+	const w = world(ctime);
 	w.d.disk.set(PATH, NEW);
 	await w.arrives();
 	await settle();
@@ -251,4 +251,64 @@ test("many notes in one folder: the folder is listed once, not per note", async 
 		});
 	for (const n of names) await d.engine.savedCopy(n, OLD);
 	expect(lists).toBe(1);
+});
+
+const thisSession = () => Date.now() + 1_000; // e.g. the first sync just wrote the file
+test("R4b as R4, the file was created in this session", async () => {
+	const w = await switchedAwayAndBack(thisSession());
+	await w.catchUp();
+	await settle();
+	w.peerEdit();
+	await w.arrives();
+	await settle();
+	expect(w.written()).toBe(true);
+});
+test("R5b as R5, the file was created in this session", async () => {
+	const w = await switchedAwayAndBack(thisSession());
+	const { open, end } = openEditors(w.d);
+	const pane = open(PATH);
+	await settle();
+	pane.save();
+	pane.close();
+	await settle();
+	end();
+	expect(w.written()).toBe(true);
+});
+test("R4c as R4b, no merge base, a server edit arrives first", async () => {
+	const w = await switchedAwayAndBack(thisSession());
+	w.d.reg.setMergeBase(w.d.ids.get(PATH), null);
+	w.peerEdit();
+	await w.arrives();
+	await settle(200);
+	expect(w.written()).toBe(true);
+});
+test("R7 renamed while the save fails: the mark follows the file", async () => {
+	const w = world();
+	const id = w.d.ids.get(PATH);
+	const to = "Work/Moved.md";
+	const create = w.d.app.vault.create;
+	w.d.app.vault.create = async () => {
+		const f = w.d.files.get(PATH);
+		w.d.disk.set(to, OLD);
+		w.d.disk.delete(PATH);
+		w.d.files.delete(PATH);
+		f.path = to;
+		w.d.files.set(to, f);
+		w.d.map.delete(PATH);
+		w.d.map.set(to, id);
+		w.d.app.vault.create = create;
+		throw new Error("ENOSPC");
+	};
+	await w.arrives();
+	await settle(200);
+	await w.d.engine.pushModifiedFiles();
+	await settle(200);
+	expect(w.serverText()).toBe(NEW);
+});
+test("typing while this device's own create runs is not an older text", async () => {
+	const { d } = await switchedAwayAndBack(thisSession());
+	d.engine.beginCreate(PATH);
+	expect(d.engine.isUnrecordedText(PATH, d.disk.get(PATH), NEW, false)).toBe(false);
+	await d.engine.endCreate(PATH);
+	expect(d.engine.isUnrecordedText(PATH, d.disk.get(PATH), NEW, false)).toBe(true);
 });

@@ -3937,10 +3937,10 @@ export class SyncEngine {
 			old !== null &&
 			!resolved?.handled &&
 			!(file instanceof TFile && this.syncState.get(this.rowPathOf(file, loadId))?.hash) &&
-			this.isUnrecordedText(normalized, old, content)
+			this.isUnrecordedText(normalized, old, content, loadedId !== undefined)
 		) {
 			if (!(await this.saveReplaced(normalized, old))) {
-				if (loadId) this.waitForSave(normalized);
+				if (loadId && file instanceof TFile) this.waitForSave(file, loadId);
 				return null;
 			}
 			still = old;
@@ -4246,7 +4246,8 @@ export class SyncEngine {
 		disk: string,
 	): Promise<string | null | false> {
 		if (!this.crdt || !(await this.crdt.hadHistory(noteId))) return null;
-		if (!this.isUnrecordedText(at, disk, await this.crdt.projectedText(noteId))) return null;
+		const text = await this.crdt.projectedText(noteId);
+		if (!this.isUnrecordedText(at, disk, text, false)) return null;
 		const kept = (await this.offBase(noteId, disk))
 			? await this.takeInLateEdit(at, file, noteId, disk)
 			: await this.saveReplaced(at, disk);
@@ -4961,17 +4962,31 @@ export class SyncEngine {
 
 	/** Is `disk` an older text no sync has recorded, that `server` would replace?
 	 *  One made here lately has its own rule (`holdsLocalText`). */
-	private isUnrecordedText(normalized: string, disk: string, server: string): boolean {
+	private isUnrecordedText(
+		normalized: string,
+		disk: string,
+		server: string,
+		/** The server's text is only coming in: `resolveDriftOnLoad` keeps the text of
+		 *  a file made this session. Later nobody else asks, and a file the first
+		 *  sync wrote counts as made this session too. */
+		firstLoad = true,
+	): boolean {
 		const row = this.syncState.get(normalized);
-		if (!row?.oldText && (row?.hash || row?.unbanked || this.isUnsyncedNewFile(normalized)))
-			return false;
+		const keptElsewhere = () =>
+			firstLoad ? this.isUnsyncedNewFile(normalized) : this.creatingPaths.has(normalized);
+		if (!row?.oldText && (row?.hash || row?.unbanked || keptElsewhere())) return false;
 		return this.reallyDiffers(normalized, disk, server);
 	}
 
 	/** The older text could not be saved: until it is, the file is no edit to send,
 	 *  no baseline to record, and no text an editor may drop (`settleUndecided`). */
-	private waitForSave(normalized: string): void {
-		this.patchSyncedRow(normalized, { hash: 0, unbanked: "undecided", oldText: true });
+	private waitForSave(file: TFile, noteId: string | null | undefined): void {
+		// Where the note is now: it may have been renamed during the save.
+		this.patchSyncedRow(this.rowPathOf(file, noteId), {
+			hash: 0,
+			unbanked: "undecided",
+			oldText: true,
+		});
 	}
 
 	/** The doc's saved store can outlive the rows (a vault switched away and back),
@@ -4982,7 +4997,8 @@ export class SyncEngine {
 		if (!this.crdt || this.isLiveBound(path)) return true;
 		const disk = await this.app.vault.cachedRead(file);
 		const text = await this.crdt.projectedText(noteId);
-		if (this.holdsNoText(path, text) || !this.isUnrecordedText(path, disk, text)) return true;
+		if (this.holdsNoText(path, text) || !this.isUnrecordedText(path, disk, text, false))
+			return true;
 		return this.flushFromCrdt(path, text, undefined, noteId);
 	}
 
@@ -5187,12 +5203,13 @@ export class SyncEngine {
 		const file = this.app.vault.getFileByPath(normalized);
 		if (!file) return null;
 		try {
+			const noteId = this.noteIdMap?.get(normalized);
 			const disk = await this.app.vault.cachedRead(file);
 			if (this.needsColdReconcile(normalized, disk)) return null;
 			// The editor is about to show the server's text instead.
 			if (this.isUnrecordedText(normalized, disk, server)) {
 				if (await this.saveReplaced(normalized, disk)) return disk;
-				this.waitForSave(normalized);
+				this.waitForSave(file, noteId);
 				return null;
 			}
 			return disk;
@@ -17336,7 +17353,7 @@ export class SyncEngine {
 				this.isUnrecordedText(normalized, localContent, content) &&
 				!(await this.saveReplaced(normalized, localContent))
 			) {
-				this.waitForSave(normalized);
+				this.waitForSave(existing, this.noteIdMap?.get(normalized));
 				return false;
 			}
 			if (
