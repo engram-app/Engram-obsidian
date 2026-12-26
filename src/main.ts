@@ -3377,6 +3377,8 @@ export default class EngramSyncPlugin extends Plugin {
 									await this.syncEngine.flushReleased(path, content);
 							},
 							isLoadUndecided: (id) => this.syncEngine.isLoadUndecided(id),
+							holdsUnrecorded: (id, shown) =>
+								this.syncEngine.holdsUnrecorded(id, shown),
 							openUndecided: (id, editor) =>
 								this.syncEngine.openUndecided(id, editor),
 							keepFileEdit: (id) => this.syncEngine.keepFileEdit(id),

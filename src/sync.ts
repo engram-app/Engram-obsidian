@@ -5006,6 +5006,17 @@ export class SyncEngine {
 		return this.reallyDiffers(normalized, disk, server);
 	}
 
+	/** Would the doc's text replace an editor's that no sync has recorded? Asked
+	 *  last before an editor binds: the server's text may have come in after
+	 *  `keepFileEdit` found an empty doc. */
+	holdsUnrecorded(noteId: string, shown: string): boolean {
+		const path = this.noteIdMap?.pathForId(noteId);
+		const text = this.crdt?.residentProjection(noteId);
+		if (!path || text === undefined) return false;
+		const at = normalizePath(path);
+		return !this.holdsNoText(at, text) && this.isUnrecordedText(at, shown, text, false);
+	}
+
 	/** The older text could not be saved: until it is, the file is no edit to send,
 	 *  no baseline to record, and no text an editor may drop (`settleUndecided`). */
 	private waitForSave(file: TFile, noteId: string | null | undefined): void {
@@ -5235,7 +5246,7 @@ export class SyncEngine {
 			const disk = await this.app.vault.cachedRead(file);
 			if (this.needsColdReconcile(normalized, disk)) return null;
 			// The editor is about to show the server's text instead.
-			if (this.isUnrecordedText(normalized, disk, server)) {
+			if (this.isUnrecordedText(normalized, disk, server, false)) {
 				if (await this.saveReplaced(normalized, disk)) return disk;
 				this.waitForSave(file, noteId);
 				return null;

@@ -312,3 +312,25 @@ test("typing while this device's own create runs is not an older text", async ()
 	await d.engine.endCreate(PATH);
 	expect(d.engine.isUnrecordedText(PATH, d.disk.get(PATH), NEW, false)).toBe(true);
 });
+/** The server's text lands while the editor is still being attached. */
+async function arrivesDuringOpen(ms: number, ctime?: number) {
+	const w = world(ctime);
+	const { open, end } = openEditors(w.d);
+	const pane = open(PATH);
+	if (ms >= 0) await settle(ms);
+	await w.arrives();
+	await settle();
+	const shown = pane.text();
+	pane.close();
+	await settle();
+	end();
+	return { shown, kept: w.kept() || w.d.copies.includes(OLD), disk: w.d.disk.get(PATH) };
+}
+for (const made of ["earlier", "this session"])
+	test(`the server's text lands while the note is being opened, file made ${made}`, async () => {
+		for (const ms of [-1, 0, 1, 2, 3, 5, 8, 12]) {
+			const ctime = made === "earlier" ? undefined : thisSession();
+			const got = await arrivesDuringOpen(ms, ctime);
+			expect({ ms, ...got }).toEqual({ ms, shown: NEW, kept: true, disk: NEW });
+		}
+	});

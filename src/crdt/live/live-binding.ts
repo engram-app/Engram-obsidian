@@ -136,6 +136,9 @@ export interface LiveBindingCoordinator {
 	/** This note's first load is not settled (`SyncEngine.isLoadUndecided`): the
 	 *  editor and the doc hold two texts. */
 	isLoadUndecided?(noteId: string): boolean;
+	/** `SyncEngine.holdsUnrecorded`: the doc's text would replace one no sync has
+	 *  recorded, so it goes through `loadMergeBase` first. */
+	holdsUnrecorded?(noteId: string, shown: string): boolean;
 	/** `SyncEngine.openUndecided`: `editor.show` binds it once both are stored. */
 	openUndecided?(noteId: string, editor: UndecidedEditor): () => void;
 	/** `SyncEngine.keepFileEdit`: asked before the doc's text may replace the
@@ -502,7 +505,9 @@ export class LiveBindingValue implements PluginValue {
 	/** Doc and editor both hold this note's text now: bind them, or wait while
 	 *  the engine has two texts of it to store first. */
 	private bindLoaded(noteId: string, text: Y.Text): void {
+		const shown = this.editor.state.doc.toString();
 		if (this.boundCoordinator?.isLoadUndecided?.(noteId)) this.waitUndecided(noteId, text);
+		else if (this.boundCoordinator?.holdsUnrecorded?.(noteId, shown)) this.resolveLoaded(text);
 		else this.reconcileAndGoLive(text);
 	}
 

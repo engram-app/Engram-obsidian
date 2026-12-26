@@ -116,7 +116,8 @@ background sweep sent the old text over the server's on every device.
 The first load is not the only place to ask. A note's IndexedDB doc outlives its
 row (a vault switched away and back), and then the server's state brings nothing
 new and nothing is flushed. So `commitCrdtConvergence` (`takeInUnrecorded`) and an
-opening editor (`keepUnrecorded`) ask `isUnrecordedText` too; with a known merge
+opening editor (`keepUnrecorded`, and `holdsUnrecorded` last before it binds: the
+server's text can land in between) ask `isUnrecordedText` too; with a known merge
 base the text is merged into the note, else saved. The files are a
 built-in ignore in both directions (`isReplacedNotesPath`): folder name plus
 stamp, no state, so a user's own files there still sync and a copy moved out is
