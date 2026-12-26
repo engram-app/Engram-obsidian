@@ -298,15 +298,17 @@ test("the user renames the file while another device's folder move is on its way
 	const { rename } = vault;
 	await d.connect(false);
 	d.save("dir/a.md", MINE, false);
-	let seen: { edit: boolean; row: boolean; files: string } | null = null;
+	let seen: { text: string; at: string; notes: number; rowLeft: boolean } | null = null;
 	vault.rename = async (f: { path: string }, to: string) => {
 		if (f.path === "dir" && !seen) {
 			d.rename("dir/a.md", "dir/mine.md");
-			await tick(30);
+			// The folder waits until the edit is sent, however long that takes.
+			for (let n = 0; n < 500 && server.text(note) !== MINE; n++) await tick(1);
 			seen = {
-				edit: d.engine.needsColdReconcile("dir/mine.md", MINE),
-				row: d.engine.syncState.has("up/dir/a.md"),
-				files: await writeWithoutBase(d, note.id),
+				text: server.text(note),
+				at: note.path,
+				notes: server.notes.size,
+				rowLeft: d.engine.syncState.has("up/dir/a.md"),
 			};
 		}
 		return rename(f, to);
@@ -314,8 +316,7 @@ test("the user renames the file while another device's folder move is on its way
 	server.renameFolder("dir", "up/dir", false);
 	await d.connect(true);
 	await d.end();
-	expect(seen).toMatchObject({ edit: true, row: false });
-	expect((seen as unknown as { files: string }).files).toContain("<MINE>");
+	expect(seen).toEqual({ text: MINE, at: "dir/mine.md", notes: 1, rowLeft: false });
 });
 
 test("the note is at another path and its file has no row and no known base: the file's text is kept", async () => {
