@@ -3913,6 +3913,7 @@ export class SyncEngine {
 			const from = retry ?? { text: content, base: null, handled: null };
 			resolved = await this.resolveDriftOnLoad(normalized, file, loadedId, from);
 			if (resolved === null) return null;
+			normalized = where(); // a rename may have landed: its record goes with the file
 			if (resolved.typing && resolved.base !== null)
 				return this.leaveToTyping(normalized, loadedId, resolved.base);
 			verbatim = resolved.text !== content;
@@ -4892,6 +4893,16 @@ export class SyncEngine {
 			} catch {
 				return { text: server, base, handled }; // unreadable: nothing we can see
 			}
+			// Another device's rename may have landed during the read, with the row:
+			// under the old path this text would look like nobody's edit (#877).
+			const at = this.rowPathOf(file, noteId);
+			const held = this.heldCopies.get(normalized);
+			if (at !== normalized && held && !this.heldCopies.has(at)) {
+				// The copy an earlier round made is this note's, or it gets another.
+				this.heldCopies.delete(normalized);
+				this.heldCopies.set(at, held);
+			}
+			normalized = at;
 			// Text that landed while the last round was merging or copying gets
 			// its own round, or the write below would go over it.
 			const done = { text: server, base, handled, disk };
