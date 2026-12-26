@@ -50,6 +50,12 @@ describe("URL literals", () => {
 	test("a dropped URL still fails", () => {
 		expect(tr.problems(src, "这里使用 http，请改用 https://。", "zh")).toContain("literal");
 	});
+
+	test("a URL that runs on to another site still fails", () => {
+		expect(tr.problems(src, "这里使用 http://，请改用 https://evil.example。", "zh")).toContain(
+			"literal",
+		);
+	});
 });
 
 describe("renderCatalog", () => {

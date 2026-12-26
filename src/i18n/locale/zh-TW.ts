@@ -233,7 +233,7 @@ const zhTW: Dict = {
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram：您的登入已過期 — 請在 Engram 設定中重新連接。",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
-		"Engram: 您的伺服器位址使用 http://，因此您的登入憑證會未經加密地在網際網路上傳輸。請在 Engram 設定中改為 https://。",
+		"Engram: 您的伺服器位址使用 http://，您的登入憑證將以未加密的方式在網路上傳輸。請在 Engram 的設定中將其變更為 https://。",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: 您的伺服器運行版本 {version}，該版本過於舊，此插件無法連接。請將伺服器更新至 {min} 或更新版本。",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
@@ -524,7 +524,7 @@ const zhTW: Dict = {
 	"This account was deleted. Contact support if that is wrong.":
 		"該帳戶已刪除。若有誤，請聯繫客服。",
 	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
-		"此位址使用 http://，因此您的登入憑證會未經加密地傳輸。請僅在您信任的網路上使用，或改用 https://。",
+		"此位址使用 http://，您的登入憑證將以未加密的方式傳輸。僅在您信任的網路中使用，或切換至 https://。",
 	"This cannot be undone.": "此動作無法撤銷。",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"此驗證碼已過期。請重新生成驗證碼後再試。",
@@ -626,7 +626,7 @@ const zhTW: Dict = {
 	"waiting for a plugin update": "等待插件更新",
 	"waiting to retry": "正在等待重試",
 	"{count} attachments": "{count} 個附件",
-	"{count} attachments skipped. See Sync Center.": "已略過 {count} 個附件。請查看同步中心。",
+	"{count} attachments skipped. See Sync Center.": "{count} 個 附件 已跳過。請查看 同步中心。",
 	"{count} attachments will be skipped: this server only accepts text files.":
 		"{count} 個附件將被跳過：此伺服器僅接受文字檔案。",
 	"{count} attempts": "{count} 次嘗試",
