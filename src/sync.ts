@@ -3095,11 +3095,14 @@ export class SyncEngine {
 
 	/** The text the file at `path` was made from, for a doc that has text and no
 	 *  merge base (`provableBase`). Null: not known, so what the doc has more may be
-	 *  another device's. Undefined when no text is recorded. */
-	baseOfFile(path: string, docText: string): string | null | undefined {
-		const normalized = normalizePath(path);
-		if (!this.syncState.get(normalized)?.hash) return undefined;
-		return this.provableBase(normalized, docText);
+	 *  another device's, as for a row that records no text (hash 0). Undefined only
+	 *  when the note has no row. */
+	baseOfFile(noteId: string, docText: string): string | null | undefined {
+		const path = this.rowPathOfId(noteId);
+		const normalized = path === null ? null : normalizePath(path);
+		const row = normalized === null ? undefined : this.syncState.get(normalized);
+		if (normalized === null || row === undefined) return undefined;
+		return row.hash === 0 ? null : this.provableBase(normalized, docText);
 	}
 
 	/** A row that records no text (hash 0: the server did not know the note, or only
@@ -4608,7 +4611,7 @@ export class SyncEngine {
 		const path = this.rowPathOf(file, noteId);
 		if (keepCleared && this.syncState.get(path)?.unbanked)
 			this.crdt.setMergeBase?.(noteId, consumed);
-		else if (this.serverHoldsNote(noteId)) this.recordCrdtBaseline(path, consumed);
+		else if (this.serverHoldsHead(noteId)) this.recordCrdtBaseline(path, consumed);
 		return consumed;
 	}
 
@@ -6411,16 +6414,20 @@ export class SyncEngine {
 	 *  `crdtHead` lives in syncState under the note's current path, resolved via
 	 *  the id map. The note's own CRDT state is the oracle, never a REST-era set. */
 	hasServerNote(noteId: string | null): boolean {
-		if (!noteId || !this.serverHoldsNote(noteId)) return false;
-		// A row with other proof but no head may be of a note that is still empty
-		// there: its text goes with a create (#339).
-		const row = this.rowPathOfId(noteId);
-		const head = row && this.syncState.get(normalizePath(row))?.crdtHead;
-		if (head == null && !(row && this.discoveryWriteInFlight(row))) return false;
+		if (!noteId || !this.serverHoldsHead(noteId)) return false;
 		// A local rename not yet relocated server-side: the server holds the note
 		// at its OLD path, so the push must be the relocating create (renamePath).
 		const path = this.livePathOf(noteId);
 		return !path || !this.syncState.get(normalizePath(path))?.relocating;
+	}
+
+	/** `serverHoldsNote`, and by a head. A row with other proof but no head may be
+	 *  of a note that is still empty there: its text goes with a create (#339). */
+	private serverHoldsHead(noteId: string): boolean {
+		if (!this.serverHoldsNote(noteId)) return false;
+		const row = this.rowPathOfId(noteId);
+		if (row === null) return false;
+		return this.getCrdtHead(row) != null || this.discoveryWriteInFlight(row);
 	}
 
 	/** Does the server hold this note's text, at whatever path? `hasServerNote`

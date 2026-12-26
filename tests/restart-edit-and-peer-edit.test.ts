@@ -5,6 +5,8 @@
  */
 import { expect, test } from "bun:test";
 import { TFile } from "obsidian";
+import * as Y from "yjs";
+import { SyncStore } from "../src/crdt/sync-store";
 import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick } from "./helpers/room-device";
 
@@ -89,3 +91,76 @@ test("both edits stay in an open note while the check reads 500 others", async (
 	end();
 	expect(d.text()).toBe(`THEIRS\n${TEXT}MINE\n`);
 });
+
+/** Edited while closed, and by another device; no doc here yet. */
+async function edited() {
+	const d: any = await device(TEXT, { discovered: true });
+	d.map.seed({ [PATH]: d.id });
+	d.connect(true);
+	await tick(30);
+	d.connect(false);
+	d.disk.set(PATH, `${TEXT}MINE\n`);
+	d.server.getText("content").insert(0, "THEIRS\n");
+	await d.restart();
+	return d;
+}
+const noHash = (d: any) =>
+	d.engine.syncState.set(PATH, { ...d.engine.syncState.get(PATH), hash: 0 });
+const lost = (d: any) =>
+	!d.text().includes("THEIRS") || ![...d.disk.values()].join("").includes("MINE");
+
+test("a row that records no text: the other device's edit stays", async () => {
+	const bad: string[] = [];
+	for (const readMs of [5, 20])
+		for (const joinMs of [0, 3, 6, 15, 30]) {
+			const d = await edited();
+			d.engine.discoveryBases.clear();
+			noHash(d);
+			const read = async (f: { path: string }) => {
+				await tick(readMs);
+				return d.disk.get(f.path) ?? "";
+			};
+			d.app.vault.cachedRead = d.app.vault.read = read;
+			const { open, end } = openEditors(d);
+			const pane = open(PATH);
+			void d.startup();
+			await tick(joinMs);
+			d.connect(true);
+			d.reg.enroll(d.id, "test");
+			await tick(150 + 6 * readMs);
+			pane.save();
+			pane.close();
+			await tick(60 + 2 * readMs);
+			end();
+			if (lost(d)) bad.push(`read ${readMs} join ${joinMs}: ${d.text()}`);
+		}
+	expect(bad).toEqual([]);
+}, 60_000);
+
+test("the other device renamed the note too: its edit stays", async () => {
+	const bad: string[] = [];
+	for (const wait of [2, 6, 9, 12, 16, 20, 30]) {
+		const d = await edited();
+		const { cachedRead, read } = d.app.vault;
+		d.app.vault.cachedRead = d.app.vault.read = () => new Promise(() => {});
+		d.connect(true);
+		d.reg.enroll(d.id, "test");
+		await tick(wait); // the server's text is stored; the app closes
+		d.connect(false);
+		await d.restart();
+		d.engine.discoveryBases.clear();
+		Object.assign(d.app.vault, { cachedRead, read });
+		// The id cache has the old path, the shared list the new one.
+		const files = new Y.Doc().getMap("files") as any;
+		d.map.rebind(new SyncStore(files));
+		d.map.seed({ [PATH]: d.id });
+		files.set("b.md", { note_id: d.id });
+		void d.startup();
+		await tick(60);
+		d.connect(true);
+		d.reg.enroll(d.id, "test");
+		await tick(200);
+		if (lost(d)) bad.push(`wait ${wait}: ${d.text()}`);
+	}
+	expect(bad).toEqual([]);
+}, 60_000);

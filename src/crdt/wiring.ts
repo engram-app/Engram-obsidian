@@ -438,10 +438,7 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			const path = noteIdMap.pathForId(noteId);
 			return path === null || !deps.isBound(path); // an open note's room has it live
 		},
-		baseOfFile: (noteId, docText) => {
-			const path = noteIdMap.pathForId(noteId);
-			return path === null ? undefined : syncEngine.baseOfFile?.(path, docText);
-		},
+		baseOfFile: (noteId, docText) => syncEngine.baseOfFile?.(noteId, docText),
 		baselineDiffers: (noteId, text) => {
 			const path = noteIdMap.pathForId(noteId);
 			return path !== null && syncEngine.baselineDiffers?.(path, text) === true;

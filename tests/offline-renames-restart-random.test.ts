@@ -628,3 +628,31 @@ describe("notes renamed and edited offline, then a restart", () => {
 			expect(failed).toEqual([]);
 		}, 500_000);
 });
+
+test("an edit of a note without a head is sent at once", async () => {
+	const T = "one\ntwo\nthree\n";
+	const server = new Server();
+	const disk = new Map([["a.md", T]]);
+	server.put("id-a", "a.md", T);
+	const rows = {
+		"a.md": { hash: fnv1a(T), version: 1, seq: 1, serverHash: server.hash("id-a") },
+	};
+	const kept = { disk, marks: new Map(), rows, queue: [], ops: [], ids: { "a.md": "id-a" } };
+	const d = start(server, kept, `headless-${Math.random()}`, () => 1, true);
+	d.ready();
+	await d.join();
+	await d.reg.applyRemoteUpdate(
+		"id-a",
+		Y.encodeStateAsUpdate(server.rows.get("id-a")?.doc as Y.Doc),
+	);
+	await tick(40);
+	const engine = d.engine as any;
+	engine.syncState.set("a.md", { ...engine.syncState.get("a.md"), crdtHead: undefined });
+	disk.set("a.md", `${T}MINE\n`);
+	const file = engine.app.vault.getFileByPath("a.md");
+	await engine.foldColdEdit(file, "id-a", `${T}MINE\n`);
+	d.engine.handleModify(file);
+	await tick(400);
+	expect(server.text("id-a")).toBe(`${T}MINE\n`);
+	await d.stop();
+});
