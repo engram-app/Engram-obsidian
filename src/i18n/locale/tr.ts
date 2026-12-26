@@ -286,6 +286,8 @@ const tr: Dict = {
 	"Engram: update required": "Engram: güncelleme gerekiyor",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: oturum açma süreniz doldu — yeniden bağlanmak için Engram ayarlarını açın.",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: sunucu adresiniz http:// kullandığı için, giriş token'ınız internet üzerinden şifrelenmeden iletilir. Engram ayarlarında bunu https:// olarak değiştirin.",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: sunucunuz {version} sürümünü çalıştırıyor, bu sürüm bu eklenti için çok eski, bu yüzden senkronizasyon bağlantısı kurulamıyor. Sunucuyu {min} veya daha yeni bir sürüme güncelleyin.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
@@ -602,6 +604,8 @@ const tr: Dict = {
 		"Bu hesap askıya alındığı için notlar gönderilmiyor veya alınmıyor. Bu cihazdaki değişiklikler burada kalıyor. Hesabın yeniden etkinleştirilmesi için {email} ile iletişime geçin. Hesap otomatik olarak yeniden senkronize olacaktır.",
 	"This account was deleted. Contact support if that is wrong.":
 		"Bu hesap silindi. Yanlışsa destekle iletişime geçin.",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"Bu adres http:// kullandığı için, giriş token'ınız şifrelenmeden iletilir. Sadece güvendiğiniz bir ağda kullanın veya https://'ye geçin.",
 	"This cannot be undone.": "Bu geri alınamaz.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Bu kod, bağlantı tamamlanmadan doldu. Lütfen tekrar denemek için yeni bir kod oluşturun.",
