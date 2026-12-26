@@ -63,6 +63,7 @@ test("a note only known from the feed: the edit is merged, not copied as well", 
 
 test("both changed the same word: the server's text, and one copy however many rows", async () => {
 	const d = await device("meet at 3pm sharp\n");
+	const converge = spyOn(d.engine, "socketConverge");
 	d.connect(false);
 	d.disk.set(PATH, "meet at 4pm sharp\n");
 	const body = d.server.getText("content");
@@ -76,6 +77,7 @@ test("both changed the same word: the server's text, and one copy however many r
 	d.reg.enroll(d.id, "test");
 	await settled(d, "meet at 5pm sharp\n");
 	expect(copies(d)).toEqual(["meet at 4pm sharp\n"]);
+	expect(converge).toHaveBeenCalledWith(PATH, d.id, "conflict_copy");
 });
 
 test("one text gets one copy, whoever asks and whatever was copied in between", async () => {

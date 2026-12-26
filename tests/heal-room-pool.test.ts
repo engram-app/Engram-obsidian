@@ -219,7 +219,7 @@ describe("idle heal rooms are pooled (Engram#2242)", () => {
 
 	test("a trailing STEP1 slower than the slot timeout is not a heal failure", async () => {
 		const { engine, rooms, time, deliverTrailing } = harness({ holdTrailing: true });
-		(engine as any).socketConverge(path(0), id(0), "other");
+		(engine as any).socketConverge(path(0), id(0), "gap");
 		await new Promise((r) => setTimeout(r, 10)); // STEP2 lands, commit runs
 
 		time.advance(31_000); // past HEAL_SLOT_TIMEOUT_MS, trailing STEP1 still out
@@ -287,7 +287,7 @@ describe("idle heal rooms are pooled (Engram#2242)", () => {
 		engine.setCrdtPorts({ docState: mock().mockRejectedValue(new Error("timeout")) });
 
 		for (let i = 0; i < IDLE_HEAL_ROOMS * 3; i++) await coldConverge(engine, i);
-		(engine as any).socketConverge(live, id(N - 1));
+		(engine as any).socketConverge(live, id(N - 1), "gap");
 
 		expect(rooms.open.has(id(N - 1))).toBe(true);
 		// Drain, so this engine's pool does not report into the next test.
@@ -347,7 +347,7 @@ describe("idle heal rooms: the start budget and the lost-reply paths (Engram#224
 		await coldConverge(engine, 0);
 		expect(rooms.open.has(id(0))).toBe(true);
 		time.advance(5_000);
-		(engine as any).socketConverge(path(0), id(0), "other");
+		(engine as any).socketConverge(path(0), id(0), "gap");
 
 		await settle(() => converged(engine) === 1 && rooms.open.size === 0, 1_000);
 
@@ -400,7 +400,7 @@ describe("idle heal rooms: the start budget and the lost-reply paths (Engram#224
 		expect(engine.queue.size).toBe(0);
 
 		// A later heal for it opens at once, not after the backoff.
-		(engine as any).poolIdleHeal(path(0), id(0), "other");
+		(engine as any).poolIdleHeal(path(0), id(0), "gap");
 		expect(rooms.starts).toBe(before + 1);
 	});
 
@@ -447,7 +447,7 @@ describe("idle heal rooms: the start budget and the lost-reply paths (Engram#224
 
 	test("a heal with NOTHING staged (gap heal) closes its room when the STEP2 lands", async () => {
 		const { engine, rooms, settle } = harness();
-		for (let i = 0; i < 10; i++) (engine as any).socketConverge(path(i), id(i), "other");
+		for (let i = 0; i < 10; i++) (engine as any).socketConverge(path(i), id(i), "gap");
 
 		await settle(() => rooms.starts === 10 && rooms.open.size === 0);
 
@@ -470,13 +470,50 @@ describe("idle heal rooms: the start budget and the lost-reply paths (Engram#224
 		expect((engine as any).idleHealRooms.active).toBe(0);
 	});
 
+	/** The `heal_room_fallback` counts shipped while `run` ran. */
+	async function counted(engine: SyncEngine, run: () => Promise<unknown>) {
+		const anomaly = spyOn(rlog(), "anomaly");
+		await run();
+		engine.flushHealRoomCounts();
+		const calls = anomaly.mock.calls.filter((c) => c[1] === "heal_room_fallback");
+		anomaly.mockRestore();
+		return (key: string) =>
+			calls.reduce((n, c) => n + Number((c[2] as Record<string, number>)[key] ?? 0), 0);
+	}
+
+	test("a cause asked while the room is held is counted as itself", async () => {
+		const { engine, rooms, time, settle } = harness({
+			dropStep2: (_n, attempt) => attempt === 1,
+		});
+		const total = await counted(engine, async () => {
+			(engine as any).socketConverge(path(0), id(0), "redeliver");
+			time.advance(16_000);
+			(engine as any).socketConverge(path(0), id(0), "gap");
+			await settle(() => rooms.starts === 2 && rooms.open.size === 0, 1_000, 300);
+		});
+		expect(total("redeliver")).toBe(1);
+		expect(total("gap")).toBe(1);
+	});
+
+	test("a repeat after no answer is counted as retried", async () => {
+		const { engine, rooms, settle } = harness({ dropStep2: (_n, attempt) => attempt <= 2 });
+		engine.setCrdtPorts({ docState: mock().mockRejectedValue(new Error("timeout")) });
+		const total = await counted(engine, async () => {
+			await coldConverge(engine, 0);
+			await settle(() => rooms.starts === 3 && rooms.open.size === 0, 1_000, 600);
+		});
+		expect(rooms.starts).toBe(3);
+		expect(total("doc_state_failed")).toBe(3);
+		expect(total("retried")).toBe(2);
+	});
+
 	test("reason counts are rooms OPENED, not requests, and ship before the pool drains", async () => {
 		const anomaly = spyOn(rlog(), "anomaly");
 		const { engine, settle } = harness({ dropStep2: () => true });
 		engine.setCrdtPorts({ docState: mock().mockRejectedValue(new Error("timeout")) });
 		for (let i = 0; i < 3; i++) await coldConverge(engine, i);
 		// Coalesced repeats of a waiting or open note are not new rooms.
-		for (let i = 0; i < 3; i++) (engine as any).poolIdleHeal(path(i), id(i), "other");
+		for (let i = 0; i < 3; i++) (engine as any).poolIdleHeal(path(i), id(i), "gap");
 		await settle(() => false, 1_000, 10);
 
 		engine.flushHealRoomCounts(); // what main.ts does when the app is hidden
@@ -485,7 +522,7 @@ describe("idle heal rooms: the start budget and the lost-reply paths (Engram#224
 		const total = (key: string) =>
 			calls.reduce((n, c) => n + Number((c[2] as Record<string, number>)[key] ?? 0), 0);
 		expect(total("doc_state_failed") + total("doc_state_latched")).toBeGreaterThanOrEqual(3);
-		expect(total("other")).toBe(0);
+		expect(total("gap")).toBe(0);
 	});
 });
 

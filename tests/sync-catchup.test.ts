@@ -618,6 +618,7 @@ describe("pull un-masking — CRDT-owned local note must catch up from /changes"
 		// correct move is the room re-handshake — Yjs deltas are right in
 		// both cases.
 		const { engine, enroll, reset } = crdtEngine();
+		const converge = spyOn(engine as any, "socketConverge");
 		const localFile = new TFile("owned.md");
 		mockApp.vault.getFileByPath.mockReturnValue(localFile);
 		mockApp.vault.getAbstractFileByPath.mockReturnValue(localFile);
@@ -640,6 +641,7 @@ describe("pull un-masking — CRDT-owned local note must catch up from /changes"
 
 		expect(reset).toHaveBeenCalledWith("note-id-1");
 		expect(enroll).toHaveBeenCalledWith("note-id-1");
+		expect(converge).toHaveBeenCalledWith("owned.md", "note-id-1", "baseline_row");
 		expect(mockApp.vault.modify).not.toHaveBeenCalled(); // disk untouched
 		// NOTHING recorded until op-level proof (best-effort content:null
 		// stage — commits on the next inbound frame).
@@ -752,6 +754,7 @@ describe("pull un-masking — CRDT-owned local note must catch up from /changes"
 
 	test("fix wave 1 (a): diverged + live-bound fires reset+enroll — NOTHING recorded until STEP2 commits", async () => {
 		const { engine, enroll, reset } = crdtEngine();
+		const converge = spyOn(engine as any, "socketConverge");
 		const localFile = new TFile("owned.md");
 		mockApp.vault.getFileByPath.mockReturnValue(localFile);
 		mockApp.vault.getAbstractFileByPath.mockReturnValue(localFile);
@@ -774,6 +777,7 @@ describe("pull un-masking — CRDT-owned local note must catch up from /changes"
 		expect(mockApp.vault.modify).not.toHaveBeenCalled();
 		expect(reset).toHaveBeenCalledWith("note-id-1");
 		expect(enroll).toHaveBeenCalledWith("note-id-1");
+		expect(converge).toHaveBeenCalledWith("owned.md", "note-id-1", "diverged_open");
 		expect((mockApi as any).getUpdates).not.toHaveBeenCalled();
 		// No text-verify shortcut anymore — a diverged row NEVER records on its
 		// own. Only a real STEP2/update apply (commitCrdtConvergence) can.
