@@ -192,7 +192,15 @@ test("#578: discovery behind the REST row re-handshakes so disk catches up to th
 	// and that fan-out never arrived: converge, or disk stays at 2 forever.
 	expect(disk.get(PATH)).toBe(body(2));
 	expect(converge).toHaveBeenCalledTimes(1);
-	expect(converge.mock.calls[0]).toEqual([ID, PATH, "hash-row-3", null, 3, undefined]);
+	expect(converge.mock.calls[0]).toEqual([
+		"diverged",
+		ID,
+		PATH,
+		"hash-row-3",
+		null,
+		3,
+		undefined,
+	]);
 });
 
 test("#578: a doc that moved on while discovery's write is cached is not reverted by drift capture", async () => {

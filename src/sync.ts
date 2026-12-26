@@ -266,7 +266,20 @@ type HealRoomReason =
 	| "doc_state_latched"
 	| "queue_fallback"
 	| "canvas"
-	| "other";
+	/** A live edit that builds on one this device never got. */
+	| "gap"
+	/** A live edit for a note this device has no history of. */
+	| "no_history"
+	/** The server's copy differs from the one last synced here. */
+	| "diverged"
+	/** The same, found by comparing against the server's list of notes. */
+	| "manifest"
+	/** A merge was refused because the file held an edit it would have lost. */
+	| "kept_disk_edit"
+	/** Unsent edits after a reconnect that the room-free write could not send. */
+	| "redeliver"
+	| "revived"
+	| "opened";
 
 /** How long a heal room waits for the server's STEP2 before it is closed (and
  *  the note re-queued if still marked). A lost STEP2 must not shrink the pool
@@ -1248,7 +1261,7 @@ export class SyncEngine {
 					if (await this.captureDiskDrift(noteId)) return true;
 					// The refused bytes are asked for again, paced by the heal pool.
 					const path = this.noteIdMap?.pathForId(noteId);
-					if (path) this.socketConverge(path, noteId);
+					if (path) this.socketConverge(path, noteId, "kept_disk_edit");
 					return false;
 				},
 				inLane: (noteId, fn) => this.serial.run(noteId, fn),
@@ -4768,7 +4781,7 @@ export class SyncEngine {
 				"crdt",
 				`history-less delta pends for ${noteRef(normalized)} — socket converge`,
 			);
-			this.socketConverge(normalized, noteId);
+			this.socketConverge(normalized, noteId, "no_history");
 			return "deferred";
 		}
 		this.forgetDiscoveryBase(normalized); // doc has history now
@@ -5300,7 +5313,7 @@ export class SyncEngine {
 	 *  of thousands of idle notes must open zero rooms (#1409). */
 	private loadRevivedDoc(noteId: string, normalized: string): void {
 		if (this.isLiveBound(normalized)) {
-			this.socketConverge(normalized, noteId);
+			this.socketConverge(normalized, noteId, "revived");
 			return;
 		}
 		// Pooled, and a failure does NOT strike the frame: a timed-out burst
@@ -7452,7 +7465,7 @@ export class SyncEngine {
 			else if (this.frameLatched(DOC_UPDATE_FRAME)) break;
 			else if (rooms < REDELIVER_ROOMS_PER_SWEEP) {
 				rooms++;
-				this.socketConverge(normalizePath(path), noteId);
+				this.socketConverge(normalizePath(path), noteId, "redeliver");
 			}
 		}
 		this.lastFruitlessRedeliver =
@@ -7767,6 +7780,7 @@ export class SyncEngine {
 	 *  five times; a field added to one copy and not another silently forked
 	 *  the commit contract. */
 	private stageAndConverge(
+		reason: HealRoomReason,
 		noteId: string,
 		path: string,
 		serverHash: string,
@@ -7775,7 +7789,7 @@ export class SyncEngine {
 		seq?: number,
 	): void {
 		this.stageConvergence(noteId, path, serverHash, content, version, seq);
-		this.socketConverge(path, noteId);
+		this.socketConverge(path, noteId, reason);
 	}
 
 	/** The stage half of `stageAndConverge`, split out for the room-FREE
@@ -13645,7 +13659,7 @@ export class SyncEngine {
 					(await this.crdt.hasPendingGap(noteId));
 				if (hadGap) {
 					rlog().warn("crdt", `gap heal: socket re-handshake for ${noteRef(path)}`);
-					this.socketConverge(path, noteId);
+					this.socketConverge(path, noteId, "gap");
 					return "deferred";
 				}
 				// No gap is still not proof of `head` (ops whose fan-out was lost
@@ -13700,7 +13714,7 @@ export class SyncEngine {
 	 *  it silently stranded a deaf note whose single recovery poke landed
 	 *  inside the window (CI: `test_deaf_note_survives_handshake_rate_limit_
 	 *  and_heals_on_restore`). Never throws. */
-	private socketConverge(path: string, noteId: string, reason: HealRoomReason = "other"): void {
+	private socketConverge(path: string, noteId: string, reason: HealRoomReason): void {
 		if (!this.crdtEnrollment) return;
 		const last = this.crdtHealCooldown.get(noteId);
 		// The injected clock, like the trailing timer below: mixing it with
@@ -14366,7 +14380,7 @@ export class SyncEngine {
 				return;
 			}
 			if (!this.isLiveBound(normalized)) return; // idle confirmed notes heal on reconnect (#5)
-			this.socketConverge(normalized, noteId);
+			this.socketConverge(normalized, noteId, "opened");
 		} catch (e) {
 			rlog().warn("crdt", `healNoteOnOpen ${noteRef(path)}: ${errMsg(e, path)}`);
 		}
@@ -16316,6 +16330,7 @@ export class SyncEngine {
 					// The entry's own seq: committing without one erased the row's
 					// (`hasServerNoteProof`).
 					this.stageAndConverge(
+						"manifest",
 						noteId,
 						path,
 						entry.content_hash,
@@ -16326,7 +16341,7 @@ export class SyncEngine {
 				} else {
 					// No hash to stage: still fire the re-handshake (pre-extraction
 					// behavior — the stage was conditional, the converge was not).
-					this.socketConverge(path, noteId);
+					this.socketConverge(path, noteId, "manifest");
 				}
 				poked++;
 			} catch (e) {
@@ -16645,6 +16660,7 @@ export class SyncEngine {
 				// the same converge the existing-file leg fires for a diverged row.
 				if (body !== content && noteId && change.content_hash) {
 					this.stageAndConverge(
+						"diverged",
 						noteId,
 						normalized,
 						change.content_hash,
@@ -16779,6 +16795,7 @@ export class SyncEngine {
 							// `markServerKnown`: a non-empty staged content is proof the
 							// server holds a row for this note (#339).
 							this.stageAndConverge(
+								"diverged",
 								noteId,
 								normalized,
 								change.content_hash,
@@ -16837,6 +16854,7 @@ export class SyncEngine {
 								`CRDT catch-up: baseline-content row (echo/lagged), socket re-handshake ${noteRef(change.path)}`,
 							);
 							this.stageAndConverge(
+								"diverged",
 								noteId,
 								normalized,
 								change.content_hash,
@@ -16947,6 +16965,7 @@ export class SyncEngine {
 							);
 							if (noteId) {
 								this.stageAndConverge(
+									"diverged",
 									noteId,
 									normalized,
 									change.content_hash,
