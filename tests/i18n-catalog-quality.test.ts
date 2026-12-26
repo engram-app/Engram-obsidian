@@ -37,6 +37,21 @@ describe("committed catalogs", () => {
 	});
 });
 
+// Each language punctuates a sentence its own way ("http://，"). Counting the
+// punctuation as part of the URL rejected every correct answer until the translate
+// job failed on every main push (#812).
+describe("URL literals", () => {
+	const src = "This uses http://, so switch to https://.";
+
+	test("a translation may punctuate around a URL", () => {
+		expect(tr.problems(src, "这里使用 http://，请改用 https://。", "zh")).toEqual([]);
+	});
+
+	test("a dropped URL still fails", () => {
+		expect(tr.problems(src, "这里使用 http，请改用 https://。", "zh")).toContain("literal");
+	});
+});
+
 describe("renderCatalog", () => {
 	test("writes the catalog file shape, single-form plurals as plain strings", () => {
 		expect(

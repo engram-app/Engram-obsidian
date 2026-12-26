@@ -247,6 +247,8 @@ const ko: Dict = {
 	"Engram: update required": "Engram: 업데이트 필요",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: 로그인 만료되었습니다. 다시 연결하려면 Engram 설정으로 이동하세요.",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: 서버 주소가 http://를 사용하므로 로그인 토큰이 암호화되지 않은 채 인터넷으로 전송됩니다. Engram 설정에서 https://로 변경하세요.",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: 서버가 버전 {version}을 실행 중인데, 이 플러그인은 이보다 최신 버전이 필요합니다. 서버를 {min} 이상으로 업데이트하세요.",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
@@ -547,6 +549,8 @@ const ko: Dict = {
 		"이 계정은 일시 중지되어 노트를 보내거나 받을 수 없습니다. 이 기기에서 변경한 내용은 여기에만 저장됩니다. 복구를 원하시면 {email}에게 문의하세요. 계정이 복구되면 자동으로 동기화가 재개됩니다.",
 	"This account was deleted. Contact support if that is wrong.":
 		"이 계정이 삭제되었습니다. 오류인 경우 지원팀에 문의하세요.",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"이 주소는 http://를 사용하므로 로그인 토큰이 암호화되지 않은 채 전송됩니다. 신뢰하는 네트워크에서만 사용하거나 https://로 전환하세요.",
 	"This cannot be undone.": "이 작업은 되돌릴 수 없습니다.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"이 코드는 링크 완료 전에 만료되었습니다. 다시 시도하려면 새 코드를 생성하세요.",

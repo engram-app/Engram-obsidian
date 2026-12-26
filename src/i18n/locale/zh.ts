@@ -231,6 +231,8 @@ const zh: Dict = {
 	"Engram: update required": "Engram: 需要更新",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram：您的登录已过期，请在 Engram 设置中重新连接。",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: 您的服务器地址使用 http://，因此您的登录令牌会未经加密地通过互联网传输。请在 Engram 设置中将其改为 https://。",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: 您的服务器运行版本 {version}，该版本过旧，此插件无法连接。请将服务器更新到 {min} 或更高版本。",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
@@ -517,6 +519,8 @@ const zh: Dict = {
 		"此账户已暂停，因此笔记不会发送或接收。在此设备上进行的更改将保留在此处。联系 {email} 以恢复。恢复后，同步会自动继续。",
 	"This account was deleted. Contact support if that is wrong.":
 		"账号已删除。如果错误，请联系支持。",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"此地址使用 http://，因此您的登录令牌会未经加密地传输。请仅在您信任的网络上使用，或改用 https://。",
 	"This cannot be undone.": "此操作不可撤销。",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"此验证码已过期。请重新生成验证码后重试。",
