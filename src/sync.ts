@@ -31,6 +31,7 @@ import { FileMetaV1Writer } from "./crdt/filemeta-v1";
 import {
 	differsInRefusedProperties,
 	flushTarget,
+	holdsRefusedProperties,
 	keepDiskFrontmatter,
 	sameNoteMeaning,
 	sameNoteText,
@@ -4076,7 +4077,10 @@ export class SyncEngine {
 		if (disk.trim() === "") return "write"; // nothing to keep
 		const at = this.rowPathOf(file, noteId);
 		const own = this.flushingHash.get(normalized)?.has(fnv1a(disk)) === true;
+		// Recorded as synced, but the doc never took them in (#849).
+		const refused = noteId ? this.crdt?.holdsRefusedProperties?.(noteId, disk) === true : false;
 		const drifted =
+			refused ||
 			this.needsColdReconcile(at, disk) ||
 			(!own && !this.syncState.has(at) && (changed || (await this.offBase(noteId, disk))));
 		if (!drifted) return "write";
@@ -4086,7 +4090,7 @@ export class SyncEngine {
 		// Another file of this note is at its path already: this is the old one, and
 		// who puts that away keeps its edit (`putAwayOldCopy`).
 		if (noteId && this.isOldCopy(file, noteId)) return "leave";
-		if (noteId && !copied) {
+		if (noteId && !copied && !refused) {
 			// An open editor's save is in the doc already; another program's is not.
 			if (this.isLiveBound(at) && this.crdt?.holdsEditorSave(noteId, disk)) return "write";
 		}
@@ -4971,6 +4975,7 @@ export class SyncEngine {
 		// The codec re-formats a canvas: the same one is not a conflict.
 		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return false;
 		if (this.syncState.get(normalized)?.oldText) return false; // the write saves it
+		if (!this.isCanvasPath(normalized) && holdsRefusedProperties(server, disk)) return true;
 		const unsent = own !== undefined ? disk !== own : this.isUnsyncedNewFile(normalized);
 		if (!unsent) return this.needsColdReconcile(normalized, disk);
 		return this.reallyDiffers(normalized, disk, server);
@@ -7147,6 +7152,17 @@ export class SyncEngine {
 				`merge write skipped: ${noteRef(normalized)} changed on disk during the merge`,
 			);
 			return null;
+		}
+		// Properties still being typed are in the file only: it stays as it is,
+		// or its text goes into a copy when the doc has news for it (#849).
+		if (!this.isCanvasPath(normalized) && holdsRefusedProperties(text, now)) {
+			if (differsInRefusedProperties(text, now)) return null;
+			try {
+				await this.keepHeldText(normalized, now);
+			} catch (e) {
+				this.reportCopyFailed(normalized, e);
+				return null;
+			}
 		}
 		const written = await this.writeCrdtNote(
 			normalized,

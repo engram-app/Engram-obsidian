@@ -333,12 +333,22 @@ export function sameNoteMeaning(a: string, b: string): boolean {
 	return keepDiskFrontmatter(a, b) === toLf(b);
 }
 
-/** Is a properties block the doc cannot read (YAML still being typed) all that
- *  sets `disk` apart from the doc's `text`? */
+/** Does `disk` hold a properties block that the doc behind `text` could not read
+ *  (YAML still being typed)? Seeding skips such a block, so the file is the only
+ *  place that has it. */
+export function holdsRefusedProperties(text: string, disk: string): boolean {
+	const { fmBlock } = splitFrontmatter(toLf(disk));
+	return (
+		fmBlock !== null &&
+		fmBlock !== splitFrontmatter(toLf(text)).fmBlock &&
+		parseFrontmatterBlock(fmBlock).kind === "degraded"
+	);
+}
+
+/** Is such a block all that sets `disk` apart from the doc's `text`? */
 export function differsInRefusedProperties(text: string, disk: string): boolean {
-	const { fmBlock, body } = splitFrontmatter(toLf(disk));
-	if (fmBlock === null || parseFrontmatterBlock(fmBlock).kind !== "degraded") return false;
-	return splitFrontmatter(toLf(text)).body.trimEnd() === body.trimEnd();
+	const bodyOf = (t: string) => splitFrontmatter(toLf(t)).body.trimEnd();
+	return holdsRefusedProperties(text, disk) && bodyOf(text) === bodyOf(disk);
 }
 
 /** `sameNoteMeaning`, also ignoring line endings on both sides and blank

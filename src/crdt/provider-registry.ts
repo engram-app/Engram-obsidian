@@ -28,8 +28,8 @@ import {
 	CONTENT_KEY,
 	differsInRefusedProperties,
 	frontmatterOf,
+	holdsRefusedProperties,
 	keepDiskFrontmatter,
-	parseFrontmatterBlock,
 	projectNote,
 	rawFrontmatterOf,
 	sameNoteMeaning,
@@ -1274,7 +1274,8 @@ export class ProviderRegistry {
 
 	/** Merge disk text made from `base` into the doc. False, and nothing done,
 	 *  when there is no sure merge (`mergeSure`). */
-	private mergeDiskFrom(noteId: string, e: Entry, base: string, disk: string): boolean {
+	private mergeDiskFrom(noteId: string, e: Entry, from: string, disk: string): boolean {
+		const base = this.withReadProperties(e, from);
 		// The doc re-serialises YAML: when its frontmatter means what the
 		// base's does, merge from the base's bytes, so formatting alone is
 		// never a doc-side edit that clashes with a disk edit to the block.
@@ -1289,6 +1290,17 @@ export class ProviderRegistry {
 		const whole = sameNoteMeaning(this.project(e), merged);
 		this.markTakenIn(noteId, disk, whole ? disk : undefined);
 		return true;
+	}
+
+	/** `base` as the doc took it in: a block it could not read gives way to the
+	 *  doc's own, or the finished property would clash with the half-typed one.
+	 *  Only while the doc's properties are the ones last written to the file:
+	 *  after a remote change to them, `base` stays and the merge keeps both. */
+	private withReadProperties(e: Entry, base: string): string {
+		const now = this.project(e);
+		const { fmBlock, body } = splitFrontmatter(now);
+		if (!holdsRefusedProperties(now, base) || fmBlock !== e.lastFlushedFm) return base;
+		return now.slice(0, now.length - body.length) + splitFrontmatter(toLf(base)).body;
 	}
 
 	/** Seed disk text into the doc under the DISK origin (see `localHead`). */
@@ -1670,8 +1682,10 @@ export class ProviderRegistry {
 
 	/** Has the doc already taken in `disk`: is it the merge base, was it merged
 	 *  since the baseline moved, or is it an editor's late save of text the doc
-	 *  held? A write may then replace it. */
+	 *  held? A write may then replace it. Never with properties the doc could
+	 *  not read: those went into no doc, whatever was recorded. */
 	hasTakenIn(noteId: string, disk: string): boolean {
+		if (this.holdsRefusedProperties(noteId, disk)) return false;
 		const e = this.entries.get(noteId);
 		const hash = fnv1a(disk);
 		if (this.takenIn.get(noteId)?.hash === hash || e?.mergeBase === disk) return true;
@@ -1715,13 +1729,9 @@ export class ProviderRegistry {
 		if (base === null) return "clash";
 		// Properties the codec cannot read (a key still being typed) never reach
 		// the doc: seeding skips the block, and the merge would look complete.
-		const { fmBlock } = splitFrontmatter(toLf(disk));
-		if (
-			fmBlock !== null &&
-			fmBlock !== splitFrontmatter(toLf(base)).fmBlock &&
-			parseFrontmatterBlock(fmBlock).kind === "degraded"
-		)
-			return "clash";
+		// Asked of the doc, not the base: a save records the file as the base with
+		// such a block in it (#849).
+		if (this.holdsRefusedProperties(noteId, disk)) return "clash";
 		// An overlap needs no copy when the save only added text, and the doc has
 		// it all (an editor's last save, then more from another device). Without a
 		// base, or with text taken out, the doc winning would undo it unseen.
@@ -1735,6 +1745,13 @@ export class ProviderRegistry {
 		this.setMergeBase(noteId, disk);
 		this.markTakenIn(noteId, disk);
 		return "merged";
+	}
+
+	/** Does `disk` hold properties the resident doc could not read? */
+	holdsRefusedProperties(noteId: string, disk: string): boolean {
+		const e = this.entries.get(noteId);
+		if (!e?.lifetime.active || e.kind !== "note") return false;
+		return holdsRefusedProperties(this.project(e), disk);
 	}
 
 	/** Is `disk` what the note's open editor saved? The doc then holds its body.
