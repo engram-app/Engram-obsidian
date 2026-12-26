@@ -256,7 +256,12 @@ export function projectNote(
 	raws: Record<string, string> = {},
 ): string {
 	const block = emitFrontmatter(order, values, raws);
-	return block === "" ? body : `${FENCE}\n${block}${FENCE}\n${body}`;
+	return withFrontmatter(block === "" ? null : block, body);
+}
+
+/** `body` under a properties block as `splitFrontmatter` gives it. */
+export function withFrontmatter(fmBlock: string | null, body: string): string {
+	return fmBlock === null ? body : `${FENCE}\n${fmBlock}${FENCE}\n${body}`;
 }
 
 /** Do two frontmatter blocks (`splitFrontmatter`'s `fmBlock`) MEAN the same?
@@ -264,7 +269,7 @@ export function projectNote(
  *  lists, spacing, quoting, comments) does not count: same keys in the same
  *  order with the same canonical values. No block and an empty one match.
  *  A block that does not parse only matches itself byte for byte. */
-function sameFrontmatterMeaning(a: string | null, b: string | null): boolean {
+export function sameFrontmatterMeaning(a: string | null, b: string | null): boolean {
 	if (a === b) return true;
 	const pa = a === null ? ({ kind: "empty" } as const) : parseFrontmatterBlock(a);
 	const pb = b === null ? ({ kind: "empty" } as const) : parseFrontmatterBlock(b);
@@ -333,12 +338,39 @@ export function sameNoteMeaning(a: string, b: string): boolean {
 	return keepDiskFrontmatter(a, b) === toLf(b);
 }
 
-/** Is a properties block the doc cannot read (YAML still being typed) all that
- *  sets `disk` apart from the doc's `text`? */
-export function differsInRefusedProperties(text: string, disk: string): boolean {
-	const { fmBlock, body } = splitFrontmatter(toLf(disk));
-	if (fmBlock === null || parseFrontmatterBlock(fmBlock).kind !== "degraded") return false;
-	return splitFrontmatter(toLf(text)).body.trimEnd() === body.trimEnd();
+/** Does `disk` hold a properties block that the doc behind `text` could not read
+ *  (YAML still being typed)? Seeding skips such a block, so the file is the only
+ *  place that has it. `raws`: the lines the doc keeps word for word because the
+ *  server could not read them (`title: Foo: Bar`). Those it does have. */
+export function holdsRefusedProperties(
+	text: string,
+	disk: string,
+	raws: readonly string[] = [],
+): boolean {
+	const { fmBlock } = splitFrontmatter(toLf(disk));
+	const known = splitFrontmatter(toLf(text)).fmBlock;
+	if (fmBlock === null || fmBlock === known) return false;
+	if (parseFrontmatterBlock(fmBlock).kind !== "degraded") return false;
+	let [mine, theirs] = [`\n${fmBlock}`, `\n${known ?? ""}`];
+	for (const raw of raws) {
+		const line = `\n${toLf(raw).trimEnd()}\n`;
+		if (line === "\n\n" || !mine.includes(line) || !theirs.includes(line)) continue;
+		mine = mine.replace(line, () => "\n");
+		theirs = theirs.replace(line, () => "\n");
+	}
+	// By meaning, not "does the rest parse": the doc skips the block as a whole,
+	// so an edit to a good property beside such a line is in the file only.
+	return !sameFrontmatterMeaning(mine, theirs);
+}
+
+/** Is such a block all that sets `disk` apart from the doc's `text`? */
+export function differsInRefusedProperties(
+	text: string,
+	disk: string,
+	raws: readonly string[] = [],
+): boolean {
+	const bodyOf = (t: string) => splitFrontmatter(toLf(t)).body.trimEnd();
+	return holdsRefusedProperties(text, disk, raws) && bodyOf(text) === bodyOf(disk);
 }
 
 /** `sameNoteMeaning`, also ignoring line endings on both sides and blank
