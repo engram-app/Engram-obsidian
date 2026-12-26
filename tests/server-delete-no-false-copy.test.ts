@@ -1,0 +1,101 @@
+/** A note is deleted on another device while its file here holds only text
+ *  the server sent: no conflict copy may stay behind (#885). An edit saved in
+ *  the same moment still gets one. */
+import { expect, test } from "bun:test";
+import { makeServer, movingDevice } from "./helpers/moving-device";
+import { tick } from "./helpers/room-device";
+
+const BASE = "# Trip\n\nBook the train.\n";
+const PATH = "dir/a.md";
+let runs = 0;
+
+const mine = ({ d }: any) => d.save(PATH, `${BASE}MINE\n`, false);
+
+/** The server's newer text is written to the file by the plugin itself. */
+async function theirs({ server, d, note }: any) {
+	server.edit(note, 0, " THEIRS");
+	for (let i = 0; i < 400 && !d.disk.get(PATH)?.includes("THEIRS"); i++) await tick(2);
+	expect(d.disk.get(PATH)).toContain("THEIRS");
+}
+
+/** Deletes the note on the server and runs `act` once, in the window that the
+ *  engine's `during` opens. What is left on disk. */
+async function inWindow(
+	during: "shouldKeepDriftCopy" | "trashKeeping" | "applyRemoteRemoval",
+	act: (x: any) => unknown,
+	o: { prep?: (x: any) => unknown; catchUp?: boolean } = {},
+): Promise<string[]> {
+	const server = makeServer(`false-copy${++runs}`, { [PATH]: BASE });
+	const d: any = await movingDevice(server, () => 1);
+	const note = [...server.notes.values()][0] as NonNullable<Parameters<typeof server.edit>[0]>;
+	const x = { server, d, note };
+	await o.prep?.(x);
+	const real = d.engine[during].bind(d.engine);
+	let first = true;
+	d.engine[during] = async (...args: unknown[]) => {
+		const now = first;
+		first = false;
+		if (now && during !== "shouldKeepDriftCopy") await act(x);
+		const answer = await real(...args);
+		if (now && during === "shouldKeepDriftCopy") await act(x);
+		return answer;
+	};
+	server.remove(note, !o.catchUp);
+	if (o.catchUp) await d.catchUp();
+	await tick(300);
+	const left = [...d.disk.values()] as string[];
+	await d.end();
+	expect(first).toBe(false);
+	return left;
+}
+
+for (const during of ["shouldKeepDriftCopy", "trashKeeping"] as const) {
+	test(`a server edit written during ${during}: no copy`, async () => {
+		expect(await inWindow(during, theirs)).toEqual([]);
+	});
+
+	test(`an edit saved during ${during} is in a copy`, async () => {
+		expect(await inWindow(during, mine)).toEqual([`${BASE}MINE\n`]);
+	});
+
+	test(`an edit saved during ${during}, nothing recorded for the note: in a copy`, async () => {
+		const prep = ({ d, note }: any) => {
+			d.engine.syncState.delete(PATH);
+			d.reg.setMergeBase(note.id, null);
+		};
+		expect(await inWindow(during, mine, { prep })).toEqual([`${BASE}MINE\n`]);
+	});
+
+	test(`the vault is switched while an edit saved during ${during} is asked about: no copy there`, async () => {
+		let switched = false;
+		let copies = 0;
+		await inWindow(during, (x) => {
+			mine(x);
+			const { engine } = x.d;
+			const write = engine.writeDriftConflictCopy.bind(engine);
+			engine.writeDriftConflictCopy = (...args: unknown[]) => {
+				if (switched) copies++;
+				return write(...args);
+			};
+			const ask = engine.shouldKeepDriftCopy.bind(engine);
+			engine.shouldKeepDriftCopy = async (...args: unknown[]) => {
+				const answer = await ask(...args);
+				if (!switched) engine.resetForVaultChange();
+				switched = true;
+				return answer;
+			};
+		});
+		expect(switched).toBe(true);
+		expect(copies).toBe(0);
+	});
+}
+
+test("a delete found by catch-up, a server edit written before the trash: no copy", async () => {
+	expect(await inWindow("applyRemoteRemoval", theirs, { catchUp: true })).toEqual([]);
+});
+
+test("a delete found by catch-up, an edit saved before the trash: in a copy", async () => {
+	expect(await inWindow("applyRemoteRemoval", mine, { catchUp: true })).toEqual([
+		`${BASE}MINE\n`,
+	]);
+});
