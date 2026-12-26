@@ -283,11 +283,11 @@ const fr: Dict = {
 		"Engram: le serveur accepte à nouveau cet appareil. La synchronisation reprend.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram : le serveur a répondu pour un autre compte, la synchronisation est donc en pause. Ta connexion a été conservée. Pour corriger cela, déconnecte-toi puis reconnecte-toi dans les paramètres Engram.",
-	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		{
-			one: 'Engram : le serveur a une version plus récente de {count} note. Tes anciennes versions sont dans "{folder}". Tu peux supprimer ce dossier.',
-			many: 'Engram : le serveur a une version plus récente de {count} de notes. Tes anciennes versions sont dans "{folder}". Tu peux supprimer ce dossier.',
-			other: 'Engram : le serveur a une version plus récente de {count} notes. Tes anciennes versions sont dans "{folder}". Tu peux supprimer ce dossier.',
+			one: 'Engram : le serveur avait une version différente de {count} note. Tes versions sont dans "{folder}".',
+			many: 'Engram : le serveur avait une version différente de {count} de notes. Tes versions se trouvent dans "{folder}".',
+			other: 'Engram : le serveur avait une version différente de {count} notes. Tes versions sont dans "{folder}".',
 		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: le serveur a envoyé un lien de connexion qui n'est pas HTTPS, il n'a donc pas été ouvert.",
@@ -456,8 +456,6 @@ const fr: Dict = {
 		"Rien à synchroniser pour l'instant : chaque fichier est dans ta liste d'exclusion. Démarre la synchronisation et tout ce que tu écris apparaît sur tes autres appareils.",
 	"Nothing will be deleted.": "Rien ne sera supprimé.",
 	"Nothing will be removed from this device.": "Rien ne sera supprimé de cet appareil.",
-	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
-		'Les anciennes versions de notes remplacées par une synchronisation se trouvent dans le dossier "{folder}" en haut de ton coffre. Engram ne les synchronise jamais, et tu peux supprimer le dossier. Déplace un fichier pour le synchroniser en tant que nouvelle note.',
 	Open: "Ouvrir",
 	"Open Connection": "Ouvrir la connexion",
 	"Open Engram": "Ouvrir Engram",
@@ -708,6 +706,8 @@ const fr: Dict = {
 	"What kind of feedback?": "Quel type de retour ?",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"Qu'est-ce qui fonctionne, qu'est-ce qui est frustrant, qu'est-ce que tu aimerais que Engram fasse ?",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		"Lorsqu'une synchronisation remplace une note par une version différente du serveur, ta version est enregistrée dans le dossier \"{folder}\" en haut de ton coffre. Engram ne synchronise jamais ce dossier, et tu peux le supprimer quand tu n'en as plus besoin. Déplace un fichier hors de ce dossier pour le synchroniser en tant que nouvelle note.",
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"L'emplacement de la synchronisation de ce coffre. Chaque serveur possède sa propre connexion.",
 	"Will download {count} files.": {

@@ -53,7 +53,7 @@ export function renderAdvancedTab(ctx: TabContext): void {
 	ignoreSetting.settingEl.addClass("engram-ignore-setting");
 	ignoreSetting.descEl.createEl("p", {
 		text: t(
-			'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.',
+			'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.',
 			{ folder: REPLACED_NOTES_FOLDER },
 		),
 	});

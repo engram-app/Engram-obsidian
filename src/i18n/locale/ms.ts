@@ -234,8 +234,8 @@ const ms: Dict = {
 		"Engram: pelayan menerima peranti ini semula. Proses sync sedang disambung semula.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: pelayan menjawab untuk akaun lain, jadi penyegerakan dijeda. Log masuk anda dikekalkan. Untuk membetulkannya, log keluar dan log masuk semula dalam tetapan Engram.",
-	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
-		'Engram: pelayan mempunyai versi {count} nota yang lebih baru. Versi lama anda berada dalam "{folder}". Anda boleh padam folder itu.',
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
+		'Engram: pelayan mempunyai versi {count} nota yang berbeza. Versi anda berada dalam "{folder}".',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: pelayan menghantar pautan log masuk yang bukan https, jadi ia tidak dibuka.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -390,8 +390,6 @@ const ms: Dict = {
 	"Nothing will be deleted.": "Tiada apa yang akan dipadam.",
 	"Nothing will be removed from this device.":
 		"Tiada apa yang akan dipadam daripada peranti ini.",
-	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
-		'Versi lama nota yang telah digantikan oleh proses sync berada dalam folder "{folder}" di bahagian atas peti nota anda. Engram tidak pernah menyegerakkannya, dan anda boleh menghapuskan folder tersebut. Pindahkan fail keluar dari folder itu untuk menyegerakkannya sebagai nota baharu.',
 	Open: "Buka",
 	"Open Connection": "Buka Sambungan",
 	"Open Engram": "Buka Engram",
@@ -628,6 +626,8 @@ const ms: Dict = {
 	"What kind of feedback?": "Jenis maklum balas apa?",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"Apa yang berfungsi, apa yang mengecewakan, apa yang anda harapkan Engram lakukan?",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		'Apabila proses sync menggantikan sebuah nota dengan versi yang berbeza daripada pelayan, versi anda disimpan dalam folder "{folder}" di bahagian atas peti nota anda. Engram tidak pernah menyegerakkan folder itu, dan anda boleh menghapusnya apabila anda tidak memerlukannya. Pindahkan fail keluar dari folder itu untuk menyegerakkannya sebagai nota baharu.',
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"Tempat peti nota ini disinkronkan. Setiap sistem belakang mempunyai log masuknya sendiri.",
 	"Will download {count} files.": "Akan memuat turun {count} fail.",

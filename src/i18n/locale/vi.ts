@@ -231,8 +231,8 @@ const vi: Dict = {
 		"Engram: máy chủ chấp nhận thiết bị này. Quá trình đồng bộ hóa đang được tiếp tục.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: máy chủ đã trả lời cho một tài khoản khác, nên đồng bộ hóa đang tạm dừng. Thông tin đăng nhập của bạn được giữ nguyên. Để khắc phục, hãy đăng xuất rồi đăng nhập lại trong phần cài đặt Engram.",
-	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
-		'Engram: máy chủ có phiên bản mới hơn của {count} ghi chú. Các phiên bản cũ của bạn nằm trong "{folder}". Bạn có thể xóa thư mục đó.',
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
+		'Engram: máy chủ có phiên bản {count} ghi chú khác. Phiên bản của bạn nằm trong "{folder}".',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: máy chủ đã gửi một liên kết đăng nhập không phải là https, vì vậy nó không được mở.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -387,8 +387,6 @@ const vi: Dict = {
 		"Chưa có gì để đồng bộ hóa: mọi tệp ở đây đều nằm trong danh sách bỏ qua của bạn. Bắt đầu đồng bộ hóa và mọi thứ bạn viết sẽ hiển thị trên các thiết bị khác.",
 	"Nothing will be deleted.": "Không có gì sẽ bị xóa.",
 	"Nothing will be removed from this device.": "Không có gì sẽ bị xóa khỏi thiết bị này.",
-	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
-		'Các phiên bản cũ của ghi chú đã được đồng bộ hóa nằm trong thư mục "{folder}" ở đầu kho lưu trữ của bạn. Engram không bao giờ đồng bộ hóa chúng, và bạn có thể xóa thư mục đó. Di chuyển một tệp ra khỏi đó để đồng bộ hóa nó như một ghi chú mới.',
 	Open: "Mở",
 	"Open Connection": "Mở kết nối",
 	"Open Engram": "Mở Engram",
@@ -625,6 +623,8 @@ const vi: Dict = {
 	"What kind of feedback?": "Loại phản hồi nào?",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"Điều gì đang hoạt động, điều gì gây khó chịu, bạn mong muốn Engram làm gì?",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		'Khi quá trình đồng bộ hóa thay thế một ghi chú bằng phiên bản khác từ máy chủ, phiên bản của bạn sẽ được lưu trong thư mục "{folder}" ở đầu kho lưu trữ của bạn. Engram không bao giờ đồng bộ hóa thư mục đó, và bạn có thể xóa nó khi không cần thiết nữa. Di chuyển một tệp ra khỏi đó để đồng bộ hóa nó như một ghi chú mới.',
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"Nơi kho lưu trữ này được đồng bộ hóa. Mỗi backend có phương thức đăng nhập riêng.",
 	"Will download {count} files.": "Sẽ tải xuống {count} tệp.",

@@ -19,6 +19,27 @@ export function stampedCopyPath(normalized: string, word: CopyWord, at = Date.no
 	return prefix + suffix;
 }
 
+/** `stampedCopyPath`, moved on a millisecond at a time while `taken`: long names
+ *  cut to the same start would otherwise share one path. */
+export function freeCopyPath(
+	normalized: string,
+	word: CopyWord,
+	taken: (path: string) => boolean,
+): string {
+	let at = Date.now();
+	for (let tries = 0; tries < 1_000 && taken(stampedCopyPath(normalized, word, at)); tries++)
+		at++;
+	return stampedCopyPath(normalized, word, at);
+}
+
+/** The first part `stampedCopyName` gives every copy of one file, read back from
+ *  a copy's path. Null: not such a copy. */
+export function copyPrefixOf(path: string, word: CopyWord): string | null {
+	const mark = ` (${word} `;
+	const at = path.lastIndexOf(mark);
+	return at > path.lastIndexOf("/") ? path.slice(0, at + mark.length) : null;
+}
+
 const STAMP_LENGTH = "2026-01-01T00-00-00-000Z".length;
 
 /** A copy's path in two parts; every copy of one file shares the first. */

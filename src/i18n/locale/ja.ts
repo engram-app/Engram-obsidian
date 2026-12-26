@@ -234,8 +234,8 @@ const ja: Dict = {
 		"Engram: サーバーがこのデバイスを再度許可しました。同期を再開します。",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: サーバーが別のアカウントとして応答したため、同期を一時停止しています。ログイン情報はそのまま保持されています。解決するには、Engram の設定でサインアウトしてから、もう一度サインインしてください。",
-	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
-		'Engram: サーバー側で {count} ノートの新しいバージョンが利用可能です。古いバージョンは "{folder}" にあります。そのフォルダを削除しても構いません。',
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
+		'Engram: サーバーが {count} ノートの異なるバージョンを持っていました。お客様のバージョンは "{folder}" にあります。',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: サーバーから送信されたサインインリンクがhttpsでないため、開けませんでした。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -388,8 +388,6 @@ const ja: Dict = {
 		"まだ同期するものがありません：ここに表示されているファイルはすべて除外リストに含まれています。同期を開始すると、書いたものが他のデバイスにも表示されます。",
 	"Nothing will be deleted.": "データは削除されません。",
 	"Nothing will be removed from this device.": "このデバイスからファイルは削除されません。",
-	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
-		'同期によって置き換えられた古いノートは、保管庫の一番上のフォルダ"{folder}"にあります。Engramはそれらを同期しません。フォルダを削除しても構いません。ファイルをフォルダから移動すると、新しいノートとして同期されます。',
 	Open: "開く",
 	"Open Connection": "接続を開く",
 	"Open Engram": "Engramを開く",
@@ -621,6 +619,8 @@ const ja: Dict = {
 	"What kind of feedback?": "どのようなフィードバックですか？",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"何がうまくいっていて、何がストレスで、Engramにはどのような機能が欲しいですか？",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		'同期中にサーバーと異なるバージョンのノートで置き換えられた場合、お客様のバージョンは保管庫の一番上のフォルダ"{folder}"に保存されます。Engramは、このフォルダを同期しません。不要になったら削除できます。ファイルをこのフォルダから移動すると、新しいノートとして同期されます。',
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"この保管庫が同期される場所。各バックエンドは個別のサインインが必要です。",
 	"Will download {count} files.": "{count} 個のファイルをダウンロードします。",

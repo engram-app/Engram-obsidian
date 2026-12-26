@@ -684,6 +684,8 @@ export class LiveBindingValue implements PluginValue {
 			.catch(() => null)
 			.then((base) => {
 				if (stale()) return;
+				// The file's older text could not be saved: the editor waits with it.
+				if (c.isLoadUndecided?.(noteId)) return this.waitUndecided(noteId, text);
 				healOnOpen(text, this);
 				const fullText = this.editor.state.doc.toString();
 				const prefix = frontmatterPrefixLen(fullText);

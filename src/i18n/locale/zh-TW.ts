@@ -215,8 +215,8 @@ const zhTW: Dict = {
 		"Engram: 伺服器已重新允許此設備。同步正在恢復。",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram：伺服器回應了另一個帳戶，因此同步已暫停。您的登入資訊已保留。若要解決此問題，請在 Engram 設定中登出並重新登入。",
-	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
-		'Engram: 伺服器有較新的 {count} 筆記。舊版本在 "{folder}" 資料夾中。您可以刪除該資料夾。',
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
+		'Engram: 伺服器有不同版本的 {count} 筆記。您的版本在 "{folder}"。',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: 伺服器發送的登入連結不是 https，因此未開啟。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -364,8 +364,6 @@ const zhTW: Dict = {
 		"尚未有任何內容可同步：這裡的所有檔案都在您的忽略列表中。開始同步，您寫下的所有內容都會顯示在其他裝置上。",
 	"Nothing will be deleted.": "不會刪除任何內容。",
 	"Nothing will be removed from this device.": "此裝置上的內容不會被刪除。",
-	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
-		'同步替換的舊版筆記位於您的儲存庫頂部的資料夾 "{folder}" 中。Engram 永遠不會同步這些檔案，您可以刪除該資料夾。將檔案移出該資料夾，即可將其同步為新的筆記。',
 	Open: "開啟",
 	"Open Connection": "開啟連線",
 	"Open Engram": "開啟 Engram",
@@ -583,6 +581,8 @@ const zhTW: Dict = {
 	"What kind of feedback?": "哪種類型的回饋？",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"哪些功能正常，哪些令人沮喪，您希望 Engram 具備哪些功能？",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		'當同步將筆記替換為來自伺服器的不同版本時，您的版本會儲存在您的儲存庫頂層的資料夾 "{folder}" 中。Engram 永遠不會同步該資料夾，您可以在不再需要時刪除它。將檔案移出該資料夾以將其作為新的筆記同步。',
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"此儲存庫同步至此位置。每個後端有自己的登入方式。",
 	"Will download {count} files.": "將下載 {count} 個檔案。",

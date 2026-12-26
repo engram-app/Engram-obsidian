@@ -298,12 +298,12 @@ const ru: Dict = {
 		"Engram: сервер снова принимает это устройство. Синхронизация возобновляется.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: сервер ответил для другого аккаунта, поэтому синхронизация приостановлена. Ваш вход сохранён. Чтобы исправить это, выйдите и войдите снова в настройках Engram.",
-	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		{
-			one: 'Engram: сервер имеет более новую версию {count} заметки. Ваши старые версии находятся в "{folder}". Вы можете удалить эту папку.',
-			few: 'Engram: сервер имеет более новую версию {count} заметок. Ваши старые версии находятся в "{folder}". Вы можете удалить эту папку.',
-			many: 'Engram: сервер имеет более новую версию {count} заметок. Ваши старые версии находятся в "{folder}". Вы можете удалить эту папку.',
-			other: 'Engram: сервер имеет более новую версию {count} заметок. Ваши старые версии находятся в "{folder}". Вы можете удалить эту папку.',
+			one: 'Engram: на сервере была другая версия {count} заметки. Ваши версии находятся в "{folder}".',
+			few: 'Engram: на сервере была другая версия {count} заметок. Ваши версии находятся в "{folder}".',
+			many: 'Engram: на сервере была другая версия {count} заметок. Ваши версии находятся в "{folder}".',
+			other: 'Engram: на сервере была другая версия {count} заметок. Ваши версии находятся в "{folder}".',
 		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: сервер отправил ссылку для входа, которая не использует протокол https, поэтому она не была открыта.",
@@ -476,8 +476,6 @@ const ru: Dict = {
 		"Пока ничего не синхронизируется: все файлы здесь находятся в вашем списке исключений. Начните синхронизацию, и всё, что вы пишете, появится на ваших других устройствах.",
 	"Nothing will be deleted.": "Ничего не будет удалено.",
 	"Nothing will be removed from this device.": "Ничего не будет удалено с этого устройства.",
-	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
-		'Старые версии заметок, которые были заменены при синхронизации, находятся в папке "{folder}" в корне вашего хранилища. Engram никогда не синхронизирует их, и вы можете удалить эту папку. Переместите файл из этой папки, чтобы синхронизировать его как новую заметку.',
 	Open: "Открыть",
 	"Open Connection": "Открыть подключение",
 	"Open Engram": "Открыть Engram",
@@ -730,6 +728,8 @@ const ru: Dict = {
 	"What kind of feedback?": "Какой тип отзыва?",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"Что работает, что вызывает затруднения, что вы хотели бы, чтобы Engram делал?",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		'Если синхронизация заменяет заметку другой версией с сервера, ваша версия сохраняется в папке "{folder}" в корне вашего хранилища. Engram никогда не синхронизирует эту папку, и вы можете удалить её, когда она вам больше не нужна. Переместите файл из этой папки, чтобы синхронизировать его как новую заметку.',
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"Куда синхронизируется это хранилище. Каждый сервер требует отдельной авторизации.",
 	"Will download {count} files.": {

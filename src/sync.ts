@@ -89,7 +89,7 @@ import {
 	type StuckMove,
 	withAncestors,
 } from "./folder-ops";
-import { cleanFolderPath, movedPath } from "./folder-path";
+import { cleanFolderPath, movedPath, parentOf } from "./folder-path";
 import {
 	ignoredPathProblem,
 	inboundAttachmentProblem,
@@ -147,7 +147,7 @@ import { rlog } from "./remote-log";
 import { ReplacedNotes } from "./replaced-notes";
 import { Semaphore } from "./semaphore";
 import { createCoalescedRunner } from "./single-flight";
-import { stampedCopyName, stampedCopyPath } from "./stamped-copy";
+import { copyPrefixOf, freeCopyPath, stampedCopyName, stampedCopyPath } from "./stamped-copy";
 import {
 	createFolderRenameReporter,
 	joinReporter,
@@ -558,6 +558,8 @@ const HELD_TEXT_ROUNDS = 5;
  *  that rewrites every new file would get one more on every try. */
 const MAX_COPIES_PER_TEXT = 2;
 const DEGRADED_NOTICE_DURATION_MS = 10_000;
+/** How long a folder's list of conflict copies answers (`conflictCopiesIn`). */
+const COPY_LIST_MS = 2_000;
 /** A sync writes files in bursts: this long without one ends the run. */
 const REPLACED_NOTICE_DEBOUNCE_MS = 3_000;
 /** Long enough to read where the old versions are. */
@@ -3937,7 +3939,10 @@ export class SyncEngine {
 			!(file instanceof TFile && this.syncState.get(this.rowPathOf(file, loadId))?.hash) &&
 			this.isUnrecordedText(normalized, old, content)
 		) {
-			if (!(await this.saveReplaced(normalized, old))) return null;
+			if (!(await this.saveReplaced(normalized, old))) {
+				if (loadId) this.waitForSave(normalized);
+				return null;
+			}
 			still = old;
 		}
 		this.markRecentlyFlushed(normalized);
@@ -4199,10 +4204,11 @@ export class SyncEngine {
 			recorded = this.syncState.get(this.rowPathOf(file, noteId))?.hash;
 		}
 		const at = this.rowPathOf(file, noteId);
-		// No row: nothing tells an edit from a first sync. A row with hash 0 is no
-		// such case (`needsColdReconcile`): its file may well hold an edit.
-		if (disk.trim() === "" || recorded === undefined || recorded === fnv1a(disk)) return null;
+		// A row with hash 0 is not "no row" (`needsColdReconcile`): its file may
+		// well hold an edit.
+		if (disk.trim() === "" || recorded === fnv1a(disk)) return null;
 		if (this.isLoadUndecided(noteId)) return null;
+		if (recorded === undefined) return this.keepUnrecorded(at, file, noteId, disk);
 		if (await this.isKeptElsewhere(noteId, disk)) return null;
 		// The first load merges the file itself (`resolveDriftOnLoad`), but not text
 		// the doc once had and lost.
@@ -4229,6 +4235,22 @@ export class SyncEngine {
 			text = taken;
 		});
 		return kept ? text : false;
+	}
+
+	/** `keepFileEdit` for a file without a row. Its doc is filled from the saved
+	 *  store: the first load, which would ask, does not come any more. */
+	private async keepUnrecorded(
+		at: string,
+		file: TFile,
+		noteId: string,
+		disk: string,
+	): Promise<string | null | false> {
+		if (!this.crdt || !(await this.crdt.hadHistory(noteId))) return null;
+		if (!this.isUnrecordedText(at, disk, await this.crdt.projectedText(noteId))) return null;
+		const kept = (await this.offBase(noteId, disk))
+			? await this.takeInLateEdit(at, file, noteId, disk)
+			: await this.saveReplaced(at, disk);
+		return kept ? disk : false;
 	}
 
 	/** Bring such an edit into the doc, or into a copy when it does not merge.
@@ -4381,7 +4403,7 @@ export class SyncEngine {
 			this.withUnconfirmed(path, {
 				hash: 0,
 				...row,
-				...(ends ? { unbanked: undefined } : {}),
+				...(ends ? { unbanked: undefined, oldText: undefined } : {}),
 				...patch,
 			}),
 		);
@@ -4919,6 +4941,7 @@ export class SyncEngine {
 	): boolean {
 		// The codec re-formats a canvas: the same one is not a conflict.
 		if (this.isCanvasPath(normalized) && sameCanvas(disk, server)) return false;
+		if (this.syncState.get(normalized)?.oldText) return false; // the write saves it
 		const unsent = own !== undefined ? disk !== own : this.isUnsyncedNewFile(normalized);
 		if (!unsent) return this.needsColdReconcile(normalized, disk);
 		return this.reallyDiffers(normalized, disk, server);
@@ -4940,12 +4963,31 @@ export class SyncEngine {
 	 *  One made here lately has its own rule (`holdsLocalText`). */
 	private isUnrecordedText(normalized: string, disk: string, server: string): boolean {
 		const row = this.syncState.get(normalized);
-		if (row?.hash || row?.unbanked || this.isUnsyncedNewFile(normalized)) return false;
+		if (!row?.oldText && (row?.hash || row?.unbanked || this.isUnsyncedNewFile(normalized)))
+			return false;
 		return this.reallyDiffers(normalized, disk, server);
 	}
 
+	/** The older text could not be saved: until it is, the file is no edit to send,
+	 *  no baseline to record, and no text an editor may drop (`settleUndecided`). */
+	private waitForSave(normalized: string): void {
+		this.patchSyncedRow(normalized, { hash: 0, unbanked: "undecided", oldText: true });
+	}
+
+	/** The doc's saved store can outlive the rows (a vault switched away and back),
+	 *  so the server's state brings nothing new and nothing was written. A file
+	 *  with other text then has an edit, or an older text: take it into the note
+	 *  or save it. False when neither could be done. */
+	private async takeInUnrecorded(path: string, noteId: string, file: TFile): Promise<boolean> {
+		if (!this.crdt || this.isLiveBound(path)) return true;
+		const disk = await this.app.vault.cachedRead(file);
+		const text = await this.crdt.projectedText(noteId);
+		if (this.holdsNoText(path, text) || !this.isUnrecordedText(path, disk, text)) return true;
+		return this.flushFromCrdt(path, text, undefined, noteId);
+	}
+
 	/** Save an older text in the folder for replaced notes. False: it could not
-	 *  be written, so the file must stay; the next sync tries again. */
+	 *  be written, so the file must stay (`waitForSave`). */
 	private async saveReplaced(normalized: string, disk: string): Promise<boolean> {
 		try {
 			// A conflict copy beside the note holds it already.
@@ -4984,7 +5026,7 @@ export class SyncEngine {
 		rlog().info("conflict", `Older texts replaced by the server's and saved: ${count}`);
 		new Notice(
 			t(
-				'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.',
+				'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".',
 				{ count, folder },
 			),
 			REPLACED_NOTICE_DURATION_MS,
@@ -5094,13 +5136,31 @@ export class SyncEngine {
 	 *  session (killed before the file itself was written) or for an earlier text.
 	 *  Looked for, not remembered: a row is saved later than the copy. */
 	private async savedCopy(normalized: string, text: string): Promise<string | null> {
+		const folder = this.app.vault.getFileByPath(normalized)?.parent;
+		if (!folder) return null;
 		const { prefix } = stampedCopyName(normalized, "conflict", "");
-		for (const f of this.app.vault.getFileByPath(normalized)?.parent?.children ?? []) {
-			if (!(f instanceof TFile) || !f.path.startsWith(prefix)) continue;
-			if (await this.copyHolds(f.path, text, true).catch(() => false)) return f.path;
-		}
+		const copies = this.conflictCopiesIn(folder, parentOf(normalized));
+		for (const path of copies.get(prefix) ?? [])
+			if (await this.copyHolds(path, text, true).catch(() => false)) return path;
 		return null;
 	}
+
+	/** The conflict copies in `folder`, by the start of their name. Listed once per
+	 *  burst: a first sync asks for every note, and the folder can hold thousands.
+	 *  A copy missing here only costs a second one. */
+	private conflictCopiesIn(folder: TFolder, at: string): Map<string, string[]> {
+		const known = this.copyLists.get(at);
+		if (known && this.time.now() - known.at < COPY_LIST_MS) return known.copies;
+		const copies = new Map<string, string[]>();
+		for (const f of folder.children) if (f instanceof TFile) listCopy(copies, f.path);
+		this.copyLists.set(at, { at: this.time.now(), copies });
+		return copies;
+	}
+
+	private readonly copyLists = this.track(
+		["vault", "destroy"],
+		new Map<string, { at: number; copies: Map<string, string[]> }>(),
+	);
 
 	/** The text a local edit on a history-less note was made FROM, given the
 	 *  server's projection `server`: the server text itself when it still
@@ -5130,8 +5190,11 @@ export class SyncEngine {
 			const disk = await this.app.vault.cachedRead(file);
 			if (this.needsColdReconcile(normalized, disk)) return null;
 			// The editor is about to show the server's text instead.
-			if (this.isUnrecordedText(normalized, disk, server))
-				return (await this.saveReplaced(normalized, disk)) ? disk : null;
+			if (this.isUnrecordedText(normalized, disk, server)) {
+				if (await this.saveReplaced(normalized, disk)) return disk;
+				this.waitForSave(normalized);
+				return null;
+			}
 			return disk;
 		} catch {
 			return null;
@@ -5453,13 +5516,15 @@ export class SyncEngine {
 		// resolutions on the SAME note within one day would otherwise produce an
 		// identical path, and createFileWithFolders degrades that collision to an
 		// in-place modify — silently clobbering the first preserved copy.
-		let at = Date.now();
-		const taken = () =>
-			this.app.vault.getAbstractFileByPath(stampedCopyPath(normalized, "conflict", at));
-		for (let tries = 0; tries < 1_000 && taken(); tries++) at++;
-		const conflictPath = stampedCopyPath(normalized, "conflict", at);
+		const conflictPath = freeCopyPath(
+			normalized,
+			"conflict",
+			(p) => this.app.vault.getAbstractFileByPath(p) !== null,
+		);
 		if ((await this.createFileWithFolders(conflictPath, localDisk)) === null)
 			throw new Error("the conflict copy could not be written");
+		const listed = this.copyLists.get(parentOf(conflictPath));
+		if (listed) listCopy(listed.copies, conflictPath);
 		return conflictPath;
 	}
 
@@ -5638,7 +5703,7 @@ export class SyncEngine {
 		 *  instead of sleeping through it. */
 		private time: TimeProvider = new DefaultTimeProvider(),
 	) {
-		this.replaced = new ReplacedNotes(app.vault);
+		this.replaced = new ReplacedNotes(app.vault, (path) => this.makeFolders(path));
 		this.queue.setActiveVault(() => this.settings.vaultId ?? undefined);
 		this.identityMoves = new KeyedSerial(this.time, STREAM_EVENT_STALL_MS, () =>
 			rlog().warn("pull", `Identity move still running after ${STREAM_EVENT_STALL_MS}ms`),
@@ -14197,6 +14262,15 @@ export class SyncEngine {
 				return;
 			}
 			const boundFile = this.app.vault.getFileByPath(path);
+			if (
+				boundFile &&
+				!this.syncState.get(path)?.hash &&
+				!(await this.takeInUnrecorded(path, noteId, boundFile))
+			) {
+				rlog().warn("crdt", `file text not kept, nothing recorded: ${noteRef(path)}`);
+				this.releaseAfterHandshake(noteId, path);
+				return;
+			}
 			const stored = this.syncState.get(path);
 			const localHash =
 				stored?.hash ?? (boundFile ? fnv1a(await this.app.vault.cachedRead(boundFile)) : 0);
@@ -17261,8 +17335,10 @@ export class SyncEngine {
 			if (
 				this.isUnrecordedText(normalized, localContent, content) &&
 				!(await this.saveReplaced(normalized, localContent))
-			)
+			) {
+				this.waitForSave(normalized);
 				return false;
+			}
 			if (
 				(await this.replaceKeepingEdits(existing, content, { read: localContent })) === null
 			)
@@ -18173,14 +18249,13 @@ export class SyncEngine {
 		const path = cleanFolderPath(rawPath);
 		if (!path) return;
 		this.assertInboundPath(path, "folder");
-		const existing = this.app.vault.getAbstractFileByPath(path);
-		if (existing) return;
+		await this.makeFolders(path);
+	}
 
-		// Ensure parent first
-		if (path.includes("/")) {
-			const parent = path.substring(0, path.lastIndexOf("/"));
-			if (parent) await this.ensureFolder(parent);
-		}
+	/** Make `path` and its parents, marked as ours. No check of the path. */
+	private async makeFolders(path: string): Promise<void> {
+		if (this.app.vault.getAbstractFileByPath(path)) return;
+		if (path.includes("/")) await this.makeFolders(parentOf(path));
 
 		// Marked before the call: the vault `create` event can dispatch inside it.
 		// A lost or late event leaves the mark at most ECHO_COOLDOWN_MS; expiry
@@ -21030,6 +21105,15 @@ export class SyncEngine {
 		this.clearRedeliverRetry();
 		this.queue.destroy();
 	}
+}
+
+/** Add `path` to a folder's conflict copies, if it is one. */
+function listCopy(copies: Map<string, string[]>, path: string): void {
+	const prefix = copyPrefixOf(path, "conflict");
+	if (prefix === null) return;
+	const same = copies.get(prefix);
+	if (same) same.push(path);
+	else copies.set(prefix, [path]);
 }
 
 /** A path compared without case or Unicode-normalization differences. */

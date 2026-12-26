@@ -237,8 +237,8 @@ const id: Dict = {
 		"Engram: server menerima perangkat ini lagi. Sinkronisasi sedang dilanjutkan.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: server menjawab untuk akun lain, jadi sinkronisasi dijeda. Login Anda tetap disimpan. Untuk memperbaikinya, keluar lalu masuk lagi di pengaturan Engram.",
-	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
-		'Engram: server memiliki versi terbaru dari {count} catatan. Versi lama Anda ada di "{folder}". Anda dapat menghapus folder tersebut.',
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
+		'Engram: server memiliki versi {count} catatan yang berbeda. Versi Anda ada di "{folder}".',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: server mengirim tautan masuk yang bukan https, sehingga tidak dibuka.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -392,8 +392,6 @@ const id: Dict = {
 		"Belum ada yang perlu disinkronkan: setiap file di sini ada dalam daftar abaikan Anda. Mulai sinkronisasi dan semua yang Anda tulis akan muncul di perangkat lain Anda.",
 	"Nothing will be deleted.": "Tidak ada yang akan dihapus.",
 	"Nothing will be removed from this device.": "Tidak ada yang akan dihapus dari perangkat ini.",
-	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
-		'Versi lama dari catatan yang telah disinkronisasi berada di folder "{folder}" di bagian atas Vault Anda. Engram tidak pernah menyinkronkan versi lama tersebut, dan Anda dapat menghapus folder tersebut. Pindahkan sebuah file keluar dari folder tersebut untuk menyinkronkannya sebagai catatan baru.',
 	Open: "Buka",
 	"Open Connection": "Buka Koneksi",
 	"Open Engram": "Buka Engram",
@@ -632,6 +630,8 @@ const id: Dict = {
 	"What kind of feedback?": "Jenis umpan balik apa?",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"Apa yang berfungsi, apa yang membuat frustrasi, apa yang Anda harapkan dari Engram?",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		'Ketika sinkronisasi mengganti sebuah catatan dengan versi yang berbeda dari server, versi Anda disimpan di folder "{folder}" di bagian atas Vault Anda. Engram tidak pernah menyinkronkan folder tersebut, dan Anda dapat menghapusnya ketika tidak lagi membutuhkannya. Pindahkan sebuah file keluar dari folder tersebut untuk menyinkronkannya sebagai catatan baru.',
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"Tempat Vault ini disinkronkan. Setiap backend memiliki proses login sendiri.",
 	"Will download {count} files.": "Akan mengunduh {count} berkas.",

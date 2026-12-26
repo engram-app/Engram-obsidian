@@ -264,10 +264,10 @@ const tr: Dict = {
 		"Engram: Sunucu bu cihazı tekrar kabul etti. Senkronizasyon devam ediyor.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: sunucu başka bir hesap için yanıt verdi, bu yüzden senkronizasyon duraklatıldı. Oturumunuz korundu. Düzeltmek için Engram ayarlarından çıkış yapıp tekrar giriş yapın.",
-	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		{
-			one: 'Engram: sunucu, {count} notun daha yeni bir sürümüne sahip. Eski sürümünüz "{folder}" klasöründe. Bu klasörü silebilirsiniz.',
-			other: 'Engram: sunucu, {count} notun daha yeni bir sürümüne sahip. Eski sürümleriniz "{folder}" klasöründe. Bu klasörü silebilirsiniz.',
+			one: 'Engram: Sunucu, {count} notun farklı bir sürümüne sahipti. Sizin sürümünüz "{folder}" konumunda.',
+			other: 'Engram: Sunucu, {count} notun farklı bir sürümüne sahipti. Sizin sürümleriniz "{folder}" konumunda.',
 		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: Sunucu, güvenli olmayan bir https bağlantısı gönderdi, bu yüzden açılmadı.",
@@ -429,8 +429,6 @@ const tr: Dict = {
 		"Henüz senkronize edilecek veri yok: Buradaki tüm dosyalar yoksayma listenizde. Senkronizasyonu başlatın ve yazdığınız her şey diğer cihazlarınızda görünecek.",
 	"Nothing will be deleted.": "Herhangi bir veri silinmeyecek.",
 	"Nothing will be removed from this device.": "Bu cihazdan hiçbir şey silinmeyecek.",
-	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
-		'Senkronizasyonla değiştirilen eski notların kopyaları, kasanızın en üstündeki "{folder}" klasöründedir. Engram bunları asla senkronize etmez ve bu klasörü silebilirsiniz. Bir dosyayı buradan çıkararak yeni bir not olarak senkronize edebilirsiniz.',
 	Open: "Aç",
 	"Open Connection": "Bağlantıyı Aç",
 	"Open Engram": "Engram uygulamasını açın",
@@ -669,6 +667,8 @@ const tr: Dict = {
 	"What kind of feedback?": "Ne tür bir geri bildirim?",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"Neler iyi, neler can sıkıcı, Engram'ın ne yapmasını istersiniz?",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		'Senkronizasyon sırasında bir not, sunucudaki farklı bir sürümle değiştirildiğinde, kendi sürümünüz kasanızın en üstündeki "{folder}" klasörüne kaydedilir. Engram bu klasörü asla senkronize etmez ve artık ihtiyacınız olmadığında silebilirsiniz. Bir dosyayı bu klasörden çıkararak yeni bir not olarak senkronize edebilirsiniz.',
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"Bu kasanın senkronize edildiği yer. Her arka uç kendi giriş bilgilerini kullanır.",
 	"Will download {count} files.": {
