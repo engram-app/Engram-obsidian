@@ -513,6 +513,8 @@ interface SafeText {
 	text: string;
 	copyAt: string;
 	switched: () => boolean;
+	/** Is another text, found in the file later, an edit the server may lack? */
+	asks?: (text: string) => Promise<boolean>;
 }
 
 /** The tries of one `writeCrdtNote`: how many, and the file's text at the last. */
@@ -3623,17 +3625,21 @@ export class SyncEngine {
 		let safe: SafeText | undefined;
 		try {
 			const disk = await this.app.vault.cachedRead(file);
-			safe = this.readBeforeDelete(path, disk, switched);
-			const keep = neverSynced || (await this.shouldKeepDriftCopy(path, disk, noteId));
-			// An edit may land while that loads the doc: it was never sent.
+			safe = { text: disk, copyAt: path, switched };
+			// Text that lands while that loads the doc is asked about too: an edit was
+			// never sent, but our own write of the server's text needs no copy (#885).
+			const asks = (text: string) => this.shouldKeepDriftCopy(path, text, noteId);
+			let keep = neverSynced || (await asks(disk));
 			const now = await this.app.vault.cachedRead(file);
-			if (!keep && now === disk) return safe;
+			if (!keep && now !== disk) keep = await asks(now);
+			if (!keep) return { ...safe, text: now, asks };
 			const copy = await this.keepHeldText(path, now);
 			rlog().info(
 				"conflict",
 				`${why}: unconfirmed text → keep-both | original=${noteRef(path)} copy=${noteRef(copy)}`,
 			);
-			return this.readBeforeDelete(path, now, switched);
+			// A file no sync recorded has nothing to ask: any later text is an edit.
+			return { ...safe, text: now, asks: neverSynced ? undefined : asks };
 		} catch (e) {
 			rlog().warn(
 				"conflict",
@@ -8360,8 +8366,8 @@ export class SyncEngine {
 		const normalized = normalizePath(file.path);
 		this.noteServerTombstone(normalized, opts?.seq);
 		if (opts?.kept && file instanceof TFile) {
-			const { text, copyAt, switched } = opts.kept;
-			await this.trashKeeping(file, text, copyAt, switched);
+			const { text, copyAt, switched, asks } = opts.kept;
+			await this.trashKeeping(file, text, copyAt, switched, asks);
 			if (switched()) return;
 		} else {
 			await this.trashRemotelyDeleted(file);
@@ -10136,6 +10142,8 @@ export class SyncEngine {
 		text: string,
 		to: string,
 		switched: () => boolean = () => false,
+		/** Is a text that landed since an edit? Not asked: it is. */
+		isEdit: (text: string) => Promise<boolean> = async () => true,
 	): Promise<void> {
 		const from = file.path;
 		// Again after each copy: a save can land while one is written.
@@ -10144,7 +10152,7 @@ export class SyncEngine {
 			const now = await this.app.vault.read(file);
 			if (switched()) return;
 			if (now === kept) break;
-			await this.writeDriftConflictCopy(to, now);
+			if (await isEdit(now)) await this.writeDriftConflictCopy(to, now);
 			if (switched()) return;
 			kept = now;
 		}
