@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.48.3](https://github.com/engram-app/Engram-obsidian/compare/1.48.2...1.48.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* no doubled or lost text after a restart ([#876](https://github.com/engram-app/Engram-obsidian/issues/876)) ([519a657](https://github.com/engram-app/Engram-obsidian/commit/519a657cff70cc66f6597d6929984f0f8b950ac9))
+* run type and lint checks before push ([#875](https://github.com/engram-app/Engram-obsidian/issues/875)) ([31df3ef](https://github.com/engram-app/Engram-obsidian/commit/31df3ef31873ffa81aa3cc2314606775868d19bd))
+* the startup check always runs ([#872](https://github.com/engram-app/Engram-obsidian/issues/872)) ([df90e40](https://github.com/engram-app/Engram-obsidian/commit/df90e40b08d2b7ef8fb010da597165112d61220b))
+
 ## [1.48.2](https://github.com/engram-app/Engram-obsidian/compare/1.48.1...1.48.2) (2026-12-25)
 
 
