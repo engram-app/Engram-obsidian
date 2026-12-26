@@ -5,7 +5,7 @@
  */
 import { mock } from "bun:test";
 import "fake-indexeddb/auto";
-import { TFile } from "obsidian";
+import { TFile, TFolder } from "obsidian";
 import type { EngramApi } from "../../src/api";
 import { NoteIdMap } from "../../src/crdt/note-id-map";
 import type { ProviderRegistry } from "../../src/crdt/provider-registry";
@@ -65,8 +65,11 @@ export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map
 	}
 	/** Set by `openNote` (./open-editor.ts); nothing is open by default. */
 	const live = { isBound: (_path: string) => false };
+	/** Folders made since the start; the notes' own are not listed. */
+	const folders = new Map<string, TFolder>([["", new TFolder("")]]);
+	const parentOf = (p: string) => folders.get(p.slice(0, Math.max(p.lastIndexOf("/"), 0)));
 	// A deleted file is gone for the engine too.
-	const at = (p: string) => (disk.has(p) ? (files.get(p) ?? null) : null);
+	const at = (p: string) => (disk.has(p) ? (files.get(p) ?? null) : (folders.get(p) ?? null));
 	/** The text of every conflict copy now in the vault, oldest first. The copies
 	 *  are real files: a test can edit, rename or delete one like a user does. */
 	const copies: string[] = [];
@@ -90,16 +93,24 @@ export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map
 		vault: {
 			configDir: ".obsidian",
 			getAbstractFileByPath: mock(at),
-			getFileByPath: mock(at),
+			getFileByPath: mock((p: string) => (disk.has(p) ? (files.get(p) ?? null) : null)),
+			getRoot: () => folders.get(""),
+			createFolder: mock(async (p: string) => {
+				if (at(p)) throw new Error("Folder already exists.");
+				const f = new TFolder(p);
+				folders.set(p, f);
+				parentOf(p)?.children.push(f);
+			}),
 			cachedRead: mock(async (f: TFile) => disk.get(f.path) ?? ""),
 			read: mock(async (f: TFile) => disk.get(f.path) ?? ""),
 			modify: mock(async (f: TFile, text: string) => void disk.set(f.path, text)),
 			create: mock(async (p: string, text: string) => {
 				if (disk.has(p)) throw new Error("File already exists.");
 				disk.set(p, text);
-				return addFile(p, Date.now());
+				const f = addFile(p, Date.now());
+				parentOf(p)?.children.push(f);
+				return f;
 			}),
-			createFolder: mock(async () => undefined),
 			getMarkdownFiles: mock(() => [...files.values()].filter((f) => disk.has(f.path))),
 			getFiles: mock(() => [...files.values()].filter((f) => disk.has(f.path))),
 			getName: mock().mockReturnValue("Test Vault"),

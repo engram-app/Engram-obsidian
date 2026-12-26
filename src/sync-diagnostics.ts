@@ -8,7 +8,9 @@
  * expressed (see `formatAnomaly`). Codes are literals; the one runtime-chosen
  * label rides as `reason=<slug>`.
  */
+
 import { statusOf } from "./error-util";
+import { parentOf } from "./folder-path";
 import { PreviewUnavailableError } from "./preview-error";
 import { type AnomalyCounts, rlog, slugPart } from "./remote-log";
 
@@ -94,7 +96,6 @@ export function reportGateTransition(blocked: boolean, reason: string, waitedS?:
 }
 
 const depthOf = (path: string) => path.split("/").filter(Boolean).length;
-const parentOf = (path: string) => path.split("/").slice(0, -1).join("/");
 
 const BURST_QUIET_MS = 1_000;
 

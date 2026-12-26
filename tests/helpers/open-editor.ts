@@ -29,6 +29,7 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 			d.engine.loadMergeBase(p, server, id, opened),
 		openLoads: d.engine,
 		isLoadUndecided: (id: string) => d.engine.isLoadUndecided(id),
+		holdsUnrecorded: (id: string, shown: string) => d.engine.holdsUnrecorded(id, shown),
 		openUndecided: (id: string, e: any) => d.engine.openUndecided(id, e),
 		keepFileEdit: (id: string) => d.engine.keepFileEdit?.(id) ?? Promise.resolve(null),
 		editorSettled: (id: string) => d.engine.editorSettled?.(id),

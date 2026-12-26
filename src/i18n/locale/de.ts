@@ -265,6 +265,11 @@ const de: Dict = {
 		"Engram: Der Server akzeptiert dieses Gerät wieder. Die Synchronisierung wird fortgesetzt.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: Der Server hat für ein anderes Konto geantwortet, daher ist die Synchronisierung pausiert. Deine Anmeldung wurde beibehalten. Um das zu beheben, melde dich in den Engram-Einstellungen ab und wieder an.",
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
+		{
+			one: 'Engram: Der Server hatte eine andere Version von {count} Notiz. Deine Version ist in "{folder}".',
+			other: 'Engram: Der Server hatte eine andere Version von {count} Notizen. Deine Versionen sind in "{folder}".',
+		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: Der Server hat einen Anmelde-Link gesendet, der kein https-Link war, daher wurde er nicht geöffnet.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -669,6 +674,8 @@ const de: Dict = {
 	"What kind of feedback?": "Welche Art von Feedback?",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"Was funktioniert, was ist frustrierend, was wünschst du dir von Engram?",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		'Wenn eine Synchronisierung eine Notiz durch eine andere Version vom Server ersetzt, wird deine Version im Ordner "{folder}" am Anfang deines Vaults gespeichert. Engram synchronisiert diesen Ordner nie, und du kannst ihn löschen, wenn du ihn nicht mehr brauchst. Bewege eine Datei aus diesem Ordner, um sie als neue Notiz zu synchronisieren.',
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"Wohin dieser Vault synchronisiert wird. Jedes Backend hat seine eigene Anmeldung.",
 	"Will download {count} files.": {

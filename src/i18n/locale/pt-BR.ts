@@ -285,6 +285,12 @@ const ptBR: Dict = {
 		"Engram: o servidor aceitou este dispositivo novamente. A sincronização está sendo retomada.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: o servidor respondeu para outra conta, então a sincronização está pausada. Seu login foi mantido. Para corrigir, saia e entre novamente nas configurações de Engram.",
+	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
+		{
+			one: 'Engram: o servidor tinha uma versão diferente de {count} nota. Suas versões estão em "{folder}".',
+			many: 'Engram: o servidor tinha uma versão diferente de {count} de notas. Suas versões estão em "{folder}".',
+			other: 'Engram: o servidor tinha uma versão diferente de {count} notas. Suas versões estão em "{folder}".',
+		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: o servidor enviou um link de login que não é HTTPS, portanto, não foi aberto.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -700,6 +706,8 @@ const ptBR: Dict = {
 	"What kind of feedback?": "Que tipo de feedback?",
 	"What's working, what's frustrating, what do you wish Engram did?":
 		"O que está funcionando, o que é frustrante, o que você gostaria que o Engram fizesse?",
+	'When a sync replaces a note with a different version from the server, your version is saved in the folder "{folder}" at the top of your vault. Engram never syncs that folder, and you can delete it when you no longer need it. Move a file out of it to sync it as a new note.':
+		'Quando uma sincronização substitui uma nota por uma versão diferente do servidor, sua versão é salva na pasta "{folder}" no topo do seu cofre. O Engram nunca sincroniza essa pasta, e você pode excluí-la quando não precisar mais dela. Mova um arquivo para fora dela para sincronizá-lo como uma nova nota.',
 	"Where this vault syncs to. Each backend keeps its own sign-in.":
 		"Para onde este cofre é sincronizado. Cada backend tem seu próprio login.",
 	"Will download {count} files.": {

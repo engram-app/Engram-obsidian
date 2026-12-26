@@ -104,6 +104,27 @@ Until that is settled the row says `unbanked: "undecided"`: no disk text is
 diffed into the doc, and whoever writes the file next, also after a restart,
 runs the interlock first. A file typed here and closed before its upload is not
 recorded as synced by its autosave or by the flush on close.
+
+**Older files no sync recorded** (a first sync or reinstall) take the server's
+text with no copy beside them. When the texts really differ, the old one is saved
+first in the visible folder `Engram replaced notes` at the vault root, same
+folder structure, with a stamp in the name (`src/replaced-notes.ts`). If that
+save fails the file is left alone and the row gets `unbanked: "undecided"` plus
+`oldText: true`: nothing is sent, recorded or shown over it until `settleUndecided`
+has saved the text (in the folder, not as a conflict copy). Without the mark the
+background sweep sent the old text over the server's on every device.
+The first load is not the only place to ask. A note's IndexedDB doc outlives its
+row (a vault switched away and back), and then the server's state brings nothing
+new and nothing is flushed. So `commitCrdtConvergence` (`takeInUnrecorded`) and an
+opening editor (`keepUnrecorded`, and `holdsUnrecorded` last before it binds: the
+server's text can land in between) ask `isUnrecordedText` too; with a known merge
+base the text is merged into the note, else saved. The files are a
+built-in ignore in both directions (`isReplacedNotesPath`): folder name plus
+stamp, no state, so a user's own files there still sync and a copy moved out is
+a new note. One notice per sync run. The folder may be deleted at any time.
+A device on an older plugin version has no such rule and would upload a folder
+copied to it by other means.
+
 `adoptHistoryLessNote` no longer handles drift itself: it applies, and
 this one choke point resolves.
 
