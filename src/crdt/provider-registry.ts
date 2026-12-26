@@ -380,6 +380,10 @@ interface Entry {
 	 *  state: its flush is told so (`firstLoad`), so disk drift is merged, not
 	 *  overwritten. */
 	hadHistory: boolean;
+	/** Its first text came from the server, and no base is recorded since: the file
+	 *  may lack some of it. Saved, for an app closed right then. A doc with neither
+	 *  is an older plugin's, which the file was synced with. */
+	filledByServer: boolean;
 	/** Asked for again since it was loaded: whoever did may still use it. */
 	shared?: true;
 	/** Bindings waiting for `openLoadGate` (an empty server state). Fired and
@@ -446,6 +450,9 @@ export interface ProviderRegistryOpts {
 	/** Is the file's recorded text another one than `text`
 	 *  (`SyncEngine.baselineDiffers`)? */
 	baselineDiffers?: (noteId: string, text: string) => boolean;
+	/** The text the note's file was made from, asked when the doc has no merge base
+	 *  (`SyncEngine.baseOfFile`). Null: not known. */
+	baseOfFile?: (noteId: string, docText: string) => string | null | undefined;
 	/** The server holds this note. With an empty doc that means this device has
 	 *  not loaded the server's state yet, so local input must wait (see
 	 *  `awaitsServerState`). */
@@ -820,6 +827,7 @@ export class ProviderRegistry {
 			flushHungLogged: false,
 			lifetime: new Lifetime(),
 			hadHistory: false,
+			filledByServer: false,
 			gateWaiters: new Set(),
 			localSinceAck: true,
 			opsSinceConfirm: 1,
@@ -876,7 +884,10 @@ export class ProviderRegistry {
 				this.markAckedDirty(noteId, entry);
 			}
 			entry.remoteSeq += 1;
-			if (firstLoad) entry.firstLoadOpen = true;
+			if (firstLoad) {
+				entry.firstLoadOpen = true;
+				this.markFilledByServer(noteId, entry);
+			}
 			this.queueFlush(noteId, entry);
 		});
 		entry.ready = persistence.whenSynced.then(async () => {
@@ -1190,7 +1201,16 @@ export class ProviderRegistry {
 			if (sameNoteMeaning(this.project(e), diskContent)) return diskContent;
 			return this.keepBoth(noteId, e, diskContent);
 		}
-		const base = history ? (echo === "echo" ? diskContent : this.diskBaseFor(noteId, e)) : null;
+		let base = history ? (echo === "echo" ? diskContent : this.diskBaseFor(noteId, e)) : null;
+		// The server's text came in as the doc's first, while this edit was read
+		// from disk (#873): a two-way diff would delete the other device's lines.
+		if (history && base === null && e.filledByServer && e.kind === "note") {
+			const now = this.project(e);
+			const from = this.opts.baseOfFile?.(noteId, now);
+			if (from === null && !sameNoteMeaning(now, diskContent))
+				return this.keepBoth(noteId, e, diskContent);
+			base = from ?? null;
+		}
 		if (base !== null && e.kind === "note") {
 			if (this.mergeDiskFrom(noteId, e, base, diskContent)) {
 				return this.writeBack(noteId, e, diskContent);
@@ -1430,8 +1450,11 @@ export class ProviderRegistry {
 			return;
 		}
 		e.mergeBaseTouched = true;
-		// A real base supersedes any invalidation asked for before it.
-		if (text !== null) this.pendingInvalidation.delete(noteId);
+		if (text !== null) {
+			// A real base supersedes any invalidation asked for before it.
+			this.pendingInvalidation.delete(noteId);
+			e.filledByServer = false; // the file has that text now
+		}
 		const wasInvalid = e.mergeBaseInvalid;
 		// A cleared base stays invalid; only a real base lifts it.
 		if (text !== null) e.mergeBaseInvalid = false;
@@ -1443,6 +1466,13 @@ export class ProviderRegistry {
 		e.mergeBase = text;
 		e.mergeBaseCleared = text === null;
 		this.persistMergeBase(noteId, e);
+	}
+
+	private markFilledByServer(noteId: string, e: Entry): void {
+		e.filledByServer = true;
+		// Still loading the record: that comes first (`loadMergeBase`).
+		if (e.kind === "note" && e.mergeBaseLoaded && e.mergeBase === null)
+			this.persistMergeBase(noteId, e);
 	}
 
 	/** Write the entry's base state as one record. Issued at once, never queued
@@ -1458,7 +1488,7 @@ export class ProviderRegistry {
 				? { text, hash: fnv1a(text), held }
 				: e.mergeBaseInvalid
 					? { text, invalid: true, held }
-					: { text, held };
+					: { text, held, cleared: e.mergeBaseCleared, filled: e.filledByServer };
 		const write = e.persistence
 			.set(MERGE_BASE_KEY, JSON.stringify(rec))
 			.then(() => undefined)
@@ -1559,6 +1589,7 @@ export class ProviderRegistry {
 			await this.readMergeBase(noteId, e);
 		} finally {
 			e.mergeBaseLoaded = true;
+			if (e.filledByServer && e.lifetime.active) this.markFilledByServer(noteId, e);
 			const pending = this.pendingInvalidation.get(noteId);
 			this.pendingInvalidation.delete(noteId);
 			if (pending !== undefined && e.lifetime.active)
@@ -1585,8 +1616,10 @@ export class ProviderRegistry {
 			}
 			const { text, hash } = rec as { text?: unknown; hash?: unknown };
 			if (text === null) {
-				e.mergeBaseCleared = true;
-				e.mergeBaseInvalid = (rec as { invalid?: unknown }).invalid === true;
+				const was = rec as { invalid?: unknown; cleared?: unknown; filled?: unknown };
+				e.mergeBaseCleared = was.cleared !== false;
+				e.mergeBaseInvalid = was.invalid === true;
+				e.filledByServer ||= was.filled === true;
 			} else if (typeof text === "string" && hash === fnv1a(text)) e.mergeBase = text;
 		} catch (err) {
 			this.opts.onPersistError?.(noteId, err);

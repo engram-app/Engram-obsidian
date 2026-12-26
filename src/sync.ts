@@ -2263,8 +2263,8 @@ export class SyncEngine {
 	private isUnackedMint(noteId: string): boolean {
 		const store = this.noteIdMap?.store;
 		if (store?.isPendingUpload(noteId) !== true) return false;
-		// A rename's claim waits like a mint's, but a note with a head is known.
-		return !store.isHeldMove?.(noteId) || this.syncedHeadOf(noteId) === null;
+		// A rename's claim waits like a mint's, but a note the server named is known.
+		return !store.isHeldMove?.(noteId) || !this.serverNamed(noteId);
 	}
 
 	/** Whether an ADOPT may copy the live mint buffer into the server's doc.
@@ -3091,6 +3091,18 @@ export class SyncEngine {
 	baselineDiffers(path: string, content: string): boolean {
 		const hash = this.syncState.get(normalizePath(path))?.hash ?? 0;
 		return hash !== 0 && hash !== fnv1a(content);
+	}
+
+	/** The text the file at `path` was made from, for a doc that has text and no
+	 *  merge base (`provableBase`). Null: not known, so what the doc has more may be
+	 *  another device's, as for a row that records no text (hash 0). Undefined only
+	 *  when the note has no row. */
+	baseOfFile(noteId: string, docText: string): string | null | undefined {
+		const path = this.rowPathOfId(noteId);
+		const normalized = path === null ? null : normalizePath(path);
+		const row = normalized === null ? undefined : this.syncState.get(normalized);
+		if (normalized === null || row === undefined) return undefined;
+		return row.hash === 0 ? null : this.provableBase(normalized, docText);
 	}
 
 	/** A row that records no text (hash 0: the server did not know the note, or only
@@ -4599,7 +4611,7 @@ export class SyncEngine {
 		const path = this.rowPathOf(file, noteId);
 		if (keepCleared && this.syncState.get(path)?.unbanked)
 			this.crdt.setMergeBase?.(noteId, consumed);
-		else if (this.serverHoldsNote(noteId)) this.recordCrdtBaseline(path, consumed);
+		else if (this.serverHoldsHead(noteId)) this.recordCrdtBaseline(path, consumed);
 		return consumed;
 	}
 
@@ -6402,11 +6414,20 @@ export class SyncEngine {
 	 *  `crdtHead` lives in syncState under the note's current path, resolved via
 	 *  the id map. The note's own CRDT state is the oracle, never a REST-era set. */
 	hasServerNote(noteId: string | null): boolean {
-		if (!this.serverHoldsNote(noteId)) return false;
+		if (!noteId || !this.serverHoldsHead(noteId)) return false;
 		// A local rename not yet relocated server-side: the server holds the note
 		// at its OLD path, so the push must be the relocating create (renamePath).
-		const path = noteId && this.livePathOf(noteId);
+		const path = this.livePathOf(noteId);
 		return !path || !this.syncState.get(normalizePath(path))?.relocating;
+	}
+
+	/** `serverHoldsNote`, and by a head. A row with other proof but no head may be
+	 *  of a note that is still empty there: its text goes with a create (#339). */
+	private serverHoldsHead(noteId: string): boolean {
+		if (!this.serverHoldsNote(noteId)) return false;
+		const row = this.rowPathOfId(noteId);
+		if (row === null) return false;
+		return this.getCrdtHead(row) != null || this.discoveryWriteInFlight(row);
 	}
 
 	/** Does the server hold this note's text, at whatever path? `hasServerNote`
@@ -6422,7 +6443,7 @@ export class SyncEngine {
 		// the server drops as note_not_found (#538). An unacked mint is never
 		// server-known; the genesis create adopts the server's id instead.
 		if (this.isUnackedMint(noteId)) return false;
-		if (this.syncedHeadOf(noteId) !== null) return true;
+		if (this.serverNamed(noteId)) return true;
 		const path = this.livePathOf(noteId);
 		return path !== null && this.discoveryWriteInFlight(path);
 	}
@@ -15353,10 +15374,22 @@ export class SyncEngine {
 		return this.renamedHere(id, mapped) ?? mapped;
 	}
 
-	/** The head on note `id`'s row, null when there is none. */
-	private syncedHeadOf(id: string): string | null {
-		const path = this.livePathOf(id);
-		return (path && this.syncState.get(normalizePath(path))?.crdtHead) ?? null;
+	/** Where note `id`'s row is, null when it has none. When another device moved
+	 *  the note, the id is at the new path before the file and its row follow, and
+	 *  after a restart that can take until the next join: then it is at the path
+	 *  the note had here. */
+	private rowPathOfId(id: string): string | null {
+		const live = this.livePathOf(id);
+		if (live === null || this.syncState.has(normalizePath(live))) return live;
+		const before = this.noteIdMap?.priorPathsForId(id) ?? [];
+		return before.find((p) => this.syncState.has(p) && !this.heldByAnother(p, id)) ?? live;
+	}
+
+	/** Did the server ever tell us of note `id`? By any proof on its row: a live
+	 *  broadcast without text records no head (#846). */
+	private serverNamed(id: string): boolean {
+		const path = this.rowPathOfId(id);
+		return path !== null && this.hasServerNoteProof(normalizePath(path));
 	}
 
 	/** Does the id map give `path` to a note other than `id`? */
