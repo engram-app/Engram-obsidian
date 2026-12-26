@@ -15846,6 +15846,14 @@ export class SyncEngine {
 		this.clearTombstoneOnRelocation(id, newPath);
 		const priorPath = this.noteIdMap?.pathForId(id) ?? null;
 		if (!priorPath || normalizePath(priorPath) === normalizePath(newPath)) {
+			// Confirming the path dates it too: an older event for a name the note
+			// only passed through must read as stale.
+			if (
+				priorPath &&
+				eventTs !== undefined &&
+				eventTs > (this.lastRelocationTs.get(id) ?? 0)
+			)
+				this.lastRelocationTs.set(id, eventTs);
 			// RENAME TRACE (2/3). This return decides move-vs-recreate for every
 			// inbound relocation and was silent, so a vault where it fires EVERY
 			// time looked identical to one where renames work.

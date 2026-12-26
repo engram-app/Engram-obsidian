@@ -4,10 +4,29 @@
 import { expect, spyOn, test } from "bun:test";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
 
 const TEXT = "# Trip\n\nBook the train.\n\nPack the tent.\n";
 const MINE = TEXT.replace("train.", "train. <MINE>");
 let runs = 0;
+
+type Device = Awaited<ReturnType<typeof movingDevice>>;
+type StreamEvent = { id: string; path: string; event_type: string };
+
+/** The stream events the device has finished handling, as "type path". Those
+ *  `hold` picks are kept back instead, for the test to hand over later. */
+function streamEvents(d: Device, hold: (e: StreamEvent) => boolean = () => false) {
+	const handle = d.engine.handleStreamEvent.bind(d.engine);
+	const done = new Set<string>();
+	const held: StreamEvent[] = [];
+	d.engine.handleStreamEvent = async (e: StreamEvent) => {
+		if (hold(e)) return void held.push(e);
+		await handle(e);
+		done.add(`${e.event_type} ${e.path}`);
+	};
+	const handled = (key: string) => waitFor(() => done.has(key), key);
+	return { handle, held, handled };
+}
 
 async function failedMove(
 	how: "renamed again" | "copy fails" | "saved before the trash",
@@ -404,4 +423,70 @@ test("an older event does not take the note back to the path it left", async () 
 	await d.end();
 	expect(at).toBe("dir/c.md");
 	expect(files).toEqual(["dir/c.md"]);
+});
+
+test("a row from before the user's rename does not move the file back to the folder's new path", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	// The echoes of the user's rename are held until the server has them all, so
+	// the older row lands after them however busy the machine is.
+	const events = streamEvents(
+		d,
+		(e) =>
+			e.path.endsWith("mine.md") || (e.event_type === "delete" && e.path === "up/dir/a.md"),
+	);
+	const { vault } = d.app;
+	const { rename } = vault;
+	const moves: string[] = [];
+	let older: unknown = null;
+	vault.rename = async (f: { path: string }, to: string) => {
+		moves.push(`${f.path} -> ${to}`);
+		if (f.path === "dir" && !older) {
+			older = server.row(note);
+			d.rename("dir/a.md", "dir/mine.md");
+			// Only until the engine has taken the rename in: its push waits for
+			// this folder move.
+			await waitFor(() => d.engine.pendingLocalMoves.has(note.id), "the user's rename");
+		}
+		return rename(f, to);
+	};
+	server.renameFolder("dir", "up/dir", true);
+	await waitFor(() => events.held.length === 4, "the echoes of the user's rename");
+	for (const e of events.held) await events.handle(e);
+	await d.engine.applyOp(older);
+	await tick(20);
+	const files = [...d.disk.keys()];
+	await d.end();
+	expect(moves).toEqual(["dir -> up/dir"]);
+	expect(files).toEqual(["up/dir/mine.md"]);
+});
+
+test("a late event for a name the note only passed through does not put two notes at one path", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT, "dir/b.md": "# B\n" });
+	const [a, b] = [...server.notes.values()] as Parameters<typeof server.text>[0][];
+	const d = await movingDevice(server, () => 0);
+	const events = streamEvents(
+		d,
+		(e) => e.id === b.id && e.path === "dir/q.md" && e.event_type === "upsert",
+	);
+	// Each rename waits until the server's answer to the one before is in.
+	const renamed = async (from: string, note: typeof a, to: string) => {
+		d.rename(from, to);
+		await waitFor(() => note.path === to && d.engine.hasServerNote(note.id), `${to} is sent`);
+	};
+	await renamed("dir/b.md", b, "dir/q.md");
+	await renamed("dir/q.md", b, "dir/r.md");
+	await events.handled("upsert dir/r.md");
+	await d.engine.applyOp(server.row(b));
+	await renamed("dir/a.md", a, "dir/q.md");
+	await events.handled("upsert dir/q.md");
+	expect(events.held).toHaveLength(1);
+	for (const e of events.held) await events.handle(e);
+	await tick(20);
+	const at = [d.map.pathForId(a.id), d.map.pathForId(b.id)];
+	const files = [...d.disk.keys()].sort();
+	await d.end();
+	expect(at).toEqual(["dir/q.md", "dir/r.md"]);
+	expect(files).toEqual(["dir/q.md", "dir/r.md"]);
 });
