@@ -3864,7 +3864,6 @@ export class SyncEngine {
 						? this.app.vault.read(file)
 						: this.app.vault.cachedRead(file))
 				: null;
-		normalized = where(); // a rename may have landed during the read (#877)
 		// An empty canvas is no text of the server's: never over a file of ours.
 		if (
 			onDisk !== null &&
@@ -3914,6 +3913,7 @@ export class SyncEngine {
 			const from = retry ?? { text: content, base: null, handled: null };
 			resolved = await this.resolveDriftOnLoad(normalized, file, loadedId, from);
 			if (resolved === null) return null;
+			normalized = where(); // a rename may have landed: its record goes with the file
 			if (resolved.typing && resolved.base !== null)
 				return this.leaveToTyping(normalized, loadedId, resolved.base);
 			verbatim = resolved.text !== content;
@@ -4895,7 +4895,14 @@ export class SyncEngine {
 			}
 			// Another device's rename may have landed during the read, with the row:
 			// under the old path this text would look like nobody's edit (#877).
-			normalized = this.rowPathOf(file, noteId);
+			const at = this.rowPathOf(file, noteId);
+			const held = this.heldCopies.get(normalized);
+			if (at !== normalized && held && !this.heldCopies.has(at)) {
+				// The copy an earlier round made is this note's, or it gets another.
+				this.heldCopies.delete(normalized);
+				this.heldCopies.set(at, held);
+			}
+			normalized = at;
 			// Text that landed while the last round was merging or copying gets
 			// its own round, or the write below would go over it.
 			const done = { text: server, base, handled, disk };

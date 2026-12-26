@@ -46,3 +46,55 @@ for (const line of ["train.", "tent."])
 				if (nth <= 2) expect(d.disk.get(NEW)).toBe(d.text());
 			}
 		});
+
+/** The other device's rename, file and row, right before the engine's `on[step]`. */
+function renamedBefore(d: any, on: any, step: string) {
+	const real = on[step];
+	let moved = false;
+	on[step] = async (...a: any[]) => {
+		if (!moved) {
+			moved = true;
+			d.map.set(NEW, d.id);
+			if (d.disk.has(PATH)) await d.move(PATH, NEW);
+		}
+		return real.apply(on, a);
+	};
+	return () => moved;
+}
+
+test("the rename lands while the held edit is merged or copied: one copy", async () => {
+	for (const step of ["mergeLocalEditFromBase", "writeDriftConflictCopy"]) {
+		const d: any = await device(TEXT, { discovered: true });
+		await tick(10);
+		d.disk.set(PATH, MINE);
+		d.server.getText("content").insert(TEXT.indexOf("train.") + 6, " <THEIRS>");
+		const on = step === "writeDriftConflictCopy" ? d.engine : d.reg;
+		const moved = renamedBefore(d, on, step);
+		d.connect(true);
+		d.reg.enroll(d.id, "test");
+		await tick(200);
+		expect(moved()).toBe(true);
+		const mine = [...d.disk.values()].filter((t: any) => t.includes("<MINE>"));
+		expect({ step, copies: mine.length }).toEqual({ step, copies: 1 });
+	}
+});
+
+test("the user types while the held edit is merged and the rename lands: no record stays at the old path", async () => {
+	const d: any = await device(TEXT, { discovered: true });
+	await tick(10);
+	d.disk.set(PATH, MINE);
+	d.server.getText("content").insert(TEXT.indexOf("tent.") + 5, " <THEIRS>");
+	const moved = renamedBefore(d, d.reg, "mergeLocalEditFromBase");
+	const { mergeLocalEditFromBase } = d.reg;
+	d.reg.mergeLocalEditFromBase = async (...a: any[]) => {
+		const merged = await mergeLocalEditFromBase.apply(d.reg, a);
+		d.disk.set(NEW, MINE.replace("# Trip", "# Trip <MORE>"));
+		return merged;
+	};
+	d.connect(true);
+	d.reg.enroll(d.id, "test");
+	await tick(200);
+	expect(moved()).toBe(true);
+	expect([...d.engine.syncState.keys()].filter((p: string) => p === PATH)).toEqual([]);
+	expect([d.text(), ...d.disk.values()].join("")).toContain("<MORE>");
+});
