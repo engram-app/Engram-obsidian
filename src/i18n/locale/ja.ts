@@ -251,6 +251,8 @@ const ja: Dict = {
 	"Engram: update required": "Engram: 更新が必要です",
 	"Engram: your login expired — open Engram settings to reconnect.":
 		"Engram: ログインが期限切れです。Engram の設定を開いて再接続してください。",
+	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
+		"Engram: サーバーアドレスがhttp://を使用しているため、サインイントークンが暗号化されずにインターネット上で送信されます。Engramの設定でhttps://に変更してください。",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: サーバーのバージョンが{version}であり、これはこのプラグインに対して古すぎます。そのため、同期できません。サーバーを{min}以降にアップデートしてください。",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
@@ -554,6 +556,8 @@ const ja: Dict = {
 		"このアカウントは一時停止されているため、ノートの送受信が行われません。このデバイス上で行った変更は、ここで保持されます。復旧のためは {email} までご連絡ください。自動的に同期が再開されます。",
 	"This account was deleted. Contact support if that is wrong.":
 		"このアカウントは削除されました。もし誤りがあれば、サポートまでご連絡ください。",
+	"This address uses http://, so your sign-in token travels unencrypted. Only use it on a network you trust, or switch to https://.":
+		"このアドレスはhttp://を使用しているため、サインイントークンが暗号化されずに送信されます。信頼できるネットワークでのみ使用するか、https://に切り替えてください。",
 	"This cannot be undone.": "この操作は取り消せません。",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"このコードはリンクが完了する前に期限切れになりました。再試行するには、新しいコードを生成してください。",
