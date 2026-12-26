@@ -32,8 +32,10 @@ import {
 	keepDiskFrontmatter,
 	projectNote,
 	rawFrontmatterOf,
+	sameFrontmatterMeaning,
 	sameNoteMeaning,
 	splitFrontmatter,
+	withFrontmatter,
 } from "./frontmatter-codec";
 import { diskOnlyText, merge3, mergeDiskOntoDoc, mergeSure } from "./lca-merge";
 import { toLf } from "./line-endings";
@@ -259,6 +261,10 @@ interface Entry {
 	/** The frontmatter block as of the last flush, so the next one can say
 	 *  whether the frontmatter CHANGED. `null` means "no block". */
 	lastFlushedFm: string | null;
+	/** The last properties block the file had that the doc could read. The file's
+	 *  next edit of them is made from it, also when the merge base has a property
+	 *  still being typed. Undefined when unknown. Saved with the merge base. */
+	readFm?: string | null;
 	/** While a flush with new properties runs: the block it replaces in the file.
 	 *  An open editor still has that one, so a save with it is no edit of them.
 	 *  Undefined when no such flush runs. */
@@ -518,6 +524,9 @@ interface InboundFrame {
 	resolve: () => void;
 	reject: (err: unknown) => void;
 }
+
+/** The property lines a doc keeps word for word (`frontmatter_raw`). */
+const rawsOf = (e: Entry): string[] => [...e.doc.getMap<string>("frontmatter_raw").values()];
 
 export class ProviderRegistry {
 	private mergeGuard: MergeGuard | null = null;
@@ -1293,14 +1302,12 @@ export class ProviderRegistry {
 	}
 
 	/** `base` as the doc took it in: a block it could not read gives way to the
-	 *  doc's own, or the finished property would clash with the half-typed one.
-	 *  Only while the doc's properties are the ones last written to the file:
-	 *  after a remote change to them, `base` stays and the merge keeps both. */
+	 *  last one it could (`readFm`), or the finished property would clash with the
+	 *  half-typed one. Not to the doc's own: the file may not have a remote change
+	 *  to them yet, and its old value would then read as the user's edit. */
 	private withReadProperties(e: Entry, base: string): string {
-		const now = this.project(e);
-		const { fmBlock, body } = splitFrontmatter(now);
-		if (!holdsRefusedProperties(now, base) || fmBlock !== e.lastFlushedFm) return base;
-		return now.slice(0, now.length - body.length) + splitFrontmatter(toLf(base)).body;
+		if (e.readFm === undefined || !this.refuses(e, base)) return base;
+		return withFrontmatter(e.readFm, splitFrontmatter(toLf(base)).body);
 	}
 
 	/** Seed disk text into the doc under the DISK origin (see `localHead`). */
@@ -1475,6 +1482,8 @@ export class ProviderRegistry {
 			e.mergeBaseCleared === (text === null) &&
 			e.mergeBaseInvalid === wasInvalid;
 		if (unchanged && !newlyHeld) return;
+		if (text !== null && !this.refuses(e, text))
+			e.readFm = splitFrontmatter(toLf(text)).fmBlock;
 		e.mergeBase = text;
 		e.mergeBaseCleared = text === null;
 		this.persistMergeBase(noteId, e);
@@ -1495,12 +1504,13 @@ export class ProviderRegistry {
 	private persistMergeBase(noteId: string, e: Entry): void {
 		const text = e.mergeBase;
 		const held = e.held;
+		const { readFm } = e;
 		const rec =
 			text !== null
-				? { text, hash: fnv1a(text), held }
+				? { text, hash: fnv1a(text), held, readFm }
 				: e.mergeBaseInvalid
-					? { text, invalid: true, held }
-					: { text, held, cleared: e.mergeBaseCleared, filled: e.filledByServer };
+					? { text, invalid: true, held, readFm }
+					: { text, held, readFm, cleared: e.mergeBaseCleared, filled: e.filledByServer };
 		const write = e.persistence
 			.set(MERGE_BASE_KEY, JSON.stringify(rec))
 			.then(() => undefined)
@@ -1562,7 +1572,8 @@ export class ProviderRegistry {
 		// rest: no base, but nothing the doc lost either (`holdsText`).
 		const now = this.project(e);
 		const base = sameNoteMeaning(now, text) ? text : null;
-		const has = differsInRefusedProperties(now, text) || this.holdsEditorSave(noteId, text);
+		const has =
+			differsInRefusedProperties(now, text, rawsOf(e)) || this.holdsEditorSave(noteId, text);
 		this.setMergeBase(noteId, base, has ? text : base);
 	}
 
@@ -1626,7 +1637,8 @@ export class ProviderRegistry {
 				e.hadHistory = false;
 				return;
 			}
-			const { text, hash } = rec as { text?: unknown; hash?: unknown };
+			const { text, hash, readFm } = rec as Record<string, unknown>;
+			if (typeof readFm === "string" || readFm === null) e.readFm = readFm;
 			if (text === null) {
 				const was = rec as { invalid?: unknown; cleared?: unknown; filled?: unknown };
 				e.mergeBaseCleared = was.cleared !== false;
@@ -1751,7 +1763,29 @@ export class ProviderRegistry {
 	holdsRefusedProperties(noteId: string, disk: string): boolean {
 		const e = this.entries.get(noteId);
 		if (!e?.lifetime.active || e.kind !== "note") return false;
-		return holdsRefusedProperties(this.project(e), disk);
+		return this.refuses(e, disk);
+	}
+
+	private refuses(e: Entry, text: string): boolean {
+		return holdsRefusedProperties(this.project(e), text, rawsOf(e));
+	}
+
+	/** The property lines the note's doc keeps word for word. */
+	rawProperties(noteId: string): string[] {
+		const e = this.entries.get(noteId);
+		return e?.lifetime.active && e.kind === "note" ? rawsOf(e) : [];
+	}
+
+	/** Does `disk` differ from the doc only in properties the doc could not read?
+	 *  Not after a remote change to the others: that has to reach the file. */
+	lacksOnlyRefused(noteId: string, disk: string): boolean {
+		const e = this.entries.get(noteId);
+		if (!e?.lifetime.active || e.kind !== "note" || e.readFm === undefined) return false;
+		const now = this.project(e);
+		return (
+			differsInRefusedProperties(now, disk, rawsOf(e)) &&
+			sameFrontmatterMeaning(splitFrontmatter(now).fmBlock, e.readFm)
+		);
 	}
 
 	/** Is `disk` what the note's open editor saved? The doc then holds its body.
