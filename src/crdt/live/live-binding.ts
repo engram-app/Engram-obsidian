@@ -710,8 +710,8 @@ export class LiveBindingValue implements PluginValue {
 
 	/** One conflict: the note takes the doc's text now, with no await in between so
 	 *  no keystroke can land unseen, and the editor's text goes to a copy. If the
-	 *  copy cannot be written, the editor's text is merged back over the note (as
-	 *  an edit, so it syncs): never lost. */
+	 *  copy cannot be written, the editor's text wins (as an edit, so it syncs) and
+	 *  the doc's leaves the note where they overlap; the failed copy is reported. */
 	private keepBoth(text: Y.Text, fullText: string, docText: string, prefix: number): void {
 		const c = this.boundCoordinator;
 		const path = this.path;

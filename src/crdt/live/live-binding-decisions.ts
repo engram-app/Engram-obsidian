@@ -41,11 +41,11 @@ export function ownedMarkdownPath(
 	return path && isMarkdownPath(path) && isVaultPath(path) ? path : null;
 }
 
-/** A dedicated dmp instance for the 3-way merge, tuned MUCH stricter than the
+/** A dedicated dmp instance for `mergeTypedEdits`, tuned MUCH stricter than the
  *  defaults (Match_Threshold 0.5 / Patch_DeleteThreshold 0.5). Fuzzy patching
  *  trades "reject the hunk" against "apply it in the wrong place"; in a note-sync
- *  path a misplaced hunk is silent corruption while a rejected hunk just falls
- *  back to the old two-way behavior. So: reject early, never guess. */
+ *  path a misplaced hunk is silent corruption while a rejected hunk is undone in
+ *  view. So: reject early, never guess. */
 const merger = new diff_match_patch();
 merger.Match_Threshold = 0.2;
 merger.Patch_DeleteThreshold = 0.2;
@@ -160,10 +160,11 @@ export type ReconcileAction =
 	 *  editor's goes to a conflict copy. */
 	| { kind: "conflict" };
 
-/** 3-way merge of the user's typed edits (`base` -> `editorText`) onto a doc that
+/** Replays a SMALL edit (`base` -> `editorText`, a checkbox toggle) onto a doc that
  *  moved on independently (`base` -> `docText`). Returns the merged text, or null
- *  when any hunk fails to apply (a genuine conflict, or a base too stale to match)
- *  — the caller then keeps both texts rather than guessing.
+ *  when any hunk fails to apply. Not for typing: a long deletion "applies" where the
+ *  text differs a little, and takes the differing text with it (#806). Use
+ *  `decideLoadedReconcile` there.
  *
  *  Patch-and-apply is the whole trick: `patch_make` captures ONLY what the user
  *  typed plus surrounding context, so every region of `docText` the editor never
@@ -202,20 +203,9 @@ export function decideReconcile(
 		//
 		// When the doc ALSO moved away from the base (server-newer content hydrated
 		// out of IndexedDB that the editor never saw), a whole-text forward would
-		// DELETE that remote content. Merge instead: replay only the typed hunks
-		// onto the doc and converge both sides on the result.
-		if (base !== null && base !== docText) {
-			// A typed hunk at the end of the note may not find its place by context.
-			const merged =
-				mergeTypedEdits(base, editorText, docText) ?? mergeSure(base, editorText, docText);
-			// Forwarding the editor here deleted the newer text it never saw (#806).
-			if (merged === null) return { kind: "conflict" };
-			return {
-				kind: "merge",
-				toDoc: textDiffToChangeSpec(docText, merged),
-				toEditor: textDiffToChangeSpec(editorText, merged),
-			};
-		}
+		// DELETE that remote content (#806). The load gate's rule decides instead.
+		if (base !== null && base !== docText)
+			return decideLoadedReconcile(editorText, docText, base);
 		// The doc is what the user typed on, or no base is known.
 		return { kind: "forward", changes: textDiffToChangeSpec(docText, editorText) };
 	}
@@ -224,7 +214,8 @@ export function decideReconcile(
 	return { kind: "adopt", changes: textDiffToChangeSpec(editorText, docText) };
 }
 
-/** The initial reconcile for a doc the load gate held (server-known, no local
+/** The initial reconcile for text typed before the doc loaded (`decideReconcile`),
+ *  and for a doc the load gate held (server-known, no local
  *  history; see `ProviderRegistry.awaitsServerState`): the server's state just
  *  landed in `docText`, and `editorText` is everything local (the file as
  *  opened plus any keystrokes queued since). `base` is the text both descend

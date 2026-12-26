@@ -97,7 +97,7 @@ export class CrdtReadingView {
 	 *  render. Diffing it straight onto the live Y.Text would delete whatever
 	 *  arrived in between — the same content-destroying shape decideReconcile was
 	 *  hardened against. Instead patch only the toggle (rendered -> body) onto the
-	 *  live text, exactly as the editor reconcile does. */
+	 *  live text. */
 	private captureEdit(view: object, path: string, ytext: Y.Text, fullText: string): boolean {
 		if (!this.deps.isBound(path)) return false;
 		const doc = ytext.doc;
