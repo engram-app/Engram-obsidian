@@ -1816,6 +1816,9 @@ export class SyncEngine {
 		try {
 			const text = await this.keepUnsyncedText(from, file, switched, note);
 			if (switched()) return false;
+			// Another rename brought it to the note's path meanwhile: it is no old copy
+			// but the note's own file, and its text is "kept" only in itself (#868).
+			if (normalizePath(file.path) !== from) return true;
 			if (text !== null) {
 				await trash(text);
 				return !switched();
@@ -1854,7 +1857,7 @@ export class SyncEngine {
 		if (foreign()) return 0;
 		// Folders first: a folder another device moved moves here before any
 		// note path in this manifest is read against the local map.
-		await this.syncManifestFolders(manifest, undefined, switched);
+		await this.syncManifestFolders(manifest, switched);
 		if (foreign()) return 0;
 		this.cacheManifestOwners(manifest); // keep the destructive-op guard's snapshot fresh
 		let applied = 0;
@@ -9093,7 +9096,7 @@ export class SyncEngine {
 	private async folderOpAcked(op: FolderOp, seq: number | null): Promise<void> {
 		rlog().info("push", `Folder op acked: ${op.op} ${op.folder_id}`);
 		if (op.from !== op.to) this.recordFolderMove(op.from, seq);
-		await this.followFolderMoveOnDisk({
+		await this.followFolderMoveInTurn({
 			id: op.folder_id,
 			parent_id: op.parent_id,
 			name: op.name,
@@ -9111,10 +9114,21 @@ export class SyncEngine {
 		vaultId: () => this.settings.vaultId ?? null,
 		fallback: (op, why) => this.folderOpFallback(op, why),
 		acked: (op, seq) => this.folderOpAcked(op, seq),
-		apply: (change) => this.followFolderMoveOnDisk(change),
+		apply: (change) => this.followFolderMoveInTurn(change),
 		persist: () => this.persistGateJournalSoon(),
 	});
 	private folderOpPort: ((op: FolderOp) => Promise<FolderOpResult>) | null = null;
+
+	/** Folder moves the server made, one at a time. The index has a move before the
+	 *  disk does, so a next one that is applied in between finds no folder to move
+	 *  and puts the index back. The first rename then ends as one the user made:
+	 *  it was sent to the server, and undid the other device's (#868). */
+	private followFolderMoveInTurn(change: FolderChange): Promise<void> {
+		const switched = this.vaultFence();
+		return this.serial.run("folders", async () => {
+			if (!switched()) await this.followFolderMoveOnDisk(change);
+		});
+	}
 
 	/** A `folder_changed` event from the sync topic. Ignored with folder ops
 	 *  off (as on main). Our own echo is dropped by `device_id`, the key the
@@ -9153,10 +9167,21 @@ export class SyncEngine {
 	 *  switch since then (or at any await below) makes the rows the old
 	 *  vault's, and learning or following them would carry that vault's
 	 *  folders into the new one. */
-	private async syncManifestFolders(
+	private syncManifestFolders(
 		manifest: ManifestResponse | null,
-		live?: FolderChange,
 		switched: () => boolean = this.vaultFence(),
+	): Promise<void> {
+		return this.serial.run("folders", () =>
+			this.applyManifestFolders(manifest, undefined, switched),
+		);
+	}
+
+	/** `syncManifestFolders` for a caller whose turn it is already. `live`: the
+	 *  change that named a folder this device never learned. */
+	private async applyManifestFolders(
+		manifest: ManifestResponse | null,
+		live: FolderChange | undefined,
+		switched: () => boolean,
 	): Promise<void> {
 		const rows = manifest?.folders;
 		if (!rows) return;
@@ -9332,7 +9357,7 @@ export class SyncEngine {
 			const switched = this.vaultFence();
 			const manifest = await this.api.getManifest();
 			if (!manifest?.folders) return false;
-			await this.syncManifestFolders(manifest, change, switched);
+			await this.applyManifestFolders(manifest, change, switched);
 			return true;
 		} catch (e) {
 			rlog().warn("pull", `Unknown folder: manifest fetch failed: ${errMsg(e)}`);
@@ -9880,6 +9905,7 @@ export class SyncEngine {
 		to: string,
 		switched: () => boolean = () => false,
 	): Promise<void> {
+		const from = file.path;
 		// Again after each copy: a save can land while one is written.
 		let kept = text;
 		for (let tries = 0; tries < 5; tries++) {
@@ -9890,7 +9916,7 @@ export class SyncEngine {
 			if (switched()) return;
 			kept = now;
 		}
-		const from = file.path;
+		if (file.path !== from) return; // moved on: not the file that was to go
 		await this.trashRemotelyDeleted(file);
 		await this.removeEmptyFolders(from);
 	}
@@ -13146,7 +13172,7 @@ export class SyncEngine {
 			// pass. That pass trashes a synced file whose path the manifest does
 			// not list, and after a remote folder rename every old path is unlisted
 			// (old plugins trash-then-redownload here; see the #2523 S4 plan).
-			await this.syncManifestFolders(manifest, undefined, switched);
+			await this.syncManifestFolders(manifest, switched);
 			if (switched()) {
 				rlog().warn("pull", "catch-up dropped: the vault changed mid-pass");
 				return { files: 0, failed: 0, deletes: 0 };
@@ -14157,9 +14183,18 @@ export class SyncEngine {
 				return;
 			}
 			const boundFile = this.app.vault.getFileByPath(path);
-			const stored = this.syncState.get(path);
-			const localHash =
-				stored?.hash ?? (boundFile ? fnv1a(await this.app.vault.cachedRead(boundFile)) : 0);
+			let localHash = this.syncState.get(path)?.hash;
+			if (localHash === undefined) {
+				const disk = boundFile ? await this.app.vault.cachedRead(boundFile) : null;
+				// Renames that crossed left the file without its row: an edit in it is
+				// not synced, and recorded as synced it would be written over (#868).
+				if (disk !== null && (await this.offBase(noteId, disk))) {
+					rlog().warn("crdt", `edit without a row, nothing recorded: ${noteRef(path)}`);
+					this.releaseAfterHandshake(noteId, path);
+					return;
+				}
+				localHash = this.syncState.get(path)?.hash ?? (disk === null ? 0 : fnv1a(disk));
+			}
 			this.patchSyncedRow(path, {
 				hash: localHash,
 				serverHash: staged.serverHash,
@@ -14877,12 +14912,13 @@ export class SyncEngine {
 			const claimed = this.resolvePathClaim(movedId, event.path);
 			if (claimed !== event.path) event = { ...event, path: claimed };
 			const wsRelocationTs = Date.parse(event.updated_at ?? "");
-			await this.moveIfIdRelocated(
+			const at = await this.moveIfIdRelocated(
 				movedId,
 				event.path,
 				Number.isNaN(wsRelocationTs) ? undefined : wsRelocationTs,
 			);
 			if (switched()) return;
+			if (at !== event.path) event = { ...event, path: at };
 		}
 
 		// A direct write that failed the server's read-back, announced with
@@ -15577,11 +15613,15 @@ export class SyncEngine {
 		}
 	}
 
-	private async moveIfIdRelocated(id: string, newPath: string, eventTs?: number): Promise<void> {
+	private async moveIfIdRelocated(
+		id: string,
+		newPath: string,
+		eventTs?: number,
+	): Promise<string> {
 		// A refused server path is not followed: the note stays where it is.
 		// Checked before any re-key, since the rename below would be refused
 		// and its copy fallback would trash the old file with nothing written.
-		if (this.refusesInboundFile(normalizePath(newPath))) return;
+		if (this.refusesInboundFile(normalizePath(newPath))) return newPath;
 		// Both authoritative upsert paths (the WS broadcast and the pull feed)
 		// funnel through here, and this runs BEFORE the early return below on
 		// purpose: when the delete leg was processed first it already released the
@@ -15611,13 +15651,13 @@ export class SyncEngine {
 			// echoing this device's own create back. It is every note on a first
 			// sync (9,848 lines from one prod upload, 2026-10-17), so only the
 			// cases that can mean a stranded rename are traced.
-			if (priorPath && targetOnDisk) return;
+			if (priorPath && targetOnDisk) return newPath;
 			rlog().diag(
 				"pull",
 				`rename-trace 2/3 SKIPPED (${why}) id=${id} from=${noteRef(priorPath)} ` +
 					`to=${noteRef(newPath)} sourceOnDisk=${sourceOnDisk} targetOnDisk=${targetOnDisk}`,
 			);
-			return;
+			return newPath;
 		}
 		rlog().info(
 			"pull",
@@ -15639,7 +15679,7 @@ export class SyncEngine {
 					`Id-keyed move IGNORED (stale event ts=${eventTs} < last-applied ts=${lastTs}): ` +
 						`${id} -> ${noteRef(newPath)}`,
 				);
-				return;
+				return newPath;
 			}
 			this.lastRelocationTs.set(id, eventTs);
 		}
@@ -15662,7 +15702,7 @@ export class SyncEngine {
 		// their own fence too, or they bind the old id right after this returns.
 		const switched = this.vaultFence();
 		const owner = await this.manifestOwnerOf(normalizePath(priorPath));
-		if (switched()) return;
+		if (switched()) return newPath;
 		if (owner !== null && owner !== id) {
 			rlog().warn(
 				"pull",
@@ -15677,12 +15717,14 @@ export class SyncEngine {
 			// is now a duplicate no id references — queue it for the orphan
 			// sweep, which re-judges against a fresh manifest on reconcile.
 			this.pendingOrphanSweep.add(normalizePath(priorPath));
-			return;
+			return newPath;
 		}
 		// A write that began under the old path reads its row there, and would put
 		// older text into the moved file: let it end first.
 		await this.crdt?.flushSettled?.(id);
-		if (switched() || this.noteIdMap?.pathForId(id) !== priorPath) return;
+		if (switched()) return newPath;
+		const at = this.noteIdMap?.pathForId(id);
+		if (at !== priorPath) return at ?? newPath;
 		// What this device last synced at the old path. The moves below drop it
 		// when the new path already has a row or base of its own.
 		const synced = {
@@ -15712,6 +15754,20 @@ export class SyncEngine {
 		// does (see renamePath): the old key still goes away, so a later create
 		// there isn't echo-suppressed, but the evidence is not destroyed.
 		this.renamePath(normalizePath(priorPath), normalizePath(newPath), "remote");
+		await this.moveFileAfterNote(id, priorPath, newPath, synced, switched);
+		return this.noteIdMap?.pathForId(id) ?? newPath;
+	}
+
+	/** The file's half of `moveIfIdRelocated`: the id and the row are at the new
+	 *  path. It takes a while, and the note can be renamed again meanwhile. Who does
+	 *  that finds no file to move yet, so this one follows the note to the end. */
+	private async moveFileAfterNote(
+		id: string,
+		priorPath: string,
+		newPath: string,
+		synced: { text?: string; hash?: number },
+		switched: () => boolean,
+	): Promise<void> {
 		// normalizePath for the vault lookup (map keys arrive normalized from the
 		// server feed, but a non-normalized key would silently miss the trash and
 		// leave the duplicate this fix exists to remove). rename() above keeps the
@@ -15734,7 +15790,7 @@ export class SyncEngine {
 		// already did that (`genesis_relocate_live` enqueues the rewrite for
 		// non-obsidian origins). Rewriting again here would break the
 		// exactly-one-rewriter invariant and double-apply.
-		const from = normalizePath(priorPath);
+		let from = normalizePath(priorPath);
 		let to = normalizePath(newPath);
 		const noteAt = () => normalizePath(this.noteIdMap?.pathForId(id) ?? to);
 		while (oldFile && !this.app.vault.getAbstractFileByPath(to)) {
@@ -15742,6 +15798,7 @@ export class SyncEngine {
 			try {
 				const parent = parentFolder(to);
 				if (parent) await this.ensureFolder(parent);
+				if (switched()) return;
 				// Both paths: Obsidian's rename event carries old and new, and the
 				// guard in `handleRename` keys off the OLD one. Marked before the
 				// call because the event can dispatch synchronously inside it.
@@ -15756,7 +15813,14 @@ export class SyncEngine {
 				// The per-note half of a server folder move: remove the folder it
 				// emptied (removeEmptyFolders keeps user-intended empty folders).
 				await this.removeEmptyFolders(from);
-				return;
+				if (switched()) return;
+				// Renamed again meanwhile: the file is where the note was. Left there it
+				// has no row, and an edit in it would pass for synced text (#868).
+				const next = noteAt();
+				if (next === to || normalizePath(oldFile.path) !== to) return;
+				if (this.refusesInboundFile(next)) return;
+				from = to;
+				to = next;
 			} catch (e) {
 				// Destination appeared underneath us, a permission error, whatever —
 				// clear the echo markers so a LATER genuine user rename of either
@@ -16053,12 +16117,14 @@ export class SyncEngine {
 				op = { ...op, path: claimed };
 			} else {
 				const relocationTs = Date.parse(op.updated_at ?? "");
-				await this.moveIfIdRelocated(
+				// Renamed again while its file moved: this row's path is the old one.
+				const at = await this.moveIfIdRelocated(
 					op.id,
 					op.path,
 					Number.isNaN(relocationTs) ? undefined : relocationTs,
 				);
 				if (switched()) return false;
+				if (at !== op.path) op = { ...op, path: at };
 			}
 			this.noteIdMap?.set(op.path, op.id);
 			// Learned from the server's own feed — it unquestionably has a note

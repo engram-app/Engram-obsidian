@@ -124,3 +124,154 @@ test("an edit pushed while the file moves goes to its note, not to a new one", a
 	expect(files).toEqual([[note.path, text]]);
 	expect(notes).toBe(1);
 });
+
+/** An edit made offline, and two renames by another device: the second one comes
+ *  while the first is on its way to the disk. */
+async function editMeetsTwoRenames(during: "createFolder" | "rename", opened: boolean) {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	// Slow reads: the server's text is being written when the note is opened.
+	let d = await movingDevice(server, (what) => (what === "read" ? 12 : 0));
+	await d.connect(false);
+	server.edit(note, 4, " <THEIRS>");
+	d.save("dir/a.md", MINE, false);
+	d = await d.restart(false);
+	const { vault } = d.app;
+	const call = vault[during];
+	let again = false;
+	vault[during] = async (...args: unknown[]) => {
+		if (!again) {
+			again = true;
+			server.renameNote(note, "moved/b.md", true);
+			await tick(30);
+		}
+		return call(...args);
+	};
+	server.renameNote(note, "moved/sub/c.md", false);
+	const up = d.connect(true);
+	for (let n = 0; n < 500 && !again; n++) await tick(1);
+	await tick(50);
+	if (opened) d.reg.enroll(note.id, "test");
+	await up;
+	await tick(60);
+	for (let round = 0; round < 3; round++) {
+		await d.catchUp();
+		d.reg.enroll(note.id, "test");
+		await d.engine.pushModifiedFiles(new Date(0).toISOString()).catch(() => undefined);
+		await tick(60);
+	}
+	const out = { again, note: server.text(note), files: new Map(d.disk) };
+	await d.end();
+	return out;
+}
+
+for (const during of ["createFolder", "rename"] as const) {
+	test(`an offline edit, renamed again during ${during}: both edits are in the note`, async () => {
+		const { again, note, files } = await editMeetsTwoRenames(during, false);
+		expect(again).toBe(true);
+		expect(note).toBe(MINE.replace("tent.", "tent. <THEIRS>"));
+		expect([...files]).toEqual([["moved/b.md", note]]);
+	});
+
+	// Opened before the merge is done, the edit may get a copy instead.
+	test(`the same during ${during}, and the note is opened: the edit is not lost`, async () => {
+		const { again, note, files } = await editMeetsTwoRenames(during, true);
+		expect(again).toBe(true);
+		expect(files.get("moved/b.md")).toBe(note);
+		expect(note).toContain("<THEIRS>");
+		expect([...files.values()].join("\n")).toContain("<MINE>");
+	});
+}
+
+test("a folder is renamed back while its first rename is on its way to the disk: no rename of ours is sent", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT, "dir/b.md": TEXT });
+	const d = await movingDevice(server, () => 0);
+	const { vault } = d.app;
+	const { rename } = vault;
+	const folder = server.manifest().folders.find((f) => f.name === "dir") as { id: string };
+	let back = false;
+	vault.rename = async (f: unknown, to: string) => {
+		if (!back && to === "up/dir") {
+			back = true;
+			server.renameFolder("up/dir", "dir", true);
+			await tick(30);
+		}
+		return rename(f, to);
+	};
+	server.renameFolder("dir", "up/dir", false);
+	await d.catchUp();
+	await tick(100);
+	const ours = d.engine.folderOps.hasPending(folder.id);
+	await d.catchUp();
+	await tick(60);
+	const files = [...d.disk.keys()].sort();
+	await d.end();
+	expect(back).toBe(true);
+	expect(ours).toBe(false);
+	expect(files).toEqual(["dir/a.md", "dir/b.md"]);
+});
+
+test("a file whose row a rename left behind holds an edit: a sync that ends does not record it", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	d.save("dir/a.md", MINE, false);
+	d.engine.syncState.delete("dir/a.md");
+	d.engine.stageConvergence(note.id, "dir/a.md", "h", TEXT, 1, 1);
+	await d.engine.commitCrdtConvergence(note.id);
+	const recorded = d.engine.isUnchangedSynced("dir/a.md", MINE);
+	server.edit(note, 4, " <THEIRS>");
+	await tick(100);
+	const files = [...d.disk.values()].join("\n");
+	await d.end();
+	expect(recorded).toBe(false);
+	expect(files).toContain("<MINE>");
+	expect(files).toContain("<THEIRS>");
+});
+
+test("the file follows its note while the event for its old path is handled: it is not trashed", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	let d = await movingDevice(server, (what) => (what === "read" ? 12 : 0));
+	await d.connect(false);
+	server.edit(note, 4, " <THEIRS>");
+	d.save("dir/a.md", MINE, false);
+	d = await d.restart(false);
+	const { vault, fileManager } = d.app;
+	const { rename } = vault;
+	const { trashFile } = fileManager;
+	const tries: string[] = [];
+	vault.rename = async (f: unknown, to: string) => {
+		tries.push(to);
+		if (to === "moved/c.md") server.renameNote(note, "moved/b.md", true);
+		// Two go for the note's new path. The first is refused, and looks at the file
+		// it has left while the second one moves it.
+		if (to === "moved/b.md") {
+			if (tries.filter((t) => t === to).length === 1) {
+				for (let n = 0; n < 100 && tries.length < 3; n++) await tick(1);
+				throw new Error("EIO");
+			}
+			await tick(2);
+		}
+		return rename(f, to);
+	};
+	fileManager.trashFile = async (f: { path: string }) => {
+		if (f.path === "dir") await tick(15); // the emptied folder
+		return trashFile(f);
+	};
+	server.renameNote(note, "moved/c.md", false);
+	await d.connect(true);
+	await tick(100);
+	for (let round = 0; round < 3; round++) {
+		await d.catchUp();
+		d.reg.enroll(note.id, "test");
+		await d.engine.pushModifiedFiles(new Date(0).toISOString()).catch(() => undefined);
+		await tick(60);
+	}
+	const [text, files] = [server.text(note), new Map(d.disk)];
+	await d.end();
+	expect(tries).toEqual(["moved/c.md", "moved/b.md", "moved/b.md"]);
+	expect(files.get("moved/b.md")).toBe(text);
+	expect(text).toContain("<THEIRS>");
+	expect([...files.values()].join("\n")).toContain("<MINE>");
+});
