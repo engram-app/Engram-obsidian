@@ -4,11 +4,12 @@
  * mock-engine harness in tests/sync-cold-receive.test.ts, minus the REST
  * getUpdates fetch — the update bytes arrive directly in the event.
  */
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import "fake-indexeddb/auto";
 import type { EngramApi } from "../../src/api";
 import { NoteIdMap } from "../../src/crdt/note-id-map";
 import type { ProviderRegistry as CrdtManager } from "../../src/crdt/provider-registry";
+import { rlog } from "../../src/remote-log";
 import { CRDT_HEAD_UNVERIFIED, SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
@@ -259,6 +260,22 @@ describe("applyPushedNoteUpdate — gap heal (missed-open reconnect)", () => {
 		// converged over a doc that has not reached the head. Stays at the
 		// seeded server-known baseline, never advanced to the broadcast "SRV".
 		expect((e as any).getCrdtHead("a.md")).toBe("server-head");
+	});
+
+	test.each([
+		["gap", true],
+		["no_history", false],
+	])("the heal room is counted as %s", async (reason, hasHistory) => {
+		const { e } = gapEngine({ hasPendingGap: async () => true });
+		(e as any).crdt.hasHistory = async () => hasHistory;
+		const anomaly = spyOn(rlog(), "anomaly");
+
+		await (e as any).applyPushedNoteUpdate("id-a", new Uint8Array([1]), "SRV");
+		e.flushHealRoomCounts();
+
+		const counts = anomaly.mock.calls.filter((c) => c[1] === "heal_room_fallback");
+		anomaly.mockRestore();
+		expect(counts.map((c) => c[2])).toEqual([{ [reason]: 1, queued: 0 }]);
 	});
 
 	test("no gap → server-known (head unverified) without any re-handshake", async () => {

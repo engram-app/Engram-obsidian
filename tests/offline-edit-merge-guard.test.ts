@@ -3,7 +3,7 @@
  * (`MergeGuard`), must not itself lose, double or misplace text, or leave the
  * note behind. Review of #831.
  */
-import { expect, mock, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import * as Y from "yjs";
 import { MAX_CRDT_NOTE_BYTES } from "../src/sync";
 import { BASE, device, MINE, OFF, PATH, REMOTE, THEIRS, tick } from "./helpers/room-device";
@@ -85,6 +85,7 @@ test("refused server state is asked for again", async () => {
 		throw new Error("disk full");
 	});
 	d.reg.applyLocalEdit = fail;
+	const converge = spyOn(d.engine, "socketConverge");
 	d.engine.writeDriftConflictCopy = async () => {
 		d.engine.writeDriftConflictCopy = copy;
 		throw new Error("disk full");
@@ -94,6 +95,7 @@ test("refused server state is asked for again", async () => {
 	await tick(40);
 
 	expect(fail).toHaveBeenCalledTimes(1);
+	expect(converge).toHaveBeenCalledWith(PATH, d.id, "kept_disk_edit");
 	expect(d.disk.get(PATH)).toBe(REMOTE + BASE + OFF);
 	expect(d.text()).toBe(REMOTE + BASE + OFF);
 });
