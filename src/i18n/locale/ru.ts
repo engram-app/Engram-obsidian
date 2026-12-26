@@ -298,6 +298,13 @@ const ru: Dict = {
 		"Engram: сервер снова принимает это устройство. Синхронизация возобновляется.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: сервер ответил для другого аккаунта, поэтому синхронизация приостановлена. Ваш вход сохранён. Чтобы исправить это, выйдите и войдите снова в настройках Engram.",
+	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+		{
+			one: 'Engram: сервер имеет более новую версию {count} заметки. Ваши старые версии находятся в "{folder}". Вы можете удалить эту папку.',
+			few: 'Engram: сервер имеет более новую версию {count} заметок. Ваши старые версии находятся в "{folder}". Вы можете удалить эту папку.',
+			many: 'Engram: сервер имеет более новую версию {count} заметок. Ваши старые версии находятся в "{folder}". Вы можете удалить эту папку.',
+			other: 'Engram: сервер имеет более новую версию {count} заметок. Ваши старые версии находятся в "{folder}". Вы можете удалить эту папку.',
+		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: сервер отправил ссылку для входа, которая не использует протокол https, поэтому она не была открыта.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -469,6 +476,8 @@ const ru: Dict = {
 		"Пока ничего не синхронизируется: все файлы здесь находятся в вашем списке исключений. Начните синхронизацию, и всё, что вы пишете, появится на ваших других устройствах.",
 	"Nothing will be deleted.": "Ничего не будет удалено.",
 	"Nothing will be removed from this device.": "Ничего не будет удалено с этого устройства.",
+	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
+		'Старые версии заметок, которые были заменены при синхронизации, находятся в папке "{folder}" в корне вашего хранилища. Engram никогда не синхронизирует их, и вы можете удалить эту папку. Переместите файл из этой папки, чтобы синхронизировать его как новую заметку.',
 	Open: "Открыть",
 	"Open Connection": "Открыть подключение",
 	"Open Engram": "Открыть Engram",

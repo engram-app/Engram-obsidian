@@ -283,6 +283,12 @@ const fr: Dict = {
 		"Engram: le serveur accepte à nouveau cet appareil. La synchronisation reprend.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram : le serveur a répondu pour un autre compte, la synchronisation est donc en pause. Ta connexion a été conservée. Pour corriger cela, déconnecte-toi puis reconnecte-toi dans les paramètres Engram.",
+	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+		{
+			one: 'Engram : le serveur a une version plus récente de {count} note. Tes anciennes versions sont dans "{folder}". Tu peux supprimer ce dossier.',
+			many: 'Engram : le serveur a une version plus récente de {count} de notes. Tes anciennes versions sont dans "{folder}". Tu peux supprimer ce dossier.',
+			other: 'Engram : le serveur a une version plus récente de {count} notes. Tes anciennes versions sont dans "{folder}". Tu peux supprimer ce dossier.',
+		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: le serveur a envoyé un lien de connexion qui n'est pas HTTPS, il n'a donc pas été ouvert.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -450,6 +456,8 @@ const fr: Dict = {
 		"Rien à synchroniser pour l'instant : chaque fichier est dans ta liste d'exclusion. Démarre la synchronisation et tout ce que tu écris apparaît sur tes autres appareils.",
 	"Nothing will be deleted.": "Rien ne sera supprimé.",
 	"Nothing will be removed from this device.": "Rien ne sera supprimé de cet appareil.",
+	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
+		'Les anciennes versions de notes remplacées par une synchronisation se trouvent dans le dossier "{folder}" en haut de ton coffre. Engram ne les synchronise jamais, et tu peux supprimer le dossier. Déplace un fichier pour le synchroniser en tant que nouvelle note.',
 	Open: "Ouvrir",
 	"Open Connection": "Ouvrir la connexion",
 	"Open Engram": "Ouvrir Engram",

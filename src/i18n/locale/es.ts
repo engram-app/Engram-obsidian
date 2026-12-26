@@ -286,6 +286,12 @@ const es: Dict = {
 		"Engram: el servidor acepta este dispositivo de nuevo. La sincronización se está reanudando.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: el servidor respondió para otra cuenta, así que la sincronización está en pausa. Tu sesión se ha conservado. Para solucionarlo, cierra sesión y vuelve a iniciarla en la configuración de Engram.",
+	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+		{
+			one: 'Engram: el servidor tiene una versión más reciente de {count} nota. Tu versión antigua está en "{folder}". Puedes borrar esa carpeta.',
+			many: 'Engram: el servidor tiene una versión más reciente de {count} de notas. Tus versiones antiguas están en "{folder}". Puedes borrar esa carpeta.',
+			other: 'Engram: el servidor tiene una versión más reciente de {count} notas. Tus versiones antiguas están en "{folder}". Puedes borrar esa carpeta.',
+		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: el servidor envió un enlace de inicio de sesión que no es https, por lo que no se abrió.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -452,6 +458,8 @@ const es: Dict = {
 		"Aún no hay nada que sincronizar: cada archivo aquí está en tu lista de ignorados. Empieza a sincronizar y todo lo que escribas aparecerá en tus otros dispositivos.",
 	"Nothing will be deleted.": "Nada se borrará.",
 	"Nothing will be removed from this device.": "Nada se eliminará de este dispositivo.",
+	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
+		'Las versiones antiguas de las notas que una sincronización reemplazó están en la carpeta "{folder}" en la parte superior de tu bóveda. Engram nunca las sincroniza, y puedes eliminar la carpeta. Mueve un archivo fuera de ella para sincronizarlo como una nueva nota.',
 	Open: "Abrir",
 	"Open Connection": "Abrir conexión",
 	"Open Engram": "Abrir Engram",

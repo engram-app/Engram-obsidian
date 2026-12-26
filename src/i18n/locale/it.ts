@@ -285,6 +285,12 @@ const it: Dict = {
 		"Engram: il server accetta di nuovo questo dispositivo. La sincronizzazione è in ripresa.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: il server ha risposto per un altro account, quindi la sincronizzazione è in pausa. Il tuo accesso è stato mantenuto. Per risolvere, disconnettiti e accedi di nuovo nelle impostazioni di Engram.",
+	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+		{
+			one: 'Engram: il server ha una versione più recente di {count} nota. La tua vecchia versione è in "{folder}". Puoi eliminare quella cartella.',
+			many: 'Engram: il server ha una versione più recente di {count} di note. Le tue vecchie versioni sono in "{folder}". Puoi eliminare quella cartella.',
+			other: 'Engram: il server ha una versione più recente di {count} note. Le tue vecchie versioni sono in "{folder}". Puoi eliminare quella cartella.',
+		},
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: il server ha inviato un link di accesso non https, quindi non è stato aperto.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -452,6 +458,8 @@ const it: Dict = {
 		"Nessun file da sincronizzare: ogni file qui è nella tua lista di esclusione. Inizia la sincronizzazione e tutto ciò che scrivi apparirà sui tuoi altri dispositivi.",
 	"Nothing will be deleted.": "Nulla verrà eliminato.",
 	"Nothing will be removed from this device.": "Nulla verrà eliminato da questo dispositivo.",
+	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
+		'Le vecchie versioni delle note sostituite da una sincronizzazione si trovano nella cartella "{folder}" nella parte superiore del tuo Vault. Engram non le sincronizza mai, e puoi eliminare la cartella. Sposta un file fuori da essa per sincronizzarlo come una nuova nota.',
 	Open: "Apri",
 	"Open Connection": "Apri la connessione",
 	"Open Engram": "Apri Engram",

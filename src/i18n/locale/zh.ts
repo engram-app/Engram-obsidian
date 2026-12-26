@@ -214,6 +214,8 @@ const zh: Dict = {
 		"Engram: 服务器已重新接受此设备。同步正在恢复。",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram：服务器返回了另一个账户的响应，因此同步已暂停。您的登录信息已保留。要解决此问题，请在 Engram 设置中退出并重新登录。",
+	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+		'Engram: 服务器有 {count} 笔记的更新版本。旧版本在 "{folder}" 文件夹中。您可以删除该文件夹。',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: 服务器发送的登录链接不是 https，因此未打开。",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -359,6 +361,8 @@ const zh: Dict = {
 		"暂无内容同步：这里的文件都在忽略列表中。开始同步，您的所有笔记都将出现在其他设备上。",
 	"Nothing will be deleted.": "不会删除任何内容。",
 	"Nothing will be removed from this device.": "此设备上的内容不会被删除。",
+	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
+		'同步替换的旧版本笔记位于您仓库顶部的文件夹 "{folder}" 中。Engram 永远不会同步它们，您可以删除该文件夹。将文件移出该文件夹以将其作为新笔记同步。',
 	Open: "打开",
 	"Open Connection": "打开连接",
 	"Open Engram": "打开 Engram",

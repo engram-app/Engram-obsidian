@@ -234,6 +234,8 @@ const ms: Dict = {
 		"Engram: pelayan menerima peranti ini semula. Proses sync sedang disambung semula.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: pelayan menjawab untuk akaun lain, jadi penyegerakan dijeda. Log masuk anda dikekalkan. Untuk membetulkannya, log keluar dan log masuk semula dalam tetapan Engram.",
+	'Engram: the server had a newer version of {count} notes. Your old versions are in "{folder}". You can delete that folder.':
+		'Engram: pelayan mempunyai versi {count} nota yang lebih baru. Versi lama anda berada dalam "{folder}". Anda boleh padam folder itu.',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
 		"Engram: pelayan menghantar pautan log masuk yang bukan https, jadi ia tidak dibuka.",
 	"Engram: this account is paused, so syncing is off. Your changes stay on this device. Contact {email} to get it restored.":
@@ -388,6 +390,8 @@ const ms: Dict = {
 	"Nothing will be deleted.": "Tiada apa yang akan dipadam.",
 	"Nothing will be removed from this device.":
 		"Tiada apa yang akan dipadam daripada peranti ini.",
+	'Old versions of notes that a sync replaced are in the folder "{folder}" at the top of your vault. Engram never syncs them, and you can delete the folder. Move a file out of it to sync it as a new note.':
+		'Versi lama nota yang telah digantikan oleh proses sync berada dalam folder "{folder}" di bahagian atas peti nota anda. Engram tidak pernah menyegerakkannya, dan anda boleh menghapuskan folder tersebut. Pindahkan fail keluar dari folder itu untuk menyegerakkannya sebagai nota baharu.',
 	Open: "Buka",
 	"Open Connection": "Buka Sambungan",
 	"Open Engram": "Buka Engram",
