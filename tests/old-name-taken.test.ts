@@ -1,6 +1,7 @@
 /** A note with an unsent edit is renamed by another device, and another note takes
  *  its old name before this device has moved the file (#865). */
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { fnv1a } from "../src/content-hash";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { tick } from "./helpers/room-device";
 
@@ -98,4 +99,57 @@ test("the user renames that file: the other note keeps its name", async () => {
 test("the user deletes that file: the other note is not deleted", async () => {
 	const { b, known } = await whileTaken((d, f) => d.app.fileManager.trashFile(f));
 	expect(known?.id).toBe(b.id);
+});
+
+test("two notes trade names while an edit of one is taken in: neither gets the other's text", async () => {
+	const B = "# B\n\nWater the plants.\n";
+	const C = "# C\n\nBook the train.\n";
+	const server = makeServer("trade", { "dir/b.md": B, "dir/c.md": C });
+	const d: any = await movingDevice(server, () => 1);
+	const [b, c] = [...server.notes.values()] as any[];
+	const { applyLocalEdit } = d.reg;
+	let row: number | undefined;
+	d.reg.applyLocalEdit = async function (...args: unknown[]) {
+		const taken = await applyLocalEdit.apply(this, args);
+		if (row !== undefined) return taken;
+		row = 0;
+		server.renameNote(c, "tmp/c.md", false);
+		server.renameNote(b, "dir/c.md", false);
+		server.renameNote(c, "dir/b.md", false);
+		await d.engine.reconcileNoteIdMapFromManifest(); // the ids trade, the files have not yet
+		setTimeout(() => {
+			row = d.engine.syncState.get("dir/b.md")?.hash;
+			void d.engine.pushFile(d.file("dir/b.md"));
+		}, 0);
+		return taken;
+	};
+	d.save("dir/c.md", `${C}MINE\n`);
+	await tick(150);
+	const texts = [server.text(b), server.text(c)];
+	await d.end();
+	expect(row).toBe(fnv1a(B)); // the file there is still the other note's
+	expect(texts).toEqual([B, `${C}MINE\n`]);
+});
+
+test("a renamed folder of many notes: finding a file's note is one lookup", async () => {
+	const files = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`dir/n${i}.md`, A]));
+	const server = makeServer("many", files);
+	const d: any = await movingDevice(server, () => 1);
+	server.renameFolder("dir", "new", true);
+	await d.catchUp();
+	await tick(200);
+	const following = d.engine.followingFiles;
+	let scanned = 0;
+	following[Symbol.iterator] = function* () {
+		scanned++;
+		yield* Map.prototype[Symbol.iterator].call(following);
+	};
+	d.save("new/n1.md", `${A}MINE\n`);
+	await tick(100);
+	await d.app.fileManager.trashFile(d.file("new/n2.md"));
+	await tick(100);
+	const at = d.engine.noteOfFile(d.file("new/n1.md"));
+	await d.end();
+	expect(at).toBe("many-n1");
+	expect(scanned).toBe(0);
 });
