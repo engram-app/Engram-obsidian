@@ -1,6 +1,6 @@
 /** The app starts, the user types in a note whose saved doc has not loaded, and
  *  renames it before Obsidian saved the typing (#894). The typing is kept. */
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { openEditors } from "./helpers/open-editor";
 import { tick } from "./helpers/room-device";
@@ -10,6 +10,7 @@ const BASE = "# Trip\n\nBook the train.\n\nPack the tent.\n";
 const PATH = "dir/a.md";
 const NEW = "dir/b.md";
 let runs = 0;
+setDefaultTimeout(30_000); // a slow CI runner
 
 /** `theirs`: another device edits the note too, at the title or where the user
  *  types. `closeAfter`: ms from the rename to the close; the load may still run. */

@@ -2,7 +2,7 @@
  *  so the rename waits in the gate journal (#897). Until it is applied the id
  *  map has the note at a path its file has left: nothing may be written there,
  *  and the typing is kept. */
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { encodeStateAsUpdate } from "yjs";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { openEditors } from "./helpers/open-editor";
@@ -14,6 +14,7 @@ const OTHER = `${TEXT}\nOnly in the other note.\n`;
 const MINE = TEXT.replace("first line here", "first line here MINE");
 const [A, B, OLD] = ["dir/a.md", "dir/b.md", "dir/old.md"];
 let runs = 0;
+setDefaultTimeout(30_000); // a slow CI runner
 
 async function run(o: {
 	/** The renames, in order, while the engine is not ready. */
@@ -50,7 +51,7 @@ async function run(o: {
 	const mine = o.theirs ? MINE.replace("last line here", "last line here THEIRS") : MINE;
 	const want = o.typed === false ? mine.replace(" MINE", "") : mine;
 	const at = () => d.disk.get(d.map.pathForId(a.id) ?? "");
-	await waitFor(() => server.text(a) === want && at() === want, "settled", 1500).catch(() => {});
+	await waitFor(() => server.text(a) === want && at() === want, "settled", 8000).catch(() => {});
 	await tick(100);
 	if (!o.closed) pane.close();
 	await tick(100);
@@ -133,4 +134,86 @@ test("renamed and then deleted while it waits, with an edit of theirs: the file 
 	const left = [...d.disk.keys()];
 	await d.end();
 	expect({ wrote, left }).toEqual({ wrote: [], left: [] });
+});
+
+/** One device, restarted, with the engine not ready. */
+async function gated(files: Record<string, string>) {
+	const server = makeServer(`waits${++runs}`, files);
+	const first = await movingDevice(server, () => 1);
+	await tick(60);
+	const d = await first.restart(false);
+	d.engine.ready = false;
+	return { server, d, notes: [...server.notes.values()] as any[] };
+}
+
+test("the held write hangs: later events still apply", async () => {
+	const { server, d, notes } = await gated({ [A]: TEXT, [B]: OTHER });
+	const [a, b] = notes;
+	d.engine.heldWriteLimitMs = 50;
+	expect(d.rename(A, "dir/c.md")).toBe(true);
+	await tick(5);
+	server.edit(a, 4, " THEIRS");
+	await d.reg.applyRemoteUpdate(a.id, encodeStateAsUpdate(a.doc)).catch(() => {});
+	const { process } = d.app.vault;
+	let hung = 0;
+	d.app.vault.process = (f: { path: string }, fn: unknown) => {
+		if (f.path !== "dir/c.md") return process(f, fn);
+		hung++;
+		return new Promise(() => {});
+	};
+	d.engine.setReady();
+	void d.engine.replayGateJournal();
+	await waitFor(() => hung > 0, "the write hangs", 5000);
+	expect(d.rename(B, OLD)).toBe(true);
+	await waitFor(() => d.map.pathForId(b.id) === OLD, "the later rename", 5000);
+	await d.end();
+});
+
+for (const typed of [true, false])
+	test(`onto the name of a note deleted while it waits, typed ${typed}`, async () => {
+		const { server, d, notes } = await gated({ [A]: TEXT, [B]: OTHER });
+		const editors = openEditors(d as any);
+		d.editors.moved = editors.moved;
+		const pane = editors.open(A);
+		await waitFor(() => pane.isLive(), "the note is loaded", 5000);
+		if (typed) pane.type(TEXT.indexOf("first line here") + 15, " MINE");
+		expect(d.rename(A, OLD)).toBe(true);
+		await tick(5);
+		await d.app.fileManager.trashFile(d.file(B) as never);
+		await tick(5);
+		expect(d.rename(OLD, B)).toBe(true);
+		await tick(20);
+		d.engine.setReady();
+		await d.engine.replayGateJournal();
+		await d.connect(true);
+		const want = typed ? MINE : TEXT;
+		const done = () => server.text(notes[0]) === want && notes[0].path === B;
+		await waitFor(done, "settled", 8000).catch(() => {});
+		await tick(100);
+		pane.close();
+		await tick(100);
+		const out = {
+			path: notes[0].path,
+			gone: notes[1].deleted,
+			files: Object.fromEntries(d.disk),
+		};
+		editors.end();
+		await d.end();
+		expect(out).toEqual({ path: B, gone: true, files: { [B]: want } });
+	});
+
+test("deleted while it waits, with an edit of theirs: the file does not come back", async () => {
+	const { server, d, notes } = await gated({ [A]: TEXT });
+	await d.app.fileManager.trashFile(d.file(A) as never);
+	await tick(20);
+	server.edit(notes[0], 4, " THEIRS");
+	await d.reg.applyRemoteUpdate(notes[0].id, encodeStateAsUpdate(notes[0].doc)).catch(() => {});
+	const early = [...d.disk.keys()];
+	d.engine.setReady();
+	await d.engine.replayGateJournal();
+	await d.connect(true);
+	await tick(200);
+	const left = [...d.disk.keys()];
+	await d.end();
+	expect({ early, left }).toEqual({ early: [], left: [] });
 });

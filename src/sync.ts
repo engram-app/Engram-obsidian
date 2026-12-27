@@ -1152,11 +1152,13 @@ export class SyncEngine {
 	 *  ponytail: in memory only, so events in a window that spans a restart are
 	 *  still lost; persist it if that window turns out to matter. */
 	private gateJournal = this.track(["vault", "destroy"], new Set<GateEvent>());
-	/** Per old path, how many renames away from it are journaled and not applied.
-	 *  A note the id map has there has left it already. */
-	private waitingRenames = this.track(["vault", "destroy"], new Map<string, number>());
-	/** Notes with a write held back by such a rename. */
-	private writesAfterRename = this.track(["vault", "destroy"], new Set<string>());
+	/** Per path, how many renames away from it and deletes of it are journaled and
+	 *  not applied. A note the id map has there has left it already. */
+	private waitingLeaves = this.track(["vault", "destroy"], new Map<string, number>());
+	/** Notes with a write held back by such an event. */
+	private writesAfterLeave = this.track(["vault", "destroy"], new Set<string>());
+	/** Tests shorten it. */
+	private heldWriteLimitMs = DISK_LIMIT_MS;
 	/** Paths edited while the gate was OPEN but a backlog was still draining.
 	 *  Order-free: they re-fire through handleModify once it has drained. */
 	private gateModified = this.track(["vault", "destroy"], new Set<string>());
@@ -3817,8 +3819,8 @@ export class SyncEngine {
 			return null;
 		}
 		tried.id ??= this.noteIdMap?.get(normalizePath(path)) ?? undefined;
-		if (tried.id && this.renameWaits(tried.id)) {
-			this.writesAfterRename.add(tried.id);
+		if (tried.id && this.isLeaving(tried.id)) {
+			this.writesAfterLeave.add(tried.id);
 			return null;
 		}
 		// The file as first seen, wherever it is now. No file at the caller's path:
@@ -5919,40 +5921,47 @@ export class SyncEngine {
 	discardGateJournal(): void {
 		this.gateJournal.clear();
 		this.gateModified.clear();
-		this.waitingRenames.clear();
-		this.writesAfterRename.clear();
+		this.waitingLeaves.clear();
+		this.writesAfterLeave.clear();
 		this.gateEpoch++;
 		this.persistGateJournalSoon();
 	}
 
 	private addGateEvent(ev: GateEvent): void {
 		this.gateJournal.add(ev);
-		if (ev.op !== "rename") return;
-		const from = normalizePath(ev.oldPath);
-		this.waitingRenames.set(from, (this.waitingRenames.get(from) ?? 0) + 1);
+		if (ev.op !== "rename" && ev.op !== "delete") return;
+		const from = normalizePath(ev.op === "rename" ? ev.oldPath : ev.path);
+		this.waitingLeaves.set(from, (this.waitingLeaves.get(from) ?? 0) + 1);
 	}
 
-	/** A journaled rename was applied (or failed): the write it held back comes now. */
-	private async renameApplied(oldPath: string, path: string): Promise<void> {
+	/** A journaled rename to `path`, or a delete (`path` is `from`), was applied or
+	 *  failed: the write it held back comes now. A hung disk call must not hold
+	 *  the journal, and with it every later event. */
+	private async leftPath(oldPath: string, path: string): Promise<void> {
 		const from = normalizePath(oldPath);
-		const left = (this.waitingRenames.get(from) ?? 0) - 1;
-		if (left > 0) this.waitingRenames.set(from, left);
-		else this.waitingRenames.delete(from);
+		const left = (this.waitingLeaves.get(from) ?? 0) - 1;
+		if (left > 0) this.waitingLeaves.set(from, left);
+		else this.waitingLeaves.delete(from);
 		const id = this.noteIdMap?.get(normalizePath(path));
-		if (!id || !this.writesAfterRename.has(id)) return;
+		if (!id || !this.writesAfterLeave.has(id)) return;
 		if (!this.app.vault.getFileByPath(normalizePath(path))) return; // moved on, or deleted
-		this.writesAfterRename.delete(id);
-		const text = await this.currentDocText(normalizePath(path));
-		if (text !== null) await this.flushFromCrdt(path, text);
+		this.writesAfterLeave.delete(id);
+		const write = async (): Promise<void> => {
+			const text = await this.currentDocText(normalizePath(path));
+			if (text !== null) await this.flushFromCrdt(path, text);
+		};
+		await withTimeout(write(), this.heldWriteLimitMs).catch((e) => {
+			rlog().warn("crdt", `Write held for a journaled rename failed: ${errMsg(e, path)}`);
+		});
 	}
 
-	/** Has the note's file left the path the id map has it at, by a rename that is
-	 *  still journaled? A write there would make the file again, or land in the
+	/** Has the note's file left the path the id map has it at, by a rename or a
+	 *  delete that is still journaled? A write there would make the file again, or land in the
 	 *  one that took its place, and be recorded as the note's text (#897). */
-	private renameWaits(noteId: string): boolean {
-		if (this.waitingRenames.size === 0) return false;
+	private isLeaving(noteId: string): boolean {
+		if (this.waitingLeaves.size === 0) return false;
 		const at = this.noteIdMap?.pathForId(noteId);
-		return at != null && this.waitingRenames.has(normalizePath(at));
+		return at != null && this.waitingLeaves.has(normalizePath(at));
 	}
 
 	/** True while vault events must be journaled instead of applied: the gate
@@ -6044,14 +6053,17 @@ export class SyncEngine {
 				}
 				try {
 					if (ev.op === "delete") {
-						await this.deleteSyncedPath(ev.path);
+						try {
+							await this.deleteSyncedPath(ev.path);
+						} finally {
+							if (epoch === this.gateEpoch) await this.leftPath(ev.path, ev.path);
+						}
 					} else if (ev.op === "rename") {
 						try {
 							if (await this.renameSyncedPath(ev.oldPath, ev.path))
 								moved.add(ev.path);
 						} finally {
-							if (epoch === this.gateEpoch)
-								await this.renameApplied(ev.oldPath, ev.path);
+							if (epoch === this.gateEpoch) await this.leftPath(ev.oldPath, ev.path);
 						}
 					} else if (ev.op === "push") {
 						this.owedUploads.add(normalizePath(ev.path));
@@ -10319,8 +10331,8 @@ export class SyncEngine {
 		const from = normalizePath(oldPath);
 		const to = normalizePath(newPath);
 		if (this.syncState.has(from) || this.noteIdMap?.get(from)) return false;
-		// What is known there is a note that leaves it: its own rename still waits.
-		if (this.waitingRenames.has(to)) return false;
+		// What is known there is a note that leaves it: its own rename or delete still waits.
+		if (this.waitingLeaves.has(to)) return false;
 		return this.syncState.has(to) || this.noteIdMap?.get(to) != null;
 	}
 
