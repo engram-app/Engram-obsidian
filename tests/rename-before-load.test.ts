@@ -32,7 +32,8 @@ async function run(theirs: "none" | "title" | "same", online: boolean, closeAfte
 	pane.close();
 	await tick(60);
 	await d.connect(true);
-	await tick(200);
+	await waitFor(() => server.text(note).includes("MINE"), "the typing", 3000).catch(() => {});
+	await tick(100);
 	const files = [...d.disk];
 	const text = server.text(note);
 	editors.end();
