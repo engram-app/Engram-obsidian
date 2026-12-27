@@ -1,6 +1,6 @@
 # Catch-up convergence (missed-delivery healing)
 
-_Last verified: 2026-12-23_
+_Last verified: 2026-12-27_
 
 Why a missed CRDT delivery used to be missed forever, and the rules the healing path must keep. The transport has been rewritten twice since the original fix (2026-07: CRDT-authoritative rewire, which removed the per-open `verifyConvergenceOnOpen`; then the REST-converge purge, which deleted `api.getUpdates`/`postUpdate`). The reasoning below survived; for current mechanism read the docstrings around `catchupViaSocket`, `socketConverge` and `commitCrdtConvergence` in `src/sync.ts`.
 
@@ -54,6 +54,7 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 **A write and a delete can cross.** Both wait on disk, so each asks again after its waits (`tests/delete-during-write.test.ts`):
 - A write stops once its note is gone (`WriteTry.gone`). The delete took the row, so the write made the file anew, or saved the file's old text as a replaced copy (#902).
 - `keepUnconfirmedText` judges the text the file holds now, whatever it said about the text it read first. Judged against the row a write had just stored, the older text read as an unsent edit, and the server's own text went into a conflict copy (#885).
+- A frame can reach the server after the delete, before this device has applied it: a handshake that waited for the heal pool (`poolIdleHeal`). The server answers `note_not_found`, which clears the row's hash so that a dropped edit is sent again. Not when the server had confirmed the text (`serverTookText`): then the delete took the server's own text for an unsent edit (#885).
 
 **The path of a deleted note can be another note's already** (`tests/late-news-other-note.test.ts`, `src/file-arrivals.ts`):
 - A create that ends after its note's delete takes its file away again (`takeAwayLate`). It checks who has the path right before the trash. The trash is marked `renamedAway`: its delete event looks up the note by path, and would tear down the new one.

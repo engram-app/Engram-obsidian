@@ -4836,6 +4836,20 @@ export class SyncEngine {
 		if (unbanked !== "never_sent" && this.isUnprovenNote(np)) this.proofChecked = false;
 	}
 
+	/** Did the server confirm the text this note's row records? Then a frame it
+	 *  dropped carried no edit. No when anything is open: a change it has not
+	 *  acked, a doc that lost the text, a row that never proved the note. */
+	serverTookText(noteId: string): boolean {
+		const path = this.noteIdMap?.pathForId(noteId);
+		const np = path ? normalizePath(path) : null;
+		const hash = np ? this.syncState.get(np)?.hash : undefined;
+		if (!np || !hash || !this.hasServerNoteProof(np)) return false;
+		if (this.isUnconfirmed(np, noteId)) return false;
+		const holds = this.crdt?.holdsText?.(noteId, hash);
+		if (holds === "no" || holds === "behind") return false;
+		return this.crdt?.hasCurrentDeliveryReceipt?.(noteId) === true;
+	}
+
 	/** `ProviderRegistry.awaitsServerState` for a path. */
 	private awaitsServer(path: string): boolean {
 		const noteId = this.noteIdMap?.get(normalizePath(path)) ?? null;

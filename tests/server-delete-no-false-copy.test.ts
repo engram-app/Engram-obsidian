@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
 
 const BASE = "# Trip\n\nBook the train.\n";
 const PATH = "dir/a.md";
@@ -98,4 +99,41 @@ test("a delete found by catch-up, an edit saved before the trash: in a copy", as
 	expect(await inWindow("applyRemoteRemoval", mine, { catchUp: true })).toEqual([
 		`${BASE}MINE\n`,
 	]);
+});
+
+/** The server has deleted the note, and this device's queue has not come to the
+ *  delete yet. `sends` puts a frame for the note on the wire: the server answers
+ *  that it has no such note, and then the delete is applied. */
+async function frameBeforeDelete(sends: (x: any) => unknown): Promise<string[]> {
+	const server = makeServer(`false-copy${++runs}`, { [PATH]: BASE });
+	const d: any = await movingDevice(server, () => 1);
+	const note = [...server.notes.values()][0] as NonNullable<Parameters<typeof server.edit>[0]>;
+	// The file came to this device in this session.
+	d.file(PATH).stat.ctime = Date.now();
+	await theirs({ server, d, note });
+	await waitFor(() => d.engine.syncState.get(PATH)?.hash, "the text is recorded");
+	server.remove(note, false); // the event below is the only one
+	sends({ d, note });
+	await waitFor(() => d.notFound.includes(note.id), "the server refused the frame");
+	await d.engine.handleStreamEvent({
+		event_type: "delete",
+		kind: "note",
+		id: note.id,
+		path: PATH,
+		seq: note.seq,
+		timestamp: Date.now(),
+	});
+	const left = [...d.disk.values()] as string[];
+	await d.end();
+	return left;
+}
+
+test("a queued handshake reaches the server after the delete: no copy", async () => {
+	const handshake = ({ d, note }: any) => d.engine.poolIdleHeal(PATH, note.id, "manifest");
+	expect(await frameBeforeDelete(handshake)).toEqual([]);
+});
+
+test("an edit reaches the server after the delete: it is in a copy", async () => {
+	const edited = "# Trip THEIRS\n\nBook the train.\nMINE\n";
+	expect(await frameBeforeDelete(({ d }) => d.save(PATH, edited))).toEqual([edited]);
 });
