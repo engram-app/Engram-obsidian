@@ -51,6 +51,16 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 | `renamePath`, `rekeyMoved` | No need: the row moves with its baseline and `unconfirmed`. The caller lets a running write end first (`moveIfIdRelocated`), or the write follows its file |
 | `dropPath` | Only after the file is gone or put away, or for a note that is uploaded anew (`resendUnprovenNotes`) |
 
+**A write and a delete can cross.** Both wait on disk, so each asks again after its waits (`tests/delete-during-write.test.ts`):
+- A write stops once its note is gone (`WriteTry.gone`). The delete took the row, so the write made the file anew, or saved the file's old text as a replaced copy (#902).
+- `keepUnconfirmedText` judges the text the file holds now, whatever it said about the text it read first. Judged against the row a write had just stored, the older text read as an unsent edit, and the server's own text went into a conflict copy (#885).
+
+**The path of a deleted note can be another note's already** (`tests/late-news-other-note.test.ts`, `src/file-arrivals.ts`):
+- A create that ends after its note's delete takes its file away again (`takeAwayLate`). It checks who has the path right before the trash. The trash is marked `renamedAway`: its delete event looks up the note by path, and would tear down the new one.
+- Another note's row or write for that path waits for that, 2 s at most (`arrivals.others`). A row waits in `moveIfIdRelocated`, which every inbound row passes, before anything reads the file.
+- A delete waits for its own note's move to that path (`moveEnded`). Before the move is recorded, it reads as the old leg of a rename and is dropped.
+- An old leg at a path that another note holds does nothing.
+
 `tests/waiting-edit-moves-random.test.ts` runs these against each other in random order. A new step belongs in its list.
 
 ## Gotchas

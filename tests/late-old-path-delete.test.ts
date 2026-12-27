@@ -1,0 +1,133 @@
+/** A rename arrives as the note at its new path, then a delete at the old one.
+ *  When the note is back at the old path before that delete is handled, the file
+ *  there is the note's own and stays (#865). The same for a row that waited
+ *  while the note was being created: older than what came since, it is dropped. */
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { makeServer, movingDevice } from "./helpers/moving-device";
+import { tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
+
+const PATH = "dir/a.md";
+const TEXT = "# Trip\n\nBook the train.\n";
+let runs = 0;
+setDefaultTimeout(30_000); // a slow CI runner
+
+async function device(files: Record<string, string> = { [PATH]: TEXT }) {
+	const server = makeServer(`late${++runs}`, files);
+	const d = await movingDevice(server, () => 1);
+	await tick(60);
+	const notes = [...server.notes.values()] as Parameters<typeof server.edit>[0][];
+	const note = notes[0] as (typeof notes)[number];
+	/** The server's row, as the feed brings it. */
+	const feed = (n = note) => d.engine.applyOp(server.row(n));
+	const gone = (path: string, seq: number, n = note) =>
+		d.engine.handleStreamEvent({
+			event_type: "delete",
+			kind: "note",
+			id: n.id,
+			path,
+			seq,
+			timestamp: Date.now(),
+		});
+	return { server, d, notes, note, feed, gone };
+}
+
+for (const edited of [false, true])
+	test(`renamed away and back, then the first delete comes: the file stays, edited ${edited}`, async () => {
+		const { server, d, note, feed, gone } = await device();
+		server.renameNote(note, "moved/a.md", false);
+		const away = note.seq;
+		await feed();
+		expect([...d.disk.keys()]).toEqual(["moved/a.md"]);
+		server.renameNote(note, PATH, false);
+		if (edited) server.edit(note, 2, " THEIRS");
+		await feed();
+		expect([...d.disk.keys()]).toEqual([PATH]);
+
+		await gone(PATH, away);
+		await tick(60);
+		const out = { files: Object.fromEntries(d.disk), at: d.map.pathForId(note.id) };
+		await d.end();
+		expect(out).toEqual({ files: { [PATH]: server.text(note) }, at: PATH });
+	});
+
+test("the delete comes while the note's newer row is still being applied: the file stays", async () => {
+	const { server, d, note, feed, gone } = await device();
+	server.renameNote(note, "moved/a.md", false);
+	const away = note.seq;
+	await feed();
+	server.renameNote(note, PATH, false);
+	server.edit(note, 2, " THEIRS");
+	const { process } = d.app.vault;
+	let go!: () => void;
+	const held = new Promise<void>((done) => (go = done));
+	let writing = false;
+	d.app.vault.process = async (f: unknown, fn: unknown) => {
+		writing = true;
+		await held;
+		return process(f, fn);
+	};
+	const applied = feed();
+	await waitFor(() => writing || d.disk.has(PATH), "the row is being applied", 5000);
+	await waitFor(() => d.disk.has(PATH), "the file is back", 5000);
+	const late = gone(PATH, away);
+	await tick(20);
+	go();
+	await Promise.all([applied, late]);
+	await tick(60);
+	const files = Object.fromEntries(d.disk);
+	await d.end();
+	expect(files).toEqual({ [PATH]: server.text(note) });
+});
+
+test("a real delete, newer than the note's row, still removes the file", async () => {
+	const { server, d, note, feed, gone } = await device();
+	server.edit(note, 2, " THEIRS");
+	await feed();
+	server.remove(note, false);
+	await gone(PATH, note.seq);
+	await tick(60);
+	const files = [...d.disk.keys()];
+	await d.end();
+	expect(files).toEqual([]);
+});
+
+test("moved into the old folder name after the folder's rename: it goes there", async () => {
+	const { server, d, notes } = await device({ "dir/a.md": TEXT, "dir/b.md": TEXT });
+	const [a, b] = notes as [(typeof notes)[number], (typeof notes)[number]];
+	expect(server.renameFolder("dir", "moved", false)).toBe(true);
+	server.renameNote(b, "dir/b.md", false);
+	server.edit(a, 2, " THEIRS"); // the manifest is newer than both moves
+	await d.catchUp();
+	await tick(100);
+	const at = [a, b].map((n) => d.map.pathForId(n.id));
+	const files = [...d.disk.keys()].sort();
+	await d.end();
+	expect({ at, files }).toEqual({
+		at: ["moved/a.md", "dir/b.md"],
+		files: ["dir/b.md", "moved/a.md"],
+	});
+});
+
+for (const newer of [true, false])
+	test(`a row waits for the note's create, the note moves on: ${newer ? "dropped" : "applied where the note is"}`, async () => {
+		const { server, d, note, feed } = await device();
+		d.engine.beginCreate(PATH);
+		d.disk.set(PATH, `${TEXT}MINE\n`); // what the create sends
+		server.edit(note, 2, " THEIRS");
+		await feed();
+		expect(d.disk.get(PATH)).toContain("MINE"); // parked
+		if (newer) {
+			server.renameNote(note, "moved/a.md", false);
+			await feed();
+			await tick(60);
+			d.disk.set("moved/a.md", "the newest text\n");
+		} else expect(d.rename(PATH, "moved/a.md")).toBe(true);
+		await d.engine.endCreate(PATH);
+		await tick(60);
+		const files = Object.fromEntries(d.disk);
+		await d.end();
+		expect(files[PATH]).toBeUndefined();
+		if (newer) expect(files["moved/a.md"]).toBe("the newest text\n");
+		else expect(files["moved/a.md"]).toContain("THEIRS");
+	});
