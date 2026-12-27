@@ -1418,7 +1418,7 @@ export class SyncEngine {
 		// engine owns the vault, so it performs the corresponding file move.
 		map?.setRelocateHandler?.((from, to, id, remote) => {
 			const file = this.app.vault.getFileByPath?.(normalizePath(from));
-			if (file) this.followingFiles.set(id, file);
+			if (file) this.followFile(id, file);
 			// RECORD FIRST, move second. The move can lose: a concurrent flush or
 			// the discovery create may reach the new path first, and then this
 			// rename finds the target occupied and gives up -- which is exactly how
@@ -4296,6 +4296,13 @@ export class SyncEngine {
 	 *  already, the files go first and their ids follow together. */
 	private readonly followingFiles = this.track(["vault", "destroy"], new FollowingFiles());
 
+	/** `file` is where note `noteId` was: it goes with the note. Unless it is still on
+	 *  its way for another one: this note only passed through that name. */
+	private followFile(noteId: string, file: TFile): void {
+		const owner = this.noteOnItsWay(file);
+		if (!owner || owner === noteId) this.followingFiles.set(noteId, file);
+	}
+
 	/** The file of a note whose path has none yet, because the rename that takes
 	 *  it there still runs. A write there would make a second file, and the first
 	 *  one's text would then count as an edit of it. */
@@ -4731,7 +4738,7 @@ export class SyncEngine {
 	private renamePath(from: string, to: string, origin: "local" | "remote"): void {
 		const file = origin === "remote" ? this.app.vault.getFileByPath(from) : null;
 		const noteId = file && this.noteIdMap?.get(to);
-		if (file && noteId) this.followingFiles.set(noteId, file);
+		if (file && noteId) this.followFile(noteId, file);
 		const row = this.syncState.get(from);
 		this.syncState.delete(from);
 		this.rowWrittenAt.delete(from);

@@ -1,6 +1,7 @@
 /** A note with an unsent edit is renamed by another device, and another note takes
  *  its old name before this device has moved the file (#865). */
 import { expect, setDefaultTimeout, test } from "bun:test";
+import * as Y from "yjs";
 import { fnv1a } from "../src/content-hash";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { tick } from "./helpers/room-device";
@@ -152,4 +153,42 @@ test("a renamed folder of many notes: finding a file's note is one lookup", asyn
 	await d.end();
 	expect(at).toBe("many-n1");
 	expect(scanned).toBe(0);
+});
+
+test("a note passes through a name whose file has not left: the file stays the first note's", async () => {
+	const B = "# B\n\nWater the plants.\n";
+	const server = makeServer("through", { "dir/a.md": A, "dir/b.md": B });
+	const d: any = await movingDevice(server, () => 1);
+	const [a, b] = [...server.notes.values()] as any[];
+	d.map.store.commit();
+	await tick(5);
+	const mine: Y.Doc = d.map.store.doc;
+	const peer = new Y.Doc();
+	Y.applyUpdate(peer, Y.encodeStateAsUpdate(mine));
+	const paths = peer.getMap([...mine.share.keys()][0] as string) as Y.Map<any>;
+	const move = (from: string, to: string) => {
+		peer.transact(() => {
+			const row = paths.get(from);
+			paths.delete(from);
+			paths.set(to, { ...row });
+		});
+		Y.applyUpdate(mine, Y.encodeStateAsUpdate(peer), "remote");
+	};
+	server.renameNote(a, "far/a.md", false);
+	server.renameNote(b, "dir/y.md", false);
+	move("dir/a.md", "far/a.md");
+	move("dir/b.md", "dir/a.md");
+	move("dir/a.md", "dir/y.md");
+	const owner = d.engine.noteOfFile(d.file("dir/a.md"));
+	d.rename("dir/a.md", "dir/mine.md");
+	await tick(20);
+	d.save("dir/mine.md", `${A}MINE\n`);
+	await tick(60);
+	for (let i = 0; i < 2; i++) {
+		await d.catchUp();
+		await tick(100);
+	}
+	await d.end();
+	expect(owner).toBe(a.id);
+	expect([server.text(a), server.text(b), b.path]).toEqual([`${A}MINE\n`, B, "dir/y.md"]);
 });
