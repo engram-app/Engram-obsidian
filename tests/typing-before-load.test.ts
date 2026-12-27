@@ -62,7 +62,6 @@ async function editThenLoad(edit: Edit, { stale = STALE, newer = NEWER, copyOk =
 			copies.push(t);
 			return copyOk;
 		},
-		restoreLocalText: async () => {},
 	});
 	const binding = new LiveBindingValue(ed);
 	user(ChangeSet.of([edit], stale.length));
@@ -105,9 +104,9 @@ test.each([
 	expect([note, ...copies].join()).toContain(insert);
 });
 
-test("the copy cannot be written: the editor's text wins", async () => {
+test("the copy cannot be written: neither text is replaced", async () => {
 	const edit = { from: STALE.indexOf("api") + 1, insert: " TYPED" };
 	const { note, editor } = await editThenLoad(edit, { copyOk: false });
-	expect(note).toContain("TYPED");
-	expect(editor).toBe(note);
+	expect(note).toBe(NEWER);
+	expect(editor).toContain("TYPED");
 });

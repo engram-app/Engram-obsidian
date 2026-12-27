@@ -5492,37 +5492,6 @@ export class SyncEngine {
 		}
 	}
 
-	/** The keep-both's last resort (the copy failed and the editor closed):
-	 *  write `text` over the note so its modify event pushes it as a local edit.
-	 *  If the note is gone (deleted during the load), NEVER recreate its path:
-	 *  that is a fresh create that bypasses the delete's seq fence. The text
-	 *  goes to a conflict copy beside it instead. Logged, never thrown. */
-	async restoreLocalText(path: string, text: string): Promise<void> {
-		const normalized = normalizePath(path);
-		const file = this.app.vault.getFileByPath(normalized);
-		try {
-			if (file) {
-				assertVaultPath(file.path, "write");
-				await this.app.vault.modify(file, text);
-				rlog().warn(
-					"conflict",
-					`open editor: restored its text over ${noteRef(normalized)}`,
-				);
-				return;
-			}
-			const copy = await this.writeDriftConflictCopy(normalized, text);
-			rlog().warn(
-				"conflict",
-				`open editor: ${noteRef(normalized)} was deleted; kept its text in ${noteRef(copy)}`,
-			);
-		} catch (e) {
-			rlog().error(
-				"conflict",
-				`open editor: could not restore its text for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
-			);
-		}
-	}
-
 	/** Record the body discovery wrote (see `discoveryBases`). Sweeps expired
 	 *  entries (oldest first: re-records go to the end), skips bodies over the
 	 *  CRDT note limit (they never take the adopt path), and evicts oldest past

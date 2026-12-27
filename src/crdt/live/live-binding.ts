@@ -40,7 +40,6 @@ import { rlog } from "../../remote-log";
 import type { UndecidedEditor } from "../../sync";
 import { isDestroyedError } from "../destroyed-error";
 import { fenceGap } from "../frontmatter-codec";
-import { merge3 } from "../lca-merge";
 import { hasCr, lfEditsToRaw, toLf } from "../line-endings";
 import { liftBodyFence } from "../note-seed";
 import {
@@ -64,6 +63,8 @@ import {
 
 /** Interval for the drift backstop. */
 const DRIFT_CHECK_MS = 3000;
+/** The longest wait between two tries to write a conflict copy. */
+const COPY_RETRY_MAX_MS = 60_000;
 
 /** How often an editor of a renamed note asks whether the id map has followed. */
 const ID_FOLLOWS_MS = 50;
@@ -158,9 +159,6 @@ export interface LiveBindingCoordinator {
 	loadMergeBase(path: string, noteId: string): Promise<string | null>;
 	/** Write `text` to a conflict copy beside `path`; false on failure. */
 	keepConflictCopy(path: string, text: string): Promise<boolean>;
-	/** Last resort when the copy failed and the editor is gone: write `text`
-	 *  back over the note on disk so it syncs as a local edit. */
-	restoreLocalText(path: string, text: string): Promise<void>;
 	/** Viewer refcount: while bound, remote merges paint the editor instead of
 	 *  writing disk directly (the editor owns the file). */
 	onBind(path: string, viewId: string): void;
@@ -276,6 +274,9 @@ export class LiveBindingValue implements PluginValue {
 	 *  here would hide the file's own edit from it. */
 	private fileEdit: Promise<string | null | false> | null = null;
 	private keepFileTimer: number | null = null;
+	/** The conflict copy being written (`keepBoth`); null when none is. */
+	private copyAsk: object | null = null;
+	private copyTimer: number | null = null;
 	/** Periodic drift-check timer (self-heal backstop); null when not scheduled. */
 	private driftTimer: number | null = null;
 	/** The bound doc may hold a CR (see the header): paint and forward through
@@ -606,7 +607,7 @@ export class LiveBindingValue implements PluginValue {
 			this.deferSeed(text, gated);
 			return;
 		}
-		if (action.kind === "conflict") this.keepBoth(text, fullText, docText, prefix);
+		if (action.kind === "conflict") this.keepBoth(text);
 		else this.applyAndGoLive(text, action, prefix);
 	}
 
@@ -741,34 +742,34 @@ export class LiveBindingValue implements PluginValue {
 				const baseBody =
 					lfBase === null ? null : lfBase.slice(frontmatterPrefixLen(lfBase));
 				const action = decideLoadedReconcile(editorText, docText, baseBody);
-				if (action.kind === "conflict") this.keepBoth(text, fullText, docText, prefix);
+				if (action.kind === "conflict") this.keepBoth(text);
 				else this.applyAndGoLive(text, action, prefix);
 			});
 	}
 
-	/** One conflict: the note takes the doc's text now, with no await in between so
-	 *  no keystroke can land unseen, and the editor's text goes to a copy. If the
-	 *  copy cannot be written, the editor's text wins (as an edit, so it syncs) and
-	 *  the doc's leaves the note where they overlap; the failed copy is reported. */
-	private keepBoth(text: Y.Text, fullText: string, docText: string, prefix: number): void {
+	/** One conflict: the editor's text goes to a copy, then the note takes the
+	 *  doc's. Not live until the copy is written, however long that takes (#895):
+	 *  until then the doc and the editor each hold the one copy of their text. */
+	private keepBoth(text: Y.Text, retryMs = DRIFT_CHECK_MS): void {
 		const c = this.boundCoordinator;
 		const path = this.path;
-		const editorText = fullText.slice(prefix);
-		const adopt = textDiffToChangeSpec(editorText, docText);
-		this.applyAndGoLive(text, { kind: "adopt", changes: adopt }, prefix);
 		if (!c || !path) return; // set for as long as a doc is bound
-		void c.keepConflictCopy(path, fullText).then((kept) => {
-			if (kept) return;
-			// Editor closed meanwhile: its text has no other home but disk.
-			if (this.destroyed || this.ytext !== text)
-				return void c.restoreLocalText(path, fullText);
+		const shown = this.editor.state.doc.toString();
+		const ask = {};
+		this.copyAsk = ask;
+		void c.keepConflictCopy(path, shown).then((kept) => {
+			if (this.copyAsk !== ask) return; // detached, or attached anew
+			if (!kept) {
+				const next = Math.min(retryMs * 2, COPY_RETRY_MAX_MS);
+				this.copyTimer = window.setTimeout(() => this.keepBoth(text, next), retryMs);
+				return;
+			}
 			const now = this.editor.state.doc.toString();
-			const p = frontmatterPrefixLen(now);
-			const merged = merge3(docText, now.slice(p), editorText);
-			const target = merged.clean ? merged.text : editorText;
-			this.editor.dispatch({
-				changes: shiftChanges(textDiffToChangeSpec(now.slice(p), target), now.slice(0, p)),
-			});
+			if (now !== shown) return this.keepBoth(text); // typed on: into the same copy
+			this.copyAsk = null;
+			const prefix = frontmatterPrefixLen(now);
+			const changes = textDiffToChangeSpec(now.slice(prefix), toLf(text.toJSON()));
+			this.applyAndGoLive(text, { kind: "adopt", changes }, prefix);
 		});
 	}
 
@@ -877,6 +878,9 @@ export class LiveBindingValue implements PluginValue {
 		if (this.deferObserver && this.ytext) this.ytext.unobserve(this.deferObserver);
 		if (this.keepFileTimer !== null) window.clearTimeout(this.keepFileTimer);
 		this.keepFileTimer = null;
+		if (this.copyTimer !== null) window.clearTimeout(this.copyTimer);
+		this.copyTimer = null;
+		this.copyAsk = null;
 		if (this.movedTimer !== null) window.clearTimeout(this.movedTimer);
 		this.movedTimer = null;
 		this.movedId = null;

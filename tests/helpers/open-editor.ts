@@ -35,7 +35,6 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 		keepFileEdit: (id: string) => d.engine.keepFileEdit?.(id) ?? Promise.resolve(null),
 		editorSettled: (id: string) => d.engine.editorSettled?.(id),
 		keepConflictCopy: (p: string, text: string) => d.engine.keepConflictCopy(p, text),
-		restoreLocalText: (p, text) => d.engine.restoreLocalText(p, text),
 	} as any);
 	(views as any).loadLimitMs = opts.limitMs;
 	(views as any).requestSaveForBoundPath = (p: string) =>
@@ -114,10 +113,10 @@ function pane(d: Vault, path: string, onSave: () => void, onClose: () => void) {
 		text: () => ed.text as string,
 		cursor: () => cursor,
 		isLive: () => (binding as any)?.ready === true,
-		type(at: number, insert: string) {
+		type(at: number, insert: string, to = at) {
 			cursor = at;
 			dirty = true;
-			change([{ from: at, insert }], undefined, true);
+			change([{ from: at, to, insert }], undefined, true);
 		},
 		/** Obsidian's save: only when something is unsaved. */
 		save() {

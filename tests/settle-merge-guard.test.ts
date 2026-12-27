@@ -159,7 +159,6 @@ test("an editor that gets its file late does not go live on an undecided note", 
 		onLoadGateOpen: () => () => {},
 		loadMergeBase: async () => null,
 		keepConflictCopy: async () => true,
-		restoreLocalText: async () => {},
 	});
 	const ed: any = { composing: false };
 	const info: any = { file: { path: P }, editor: { cm: ed }, data: null };

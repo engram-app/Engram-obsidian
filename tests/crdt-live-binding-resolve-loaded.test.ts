@@ -48,7 +48,7 @@ function setup(opts: {
 }) {
 	const doc = new Y.Doc();
 	const text = doc.getText("content");
-	const calls = { copies: [] as string[], restored: [] as string[] };
+	const calls = { copies: [] as string[] };
 	let gateOpen: (() => void) | null = null;
 	setLiveBindingCoordinator({
 		resolveId: () => ID,
@@ -68,9 +68,6 @@ function setup(opts: {
 			calls.copies.push(t);
 			if (opts.copyGate) await opts.copyGate;
 			return opts.copyOk ?? true;
-		},
-		restoreLocalText: async (_p, t) => {
-			calls.restored.push(t);
 		},
 	});
 	const ed = fakeEditor(opts.editor);
@@ -123,35 +120,32 @@ test("conflict: one copy of the editor's text, the note takes the server's", asy
 	binding.destroy();
 });
 
-test("conflict copy fails, editor open: its text is merged back as an edit", async () => {
+test("conflict copy fails, editor open: the doc and the editor keep their texts", async () => {
 	const mine = BASE.replace("first", "MINE");
-	const { ed, binding, serverLoads } = setup({ editor: mine, base: BASE, copyOk: false });
+	const theirs = BASE.replace("first", "THEIR");
+	const { text, ed, binding, serverLoads } = setup({ editor: mine, base: BASE, copyOk: false });
 	await tick();
-	serverLoads(BASE.replace("first", "THEIR"));
+	serverLoads(theirs);
 	await tick();
 	expect(ed.text).toBe(mine);
-	expect(ed.userDispatches).toBe(1); // a user-origin edit: forwarded and synced
+	expect(text.toJSON()).toBe(theirs);
 	binding.destroy();
 });
 
-test("conflict copy fails after the editor closed: the text is written back to disk", async () => {
+test("the editor closes while its copy is written: nothing is painted or sent", async () => {
 	const mine = BASE.replace("first", "MINE");
 	let release!: () => void;
 	const copyGate = new Promise<void>((r) => (release = r));
-	const { binding, calls, serverLoads } = setup({
-		editor: mine,
-		base: null,
-		copyOk: false,
-		copyGate,
-	});
+	const { text, ed, binding, calls, serverLoads } = setup({ editor: mine, base: null, copyGate });
 	await tick();
 	serverLoads(BASE);
 	await tick();
 	expect(calls.copies).toEqual([mine]); // decided: conflict, copy in flight
-	binding.destroy(); // the editor closes before the copy write fails
+	binding.destroy();
 	release();
 	await tick();
-	expect(calls.restored).toEqual([mine]);
+	expect(ed.text).toBe(mine);
+	expect(text.toJSON()).toBe(BASE);
 });
 
 test("server state with no data: the gate opens and the editor seeds the doc", async () => {
@@ -183,7 +177,6 @@ test("empty server note, editor open: the room's empty STEP2 opens the gate, the
 		onLoadGateOpen: (id, cb) => mgr.onLoadGateOpen(id, cb),
 		loadMergeBase: async () => null,
 		keepConflictCopy: async () => true,
-		restoreLocalText: async () => {},
 	});
 	const binding = new LiveBindingValue(fakeEditor(typed));
 	await tick();
