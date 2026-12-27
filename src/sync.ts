@@ -4238,7 +4238,9 @@ export class SyncEngine {
 		const here = normalizePath(file.path);
 		const mapped = noteId ? this.noteIdMap?.pathForId(noteId) : null;
 		const next = mapped ? normalizePath(mapped) : here;
-		return !this.syncState.has(here) && this.syncState.has(next) ? next : here;
+		// The row at the old name can be another note's already.
+		const left = !this.syncState.has(here) || (!!noteId && this.heldByAnother(here, noteId));
+		return left && this.syncState.has(next) ? next : here;
 	}
 
 	/** Per note, its file while a remote rename takes it to another path. The id and
@@ -11609,6 +11611,15 @@ export class SyncEngine {
 				// whatever the path-keyed oracle says. See the `mintedNow` gate on the
 				// CRDT-ops branch below.
 				let mintedNow = false;
+				// Another note got this name while the push waited: the file is still the
+				// first one's. Sent as the other's edit, it replaced that note's text.
+				// (An id the server swapped for its own is in the map no more.)
+				const first = pushedId !== noteId && pushedId;
+				if (first && this.noteIdMap?.pathForId(first)) {
+					noteId = first;
+					// As below: a create would send the old path.
+					if (!(this.crdt && this.hasServerNote(first))) return false;
+				}
 				if (noteId && this.isOldCopy(file, noteId)) {
 					rlog().info("push", `Not pushed, the note has moved on: ${noteRef(file.path)}`);
 					return false;
@@ -18682,14 +18693,24 @@ export class SyncEngine {
 				await this.takeAwayLate(moved, tried.id, content);
 				return null;
 			}
-			const kept = await this.keepUnpushedEditOnMove(
-				cameFrom,
-				normalized,
-				moved,
-				content,
-				checked,
-			);
-			if (kept !== null) return { disk: kept, synced: foreign ? kept : content };
+			if (foreign) {
+				// Whose edit it is cannot be told: neither note may take it in, and
+				// it may not be lost either. In a copy, unless one of them has it.
+				const known =
+					checked === content ||
+					this.isUnchangedSynced(normalized, checked) ||
+					this.isUnchangedSynced(cameFrom, checked);
+				if (!known) await this.keepHeldText(normalized, checked);
+			} else {
+				const kept = await this.keepUnpushedEditOnMove(
+					cameFrom,
+					normalized,
+					moved,
+					content,
+					checked,
+				);
+				if (kept !== null) return { disk: kept, synced: content };
+			}
 			const text = await this.replaceKeepingEdits(moved, content, { latest, mark, checked });
 			if (text === null) return null;
 			this.rememberFileFor(normalized);
