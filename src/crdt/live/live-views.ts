@@ -9,6 +9,7 @@ import { isVaultPath } from "../../vault-path";
 import { isDestroyedError } from "../destroyed-error";
 import { CONTENT_KEY } from "../frontmatter-codec";
 import type { ProviderRegistry } from "../provider-registry";
+import type { OwnCopy } from "./keep-shown-text";
 import type { LiveBindingCoordinator } from "./live-binding";
 import { getEditorViewForLeaf, getMarkdownFilePath } from "./obsidian-internals";
 import { CrdtReadingView } from "./reading-view";
@@ -95,14 +96,15 @@ export interface CrdtLiveViewsDeps {
 	holdsUnrecorded?(noteId: string, shown: string): boolean;
 	openUndecided?(noteId: string, editor: UndecidedEditor): () => void;
 	/** `SyncEngine.keepFileEdit` and `editorSettled`. */
-	keepFileEdit?(noteId: string): Promise<string | null | false>;
-	editorSettled?(noteId: string): void;
+	keepFileEdit?(noteId: string, viewId: string): Promise<string | null | false>;
+	editorSettled?(noteId: string, viewId: string, left?: boolean): void;
+	/** `SyncEngine.editorWaits` and `holdText`. */
+	editorWaits?(noteId: string, viewId: string): void;
+	holdText?(path: string, text: string): void;
 	/** `SyncEngine.loadMergeBase`: the base for the load gate's reconcile. */
 	loadMergeBase?(path: string, server: string): Promise<string | null>;
 	/** `SyncEngine.keepConflictCopy`: the load gate's keep-both. */
-	keepConflictCopy?(path: string, text: string): Promise<boolean>;
-	/** `SyncEngine.restoreLocalText`: the keep-both's last resort. */
-	restoreLocalText?(path: string, text: string): Promise<void>;
+	keepConflictCopy?(path: string, text: string, own?: OwnCopy): Promise<boolean>;
 }
 
 /** Owns the non-editor CRDT view concerns (reading-mode render) and the viewer
@@ -179,12 +181,20 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 		return this.deps.openUndecided?.(noteId, editor) ?? (() => {});
 	}
 
-	editorSettled(noteId: string): void {
-		this.deps.editorSettled?.(noteId);
+	editorWaits(noteId: string, viewId: string): void {
+		this.deps.editorWaits?.(noteId, viewId);
 	}
 
-	async keepFileEdit(noteId: string): Promise<string | null | false> {
-		return (await this.deps.keepFileEdit?.(noteId)) ?? null;
+	holdText(path: string, text: string): void {
+		this.deps.holdText?.(path, text);
+	}
+
+	editorSettled(noteId: string, viewId: string, left?: boolean): void {
+		this.deps.editorSettled?.(noteId, viewId, left);
+	}
+
+	async keepFileEdit(noteId: string, viewId: string): Promise<string | null | false> {
+		return (await this.deps.keepFileEdit?.(noteId, viewId)) ?? null;
 	}
 
 	onLoadGateOpen(noteId: string, cb: () => void): () => void {
@@ -196,12 +206,8 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 		return (await this.deps.loadMergeBase?.(path, server)) ?? null;
 	}
 
-	async keepConflictCopy(path: string, text: string): Promise<boolean> {
-		return (await this.deps.keepConflictCopy?.(path, text)) ?? false;
-	}
-
-	async restoreLocalText(path: string, text: string): Promise<void> {
-		await this.deps.restoreLocalText?.(path, text);
+	async keepConflictCopy(path: string, text: string, own?: OwnCopy): Promise<boolean> {
+		return (await this.deps.keepConflictCopy?.(path, text, own)) ?? false;
 	}
 
 	onBind(path: string, viewId: string): void {

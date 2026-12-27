@@ -41,7 +41,6 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 |---|---|
 | `tryCrdtWrite`, `replaceKeepingEdits` (every write of server text) | Yes, through `takeInUnseen`. The write itself (`replaceIfStill`) replaces only the text that was asked about |
 | `keepUnpushedEditOnMove`, `growCopy` | No need: `replaceIfStill` on a text they merged, or a copy nobody touched |
-| `restoreLocalText` | No need: it writes the user's own text back |
 | Delete in the feed or live, note missing from the manifest | Yes, `keepUnconfirmedText`. An edit already merged into the doc also counts until the server has confirmed it (`unconfirmed` on the row, cleared only by `settleRow`): the row is at its baseline then. A file with no row, because renames crossed, is compared with the merge base (`offBase`). A save after that question gets its own copy for the two deletes (`readBeforeDelete`); for the manifest it does not, as before #835 |
 | `putAwayOldCopy`, `sweepPendingOrphans` (old copy of a moved note) | They ask `keepText`: is this text synced, or in the note? If not, a copy. `trashKeeping` rereads the file, again after each copy, until it stays the same. Only a save during the trash call itself is missed; it is in the trash |
 | `resolveStuckMove` | No need: it always makes a copy when the texts differ |

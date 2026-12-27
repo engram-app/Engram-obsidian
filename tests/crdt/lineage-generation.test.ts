@@ -631,7 +631,6 @@ function coordinatorFor(reg: ProviderRegistry, path: string, id: string) {
 		onLoadGateOpen: (n, cb) => reg.onLoadGateOpen(n, cb),
 		loadMergeBase: async () => null,
 		keepConflictCopy: async () => true,
-		restoreLocalText: async () => {},
 	});
 }
 

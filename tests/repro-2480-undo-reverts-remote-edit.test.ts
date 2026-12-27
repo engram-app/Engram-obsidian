@@ -70,7 +70,6 @@ test("repro 2480 A: Ctrl+Z after a remote MCP edit must not revert it on the ser
 		onLoadGateOpen: () => () => {},
 		loadMergeBase: async () => null,
 		keepConflictCopy: async () => true,
-		restoreLocalText: async () => {},
 	});
 	const { ed, setBinding } = realStateEditor(OLD);
 	const binding = new LiveBindingValue(ed);
@@ -123,7 +122,6 @@ test("2480 A edge: the user's own edit stays undoable, and its undo keeps the re
 		onLoadGateOpen: () => () => {},
 		loadMergeBase: async () => null,
 		keepConflictCopy: async () => true,
-		restoreLocalText: async () => {},
 	});
 	const { ed, setBinding } = realStateEditor(OLD);
 	const binding = new LiveBindingValue(ed);
