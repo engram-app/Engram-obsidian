@@ -111,7 +111,6 @@ may replace, and `SyncEngine.replaceIfStill` compares and writes in one
   (`holdsEditorSave`). Another program's line is not, and is merged. A save that
   still has the old properties while new ones are being written is no edit of them
   (`Entry.replacedFm`).
-- Not covered: `restoreLocalText` writes the user's own text without a compare.
 
 Tests: `tests/late-line-before-write.test.ts`.
 

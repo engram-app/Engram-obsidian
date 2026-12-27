@@ -32,10 +32,14 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 		isLoadUndecided: (id: string) => d.engine.isLoadUndecided(id),
 		holdsUnrecorded: (id: string, shown: string) => d.engine.holdsUnrecorded(id, shown),
 		openUndecided: (id: string, e: any) => d.engine.openUndecided(id, e),
-		keepFileEdit: (id: string) => d.engine.keepFileEdit?.(id) ?? Promise.resolve(null),
-		editorSettled: (id: string) => d.engine.editorSettled?.(id),
-		keepConflictCopy: (p: string, text: string) => d.engine.keepConflictCopy(p, text),
-		restoreLocalText: (p, text) => d.engine.restoreLocalText(p, text),
+		keepFileEdit: (id: string, view: string) =>
+			d.engine.keepFileEdit?.(id, view) ?? Promise.resolve(null),
+		editorSettled: (id: string, view: string, left?: boolean) =>
+			d.engine.editorSettled?.(id, view, left),
+		editorWaits: (id: string, view: string) => d.engine.editorWaits?.(id, view),
+		holdText: (p: string, text: string) => void d.engine.holdText?.(p, text),
+		keepConflictCopy: (p: string, text: string, own: any) =>
+			d.engine.keepConflictCopy(p, text, undefined, undefined, own),
 	} as any);
 	(views as any).loadLimitMs = opts.limitMs;
 	(views as any).requestSaveForBoundPath = (p: string) =>
@@ -114,10 +118,10 @@ function pane(d: Vault, path: string, onSave: () => void, onClose: () => void) {
 		text: () => ed.text as string,
 		cursor: () => cursor,
 		isLive: () => (binding as any)?.ready === true,
-		type(at: number, insert: string) {
+		type(at: number, insert: string, to = at) {
 			cursor = at;
 			dirty = true;
-			change([{ from: at, insert }], undefined, true);
+			change([{ from: at, to, insert }], undefined, true);
 		},
 		/** Obsidian's save: only when something is unsaved. */
 		save() {

@@ -335,7 +335,7 @@ describe("the app closes before the copy is written", () => {
 	test("typed until it is the server's text, not saved yet: no copy", async () => {
 		const d = notLoaded();
 		const editor = { read: () => `${MINE}more\n`, show: () => {} };
-		d.engine.undecidedEditors.set(d.id, new Set([editor]));
+		d.engine.undecidedEditors.set(d.id, new Map([[editor, { path: null, text: "" }]]));
 		await d.reg.applyRemoteUpdate(d.id, stateOf(`${MINE}more\n`), 0);
 		expect(await d.engine.settleUndecided(d.id)).toBe(true);
 		expect(d.copies).toEqual([]);

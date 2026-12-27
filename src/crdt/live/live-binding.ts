@@ -40,7 +40,6 @@ import { rlog } from "../../remote-log";
 import type { UndecidedEditor } from "../../sync";
 import { isDestroyedError } from "../destroyed-error";
 import { fenceGap } from "../frontmatter-codec";
-import { merge3 } from "../lca-merge";
 import { hasCr, lfEditsToRaw, toLf } from "../line-endings";
 import { liftBodyFence } from "../note-seed";
 import {
@@ -50,6 +49,7 @@ import {
 	type YDeltaEntry,
 	yDeltaToChangeSpec,
 } from "./cm-yjs-bridge";
+import { keepShownText, type OwnCopy, retryUntilKept, type WaitingEditor } from "./keep-shown-text";
 import {
 	classifyEditSpan,
 	decideLoadedReconcile,
@@ -57,14 +57,15 @@ import {
 	type EditorOwnerInfo,
 	fmCreationBodyDiff,
 	frontmatterPrefixLen,
+	holdsAllOf,
 	needsReattach,
 	ownedMarkdownPath,
 	type ReconcileAction,
 } from "./live-binding-decisions";
+import { NoteHold, type Pane } from "./note-hold";
 
 /** Interval for the drift backstop. */
 const DRIFT_CHECK_MS = 3000;
-
 /** How often an editor of a renamed note asks whether the id map has followed. */
 const ID_FOLLOWS_MS = 50;
 
@@ -148,19 +149,21 @@ export interface LiveBindingCoordinator {
 	openUndecided?(noteId: string, editor: UndecidedEditor): () => void;
 	/** `SyncEngine.keepFileEdit`: asked before the doc's text may replace the
 	 *  editor's, and so the file's. */
-	keepFileEdit?(noteId: string): Promise<string | null | false>;
+	keepFileEdit?(noteId: string, viewId: string): Promise<string | null | false>;
 	/** `SyncEngine.editorSettled`: an editor that asked is live now, or gone. */
-	editorSettled?(noteId: string): void;
+	editorSettled?(noteId: string, viewId: string, left?: boolean): void;
+	/** `SyncEngine.editorWaits`: a live editor no longer sends what is typed. */
+	editorWaits?(noteId: string, viewId: string): void;
+	/** `SyncEngine.holdText`: keep trying until `text` is in a copy. */
+	holdText?(path: string, text: string): void;
 	/** Run `cb` once if the load gate opens on an empty server state
 	 *  (`ProviderRegistry.onLoadGateOpen`); returns the unsubscribe. */
 	onLoadGateOpen(noteId: string, cb: () => void): () => void;
 	/** Base for the load gate's reconcile (`SyncEngine.loadMergeBase`). */
 	loadMergeBase(path: string, noteId: string): Promise<string | null>;
-	/** Write `text` to a conflict copy beside `path`; false on failure. */
-	keepConflictCopy(path: string, text: string): Promise<boolean>;
-	/** Last resort when the copy failed and the editor is gone: write `text`
-	 *  back over the note on disk so it syncs as a local edit. */
-	restoreLocalText(path: string, text: string): Promise<void>;
+	/** Write `text` to a conflict copy beside `path`; false on failure. `own`: the
+	 *  one this editor has, to be brought up to date. */
+	keepConflictCopy(path: string, text: string, own?: OwnCopy): Promise<boolean>;
 	/** Viewer refcount: while bound, remote merges paint the editor instead of
 	 *  writing disk directly (the editor owns the file). */
 	onBind(path: string, viewId: string): void;
@@ -218,7 +221,7 @@ function hasUserEdit(u: ViewUpdate): boolean {
 	return u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete"));
 }
 
-export class LiveBindingValue implements PluginValue {
+export class LiveBindingValue implements PluginValue, Pane {
 	private readonly viewId = `lb-${viewSeq++}`;
 	private editor: EditorView;
 	private path: string | null = null;
@@ -276,6 +279,10 @@ export class LiveBindingValue implements PluginValue {
 	 *  here would hide the file's own edit from it. */
 	private fileEdit: Promise<string | null | false> | null = null;
 	private keepFileTimer: number | null = null;
+	/** Ready to bind, but another pane of the note waits for its copy (`NoteHold`). */
+	private standsBy = false;
+	/** Stops the wait for a conflict copy (`keepBoth`); null when there is none. */
+	private copyStop: (() => void) | null = null;
 	/** Periodic drift-check timer (self-heal backstop); null when not scheduled. */
 	private driftTimer: number | null = null;
 	/** The bound doc may hold a CR (see the header): paint and forward through
@@ -359,6 +366,8 @@ export class LiveBindingValue implements PluginValue {
 			// user edits count — Obsidian's programmatic file load is not a user event.
 			if (hasUserEdit(u)) {
 				this.dirtySinceAttach = true;
+			} else if (this.ytext && this.dirtySinceAttach && NoteHold.of(this.ytext).held) {
+				this.onTypingReplaced(u.startState.doc.toString(), u.state.doc.toString());
 			} else if (!this.dirtySinceAttach) {
 				// Obsidian's programmatic file load lands here (it is not a user event),
 				// often AFTER the ViewPlugin was constructed against an empty editor.
@@ -486,9 +495,10 @@ export class LiveBindingValue implements PluginValue {
 		this.noteId = noteId;
 		this.gen = coordinator.generation?.(noteId) ?? 0;
 		this.ytext = text;
+		NoteHold.of(text).join(this);
 		coordinator.enroll(noteId);
 		coordinator.onBind(path, this.viewId);
-		this.fileEdit = coordinator.keepFileEdit?.(noteId) ?? null;
+		this.fileEdit = coordinator.keepFileEdit?.(noteId, this.viewId) ?? null;
 		void ready.then(() => this.onReady(noteId, text));
 	}
 
@@ -525,7 +535,7 @@ export class LiveBindingValue implements PluginValue {
 			if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
 			if (file === false) {
 				this.keepFileTimer = window.setTimeout(() => {
-					const again = this.boundCoordinator?.keepFileEdit?.(noteId);
+					const again = this.boundCoordinator?.keepFileEdit?.(noteId, this.viewId);
 					if (again) this.keepFileEdit(noteId, text, again);
 				}, DRIFT_CHECK_MS);
 				return;
@@ -543,10 +553,54 @@ export class LiveBindingValue implements PluginValue {
 	/** Doc and editor both hold this note's text now: bind them, or wait while
 	 *  the engine has two texts of it to store first. */
 	private bindLoaded(noteId: string, text: Y.Text): void {
+		if (this.mustStandBy(text)) return;
 		const shown = this.editor.state.doc.toString();
 		if (this.boundCoordinator?.isLoadUndecided?.(noteId)) this.waitUndecided(noteId, text);
 		else if (this.boundCoordinator?.holdsUnrecorded?.(noteId, shown)) this.resolveLoaded(text);
 		else this.reconcileAndGoLive(text);
+	}
+
+	/** While this note is held, another pane's save was loaded over what was typed
+	 *  here. This editor was the only place that had it. */
+	private onTypingReplaced(typed: string, now: string): void {
+		if (this.path && !holdsAllOf(now, typed))
+			this.boundCoordinator?.holdText?.(this.path, typed);
+		this.dirtySinceAttach = false;
+		this.preEditText = now;
+	}
+
+	/** `NoteHold`: what is typed from here on is merged from the text there is now,
+	 *  which the doc has. */
+	standBack(): void {
+		if (!this.ready || !this.ytext || !this.noteId) return;
+		if (this.observer) this.ytext.unobserve(this.observer);
+		this.observer = null;
+		if (this.driftTimer !== null) window.clearTimeout(this.driftTimer);
+		this.driftTimer = null;
+		this.ready = false;
+		this.standsBy = true;
+		this.dirtySinceAttach = false;
+		this.preEditText = this.editor.state.doc.toString();
+		this.boundCoordinator?.editorWaits?.(this.noteId, this.viewId);
+	}
+
+	resume(): void {
+		const text = this.ytext;
+		const noteId = this.noteId;
+		if (!text || !noteId || !this.standsBy) return;
+		// Not here: this can run inside an update of the other pane.
+		queueMicrotask(() => {
+			if (this.destroyed || this.ytext !== text || !this.standsBy) return;
+			if (NoteHold.of(text).held) return; // resumed again after that
+			this.standsBy = false;
+			this.bindLoaded(noteId, text);
+		});
+	}
+
+	/** Must this editor stand by while another pane's text is being copied? */
+	private mustStandBy(text: Y.Text): boolean {
+		this.standsBy = NoteHold.of(text).held;
+		return this.standsBy;
 	}
 
 	/** Not live until the engine has stored both texts, however long that takes. */
@@ -606,7 +660,7 @@ export class LiveBindingValue implements PluginValue {
 			this.deferSeed(text, gated);
 			return;
 		}
-		if (action.kind === "conflict") this.keepBoth(text, fullText, docText, prefix);
+		if (action.kind === "conflict") this.keepBoth(text);
 		else this.applyAndGoLive(text, action, prefix);
 	}
 
@@ -616,6 +670,7 @@ export class LiveBindingValue implements PluginValue {
 		action: Exclude<ReconcileAction, { kind: "defer" | "conflict" }>,
 		prefix: number,
 	): void {
+		if (this.mustStandBy(text)) return;
 		// NOTE: everything below runs BEFORE goLive(), so neither echo guard is live
 		// yet — the observer is unregistered and `ready` is still false, which is what
 		// actually stops these writes from being re-forwarded or re-painted. Keep
@@ -741,38 +796,46 @@ export class LiveBindingValue implements PluginValue {
 				const baseBody =
 					lfBase === null ? null : lfBase.slice(frontmatterPrefixLen(lfBase));
 				const action = decideLoadedReconcile(editorText, docText, baseBody);
-				if (action.kind === "conflict") this.keepBoth(text, fullText, docText, prefix);
+				if (action.kind === "conflict") this.keepBoth(text);
 				else this.applyAndGoLive(text, action, prefix);
 			});
 	}
 
-	/** One conflict: the note takes the doc's text now, with no await in between so
-	 *  no keystroke can land unseen, and the editor's text goes to a copy. If the
-	 *  copy cannot be written, the editor's text wins (as an edit, so it syncs) and
-	 *  the doc's leaves the note where they overlap; the failed copy is reported. */
-	private keepBoth(text: Y.Text, fullText: string, docText: string, prefix: number): void {
+	/** One conflict: the editor's text goes to a copy, then the note takes the
+	 *  doc's. Not live until the copy is written, however long that takes (#895):
+	 *  until then the doc and the editor each hold the one copy of their text. */
+	private keepBoth(text: Y.Text): void {
 		const c = this.boundCoordinator;
 		const path = this.path;
-		const editorText = fullText.slice(prefix);
-		const adopt = textDiffToChangeSpec(editorText, docText);
-		this.applyAndGoLive(text, { kind: "adopt", changes: adopt }, prefix);
 		if (!c || !path) return; // set for as long as a doc is bound
-		void c.keepConflictCopy(path, fullText).then((kept) => {
-			if (kept) return;
-			// Editor closed meanwhile: its text has no other home but disk.
-			if (this.destroyed || this.ytext !== text)
-				return void c.restoreLocalText(path, fullText);
-			const now = this.editor.state.doc.toString();
-			const p = frontmatterPrefixLen(now);
-			const merged = merge3(docText, now.slice(p), editorText);
-			const target = merged.clean ? merged.text : editorText;
-			this.editor.dispatch({
-				changes: shiftChanges(textDiffToChangeSpec(now.slice(p), target), now.slice(0, p)),
-			});
+		const own: OwnCopy = { path: null, text: "" };
+		const body = (shown: string) => shown.slice(frontmatterPrefixLen(shown));
+		let waits = true;
+		const editor: WaitingEditor = {
+			read: () => (waits ? this.editor.state.doc.toString() : null),
+			same: (shown) => body(shown) === toLf(text.toJSON()),
+			keep: (shown) => c.keepConflictCopy(path, shown, own),
+			show: (shown) => {
+				this.copyStop = null;
+				NoteHold.of(text).done(this);
+				const changes = textDiffToChangeSpec(body(shown), toLf(text.toJSON()));
+				const prefix = frontmatterPrefixLen(shown);
+				this.applyAndGoLive(text, { kind: "adopt", changes }, prefix);
+			},
+		};
+		NoteHold.of(text).wait(this);
+		const stop = retryUntilKept(async () => {
+			const kept = await keepShownText(editor);
+			return kept === "typing" ? "soon" : kept !== "failed";
 		});
+		this.copyStop = () => {
+			waits = false; // detached, or attached anew
+			stop();
+		};
 	}
 
 	private goLive(text: Y.Text): void {
+		if (this.mustStandBy(text)) return;
 		this.observer = (event, tr) => {
 			if (this.destroyed || tr.origin === this) return;
 			// Y.Text (not Y.XmlText) deltas only ever carry string inserts; the shared
@@ -812,7 +875,8 @@ export class LiveBindingValue implements PluginValue {
 		this.docMayHoldCr = hasCr(text.toJSON());
 		text.observe(this.observer);
 		this.ready = true;
-		if (this.fileEdit && this.noteId) this.boundCoordinator?.editorSettled?.(this.noteId);
+		if (this.fileEdit && this.noteId)
+			this.boundCoordinator?.editorSettled?.(this.noteId, this.viewId);
 		this.scheduleDriftCheck();
 	}
 
@@ -877,6 +941,8 @@ export class LiveBindingValue implements PluginValue {
 		if (this.deferObserver && this.ytext) this.ytext.unobserve(this.deferObserver);
 		if (this.keepFileTimer !== null) window.clearTimeout(this.keepFileTimer);
 		this.keepFileTimer = null;
+		this.copyStop?.();
+		this.copyStop = null;
 		if (this.movedTimer !== null) window.clearTimeout(this.movedTimer);
 		this.movedTimer = null;
 		this.movedId = null;
@@ -893,7 +959,11 @@ export class LiveBindingValue implements PluginValue {
 		// leave the old one's refcount stuck (path forever "bound" -> flush skipped).
 		if (this.path && this.boundCoordinator)
 			this.boundCoordinator.onRelease(this.path, this.viewId);
-		if (asked && this.noteId) this.boundCoordinator?.editorSettled?.(this.noteId);
+		if (asked && this.noteId)
+			this.boundCoordinator?.editorSettled?.(this.noteId, this.viewId, true);
+		// After the engine was told: a pane that resumes may save over the file.
+		if (this.ytext) NoteHold.of(this.ytext).leave(this);
+		this.standsBy = false;
 		this.ytext = null;
 		this.noteId = null;
 		this.ready = false;

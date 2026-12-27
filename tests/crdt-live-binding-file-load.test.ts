@@ -41,7 +41,6 @@ function open(text: Y.Text, data: string | null, held = "") {
 		onLoadGateOpen: () => () => {},
 		loadMergeBase: async () => null,
 		keepConflictCopy: async () => true,
-		restoreLocalText: async () => {},
 	});
 	let binding: LiveBindingValue | null = null;
 	const ed: any = { composing: false };

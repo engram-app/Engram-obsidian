@@ -143,11 +143,11 @@ disk is unchanged since sync):
    diff onto the server lineage.
 3. otherwise exactly ONE conflict copy of the local text; the note takes the
    server's. No base at all is also a conflict (Relay's two-way rule). If the
-   open editor's copy fails it merges its text back as an edit; if the editor
-   closed meanwhile, `restoreLocalText` writes it over the note on disk, or,
-   if the note was deleted meanwhile, into a conflict copy. It never recreates
-   the deleted path: that would be a fresh create that skips the delete's seq
-   fence.
+   open editor's copy cannot be written, the editor stays unbound and tries
+   again (3 s, doubling to 60 s; `keep-shown-text.ts`): neither text is replaced
+   before the copy exists (#895). While it waits its saves are not recorded as
+   synced, per pane (`openingEditors`), so a closed editor's file is merged or
+   copied like any other unsynced edit.
 
 ## Deviations from Relay (each with its reason)
 

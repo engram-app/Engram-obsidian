@@ -70,7 +70,6 @@ function bind(
 			opts.copies?.push(t);
 			return true;
 		},
-		restoreLocalText: async () => {},
 	});
 }
 
