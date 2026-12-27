@@ -10,7 +10,14 @@ const PATH = "dir/a.md";
 const MOVED = "dir/b.md";
 const TEXT = "# Plan\n\nThe meeting is on Monday at the office.\n";
 let runs = 0;
-setDefaultTimeout(30_000); // a try comes every 3 s, and CI is slow
+
+/** The other device's edit is in this device's doc. Loaded before that, the editor
+ *  sends its text and the two merge: no conflict, and no copy to write. */
+const theirsIsHere = (d: any, id: string) =>
+	waitFor(async () => (await d.reg.projectedText(id)).includes("THEIRS"), "their edit", SOON_MS);
+setDefaultTimeout(60_000); // a try comes every 3 s, and CI is slow
+/** Longer than the wait between two tries: on a busy machine the first can miss. */
+const SOON_MS = 12_000;
 
 /** `saved`: Obsidian saves the typing while the copy fails. `closed`: the note is
  *  closed while it fails. `also`: what else happens to it in that time. */
@@ -60,10 +67,9 @@ async function run(o: {
 	pane.type(TEXT.indexOf("The meeting"), "MINE", TEXT.length - 1); // typed over the line
 	server.edit(note, 2, " THEIRS");
 	await d.connect(true);
-	await waitFor(() => server.text(note).includes("THEIRS"), "their edit", 3000);
-	await tick(60);
+	await theirsIsHere(d, note.id);
 	load();
-	await waitFor(() => failed > 0, "the copy fails", 3000);
+	await waitFor(() => failed > 0, "the copy fails", SOON_MS);
 	await tick(60);
 	second?.close();
 	const late = o.split === "opens" ? editors.open(PATH) : null;
@@ -168,8 +174,7 @@ async function conflicted(
 	pane.type(TEXT.indexOf("The meeting"), "MINE", TEXT.length - 1);
 	server.edit(note, 2, " THEIRS");
 	await d.connect(true);
-	await waitFor(() => server.text(note).includes("THEIRS"), "their edit", 3000);
-	await tick(60);
+	await theirsIsHere(d, note.id);
 	load();
 	const copies = () => [...d.disk].filter(([p]) => p !== PATH).map(([, text]) => text);
 	const end = async () => {
@@ -182,7 +187,7 @@ async function conflicted(
 test("a copy write that never ends: tried again, and the note goes live", async () => {
 	let calls = 0;
 	const w = await conflicted((real) => (++calls === 1 ? new Promise(() => {}) : real()));
-	await waitFor(() => calls > 0, "the write that hangs", 3000);
+	await waitFor(() => calls > 0, "the write that hangs", SOON_MS);
 	w.pane.close();
 	const again = w.editors.open(PATH);
 	await waitFor(() => again.isLive(), "the reopened note is live", 15000);
@@ -225,7 +230,7 @@ test("the texts are the same again at the next try: no copy", async () => {
 		failed++;
 		throw new Error("ENOSPC: no space left on device");
 	});
-	await waitFor(() => failed > 0, "the copy fails", 3000);
+	await waitFor(() => failed > 0, "the copy fails", SOON_MS);
 	w.pane.type(0, w.server.text(w.note), w.pane.text().length);
 	failing = false;
 	await waitFor(() => w.pane.isLive(), "live", 15000);
@@ -248,7 +253,7 @@ for (const first of ["typed", "other"] as const)
 					throw new Error("ENOSPC: no space left on device");
 				}, first === "other");
 				const other = w.other ?? w.editors.open(PATH);
-				await waitFor(() => failed > 0, "the copy fails", 3000);
+				await waitFor(() => failed > 0, "the copy fails", SOON_MS);
 				await tick(60);
 				const order = saves === "typed" ? [w.pane, other] : [other, w.pane];
 				for (const p of order) {
