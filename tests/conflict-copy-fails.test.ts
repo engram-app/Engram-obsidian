@@ -18,6 +18,8 @@ async function run(o: {
 	saved: boolean;
 	closed: boolean;
 	typeOn?: boolean;
+	/** The note is open in a second pane, which closes or opens meanwhile. */
+	split?: "closes" | "opens";
 	also?: "renamed" | "deleted";
 }) {
 	const server = makeServer(`copy-fails${++runs}`, { [PATH]: TEXT });
@@ -54,6 +56,7 @@ async function run(o: {
 		return { text, ready: held.then(() => ready) };
 	};
 	const pane = editors.open(PATH);
+	const second = o.split === "closes" ? editors.open(PATH) : null;
 	pane.type(TEXT.indexOf("The meeting"), "MINE", TEXT.length - 1); // typed over the line
 	server.edit(note, 2, " THEIRS");
 	await d.connect(true);
@@ -61,6 +64,9 @@ async function run(o: {
 	await tick(60);
 	load();
 	await waitFor(() => failed > 0, "the copy fails", 3000);
+	await tick(60);
+	second?.close();
+	const late = o.split === "opens" ? editors.open(PATH) : null;
 	await tick(60);
 	if (o.typeOn) pane.type(pane.text().length, "More.\n");
 	if (o.saved) pane.save();
@@ -81,6 +87,7 @@ async function run(o: {
 	await waitFor(done, "both texts on disk", 15000).catch(() => {});
 	await tick(200);
 	if (!o.closed) pane.close();
+	late?.close();
 	await tick(100);
 	const out = {
 		during,
@@ -122,4 +129,103 @@ for (const saved of [false, true]) {
 test("saved, then deleted by another device while the copy fails: the typing is kept", async () => {
 	const out = await run({ saved: true, closed: false, also: "deleted" });
 	expect(out.files + out.trash).toContain("MINE");
+});
+
+for (const split of ["closes", "opens"] as const)
+	for (const closed of [false, true])
+		test(`split, the other pane ${split} while the copy fails, closed ${closed}`, async () => {
+			const out = await run({ saved: true, closed, typeOn: true, split });
+			expect(out.note).toContain("THEIRS");
+			expect(out.files).toContain("THEIRS");
+			expect(out.files).toContain("MINE");
+			expect(out.files).toContain("More.");
+		});
+
+/** One open note in conflict, its copy written by `create`. */
+async function conflicted(create: (real: () => Promise<unknown>) => Promise<unknown>) {
+	const server = makeServer(`copy-slow${++runs}`, { [PATH]: TEXT });
+	const first = await movingDevice(server, () => 1);
+	await tick(60);
+	const d = await first.restart(false);
+	const editors = openEditors(d as any);
+	const note = [...server.notes.values()][0] as Parameters<typeof server.edit>[0];
+	const { create: write } = d.app.vault;
+	d.app.vault.create = (path: string, text: string) =>
+		path === PATH ? write(path, text) : create(() => write(path, text));
+	d.engine.copyLimitMs = 1000;
+	let load!: () => void;
+	const held = new Promise<void>((done) => (load = done));
+	const real = d.reg.residentText.bind(d.reg);
+	d.reg.residentText = (id: string) => {
+		const { text, ready } = real(id);
+		return { text, ready: held.then(() => ready) };
+	};
+	const pane = editors.open(PATH);
+	pane.type(TEXT.indexOf("The meeting"), "MINE", TEXT.length - 1);
+	server.edit(note, 2, " THEIRS");
+	await d.connect(true);
+	await waitFor(() => server.text(note).includes("THEIRS"), "their edit", 3000);
+	await tick(60);
+	load();
+	const copies = () => [...d.disk].filter(([p]) => p !== PATH).map(([, text]) => text);
+	const end = async () => {
+		editors.end();
+		await d.end();
+	};
+	return { server, d, editors, note, pane, copies, end };
+}
+
+test("a copy write that never ends: tried again, and the note goes live", async () => {
+	let calls = 0;
+	const w = await conflicted((real) => (++calls === 1 ? new Promise(() => {}) : real()));
+	await waitFor(() => calls > 0, "the write that hangs", 3000);
+	w.pane.close();
+	const again = w.editors.open(PATH);
+	await waitFor(() => again.isLive(), "the reopened note is live", 15000);
+	const files = () => [...w.d.disk.values()].join("\n");
+	await waitFor(() => files().includes("THEIRS"), "their text in the file", 5000);
+	const now = files();
+	again.close();
+	await w.end();
+	expect(now).toContain("MINE");
+});
+
+test("typed over and over while the copy is written: one copy, with the last text", async () => {
+	const w = await conflicted(async (real) => {
+		await tick(80);
+		return real();
+	});
+	const { process } = w.d.app.vault;
+	w.d.app.vault.process = async (f: any, fn: any) => {
+		if (f.path !== PATH) await tick(80);
+		return process(f, fn);
+	};
+	const from = w.pane.text().length;
+	for (let i = 0; i < 25; i++) {
+		w.pane.type(from, i === 24 ? "Last." : `word${i}`, w.pane.text().length);
+		await tick(20);
+	}
+	await waitFor(() => w.pane.isLive(), "live", 15000);
+	const copies = w.copies();
+	await w.end();
+	expect(copies).toHaveLength(1);
+	expect(copies[0]).toContain("MINE");
+	expect(copies[0]).toContain("Last.");
+});
+
+test("the texts are the same again at the next try: no copy", async () => {
+	let failing = true;
+	let failed = 0;
+	const w = await conflicted(async (real) => {
+		if (!failing) return real();
+		failed++;
+		throw new Error("ENOSPC: no space left on device");
+	});
+	await waitFor(() => failed > 0, "the copy fails", 3000);
+	w.pane.type(0, w.server.text(w.note), w.pane.text().length);
+	failing = false;
+	await waitFor(() => w.pane.isLive(), "live", 15000);
+	const copies = w.copies();
+	await w.end();
+	expect(copies).toEqual([]);
 });

@@ -32,9 +32,12 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 		isLoadUndecided: (id: string) => d.engine.isLoadUndecided(id),
 		holdsUnrecorded: (id: string, shown: string) => d.engine.holdsUnrecorded(id, shown),
 		openUndecided: (id: string, e: any) => d.engine.openUndecided(id, e),
-		keepFileEdit: (id: string) => d.engine.keepFileEdit?.(id) ?? Promise.resolve(null),
-		editorSettled: (id: string) => d.engine.editorSettled?.(id),
-		keepConflictCopy: (p: string, text: string) => d.engine.keepConflictCopy(p, text),
+		keepFileEdit: (id: string, view: string) =>
+			d.engine.keepFileEdit?.(id, view) ?? Promise.resolve(null),
+		editorSettled: (id: string, view: string, left?: boolean) =>
+			d.engine.editorSettled?.(id, view, left),
+		keepConflictCopy: (p: string, text: string, own: any) =>
+			d.engine.keepConflictCopy(p, text, undefined, undefined, own),
 	} as any);
 	(views as any).loadLimitMs = opts.limitMs;
 	(views as any).requestSaveForBoundPath = (p: string) =>

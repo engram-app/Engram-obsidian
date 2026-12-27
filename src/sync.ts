@@ -39,6 +39,12 @@ import {
 } from "./crdt/frontmatter-codec";
 import { mergeSure } from "./crdt/lca-merge";
 import { toLf } from "./crdt/line-endings";
+import {
+	HELD_TEXT_ROUNDS,
+	keepShownText,
+	type OwnCopy,
+	retryUntilKept,
+} from "./crdt/live/keep-shown-text";
 import { holdsAllOf, holdsInOnePiece } from "./crdt/live/live-binding-decisions";
 import type { NoteIdMap } from "./crdt/note-id-map";
 import type { ProviderRegistry } from "./crdt/provider-registry";
@@ -577,9 +583,6 @@ interface LoadResolution {
 const sameBytes = (a: string, b: string): boolean =>
 	a === b || a.replace(/^\uFEFF/, "") === b.replace(/^\uFEFF/, "");
 const EMPTY_CANVAS = '{"nodes":[],"edges":[]}';
-/** How often the load interlock looks again when the file changes under it. */
-const HELD_TEXT_ROUNDS = 5;
-
 /** Copies made of one held text before the note waits instead: another plugin
  *  that rewrites every new file would get one more on every try. */
 const MAX_COPIES_PER_TEXT = 2;
@@ -3311,8 +3314,8 @@ export class SyncEngine {
 		const disk = file ? await this.app.vault.cachedRead(file) : null;
 		/** The file's text, once an editor's copy holds all of it. */
 		let handled: string | null = null;
-		for (const editor of [...(this.undecidedEditors.get(noteId) ?? [])]) {
-			const shown = await this.keepEditorText(normalized, noteId, editor);
+		for (const [editor, own] of [...(this.undecidedEditors.get(noteId) ?? [])]) {
+			const shown = await this.keepEditorText(normalized, noteId, editor, own);
 			if (shown === false) return false;
 			if (shown !== null && disk !== null && holdsAllOf(toLf(shown), toLf(disk)))
 				handled = disk;
@@ -3333,44 +3336,45 @@ export class SyncEngine {
 		normalized: string,
 		noteId: string,
 		editor: UndecidedEditor,
+		own: OwnCopy,
 	): Promise<string | null | false> {
-		for (let round = 0; round < HELD_TEXT_ROUNDS; round++) {
-			const shown = editor.read();
-			const server = this.crdt?.residentProjection(noteId);
-			if (shown === null || server === undefined) return null;
-			const same = shown.trim() === "" || sameNoteText(server, shown);
-			if (!same) {
-				try {
-					await this.keepHeldText(normalized, shown);
-				} catch (e) {
-					this.reportCopyFailed(normalized, e);
-					return false;
-				}
-				if (editor.read() !== shown) continue; // typed meanwhile
-			}
-			this.closeUndecided(noteId, editor);
-			const now = this.crdt?.residentProjection(noteId) ?? server;
-			editor.show(flushTarget(now, shown).onDisk);
-			return shown;
-		}
-		return false; // typing all the time: the next save tries again
+		let last = this.crdt?.residentProjection(noteId);
+		if (last === undefined) return null;
+		const server = () => (last = this.crdt?.residentProjection(noteId) ?? last ?? "");
+		const kept = await keepShownText({
+			read: () => editor.read(),
+			same: (shown) => shown.trim() === "" || sameNoteText(server(), shown),
+			keep: (shown) => this.keepConflictCopy(normalized, shown, undefined, undefined, own),
+			show: (shown) => {
+				this.closeUndecided(noteId, editor);
+				editor.show(flushTarget(server(), shown).onDisk);
+			},
+		});
+		if (kept === "gone") return null;
+		return typeof kept === "string" ? false : kept.shown;
 	}
 
 	/** Editors open on an undecided note, not bound yet. */
 	private readonly undecidedEditors = this.track(
 		["vault", "destroy"],
-		new Map<string, Set<UndecidedEditor>>(),
+		new Map<string, Map<UndecidedEditor, OwnCopy>>(),
 	);
 
 	/** An editor opened an undecided note: it binds when the note is settled
 	 *  (`UndecidedEditor.show`). Returns how to withdraw it. */
 	openUndecided(noteId: string, editor: UndecidedEditor): () => void {
-		const open = this.undecidedEditors.get(noteId) ?? new Set();
-		this.undecidedEditors.set(noteId, open.add(editor));
-		void this.settleUndecided(noteId).catch((e) =>
-			rlog().warn("crdt", `undecided note not settled on open: ${errMsg(e)}`),
+		const open = this.undecidedEditors.get(noteId) ?? new Map<UndecidedEditor, OwnCopy>();
+		this.undecidedEditors.set(noteId, open.set(editor, { path: null, text: "" }));
+		const stop = retryUntilKept(() =>
+			this.settleUndecided(noteId).catch((e) => {
+				rlog().warn("crdt", `undecided note not settled on open: ${errMsg(e)}`);
+				return false;
+			}),
 		);
-		return () => this.closeUndecided(noteId, editor);
+		return () => {
+			stop();
+			this.closeUndecided(noteId, editor);
+		};
 	}
 
 	private closeUndecided(noteId: string, editor: UndecidedEditor): void {
@@ -4214,12 +4218,14 @@ export class SyncEngine {
 	 *  saves over the file. Put an edit that is only in the file into the doc
 	 *  first, or into a copy. Returns the file's text when there was one, null
 	 *  when there was none, false when it could not be kept: do not bind yet. */
-	keepFileEdit(noteId: string): Promise<string | null | false> {
+	keepFileEdit(noteId: string, viewId: string): Promise<string | null | false> {
 		const run = withTimeout(this.keepFileEditNow(noteId), DISK_LIMIT_MS).catch((e) => {
 			rlog().warn("crdt", `file edit not kept on open: ${errMsg(e)}`);
 			return false as const;
 		});
-		if (!this.openingEditors.has(noteId)) this.openingEditors.set(noteId, false);
+		const opening = this.openingEditors.get(noteId) ?? { views: new Set(), saved: false };
+		opening.views.add(viewId);
+		this.openingEditors.set(noteId, opening);
 		const asks = this.fileEditAsks.get(noteId) ?? { running: 0, saved: false };
 		asks.running++;
 		this.fileEditAsks.set(noteId, asks);
@@ -4231,10 +4237,14 @@ export class SyncEngine {
 		return run;
 	}
 
-	/** Notes with an editor that has asked `keepFileEdit` and does not send what is
-	 *  typed yet. True: the file was saved meanwhile. That text is not in the doc,
-	 *  so it may not be recorded as synced. */
-	private readonly openingEditors = this.track(["vault", "destroy"], new Map<string, boolean>());
+	/** Notes with editors that have asked `keepFileEdit` and do not send what is
+	 *  typed yet: each pane counts, one going live says nothing of the others.
+	 *  `saved`: the file was saved meanwhile. That text may not be in the doc, so it
+	 *  may not be recorded as synced. */
+	private readonly openingEditors = this.track(
+		["vault", "destroy"],
+		new Map<string, { views: Set<string>; saved: boolean }>(),
+	);
 
 	/** Asks of `keepFileEdit` that still run. One goes on when its editor is gone (a
 	 *  rename binds a new one): a save recorded then would clear the base it merges
@@ -4244,12 +4254,50 @@ export class SyncEngine {
 		new Map<string, { running: number; saved: boolean }>(),
 	);
 
-	/** Such an editor sends its text to the doc now, or is gone. */
-	editorSettled(noteId: string): void {
-		const saved = this.openingEditors.get(noteId);
-		this.openingEditors.delete(noteId);
-		if (saved) this.lookAgain(noteId);
+	/** Such an editor sends its text to the doc now, or is gone (`left`). */
+	editorSettled(noteId: string, viewId: string, left = false): void {
+		const opening = this.openingEditors.get(noteId);
+		if (!opening?.views.delete(viewId)) return;
+		const last = opening.views.size === 0;
+		if (last) this.openingEditors.delete(noteId);
+		if (!opening.saved) return;
+		const path = this.noteIdMap?.pathForId(noteId);
+		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
+		if (left && file && this.isLiveBound(file.path))
+			void this.keepSavedText(file, noteId).then(() => last && this.lookAgain(noteId));
+		else if (last) this.lookAgain(noteId);
 	}
+
+	/** The file's text, saved by a pane that waited, while another pane of the note
+	 *  is open: that one saves the doc's text over it any time. Held here until it
+	 *  is in the doc or a copy. */
+	private async keepSavedText(file: TFile, noteId: string): Promise<void> {
+		const text = await withTimeout(this.app.vault.cachedRead(file), DISK_LIMIT_MS).catch(
+			() => null,
+		);
+		if (text === null) return;
+		const kept = await withTimeout(this.keepFileEditNow(noteId), DISK_LIMIT_MS).catch(
+			() => false as const,
+		);
+		if (kept !== false) return;
+		await new Promise<void>((done) => {
+			const key = {};
+			const stop = retryUntilKept(async () => {
+				if (!(await this.keepConflictCopy(file.path, text))) return false;
+				this.savedTexts.delete(key);
+				done();
+				return true;
+			});
+			this.savedTexts.set(key, stop);
+		});
+	}
+
+	/** Stops of the retries in `keepSavedText`. */
+	private readonly savedTexts = this.track(
+		["vault", "destroy"],
+		new Map<object, () => void>(),
+		(stop) => stop(),
+	);
 
 	/** A save of this note's file was seen, and left alone. */
 	private lookAgain(noteId: string): void {
@@ -4674,7 +4722,8 @@ export class SyncEngine {
 				const noteId = this.noteIdMap?.get(normalizePath(file.path));
 				if (!noteId) return false;
 				const asks = this.fileEditAsks.get(noteId);
-				if (this.openingEditors.has(noteId)) this.openingEditors.set(noteId, true);
+				const editors = this.openingEditors.get(noteId);
+				if (editors) editors.saved = true;
 				else if (asks) asks.saved = true;
 				else return false;
 				return true;
@@ -5178,20 +5227,21 @@ export class SyncEngine {
 		new Map<string, { text: string; copy: Promise<string>; made: number }>(),
 	);
 
+	/** Tests shorten it. */
+	private copyLimitMs = DISK_LIMIT_MS;
+
 	/** One copy per text: the earlier one while it holds all of `disk`, also with
 	 *  something added around it. The same text with more typed into it goes into
 	 *  that copy when nobody touched it. A copy that was renamed or deleted, or
 	 *  lacks the text, is not ours any more: a new one is made, at most
 	 *  `MAX_COPIES_PER_TEXT` for one text. After that this throws and the note
-	 *  waits, unwritten, until its text changes or the app restarts. */
-	private keepHeldText(normalized: string, disk: string): Promise<string> {
+	 *  waits, unwritten, until its text changes or the app restarts.
+	 *  `own`: the copy an open editor has already, which takes its newer text also
+	 *  when that has less in it. A write that never ends counts as failed. */
+	private keepHeldText(normalized: string, disk: string, own?: OwnCopy): Promise<string> {
 		const before = this.heldCopies.get(normalized);
 		const held = { text: disk, copy: Promise.resolve(""), made: 0 };
-		held.copy = (async () => {
-			const prior = await before?.copy.then(
-				(path) => ({ path, text: before.text }),
-				() => null,
-			);
+		const keep = async (prior: { path: string; text: string } | null): Promise<string> => {
 			if (before?.text === disk) held.made = before.made;
 			if (prior?.text === disk && (await this.copyHolds(prior.path, disk))) return prior.path;
 			const grown = prior && prior.text !== disk && holdsAllOf(toLf(disk), toLf(prior.text));
@@ -5200,13 +5250,20 @@ export class SyncEngine {
 			if (saved !== null) return saved;
 			if (held.made >= MAX_COPIES_PER_TEXT)
 				throw new Error("another app keeps changing the copies of this note");
-			const path = await this.writeDriftConflictCopy(
-				normalized,
-				disk,
-				grown ? prior : undefined,
-			);
+			const mine = own?.path ? { path: own.path, text: own.text } : null;
+			const into = mine ?? (grown ? prior : undefined);
+			const path = await this.writeDriftConflictCopy(normalized, disk, into);
 			held.made++;
+			// One it only added to may be older than this editor.
+			if (own && (mine || path !== into?.path)) Object.assign(own, { path, text: disk });
 			return path;
+		};
+		held.copy = (async () => {
+			const prior = await before?.copy.then(
+				(path) => ({ path, text: before.text }),
+				() => null,
+			);
+			return withTimeout(keep(prior ?? null), this.copyLimitMs);
 		})();
 		this.heldCopies.set(normalized, held);
 		// The next write retries, from the copy there was: forgotten, a copy that
@@ -5453,18 +5510,20 @@ export class SyncEngine {
 	/** Keep `text` beside `path` as a conflict copy (the keep-both of the
 	 *  load gate's open editor, or of a disk edit no merge can take), once: typing
 	 *  on in it goes into the same copy. False when it is kept nowhere.
-	 *  `heldAt`: the file that holds the text, when that is not `path`. */
+	 *  `heldAt`: the file that holds the text, when that is not `path`.
+	 *  `own`: the copy an open editor has already (`keepHeldText`). */
 	async keepConflictCopy(
 		path: string,
 		text: string,
 		why = "open editor diverged from the loaded doc",
 		heldAt = path,
+		own?: OwnCopy,
 	): Promise<boolean> {
 		const normalized = normalizePath(path);
 		return this.keepBoth(
 			normalized,
 			why,
-			() => this.keepHeldText(normalized, text),
+			() => this.keepHeldText(normalized, text, own),
 			normalizePath(heldAt),
 		);
 	}

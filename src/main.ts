@@ -3382,12 +3382,19 @@ export default class EngramSyncPlugin extends Plugin {
 								this.syncEngine.holdsUnrecorded(id, shown),
 							openUndecided: (id, editor) =>
 								this.syncEngine.openUndecided(id, editor),
-							keepFileEdit: (id) => this.syncEngine.keepFileEdit(id),
-							editorSettled: (id) => this.syncEngine.editorSettled(id),
+							keepFileEdit: (id, view) => this.syncEngine.keepFileEdit(id, view),
+							editorSettled: (id, view, left) =>
+								this.syncEngine.editorSettled(id, view, left),
 							loadMergeBase: (path, server) =>
 								this.syncEngine.loadMergeBase(path, server),
-							keepConflictCopy: (path, text) =>
-								this.syncEngine.keepConflictCopy(path, text),
+							keepConflictCopy: (path, text, own) =>
+								this.syncEngine.keepConflictCopy(
+									path,
+									text,
+									undefined,
+									undefined,
+									own,
+								),
 							onReleaseError: (path, err) =>
 								rlog().warn(
 									"crdt",

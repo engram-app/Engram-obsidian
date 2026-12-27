@@ -49,6 +49,7 @@ import {
 	type YDeltaEntry,
 	yDeltaToChangeSpec,
 } from "./cm-yjs-bridge";
+import { keepShownText, type OwnCopy, retryUntilKept, type WaitingEditor } from "./keep-shown-text";
 import {
 	classifyEditSpan,
 	decideLoadedReconcile,
@@ -64,7 +65,6 @@ import {
 /** Interval for the drift backstop. */
 const DRIFT_CHECK_MS = 3000;
 /** The longest wait between two tries to write a conflict copy. */
-const COPY_RETRY_MAX_MS = 60_000;
 
 /** How often an editor of a renamed note asks whether the id map has followed. */
 const ID_FOLLOWS_MS = 50;
@@ -149,16 +149,17 @@ export interface LiveBindingCoordinator {
 	openUndecided?(noteId: string, editor: UndecidedEditor): () => void;
 	/** `SyncEngine.keepFileEdit`: asked before the doc's text may replace the
 	 *  editor's, and so the file's. */
-	keepFileEdit?(noteId: string): Promise<string | null | false>;
+	keepFileEdit?(noteId: string, viewId: string): Promise<string | null | false>;
 	/** `SyncEngine.editorSettled`: an editor that asked is live now, or gone. */
-	editorSettled?(noteId: string): void;
+	editorSettled?(noteId: string, viewId: string, left?: boolean): void;
 	/** Run `cb` once if the load gate opens on an empty server state
 	 *  (`ProviderRegistry.onLoadGateOpen`); returns the unsubscribe. */
 	onLoadGateOpen(noteId: string, cb: () => void): () => void;
 	/** Base for the load gate's reconcile (`SyncEngine.loadMergeBase`). */
 	loadMergeBase(path: string, noteId: string): Promise<string | null>;
-	/** Write `text` to a conflict copy beside `path`; false on failure. */
-	keepConflictCopy(path: string, text: string): Promise<boolean>;
+	/** Write `text` to a conflict copy beside `path`; false on failure. `own`: the
+	 *  one this editor has, to be brought up to date. */
+	keepConflictCopy(path: string, text: string, own?: OwnCopy): Promise<boolean>;
 	/** Viewer refcount: while bound, remote merges paint the editor instead of
 	 *  writing disk directly (the editor owns the file). */
 	onBind(path: string, viewId: string): void;
@@ -274,9 +275,8 @@ export class LiveBindingValue implements PluginValue {
 	 *  here would hide the file's own edit from it. */
 	private fileEdit: Promise<string | null | false> | null = null;
 	private keepFileTimer: number | null = null;
-	/** The conflict copy being written (`keepBoth`); null when none is. */
-	private copyAsk: object | null = null;
-	private copyTimer: number | null = null;
+	/** Stops the wait for a conflict copy (`keepBoth`); null when there is none. */
+	private copyStop: (() => void) | null = null;
 	/** Periodic drift-check timer (self-heal backstop); null when not scheduled. */
 	private driftTimer: number | null = null;
 	/** The bound doc may hold a CR (see the header): paint and forward through
@@ -489,7 +489,7 @@ export class LiveBindingValue implements PluginValue {
 		this.ytext = text;
 		coordinator.enroll(noteId);
 		coordinator.onBind(path, this.viewId);
-		this.fileEdit = coordinator.keepFileEdit?.(noteId) ?? null;
+		this.fileEdit = coordinator.keepFileEdit?.(noteId, this.viewId) ?? null;
 		void ready.then(() => this.onReady(noteId, text));
 	}
 
@@ -526,7 +526,7 @@ export class LiveBindingValue implements PluginValue {
 			if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
 			if (file === false) {
 				this.keepFileTimer = window.setTimeout(() => {
-					const again = this.boundCoordinator?.keepFileEdit?.(noteId);
+					const again = this.boundCoordinator?.keepFileEdit?.(noteId, this.viewId);
 					if (again) this.keepFileEdit(noteId, text, again);
 				}, DRIFT_CHECK_MS);
 				return;
@@ -750,27 +750,32 @@ export class LiveBindingValue implements PluginValue {
 	/** One conflict: the editor's text goes to a copy, then the note takes the
 	 *  doc's. Not live until the copy is written, however long that takes (#895):
 	 *  until then the doc and the editor each hold the one copy of their text. */
-	private keepBoth(text: Y.Text, retryMs = DRIFT_CHECK_MS): void {
+	private keepBoth(text: Y.Text): void {
 		const c = this.boundCoordinator;
 		const path = this.path;
 		if (!c || !path) return; // set for as long as a doc is bound
-		const shown = this.editor.state.doc.toString();
-		const ask = {};
-		this.copyAsk = ask;
-		void c.keepConflictCopy(path, shown).then((kept) => {
-			if (this.copyAsk !== ask) return; // detached, or attached anew
-			if (!kept) {
-				const next = Math.min(retryMs * 2, COPY_RETRY_MAX_MS);
-				this.copyTimer = window.setTimeout(() => this.keepBoth(text, next), retryMs);
-				return;
-			}
-			const now = this.editor.state.doc.toString();
-			if (now !== shown) return this.keepBoth(text); // typed on: into the same copy
-			this.copyAsk = null;
-			const prefix = frontmatterPrefixLen(now);
-			const changes = textDiffToChangeSpec(now.slice(prefix), toLf(text.toJSON()));
-			this.applyAndGoLive(text, { kind: "adopt", changes }, prefix);
+		const own: OwnCopy = { path: null, text: "" };
+		const body = (shown: string) => shown.slice(frontmatterPrefixLen(shown));
+		let waits = true;
+		const editor: WaitingEditor = {
+			read: () => (waits ? this.editor.state.doc.toString() : null),
+			same: (shown) => body(shown) === toLf(text.toJSON()),
+			keep: (shown) => c.keepConflictCopy(path, shown, own),
+			show: (shown) => {
+				this.copyStop = null;
+				const changes = textDiffToChangeSpec(body(shown), toLf(text.toJSON()));
+				const prefix = frontmatterPrefixLen(shown);
+				this.applyAndGoLive(text, { kind: "adopt", changes }, prefix);
+			},
+		};
+		const stop = retryUntilKept(async () => {
+			const kept = await keepShownText(editor);
+			return kept === "typing" ? "soon" : kept !== "failed";
 		});
+		this.copyStop = () => {
+			waits = false; // detached, or attached anew
+			stop();
+		};
 	}
 
 	private goLive(text: Y.Text): void {
@@ -813,7 +818,8 @@ export class LiveBindingValue implements PluginValue {
 		this.docMayHoldCr = hasCr(text.toJSON());
 		text.observe(this.observer);
 		this.ready = true;
-		if (this.fileEdit && this.noteId) this.boundCoordinator?.editorSettled?.(this.noteId);
+		if (this.fileEdit && this.noteId)
+			this.boundCoordinator?.editorSettled?.(this.noteId, this.viewId);
 		this.scheduleDriftCheck();
 	}
 
@@ -878,9 +884,8 @@ export class LiveBindingValue implements PluginValue {
 		if (this.deferObserver && this.ytext) this.ytext.unobserve(this.deferObserver);
 		if (this.keepFileTimer !== null) window.clearTimeout(this.keepFileTimer);
 		this.keepFileTimer = null;
-		if (this.copyTimer !== null) window.clearTimeout(this.copyTimer);
-		this.copyTimer = null;
-		this.copyAsk = null;
+		this.copyStop?.();
+		this.copyStop = null;
 		if (this.movedTimer !== null) window.clearTimeout(this.movedTimer);
 		this.movedTimer = null;
 		this.movedId = null;
@@ -897,7 +902,8 @@ export class LiveBindingValue implements PluginValue {
 		// leave the old one's refcount stuck (path forever "bound" -> flush skipped).
 		if (this.path && this.boundCoordinator)
 			this.boundCoordinator.onRelease(this.path, this.viewId);
-		if (asked && this.noteId) this.boundCoordinator?.editorSettled?.(this.noteId);
+		if (asked && this.noteId)
+			this.boundCoordinator?.editorSettled?.(this.noteId, this.viewId, true);
 		this.ytext = null;
 		this.noteId = null;
 		this.ready = false;
