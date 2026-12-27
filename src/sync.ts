@@ -526,6 +526,8 @@ interface WriteTry {
 	 *  rename meanwhile moves the id off the path, and the file with or after it. */
 	id?: string;
 	file?: TFile;
+	/** The note was deleted since this write began (`deletedAtSeq`). */
+	gone?: () => boolean;
 }
 
 /** One write of a note's file: the text now on disk, and the part of it the
@@ -3789,7 +3791,10 @@ export class SyncEngine {
 		/** The note this write is for, asked of the path when not given. */
 		noteId = loadedId ?? this.noteIdMap?.get(normalizePath(path)) ?? undefined,
 	): Promise<string | null> {
-		const tried: WriteTry = { round: 0, expect, id: noteId };
+		const deletedAt = () => (noteId ? this.crdt?.deletedAtSeq?.(noteId) : undefined);
+		const before = deletedAt();
+		const gone = () => deletedAt() !== undefined && deletedAt() !== before;
+		const tried: WriteTry = { round: 0, expect, id: noteId, gone };
 		for (; tried.round < HELD_TEXT_ROUNDS; tried.round++) {
 			const written = await this.tryCrdtWrite(path, content, loadedId, retry, tried);
 			if (written !== undefined) return written;
@@ -3994,6 +3999,9 @@ export class SyncEngine {
 				}
 			}
 		}
+		// Deleted meanwhile: the delete judged the file's text and took its record,
+		// so that text would look unrecorded below and be saved as a false copy.
+		if (tried.gone?.()) return null;
 		// An older file no sync has recorded: save its text before it goes, and
 		// replace only the text that was saved.
 		const old = still ?? onDisk;
@@ -4031,7 +4039,15 @@ export class SyncEngine {
 			// device has never had on disk (it lived only in the Yjs doc). Create
 			// it, or the note stays invisible here although its content is in the
 			// local CRDT doc.
-			const wrote = await this.writeNoteFile(normalized, file, content, ask, mark, still);
+			const wrote = await this.writeNoteFile(
+				normalized,
+				file,
+				content,
+				ask,
+				mark,
+				still,
+				tried.gone,
+			);
 			if (wrote === undefined && resolved !== null && loadedId) {
 				if (resolved.handled !== null && resolved.base !== null)
 					return this.leaveToTyping(normalized, loadedId, resolved.base);
@@ -18265,10 +18281,11 @@ export class SyncEngine {
 		latest?: () => Promise<string | null>,
 		mark?: (text: string) => void,
 		still = "",
+		gone?: () => boolean,
 	): Promise<NoteWrite | null | undefined> {
 		this.assertInboundPath(normalized, "file");
 		if (!(file instanceof TFile)) {
-			return this.createFileWithFolders(normalized, content, latest, mark);
+			return this.createFileWithFolders(normalized, content, latest, mark, gone);
 		}
 		const text = await this.textForWrite(content, latest, mark);
 		const wrote = await this.replaceIfStill(file, still, text);
@@ -18417,12 +18434,15 @@ export class SyncEngine {
 	/** Returns what was written, or null when nothing was: the create race was
 	 *  lost by an empty body, or the file there holds an edit that could not be
 	 *  kept (`replaceKeepingEdits`). `latest`/`mark`: see `textForWrite`; every
-	 *  disk call here (the move, the create, the race fallback) uses it. */
+	 *  disk call here (the move, the create, the race fallback) uses it.
+	 *  `gone`: the note was deleted meanwhile. The delete found no file, or trashed
+	 *  it, so this must not leave one: nothing would ever remove it (#902). */
 	private async createFileWithFolders(
 		normalized: string,
 		content: string,
 		latest?: () => Promise<string | null>,
 		mark?: (text: string) => void,
+		gone: () => boolean = () => false,
 	): Promise<NoteWrite | null> {
 		this.assertInboundPath(normalized, "file");
 		const moved = this.fileMovedByPendingOp(normalized);
@@ -18477,7 +18497,16 @@ export class SyncEngine {
 		if (followed !== undefined) return followed;
 		try {
 			const text = await this.textForWrite(content, latest, mark);
-			await this.app.vault.create(normalized, text);
+			if (gone()) {
+				await this.removeEmptyFolders(normalized);
+				return null;
+			}
+			const made = await this.app.vault.create(normalized, text);
+			if (gone()) {
+				const kept = this.readBeforeDelete(normalized, text);
+				await this.applyRemoteRemoval(made, { kept });
+				return null;
+			}
 			// The load-bearing call. A note received this session is created here
 			// and nowhere else, so without this the registry only ever knows notes
 			// that were on disk at startup -- which is exactly the hole e2e
