@@ -222,6 +222,8 @@ export async function movingDevice(
 	const root = new TFolder("", []);
 	const tree = new Map<string, TFile | TFolder>([["", root]]);
 	const net = { up: !kept };
+	/** Notes the server said it does not have, in answer to a frame. */
+	const notFound: string[] = [];
 	/** False once the app is gone: nothing it had started gets to the disk. */
 	let alive = true;
 	let engine!: SyncEngine;
@@ -409,7 +411,13 @@ export async function movingDevice(
 		sendCrdt: (id: string, b64: string, _gen: number, onStored?: () => void) => {
 			const note = server.notes.get(id);
 			if (!net.up || !alive) return false;
-			if (!note || note.deleted) return true;
+			if (!note || note.deleted) {
+				inOrder(() => {
+					wiring.onCrdtNoteNotFound(id);
+					notFound.push(id);
+				});
+				return true;
+			}
 			for (const out of roomReplies(note.doc, b64))
 				inOrder(() => wiring.onCrdtMessage(id, out, 0));
 			if (onStored) queueMicrotask(onStored);
@@ -564,6 +572,7 @@ export async function movingDevice(
 		editors,
 		file,
 		net,
+		notFound,
 		connect,
 		catchUp,
 		/** Another program's save. `seen`: Obsidian tells the plugin. */

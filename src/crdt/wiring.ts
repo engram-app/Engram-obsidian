@@ -45,6 +45,7 @@ type WiringSyncEngine = Pick<
 			| "isLoadUndecided"
 			| "settleUndecided"
 			| "serverHoldsNote"
+			| "serverTookText"
 			| "editAwaitsServer"
 			| "serverChanged"
 			| "baselineDiffers"
@@ -592,8 +593,10 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 		// already banked as the echo baseline when routeModify consumed it, so a
 		// re-mapped note would still echo-skip its own undelivered bytes forever.
 		// Un-bank first — the reconcile below can re-key the map out from under
-		// the lookup this needs.
-		syncEngine.clearPushedBaselineForId(docId);
+		// the lookup this needs. Not when the server had it all: the frame was a
+		// handshake for a note deleted there meanwhile. Un-banked, the delete that
+		// follows took the server's own text for an unsent edit (plugin #885).
+		if (!syncEngine.serverTookText?.(docId)) syncEngine.clearPushedBaselineForId(docId);
 		// THIS reply — not the announce — is the server stating it has no row for
 		// the id, which is what licenses re-driving the create (#1550). Handled
 		// before the reconcile because that sweep cannot see an orphan at all:
