@@ -148,3 +148,28 @@ test("the user deletes the file before its id follows: the delete is sent", asyn
 	await d.end();
 	expect(sent).toEqual([note.id]);
 });
+
+test("the user renames a file another device's rename is about to move: the user's name stays", async () => {
+	const { server, d } = await device({ "old/a.md": TEXT });
+	const note = [...server.notes.values()][0] as any;
+	const { createFolder } = d.app.vault;
+	let did = false;
+	d.app.vault.createFolder = async (path: string) => {
+		const made = await createFolder(path);
+		if (path === "new" && !did) {
+			did = true; // the id is at new/a.md, the file is about to follow
+			await d.rename("old/a.md", "old/mine.md");
+			await tick(10);
+		}
+		return made;
+	};
+	server.renameNote(note, "new/a.md", true);
+	await waitFor(() => did, "the move has begun", 5000);
+	await tick(200);
+	await d.catchUp();
+	await tick(150);
+	const paths = [...d.disk.keys()];
+	await d.end();
+	expect(paths).toEqual(["old/mine.md"]);
+	expect(alive(server)).toEqual(["old/mine.md"]);
+});

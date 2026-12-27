@@ -1602,7 +1602,7 @@ export class SyncEngine {
 			this.files.mark(src, "remotelyRenamed", ECHO_COOLDOWN_MS);
 			this.files.mark(dest, "remotelyRenamed", ECHO_COOLDOWN_MS);
 			this.assertInboundPath(dest, "file");
-			await this.renameInVault(file, dest);
+			await this.renameInVault(file, src, dest);
 			// The move step: having moved the bytes, move the
 			// bookkeeping that was filed under the old path. Skipping it is not
 			// harmless — the rename echo guard below returns early precisely
@@ -1628,6 +1628,8 @@ export class SyncEngine {
 		} catch (e) {
 			this.files.clearMarker(src, "remotelyRenamed");
 			this.files.clearMarker(dest, "remotelyRenamed");
+			// Moved by someone else meanwhile: nothing is left here.
+			if (normalizePath(file.path) !== src) return true;
 			// Not fatal and not silent: the note still converges through the
 			// create/delete pair, just without keeping its file identity.
 			rlog().warn(
@@ -9942,7 +9944,7 @@ export class SyncEngine {
 			try {
 				if (parent) await this.ensureFolder(parent);
 				this.assertInboundPath(to, "folder");
-				await this.renameInVault(folder, to);
+				await this.renameInVault(folder, from, to);
 				this.recordFolderMove(from, change.seq);
 				rlog().info(
 					"pull",
@@ -12212,7 +12214,7 @@ export class SyncEngine {
 				) {
 					const localFile = this.app.vault.getFileByPath(pushedPath);
 					if (localFile) {
-						await this.renameInVault(localFile, serverPath);
+						await this.renameInVault(localFile, pushedPath, serverPath);
 						new Notice(
 							t('Engram Sync: renamed "{name}" (unsupported characters)', {
 								name: pushedPath.split("/").pop() ?? pushedPath,
@@ -12753,8 +12755,11 @@ export class SyncEngine {
 	}
 
 	/** Every engine rename: `vault.rename`, refusing to move anything into or
-	 *  out of a non-vault path (a file opened from outside the vault). */
-	private async renameInVault(file: TAbstractFile, to: string): Promise<void> {
+	 *  out of a non-vault path (a file opened from outside the vault). `from` is
+	 *  where the caller found it: moved by the user since, it is not ours to move
+	 *  (#865). */
+	private async renameInVault(file: TAbstractFile, from: string, to: string): Promise<void> {
+		if (normalizePath(file.path) !== normalizePath(from)) throw new Error("moved meanwhile");
 		assertVaultPath(file.path, "move");
 		assertVaultPath(to, "move a file to");
 		await this.app.vault.rename(file, to);
@@ -16362,7 +16367,7 @@ export class SyncEngine {
 				this.files.mark(from, "remotelyRenamed", ECHO_COOLDOWN_MS);
 				this.files.mark(to, "remotelyRenamed", ECHO_COOLDOWN_MS);
 				this.assertInboundPath(to, "file");
-				await this.renameInVault(oldFile, to);
+				await this.renameInVault(oldFile, from, to);
 				rlog().info(
 					"pull",
 					`Id-keyed move (true rename): ${noteRef(from)} -> ${noteRef(to)} (id=${id})`,
@@ -16410,7 +16415,9 @@ export class SyncEngine {
 				to = next;
 			} finally {
 				// Moved, or trashed below. Renamed again meanwhile: still on its way.
-				if (noteAt() === target) this.followingFiles.delete(id);
+				// Moved by the user: theirs until the rename event has been handled.
+				const ours = [from, target].includes(normalizePath(oldFile.path));
+				if (ours && noteAt() === target) this.followingFiles.delete(id);
 			}
 		}
 
