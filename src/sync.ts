@@ -4223,9 +4223,7 @@ export class SyncEngine {
 			rlog().warn("crdt", `file edit not kept on open: ${errMsg(e)}`);
 			return false as const;
 		});
-		const opening = this.openingEditors.get(noteId) ?? { views: new Set(), saved: false };
-		opening.views.add(viewId);
-		this.openingEditors.set(noteId, opening);
+		this.editorWaits(noteId, viewId);
 		const asks = this.fileEditAsks.get(noteId) ?? { running: 0, saved: false };
 		asks.running++;
 		this.fileEditAsks.set(noteId, asks);
@@ -4235,6 +4233,13 @@ export class SyncEngine {
 			if (asks.saved) this.lookAgain(noteId);
 		});
 		return run;
+	}
+
+	/** Such an editor, or a live one that waits for another pane's copy. */
+	editorWaits(noteId: string, viewId: string): void {
+		const opening = this.openingEditors.get(noteId) ?? { views: new Set(), saved: false };
+		opening.views.add(viewId);
+		this.openingEditors.set(noteId, opening);
 	}
 
 	/** Notes with editors that have asked `keepFileEdit` and do not send what is
@@ -4279,21 +4284,29 @@ export class SyncEngine {
 		const kept = await withTimeout(this.keepFileEditNow(noteId), DISK_LIMIT_MS).catch(
 			() => false as const,
 		);
-		if (kept !== false) return;
+		// It looked at the file, which may be saved over by now.
+		if (kept !== false && (await this.isKeptElsewhere(noteId, text))) return;
+		await this.holdText(file.path, text);
+	}
+
+	/** `text` is nowhere else: held in memory until it is in a copy beside the note
+	 *  at `path`, wherever that goes. */
+	async holdText(path: string, text: string): Promise<void> {
+		const file = this.app.vault.getFileByPath(normalizePath(path));
 		await new Promise<void>((done) => {
 			const key = {};
 			const stop = retryUntilKept(async () => {
-				if (!(await this.keepConflictCopy(file.path, text))) return false;
-				this.savedTexts.delete(key);
+				if (!(await this.keepConflictCopy(file?.path ?? path, text))) return false;
+				this.heldTexts.delete(key);
 				done();
 				return true;
 			});
-			this.savedTexts.set(key, stop);
+			this.heldTexts.set(key, stop);
 		});
 	}
 
-	/** Stops of the retries in `keepSavedText`. */
-	private readonly savedTexts = this.track(
+	/** Stops of the retries in `holdText`. */
+	private readonly heldTexts = this.track(
 		["vault", "destroy"],
 		new Map<object, () => void>(),
 		(stop) => stop(),

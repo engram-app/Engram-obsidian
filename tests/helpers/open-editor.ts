@@ -36,6 +36,8 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 			d.engine.keepFileEdit?.(id, view) ?? Promise.resolve(null),
 		editorSettled: (id: string, view: string, left?: boolean) =>
 			d.engine.editorSettled?.(id, view, left),
+		editorWaits: (id: string, view: string) => d.engine.editorWaits?.(id, view),
+		holdText: (p: string, text: string) => void d.engine.holdText?.(p, text),
 		keepConflictCopy: (p: string, text: string, own: any) =>
 			d.engine.keepConflictCopy(p, text, undefined, undefined, own),
 	} as any);

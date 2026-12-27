@@ -142,7 +142,10 @@ for (const split of ["closes", "opens"] as const)
 		});
 
 /** One open note in conflict, its copy written by `create`. */
-async function conflicted(create: (real: () => Promise<unknown>) => Promise<unknown>) {
+async function conflicted(
+	create: (real: () => Promise<unknown>) => Promise<unknown>,
+	otherFirst = false,
+) {
 	const server = makeServer(`copy-slow${++runs}`, { [PATH]: TEXT });
 	const first = await movingDevice(server, () => 1);
 	await tick(60);
@@ -160,6 +163,7 @@ async function conflicted(create: (real: () => Promise<unknown>) => Promise<unkn
 		const { text, ready } = real(id);
 		return { text, ready: held.then(() => ready) };
 	};
+	const other = otherFirst ? editors.open(PATH) : null;
 	const pane = editors.open(PATH);
 	pane.type(TEXT.indexOf("The meeting"), "MINE", TEXT.length - 1);
 	server.edit(note, 2, " THEIRS");
@@ -172,7 +176,7 @@ async function conflicted(create: (real: () => Promise<unknown>) => Promise<unkn
 		editors.end();
 		await d.end();
 	};
-	return { server, d, editors, note, pane, copies, end };
+	return { server, d, editors, note, pane, other, copies, end };
 }
 
 test("a copy write that never ends: tried again, and the note goes live", async () => {
@@ -229,3 +233,48 @@ test("the texts are the same again at the next try: no copy", async () => {
 	await w.end();
 	expect(copies).toEqual([]);
 });
+
+/** Two panes stay open while the copy fails, and Obsidian saves both. `first`: the
+ *  pane opened first; `saves`: the one whose save comes first. */
+for (const first of ["typed", "other"] as const)
+	for (const saves of ["typed", "other"] as const)
+		for (const typeOn of [false, true])
+			test(`both panes open: ${first} opened first, ${saves} saves first, typed on ${typeOn}`, async () => {
+				let failing = true;
+				let failed = 0;
+				const w = await conflicted(async (real) => {
+					if (!failing) return real();
+					failed++;
+					throw new Error("ENOSPC: no space left on device");
+				}, first === "other");
+				const other = w.other ?? w.editors.open(PATH);
+				await waitFor(() => failed > 0, "the copy fails", 3000);
+				await tick(60);
+				const order = saves === "typed" ? [w.pane, other] : [other, w.pane];
+				for (const p of order) {
+					p.save();
+					await tick(100);
+				}
+				if (typeOn) {
+					other.type(other.text().length, "More.\n");
+					other.save();
+					await tick(100);
+				}
+				await tick(200);
+				expect(w.server.text(w.note)).toContain("THEIRS");
+				failing = false;
+				await waitFor(() => w.pane.isLive() && other.isLive(), "both live", 15000);
+				await waitFor(() => w.copies().length > 0, "the copy", 15000);
+				await tick(200);
+				w.pane.close();
+				other.close();
+				await tick(100);
+				const files = [...w.d.disk.values()].join("\n");
+				const count = w.d.disk.size;
+				await w.end();
+				expect(w.server.text(w.note)).toContain("THEIRS");
+				expect(files).toContain("THEIRS");
+				expect(files).toContain("MINE");
+				if (typeOn) expect(files).toContain("More.");
+				expect(count).toBeLessThanOrEqual(typeOn ? 3 : 2);
+			});

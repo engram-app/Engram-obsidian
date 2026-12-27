@@ -3385,6 +3385,8 @@ export default class EngramSyncPlugin extends Plugin {
 							keepFileEdit: (id, view) => this.syncEngine.keepFileEdit(id, view),
 							editorSettled: (id, view, left) =>
 								this.syncEngine.editorSettled(id, view, left),
+							editorWaits: (id, view) => this.syncEngine.editorWaits(id, view),
+							holdText: (path, text) => void this.syncEngine.holdText(path, text),
 							loadMergeBase: (path, server) =>
 								this.syncEngine.loadMergeBase(path, server),
 							keepConflictCopy: (path, text, own) =>
