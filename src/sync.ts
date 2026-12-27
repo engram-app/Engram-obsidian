@@ -117,6 +117,7 @@ interface MovedNote {
  *  was restored from disk (checked against the file at its first retry). */
 type StuckRecord = Omit<StuckMove, "from"> & { restored?: boolean };
 
+import { FileArrivals } from "./file-arrivals";
 import { t } from "./i18n";
 import { userErrorMessage } from "./i18n/user-error";
 import { IgnoredFiles } from "./ignored-files";
@@ -3465,6 +3466,8 @@ export class SyncEngine {
 		// The note went on meanwhile: this text is an old one of it, and its file may
 		// have another name (#865).
 		if ((change.seq ?? 0) < (this.feedSeq.get(noteId ?? "") ?? 0)) return;
+		const deletedAt = noteId ? this.crdt?.deletedAtSeq?.(noteId) : undefined;
+		if (deletedAt !== undefined && (change.seq ?? 0) <= deletedAt) return;
 		const at = (noteId && this.noteIdMap?.pathForId(noteId)) || change.path;
 		try {
 			await this.applyChange({ ...change, path: at });
@@ -3802,10 +3805,7 @@ export class SyncEngine {
 		/** The note this write is for, asked of the path when not given. */
 		noteId = loadedId ?? this.noteIdMap?.get(normalizePath(path)) ?? undefined,
 	): Promise<string | null> {
-		const deletedAt = () => (noteId ? this.crdt?.deletedAtSeq?.(noteId) : undefined);
-		const before = deletedAt();
-		const gone = () => deletedAt() !== undefined && deletedAt() !== before;
-		const tried: WriteTry = { round: 0, expect, id: noteId, gone };
+		const tried: WriteTry = { round: 0, expect, id: noteId, gone: this.goneSinceNow(noteId) };
 		for (; tried.round < HELD_TEXT_ROUNDS; tried.round++) {
 			const written = await this.tryCrdtWrite(path, content, loadedId, retry, tried);
 			if (written !== undefined) return written;
@@ -3814,6 +3814,43 @@ export class SyncEngine {
 		// The file stays as it is; its own modify event brings the edit in.
 		rlog().info("crdt", `write skipped: ${noteRef(path)} changed on disk`);
 		return null;
+	}
+
+	/** Asks: was the note deleted since this call? */
+	private goneSinceNow(noteId: string | undefined): () => boolean {
+		const deletedAt = () => (noteId ? this.crdt?.deletedAtSeq?.(noteId) : undefined);
+		const before = deletedAt();
+		return () => deletedAt() !== undefined && deletedAt() !== before;
+	}
+
+	/** The deleted note's file came to `path` after the delete had looked there:
+	 *  take it away. `text` is the part of it that is no edit. Only the file: the
+	 *  delete has dealt with the note, and `path` may be another note's by now. That
+	 *  one waits for this (`FileArrivals`), or has written its text: then it stays. */
+	private takeAwayLate(file: TFile, noteId: string, text: string): Promise<void> {
+		const path = normalizePath(file.path);
+		return this.arrivals.run(path, noteId, async () => {
+			const switched = this.vaultFence();
+			const taken = () => {
+				const holder = this.noteIdMap?.get(path);
+				return (
+					switched() ||
+					this.app.vault.getFileByPath(path) !== file ||
+					(!!holder && holder !== noteId && !!this.syncState.get(path)?.hash)
+				);
+			};
+			if (taken()) return;
+			// Its delete event must not reach the note that has the path now.
+			this.files.mark(path, "renamedAway", ECHO_COOLDOWN_MS);
+			try {
+				await this.applyRemoteRemoval(file, {
+					kept: this.readBeforeDelete(path, text, taken),
+				});
+			} finally {
+				if (this.app.vault.getFileByPath(path) === file)
+					this.files.clearMarker(path, "renamedAway");
+			}
+		});
 	}
 
 	/** One try of `writeCrdtNote`. Undefined: the file held, or got, text the doc
@@ -3844,6 +3881,8 @@ export class SyncEngine {
 			this.writesAfterLeave.add(tried.id);
 			return null;
 		}
+		const lands = (tried.id && this.noteIdMap?.pathForId(tried.id)) || path;
+		await this.arrivals.others(this.inboundLandingPath(lands), tried.id);
 		// The file as first seen, wherever it is now. No file at the caller's path:
 		// the note may have left it since.
 		const where = (): string => {
@@ -4057,7 +4096,7 @@ export class SyncEngine {
 				ask,
 				mark,
 				still,
-				tried.gone,
+				tried,
 			);
 			if (wrote === undefined && resolved !== null && loadedId) {
 				if (resolved.handled !== null && resolved.base !== null)
@@ -5892,6 +5931,8 @@ export class SyncEngine {
 	) {
 		this.replaced = new ReplacedNotes(app.vault, (path) => this.makeFolders(path));
 		this.queue.setActiveVault(() => this.settings.vaultId ?? undefined);
+		this.arrivals = new FileArrivals(this.time);
+		this.moves = new FileArrivals(this.time);
 		this.identityMoves = new KeyedSerial(this.time, STREAM_EVENT_STALL_MS, () =>
 			rlog().warn("pull", `Identity move still running after ${STREAM_EVENT_STALL_MS}ms`),
 		);
@@ -9567,14 +9608,18 @@ export class SyncEngine {
 			)
 				return;
 			let direct: Map<string, { id: string; name: string; path: string }[]> | null = null;
+			let lowest: Map<string, number> | null = null;
 			let heldIn: Map<string, Set<string>> | null = null;
 			let serverPaths: Set<string> | null = null;
 			for (const { row, at } of moves) {
 				const here = this.folderOps.index.pathFor(row.id);
 				// The move's seq fences stale rows naming the old path: the live
 				// event's own, else one from the manifest.
-				const seqFrom = (from: string) =>
-					row.id === live?.id ? live.seq : this.manifestMoveSeq(manifest, from, at);
+				const seqFrom = (from: string) => {
+					if (row.id === live?.id) return live.seq;
+					lowest ??= lowestSeqByFolder(manifest);
+					return this.manifestMoveSeq(manifest, lowest, from, at);
+				};
 				// A folder with OUR op pending: the manifest is the server's state
 				// from before that op, not another writer. Holding it would let its
 				// expiry undo the user's own move; the op's answer settles it.
@@ -9723,15 +9768,13 @@ export class SyncEngine {
 	 *  came there after the move, and its row must not count as older (#865). */
 	private manifestMoveSeq(
 		manifest: ManifestResponse | null | undefined,
+		lowest: Map<string, number>,
 		from: string,
 		to: string,
 	): number | undefined {
-		let seq = manifest?.change_seq;
+		const seq = manifest?.change_seq;
 		if (seq === undefined || from === to) return seq;
-		for (const n of manifest?.notes ?? [])
-			if (n.seq !== undefined && n.seq < seq && normalizePath(n.path).startsWith(`${from}/`))
-				seq = n.seq;
-		return seq;
+		return Math.min(seq, lowest.get(from) ?? seq);
 	}
 
 	/** True while a manifest fetch resolves an unknown folder: the moves it
@@ -15156,6 +15199,10 @@ export class SyncEngine {
 	 *  one note (e2e run 44242969664) each followed the move and each kept a
 	 *  conflict copy. */
 	private readonly identityMoves: KeyedSerial;
+
+	private readonly arrivals: FileArrivals;
+	/** The same for notes a rename moves (`moveIfIdRelocated`). */
+	private readonly moves: FileArrivals;
 	/** Handle a WebSocket stream event (upsert or delete), STRICTLY IN ARRIVAL
 	 *  ORDER — one event's application completes before the next begins.
 	 *
@@ -15415,6 +15462,7 @@ export class SyncEngine {
 			// CRDT-native resolution the old REST-pull defer could not do (the pull
 			// never trashed a note merely absent from the server, so a real remote
 			// delete of a live confirmed note was silently dropped — e2e test_47).
+			if (!isAttachment && !(await this.moveEnded(normalized, event.id))) return;
 			const currentId = this.noteIdMap?.get(normalized) ?? null;
 			const targetId = event.id ?? currentId;
 			// Fence the tombstone at the delete's own seq when the server sends one
@@ -15432,6 +15480,8 @@ export class SyncEngine {
 			const roomId = targetId ?? currentId;
 			const relocatedPath = roomId ? (this.noteIdMap?.pathForId(roomId) ?? null) : null;
 			const relocated = relocatedPath !== null && normalizePath(relocatedPath) !== normalized;
+			// Another note lives here now: the file is its own, not this one's old copy.
+			if (relocated && !isAttachment && currentId && currentId !== roomId) return;
 			if (relocated) {
 				// The id's room now belongs to the NEW path (moveIfIdRelocated
 				// relocated it), so its doc must survive — the new-path upsert
@@ -16041,11 +16091,26 @@ export class SyncEngine {
 		}
 	}
 
-	private async moveIfIdRelocated(
-		id: string,
-		newPath: string,
-		eventTs?: number,
-	): Promise<string> {
+	private moveIfIdRelocated(id: string, newPath: string, eventTs?: number): Promise<string> {
+		const path = normalizePath(newPath);
+		return this.moves.run(path, id, async () => {
+			// Every inbound row comes through here. A deleted note's file that is
+			// still on its way at `path` would read as this note's.
+			await this.arrivals.others(path, id);
+			return this.moveToNewPath(id, newPath, eventTs);
+		});
+	}
+
+	/** A delete of `id` at `path`: its move to there ends first. Before that the note
+	 *  is still at its old path, and the delete reads as that rename's old leg. False
+	 *  when the vault was switched meanwhile. */
+	private async moveEnded(path: string, id: string | null | undefined): Promise<boolean> {
+		const switched = this.vaultFence();
+		await this.moves.own(normalizePath(path), id);
+		return !switched();
+	}
+
+	private async moveToNewPath(id: string, newPath: string, eventTs?: number): Promise<string> {
 		// A refused server path is not followed: the note stays where it is.
 		// Checked before any re-key, since the rename below would be refused
 		// and its copy fallback would trash the old file with nothing written.
@@ -16228,6 +16293,7 @@ export class SyncEngine {
 		// exactly-one-rewriter invariant and double-apply.
 		let from = normalizePath(priorPath);
 		let to = normalizePath(newPath);
+		const gone = this.goneSinceNow(id);
 		const noteAt = () => normalizePath(this.noteIdMap?.pathForId(id) ?? to);
 		while (oldFile && !this.app.vault.getAbstractFileByPath(to)) {
 			const target = to;
@@ -16250,6 +16316,14 @@ export class SyncEngine {
 				// emptied (removeEmptyFolders keeps user-intended empty folders).
 				await this.tidyLeftFolders(from);
 				if (switched()) return;
+				if (gone()) {
+					// The delete found no file at `to` yet. Text the row did not have is
+					// an edit nobody asked about: it goes to a copy.
+					const text = await this.app.vault.read(oldFile);
+					const known = synced.hash !== undefined && fnv1a(text) === synced.hash;
+					await this.takeAwayLate(oldFile, id, known ? text : "");
+					return;
+				}
 				// Renamed again meanwhile: the file is where the note was. Left there it
 				// has no row, and an edit in it would pass for synced text (#868).
 				const next = noteAt();
@@ -16337,13 +16411,14 @@ export class SyncEngine {
 				// flush, which can write the doc's own text instead of this one, or
 				// record this one as synced though the server never got it.
 				let content: string | undefined;
-				const gone = await this.putAwayOldCopy(from, oldFile, note, switched, (text) => {
+				const away = await this.putAwayOldCopy(from, oldFile, note, switched, (text) => {
 					content = text;
 					return this.trashKeeping(oldFile, text, note.path, switched);
 				});
 				if (switched()) return;
+				if (gone()) return; // deleted meanwhile: no file to make anew
 				if (content === undefined) {
-					if (gone) throw new Error("the old file is gone");
+					if (away) throw new Error("the old file is gone");
 					return; // not kept anywhere else: it stays, as a stuck move
 				}
 				// CREATE-ONLY GUARD (final review CRITICAL-1): the cachedRead/
@@ -16503,6 +16578,7 @@ export class SyncEngine {
 		// registry doubles in tests lack them.
 		// A delete op for an id already tombstoned (its file is gone, so
 		// applyChange's teardown will not run) still teaches the real delete seq.
+		if (op.kind === "delete" && !(await this.moveEnded(op.path, op.id))) return false;
 		if (op.kind === "delete" && op.seq !== undefined) this.crdt?.raiseFence?.(op.id, op.seq);
 		const deletedAt = op.kind === "upsert" ? this.crdt?.deletedAtSeq?.(op.id) : undefined;
 		if (deletedAt !== undefined) {
@@ -18329,11 +18405,13 @@ export class SyncEngine {
 		latest?: () => Promise<string | null>,
 		mark?: (text: string) => void,
 		still = "",
-		gone?: () => boolean,
+		tried?: WriteTry,
 	): Promise<NoteWrite | null | undefined> {
 		this.assertInboundPath(normalized, "file");
 		if (!(file instanceof TFile)) {
-			return this.createFileWithFolders(normalized, content, latest, mark, gone);
+			return this.arrivals.run(normalized, tried?.id, () =>
+				this.createFileWithFolders(normalized, content, latest, mark, tried),
+			);
 		}
 		const text = await this.textForWrite(content, latest, mark);
 		const wrote = await this.replaceIfStill(file, still, text);
@@ -18483,15 +18561,16 @@ export class SyncEngine {
 	 *  lost by an empty body, or the file there holds an edit that could not be
 	 *  kept (`replaceKeepingEdits`). `latest`/`mark`: see `textForWrite`; every
 	 *  disk call here (the move, the create, the race fallback) uses it.
-	 *  `gone`: the note was deleted meanwhile. The delete found no file, or trashed
-	 *  it, so this must not leave one: nothing would ever remove it (#902). */
+	 *  `tried.gone`: the note was deleted meanwhile. The delete found no file, or
+	 *  trashed it, so this must not leave one: nothing would ever remove it (#902). */
 	private async createFileWithFolders(
 		normalized: string,
 		content: string,
 		latest?: () => Promise<string | null>,
 		mark?: (text: string) => void,
-		gone: () => boolean = () => false,
+		tried?: Pick<WriteTry, "id" | "gone">,
 	): Promise<NoteWrite | null> {
+		const gone = () => tried?.gone?.() === true;
 		this.assertInboundPath(normalized, "file");
 		const moved = this.fileMovedByPendingOp(normalized);
 		if (moved) {
@@ -18529,6 +18608,10 @@ export class SyncEngine {
 			const moved = this.app.vault.getFileByPath?.(normalized);
 			if (!moved) return undefined;
 			const checked = await this.app.vault.cachedRead(moved);
+			if (gone() && tried?.id) {
+				await this.takeAwayLate(moved, tried.id, content);
+				return null;
+			}
 			const kept = await this.keepUnpushedEditOnMove(
 				cameFrom,
 				normalized,
@@ -18543,6 +18626,7 @@ export class SyncEngine {
 			return { disk: text, synced: text };
 		});
 		if (followed !== undefined) return followed;
+		let late: { file: TFile; text: string } | undefined;
 		try {
 			const text = await this.textForWrite(content, latest, mark);
 			if (gone()) {
@@ -18550,18 +18634,18 @@ export class SyncEngine {
 				return null;
 			}
 			const made = await this.app.vault.create(normalized, text);
-			if (gone()) {
-				const kept = this.readBeforeDelete(normalized, text);
-				await this.applyRemoteRemoval(made, { kept });
-				return null;
+			if (gone()) late = { file: made, text };
+			else {
+				// The load-bearing call. A note received this session is created here
+				// and nowhere else, so without this the registry only ever knows notes
+				// that were on disk at startup -- which is exactly the hole e2e
+				// test_93 fell through while a manual test on an older note passed.
+				this.rememberFileFor(normalized);
+				return { disk: text, synced: text };
 			}
-			// The load-bearing call. A note received this session is created here
-			// and nowhere else, so without this the registry only ever knows notes
-			// that were on disk at startup -- which is exactly the hole e2e
-			// test_93 fell through while a manual test on an older note passed.
-			this.rememberFileFor(normalized);
-			return { disk: text, synced: text };
 		} catch (e) {
+			// Not its file to write any more, whoever won.
+			if (gone()) return null;
 			// A concurrent materialization path (pull vs WS delivery) can create
 			// this file between the caller's existence check and our create —
 			// vault.create then rejects "File already exists." (e2e round 5,
@@ -18596,6 +18680,9 @@ export class SyncEngine {
 			}
 			throw e;
 		}
+		// Outside the `try`: when this fails, no create was lost to a race.
+		if (tried?.id) await this.takeAwayLate(late.file, tried.id, late.text);
+		return null;
 	}
 
 	/** Create a binary file, ensuring parent folders exist. */
@@ -21533,6 +21620,21 @@ function listCopy(copies: Map<string, string[]>, path: string): void {
 /** A path compared without case or Unicode-normalization differences. */
 function foldPath(path: string): string {
 	return path.normalize("NFC").toLowerCase();
+}
+
+/** The lowest seq of the notes the manifest lists in each folder, also in the
+ *  folders below it. O(notes), once per manifest. */
+function lowestSeqByFolder(manifest: ManifestResponse | null | undefined): Map<string, number> {
+	const out = new Map<string, number>();
+	for (const n of manifest?.notes ?? []) {
+		if (n.seq === undefined) continue;
+		for (let f = parentFolder(normalizePath(n.path)); f; f = parentFolder(f)) {
+			// A folder that has a lower one passed it to those above it.
+			if ((out.get(f) ?? Number.POSITIVE_INFINITY) <= n.seq) break;
+			out.set(f, n.seq);
+		}
+	}
+	return out;
 }
 
 /** The manifest's notes grouped by their direct parent folder (server
