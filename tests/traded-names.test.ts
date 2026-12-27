@@ -226,3 +226,37 @@ test("a note takes a name whose file has not left, and the folder is renamed: ea
 	expect([a, b].map((n) => server.text(n))).toEqual([`${A}LATER\n`, B]);
 	expect(Object.fromEntries(d.disk)).toEqual({ "far/a.md": `${A}LATER\n`, "new/a.md": B });
 });
+
+test("a note got another file: the one it had before is not put in its place", async () => {
+	const server = makeServer("second", { "dir/a.md": A });
+	const d: any = await movingDevice(server, () => 1);
+	await tick(60);
+	const [a] = [...server.notes.values()] as any[];
+	const { vault } = d.app;
+	const files = d.engine.followingFiles;
+	const old = await vault.create("mine.md", "# Old\n");
+	await tick(80);
+	// A write that was running when the user renamed the file ends after it.
+	files.own(a.id, old);
+	files.own(a.id, vault.getFileByPath("dir/a.md"));
+	const { rename } = vault;
+	let go = () => {};
+	const held = new Promise<void>((resolve) => {
+		go = resolve;
+	});
+	vault.rename = async (f: { path: string }, to: string) => {
+		if (f.path === "dir/a.md") await held; // the name is still free
+		return rename(f, to);
+	};
+	server.renameNote(a, "up/b.md", true);
+	void d.catchUp();
+	await tick(20);
+	await d.engine.clearTheWay("mine.md", "another-note");
+	go();
+	await tick(60);
+	await settle(d);
+	await d.end();
+	expect(d.disk.get("up/b.md")).toBe(A);
+	expect(server.text(a)).toBe(A);
+	expect(d.disk.get("mine.md")).toBe("# Old\n");
+});
