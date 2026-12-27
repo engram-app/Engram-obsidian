@@ -228,7 +228,8 @@ describe("a disk that lags the doc never deletes remote lines", () => {
 		push("B two\n"); // its write lands 60 ms from now...
 		await tick(20);
 		engine.handleModify(file); // ...a modify for the older disk fires mid-write
-		await tick(200);
+		await waitFor(() => disk.get(PATH)?.includes("B two\n") === true, "B two reached disk");
+		await tick(100); // and nothing takes it away again
 
 		expect(await reg.projectedText(ID)).toContain("B two\n");
 		expect(disk.get(PATH)).toContain("B two\n");
