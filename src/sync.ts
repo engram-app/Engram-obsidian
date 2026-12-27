@@ -9570,6 +9570,10 @@ export class SyncEngine {
 		this.serverTombstones.delete(normalizePath(oldPath));
 		this.serverTombstones.delete(normalizePath(file.path));
 		this.forgetStuckMove(oldPath);
+		if (file instanceof TFile && this.wentWithOurFolder(file, oldPath)) {
+			this.settleFilesSoon();
+			return;
+		}
 		const ops = this.folderOps.enabled();
 		if (file instanceof TFolder) {
 			this.renameWaitingFolderCreates(oldPath, file.path);
@@ -13042,16 +13046,45 @@ export class SyncEngine {
 		if (normalizePath(file.path) !== normalizePath(from)) throw new Error("moved meanwhile");
 		assertVaultPath(file.path, "move");
 		assertVaultPath(to, "move a file to");
+		const folder = file instanceof TFolder ? normalizePath(file.path) : null;
+		if (folder !== null) this.movingFolders.set(folder, normalizePath(to));
 		const move = this.app.vault.rename(file, to);
 		this.renaming.set(file, move);
 		try {
 			await move;
 		} finally {
+			if (folder !== null) this.movingFolders.delete(folder);
 			if (this.renaming.get(file) === move) this.renaming.delete(file);
 		}
 	}
 
 	private readonly renaming = new WeakMap<TAbstractFile, Promise<void>>();
+
+	/** The folders `renameInVault` is moving: from where to where. */
+	private readonly movingFolders = new Map<string, string>();
+
+	/** Did `file` only go along with a folder we are moving, and is its note known?
+	 *  That note can have been renamed by another device since: the event then named
+	 *  a path it no longer had, passed for a rename by the user, and took the other
+	 *  device's name back, on the server too (#911). */
+	private wentWithOurFolder(file: TFile, oldPath: string): boolean {
+		if (!this.followingFiles.noteOf(file)) return false;
+		const from = normalizePath(oldPath);
+		const at = normalizePath(file.path);
+		return [...this.movingFolders].some(
+			([dir, to]) => from.startsWith(`${dir}/`) && at === to + from.slice(dir.length),
+		);
+	}
+
+	/** Until no folder above `file` is being renamed by us. Renamed in between, the
+	 *  file went along to a path nobody asked for, its note got a second file, and
+	 *  the older text won later (#908). */
+	private async foldersAtRest(file: TFile): Promise<void> {
+		for (let dir = file.parent; dir; dir = dir.parent) {
+			const move = this.renaming.get(dir);
+			if (move) await move.catch(() => undefined);
+		}
+	}
 
 	/** Every engine trash: Obsidian's `fileManager.trashFile`, so the user's
 	 *  "Deleted files" option is honoured, then the local `.trash` when the
@@ -16641,6 +16674,7 @@ export class SyncEngine {
 		// RAW priorPath — it must match the byPath key exactly to re-key the id.
 		// The note's own file, which can still be on its way to there (#908).
 		const oldFile = this.fileToMove(id, normalizePath(priorPath));
+		if (oldFile) await this.foldersAtRest(oldFile);
 
 		// A remote rename is a RENAME. Ask Obsidian to move the file, so the file
 		// keeps its identity: open editors follow it, undo history survives, the

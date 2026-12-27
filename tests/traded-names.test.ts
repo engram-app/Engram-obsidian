@@ -260,3 +260,47 @@ test("a note got another file: the one it had before is not put in its place", a
 	expect(server.text(a)).toBe(A);
 	expect(d.disk.get("mine.md")).toBe("# Old\n");
 });
+
+test("a note is renamed while its folder is being moved: it keeps its one file", async () => {
+	const server = makeServer("both", { "dir/a.md": A, "dir/c.md": C });
+	const d: any = await movingDevice(server, () => 1);
+	await tick(60);
+	const [a] = [...server.notes.values()] as any[];
+	const { vault } = d.app;
+	const { rename } = vault;
+	let go = () => {};
+	const held = new Promise<void>((resolve) => {
+		go = resolve;
+	});
+	let moving = false;
+	vault.rename = async (f: { path: string }, to: string) => {
+		if (f.path === "dir") {
+			moving = true;
+			await held;
+		}
+		return rename(f, to);
+	};
+	const file = vault.getFileByPath("dir/a.md");
+	// From the server's list: a live folder event would hold the note's back.
+	server.renameFolder("dir", "new", false);
+	void d.engine.reconcileNoteIdMapFromManifest();
+	for (let i = 0; i < 50 && !moving; i++) await tick(5);
+	expect(moving).toBe(true);
+	server.renameNote(a, "dir/b.md", true);
+	await tick(40);
+	server.edit(a, 2, "THEIRS");
+	go();
+	await tick(40);
+	await d.catchUp();
+	await tick(80);
+	// One file, where its note is: without the wait it had gone along with the folder.
+	expect(vault.getFileByPath("dir/b.md")).toBe(file);
+	expect(vault.getFileByPath("new/b.md")).toBeNull();
+	server.renameNote(a, "new/b.md", true);
+	await tick(80);
+	await settle(d);
+	await d.end();
+	expect(server.text(a)).toContain("THEIRS");
+	expect(vault.getFileByPath("new/b.md")).toBe(file);
+	expect(Object.fromEntries(d.disk)).toEqual({ "new/b.md": server.text(a), "new/c.md": C });
+});
