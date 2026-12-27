@@ -15447,7 +15447,7 @@ export class SyncEngine {
 				this.syncState.get(normalized)?.seq ?? 0,
 				this.feedSeq.get(roomId ?? "") ?? 0,
 			);
-			if (event.seq !== undefined && event.seq < heldSeq) {
+			if (!isAttachment && event.seq !== undefined && event.seq < heldSeq) {
 				rlog().info("ws", `Delete older than the note ignored: ${noteRef(normalized)}`);
 				return;
 			}
