@@ -271,10 +271,10 @@ interface Entry {
 	 *  An open editor still has that one, so a save with it is no edit of them.
 	 *  Undefined when no such flush runs. */
 	replacedFm: string | null | undefined;
-	/** Counts remote edits of a property's value, 0 once a flush wrote them. While
-	 *  set, a flush takes the doc's 1.1 over the file's `1.10`: another device
-	 *  typed it, it is not what an older plugin stored for the file. */
-	remoteValueEdits: number;
+	/** The properties whose value another device edited since the last flush. For
+	 *  these it takes the doc's 1.1 over the file's `1.10`: someone typed it, it is
+	 *  not what an older plugin stored for the file. Replaced, never changed. */
+	remoteEdits: ReadonlySet<string>;
 	/** Editor-echo window (Engram#2480 B3). Hash of the doc's text right before
 	 *  the first remote merge after an EDITOR edit (any local origin but a disk
 	 *  ingest or the IndexedDB replay): what an open editor's buffer held. Disk
@@ -702,9 +702,9 @@ export class ProviderRegistry {
 		return e?.mergeBase ? splitFrontmatter(toLf(e.mergeBase)).fmBlock : null;
 	}
 
-	/** Did another device edit a property's value since the last flush? */
-	hasRemoteValueEdit(noteId: string): boolean {
-		return (this.entries.get(noteId)?.remoteValueEdits ?? 0) > 0;
+	/** See `Entry.remoteEdits`. */
+	remotelyEdited(noteId: string): ReadonlySet<string> | undefined {
+		return this.entries.get(noteId)?.remoteEdits;
 	}
 
 	/** True while `noteId`'s doc must accept no local input: the server holds
@@ -842,7 +842,7 @@ export class ProviderRegistry {
 			remoteSeq: 0,
 			lastFlushedFm: null,
 			replacedFm: undefined,
-			remoteValueEdits: 0,
+			remoteEdits: new Set(),
 			localHead: null,
 			localHeadAt: 0,
 			localDirty: false,
@@ -895,7 +895,7 @@ export class ProviderRegistry {
 					const now = event.target.get(key);
 					if (change.action === "update" && now !== undefined)
 						if (isValueEdit(change.oldValue as string, now))
-							entry.remoteValueEdits += 1;
+							entry.remoteEdits = new Set([...entry.remoteEdits, key]);
 				}
 			});
 		}
@@ -997,7 +997,7 @@ export class ProviderRegistry {
 			// Still open when the first load's own flush failed or hung: disk may
 			// hold the input it was resolving, so this one resolves it too.
 			const firstLoad = entry.firstLoadOpen;
-			const edits = entry.remoteValueEdits;
+			const edits = entry.remoteEdits;
 			let ok: boolean | undefined;
 			try {
 				ok = await this.opts.onFlushToDisk(noteId, projected, fmChanged, firstLoad);
@@ -1007,7 +1007,7 @@ export class ProviderRegistry {
 			if (ok === false) throw new Error(`flushFromCrdt write failure for ${noteId}`);
 			entry.firstLoadOpen = false;
 			// Not one that came in during the write: its own flush follows.
-			if (entry.remoteValueEdits === edits) entry.remoteValueEdits = 0;
+			if (entry.remoteEdits === edits) entry.remoteEdits = new Set();
 		};
 		const limited = async (): Promise<void> => {
 			const writing = write();

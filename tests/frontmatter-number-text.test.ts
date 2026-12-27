@@ -176,32 +176,58 @@ test.each([
 	await d.reg.destroyAll();
 });
 
+/** Another device sets one property. */
+async function remoteSet(d: Awaited<ReturnType<typeof syncedNote>>, key: string, value: string) {
+	const peer = new Y.Doc();
+	Y.applyUpdate(peer, Y.encodeStateAsUpdate(await d.reg.getDoc(d.ID)));
+	const seen = Y.encodeStateVector(peer);
+	peer.getMap("frontmatter").set(key, value);
+	return d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(peer, seen));
+}
+
 test.each([
 	["1.10", "1.1"],
 	["01234", "1234"],
 ])("another device types %s, then changes it to %s", async (typed, num) => {
 	const d = await syncedNote(docWith({ v: num }), file(`v: ${typed}`));
-	const remote = async (value: string) => {
-		const peer = new Y.Doc();
-		Y.applyUpdate(peer, Y.encodeStateAsUpdate(await d.reg.getDoc(d.ID)));
-		const seen = Y.encodeStateVector(peer);
-		peer.getMap("frontmatter").set("v", value);
-		await d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(peer, seen));
-	};
-	await remote(`"${typed}"`);
+	await remoteSet(d, "v", `"${typed}"`);
 	expect(d.disk.get(d.PATH)).toBe(file(`v: ${typed}`));
-	await remote(num);
+	await remoteSet(d, "v", num);
 	expect(d.disk.get(d.PATH)).toBe(file(`v: ${num}`));
 	await d.reg.destroyAll();
 });
 
+// The file has the only copy of an older note's typed characters.
+test.each([
+	["n: 3", "n", "4", "n: 4"],
+	["n: 1.10", "n", '"1.10"', "n: 1.10"],
+	["n: 1.10", "n", "1.2", "n: 1.2"],
+])("another device's edit of %j to %j=%s leaves the other numbers", async (n, key, value, now) => {
+	const fm = (x: string) =>
+		`zip: 01234 # home\n${x}\nids:\n  - 007\n  - 8\nsub:\n  a: 1.10\n1.50: 4.50`;
+	const old = { zip: "1234", n: n === "n: 3" ? "3" : "1.1", ids: "[7,8]", sub: '{"a":1.1}' };
+	const d = await syncedNote(docWith({ ...old, "1.50": "4.5" }), file(fm(n)));
+	await remoteSet(d, key, value);
+	expect(d.disk.get(d.PATH)).toBe(file(fm(now)));
+	// Nor does the next save here change them in the doc.
+	await d.ingest(file(fm(now), "body typed\n"));
+	expect(d.disk.get(d.PATH)).toBe(file(fm(now), "body typed\n"));
+	expect((await d.state()).values).toEqual({ ...old, "1.50": "4.5", [key]: value });
+	await d.reg.destroyAll();
+});
+
+test.each([
+	["{zip: 01234, n: 3}", "a flow block"],
+	["zip: &z 01234\nother: *z\nn: 3", "an anchor"],
+])("%s: the doc's own block is written when the lines cannot be kept (%s)", (fm) => {
+	const next = file("zip: 1234\nother: 1234\nn: 4");
+	const kept = keepDiskFrontmatter(next, file(fm));
+	expect(sameNoteMeaning(kept, next)).toBe(true);
+});
+
 test("a value that is not JSON does not stop another device's change", async () => {
 	const d = await syncedNote(docWith({ v: "not json", n: "3" }), file("v: x\nn: 3"));
-	const peer = new Y.Doc();
-	Y.applyUpdate(peer, Y.encodeStateAsUpdate(await d.reg.getDoc(d.ID)));
-	const seen = Y.encodeStateVector(peer);
-	peer.getMap("frontmatter").set("v", '"y"');
-	expect(await d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(peer, seen))).toBe(true);
+	expect(await remoteSet(d, "v", '"y"')).toBe(true);
 	expect(d.disk.get(d.PATH)).toBe(file("v: y\nn: 3"));
 	await d.reg.destroyAll();
 });

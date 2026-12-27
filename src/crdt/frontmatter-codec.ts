@@ -5,6 +5,7 @@
 import {
 	type Document,
 	isMap,
+	isNode,
 	isScalar,
 	parseDocument,
 	type ScalarTag,
@@ -386,9 +387,13 @@ export function withFrontmatter(fmBlock: string | null, body: string): string {
  *  or server stored for it. If it did not, every such note would read as edited
  *  after the upgrade, and the doc's 1.1 would be written over the file. An edit
  *  of that property stores the text (`keepUnedited`, note-seed.ts). `1.10` and
- *  `1.100` are both typed, so they differ. `exact` turns this off, for when
- *  the doc's number is known to be an edit. */
-export function sameFrontmatterMeaning(a: string | null, b: string | null, exact = false): boolean {
+ *  `1.100` are both typed, so they differ. Not for `a`'s keys in
+ *  `edited`, whose number is known to be an edit. */
+export function sameFrontmatterMeaning(
+	a: string | null,
+	b: string | null,
+	edited?: ReadonlySet<string>,
+): boolean {
 	if (a === b) return true;
 	const pa = a === null ? ({ kind: "empty" } as const) : parseFrontmatterBlock(a);
 	const pb = b === null ? ({ kind: "empty" } as const) : parseFrontmatterBlock(b);
@@ -403,7 +408,12 @@ export function sameFrontmatterMeaning(a: string | null, b: string | null, exact
 			const as = pa.spellings[a] ?? a;
 			const bs = pb.spellings[b] ?? b;
 			const sameKey = a === b || as === bs || a === bs || as === b;
-			return sameKey && (exact ? pa.values[a] === pb.values[b] : sameValue(pa, a, pb, b));
+			return (
+				sameKey &&
+				(edited?.has(as) || edited?.has(a)
+					? pa.values[a] === pb.values[b]
+					: sameValue(pa, a, pb, b))
+			);
 		})
 	);
 }
@@ -448,8 +458,17 @@ export function fenceGap(block: string, body: string): string {
 /** `next` carrying `disk`'s own frontmatter bytes when the two blocks mean the
  *  same (see `sameFrontmatterMeaning`); otherwise `next` unchanged. A write
  *  built from the doc's projection then never rewrites YAML the user wrote
- *  (comments, flow lists, spacing) that the doc only re-serialised. */
-export function keepDiskFrontmatter(rawNext: string, rawDisk: string, exact = false): string {
+ *  (comments, flow lists, spacing) that the doc only re-serialised.
+ *
+ *  When they differ, `next` still keeps disk's lines of each property that
+ *  matches by number: for a note an older plugin synced, the file has the only
+ *  copy of what was typed (`01234` for the doc's 1234). `edited`: the keys whose
+ *  number another device typed, never kept from disk. */
+export function keepDiskFrontmatter(
+	rawNext: string,
+	rawDisk: string,
+	edited?: ReadonlySet<string>,
+): string {
 	// Compare and keep in LF, the doc's form, so a CRLF file never comes back
 	// as a CRLF block over an LF body (line-endings.ts).
 	const next = toLf(rawNext);
@@ -457,9 +476,51 @@ export function keepDiskFrontmatter(rawNext: string, rawDisk: string, exact = fa
 	if (next === disk) return next;
 	const n = splitFrontmatter(next);
 	const d = splitFrontmatter(disk);
-	if (!sameFrontmatterMeaning(n.fmBlock, d.fmBlock, exact)) return next;
+	if (!sameFrontmatterMeaning(n.fmBlock, d.fmBlock, edited))
+		return withFrontmatter(keepTypedNumbers(n.fmBlock, d.fmBlock, edited), n.body);
 	const block = disk.slice(0, disk.length - d.body.length);
 	return block + fenceGap(block, n.body) + n.body;
+}
+
+/** `next` with `disk`'s own lines for each property that only matches by number
+ *  (see `keepDiskFrontmatter`). `next` itself when there is none, or when those
+ *  lines do not stand on their own (a flow block, an anchor). */
+function keepTypedNumbers(
+	next: string | null,
+	disk: string | null,
+	edited?: ReadonlySet<string>,
+): string | null {
+	if (next === null || disk === null) return next;
+	const [pn, pd] = [parseFrontmatterBlock(next), parseFrontmatterBlock(disk)];
+	if (pn.kind !== "ok" || pd.kind !== "ok" || Object.keys(pd.byValue).length === 0) return next;
+	const lines = propertyLines(disk);
+	const kept: Record<string, string> = {};
+	for (const key of pn.order) {
+		const typed = pd.order.find((k) => k === key || pd.spellings[k] === key);
+		const own = typed === undefined ? undefined : lines[typed];
+		if (typed === undefined || own === undefined || edited?.has(key)) continue;
+		if (pn.values[key] !== pd.values[typed] && sameValue(pn, key, pd, typed)) kept[key] = own;
+	}
+	if (Object.keys(kept).length === 0) return next;
+	const block = emitFrontmatter(pn.order, pn.values, kept);
+	return sameFrontmatterMeaning(next, block, edited) ? block : next;
+}
+
+/** The source lines of each property of a readable block, by the parser's name. */
+function propertyLines(fmBlock: string): Record<string, string> {
+	const { contents } = parseDocument(fmBlock);
+	const lines: Record<string, string> = {};
+	for (const { key, value } of isMap(contents) ? contents.items : []) {
+		if (
+			!isScalar<string | number | boolean | null>(key) ||
+			!isNode(value) ||
+			!key.range ||
+			!value.range
+		)
+			continue;
+		lines[String(key.value ?? "")] = fmBlock.slice(key.range[0], value.range[2]).trimEnd();
+	}
+	return lines;
 }
 
 /** What a flush of `projection` leaves on disk, and the projection itself.
@@ -474,11 +535,11 @@ export function keepDiskFrontmatter(rawNext: string, rawDisk: string, exact = fa
 export function flushTarget(
 	projection: string,
 	disk: string | null,
-	exact = false,
+	edited?: ReadonlySet<string>,
 ): { projection: string; onDisk: string } {
 	return {
 		projection,
-		onDisk: disk === null ? projection : keepDiskFrontmatter(projection, disk, exact),
+		onDisk: disk === null ? projection : keepDiskFrontmatter(projection, disk, edited),
 	};
 }
 

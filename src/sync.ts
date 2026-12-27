@@ -3925,7 +3925,7 @@ export class SyncEngine {
 				? flushTarget(
 						text,
 						await this.app.vault.cachedRead(onDiskNow),
-						id ? this.crdt?.hasRemoteValueEdit?.(id) : false,
+						id ? this.crdt?.remotelyEdited?.(id) : undefined,
 					).onDisk
 				: text;
 		};
