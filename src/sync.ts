@@ -5714,11 +5714,12 @@ export class SyncEngine {
 		localDisk: string,
 		into?: { path: string; text: string },
 	): Promise<string> {
+		// Asked first: a rename meanwhile takes the id off this path.
+		const noteId = this.noteIdMap?.get(normalized);
 		const path =
 			into && (await this.growCopy(into, localDisk))
 				? into.path
-				: await this.writeNewCopy(normalized, localDisk);
-		const noteId = this.noteIdMap?.get(normalized);
+				: await this.writeNewCopyBeside(normalized, localDisk, noteId);
 		if (noteId) this.copiedDisk.set(noteId, { hash: fnv1a(localDisk), path });
 		return path;
 	}
@@ -5734,6 +5735,29 @@ export class SyncEngine {
 		} catch (e) {
 			if (this.app.vault.getFileByPath(copy.path)) throw e;
 			return false; // deleted under us
+		}
+	}
+
+	/** A folder that is renamed or removed meanwhile fails the write. The copy then
+	 *  goes beside the note where it is now. Failed, the text went into the note
+	 *  itself, and into a copy as well at the next try (#865). */
+	private async writeNewCopyBeside(
+		normalized: string,
+		localDisk: string,
+		noteId: string | null | undefined,
+	): Promise<string> {
+		const switched = this.vaultFence();
+		let at = normalized;
+		for (let round = 0; ; round++) {
+			try {
+				return await this.writeNewCopy(at, localDisk);
+			} catch (e) {
+				const folder = parentFolder(at);
+				const gone = !!folder && !this.app.vault.getAbstractFileByPath(folder);
+				const now = normalizePath((noteId && this.noteIdMap?.pathForId(noteId)) || at);
+				if (switched() || round >= HELD_TEXT_ROUNDS || (!gone && now === at)) throw e;
+				at = now;
+			}
 		}
 	}
 
