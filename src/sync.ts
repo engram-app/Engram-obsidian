@@ -13068,8 +13068,12 @@ export class SyncEngine {
 	 *  a path it no longer had, passed for a rename by the user, and took the other
 	 *  device's name back, on the server too (#911). */
 	private wentWithOurFolder(file: TFile, oldPath: string): boolean {
-		if (!this.followingFiles.noteOf(file)) return false;
+		const id = this.followingFiles.noteOf(file);
+		if (!id) return false;
 		const from = normalizePath(oldPath);
+		// Still the note's own path: the user gave it that name while the folder
+		// moved, and their rename has to go along with the folder.
+		if (this.noteIdMap?.pathForId(id) === from) return false;
 		const at = normalizePath(file.path);
 		return [...this.movingFolders].some(
 			([dir, to]) => from.startsWith(`${dir}/`) && at === to + from.slice(dir.length),
