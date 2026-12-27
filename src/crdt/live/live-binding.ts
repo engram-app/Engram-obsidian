@@ -298,10 +298,15 @@ export class LiveBindingValue implements PluginValue {
 			// so the reconcile FORWARDS the editor into the new doc instead of reverting
 			// that keystroke. A programmatic file-load re-attach is not a user event.
 			const carriedUserEdit = u.docChanged && hasUserEdit(u);
+			// A rename keeps the file object, and the editor's text with it.
+			const sameFile =
+				path === bound.path ||
+				(this.loadedFile !== null && this.loadedFile === editorOwner(this.editor)?.file);
 			// Typing already held from an earlier unbound stretch on this same file
-			// (a re-attach that found the doc mid-reset left the binding unbound):
-			// keep it and its base, or this attach adopts the doc over it.
-			const held = path === bound.path && !this.ready && this.dirtySinceAttach;
+			// (a re-attach that found the doc mid-reset left the binding unbound, or
+			// a rename before the doc loaded): keep it and its base, or this attach
+			// adopts the doc over it.
+			const held = sameFile && !this.ready && this.dirtySinceAttach;
 			const heldBase = this.preEditText;
 			this.detach();
 			this.attach();
@@ -317,7 +322,7 @@ export class LiveBindingValue implements PluginValue {
 				// pre-update text. Only valid when the FILE is the same (a genesis-adopt
 				// remap, a lineage reset); across a real file switch the old text is not
 				// this note's base, so drop it and let the two-way fallback handle it.
-				if (path !== bound.path) this.preEditText = null;
+				if (!sameFile) this.preEditText = null;
 				else this.preEditText = held ? heldBase : u.startState.doc.toString();
 			}
 			return;
