@@ -66,6 +66,12 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 - Into a folder that is there already, each file moves first and all ids follow in one batch. `followingFiles` holds each file from before its move until then, so a save in between belongs to its note. Without that it got a new id, and two notes undid each other in one file.
 - A conflict copy whose folder went away is written beside the note where it is now (`writeNewCopyBeside`). A failed copy puts the text into the note itself, under a marker.
 
+**A name can pass to another note before the first one's file has moved** (`tests/old-name-taken.test.ts`, #908):
+- Ask `noteOfFile(file)`, not the id map by path: the file's own note comes first. By path, an edit of the first note replaced the text of the second one, on the server too.
+- `followingFiles` holds a file from the moment its note's id moves. The next note waits for it to leave (`clearTheWay`).
+- Text at a name that changed hands, which neither note has on record, goes to a copy.
+- A note deleted while its file moves: the move takes the file away when it ends (`moveFollowingIdentity`).
+
 `tests/waiting-edit-moves-random.test.ts` runs these against each other in random order. A new step belongs in its list.
 
 ## Gotchas
