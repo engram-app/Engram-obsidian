@@ -1295,7 +1295,7 @@ export class ProviderRegistry {
 		const [b, d, c] = [toLf(base), toLf(disk), toLf(current)];
 		const merged = mergeSure(b, d, c);
 		if (merged === null) return false;
-		this.seedFromDisk(noteId, e, merged, docHasHistory(e.doc, e.kind));
+		this.seedFromDisk(noteId, e, merged, docHasHistory(e.doc, e.kind), base);
 		const whole = sameNoteMeaning(this.project(e), merged);
 		this.markTakenIn(noteId, disk, whole ? disk : undefined);
 		return true;
@@ -1311,11 +1311,17 @@ export class ProviderRegistry {
 	}
 
 	/** Seed disk text into the doc under the DISK origin (see `localHead`). */
-	private seedFromDisk(noteId: string, e: Entry, content: string, lca: boolean): void {
+	private seedFromDisk(
+		noteId: string,
+		e: Entry,
+		content: string,
+		lca: boolean,
+		from?: string,
+	): void {
 		// The server may have changes this device has not seen: see `EarlyEdits`.
 		if (this.awaitsNews(noteId) && e.kind === "note" && docHasAnyHistory(e.doc, e.kind))
 			this.earlyEdits.start(noteId, e.doc);
-		e.doc.transact(() => seedContentInto(e.doc, e.text, content, lca), DISK);
+		e.doc.transact(() => seedContentInto(e.doc, e.text, content, lca, from), DISK);
 	}
 
 	/** After a merge seeded the doc: if the doc kept work disk lacks (a failed

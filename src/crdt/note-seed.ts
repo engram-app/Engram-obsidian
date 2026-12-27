@@ -10,11 +10,13 @@ import { diffIntoYText, seedOnce } from "./bridge";
 import { canvasIsEmpty } from "./canvas-codec";
 import {
 	CONTENT_KEY,
+	emitFrontmatter,
 	FRONTMATTER_KEY,
 	type FrontmatterParse,
 	ORDER_KEY,
 	parseFrontmatterBlock,
 	RAW_FRONTMATTER_KEY,
+	sameValue,
 	splitFrontmatter,
 	uniqueKeyOrder,
 } from "./frontmatter-codec";
@@ -79,6 +81,28 @@ function inDocNames(doc: Y.Doc, parsed: FrontmatterParse): FrontmatterParse {
 /** A block read for `doc`: every ingest goes through here. */
 function parseForDoc(doc: Y.Doc, fmBlock: string): FrontmatterParse {
 	return inDocNames(doc, parseFrontmatterBlock(fmBlock));
+}
+
+/** `parsed` with the doc's own value for each property that is as it was in
+ *  `from`, the text the edit was made on, and that the doc holds as the number an
+ *  older plugin or server stored (`1.10` as 1.1). The file still says `1.10`
+ *  there, but nobody typed it now: written into the doc, it would undo another
+ *  device's change of `1.10` to `1.1`. */
+function keepUnedited(doc: Y.Doc, parsed: FrontmatterParse, from: string): FrontmatterParse {
+	const { fmBlock } = splitFrontmatter(toLf(from));
+	const base = fmBlock === null ? null : parseForDoc(doc, fmBlock);
+	if (parsed.kind !== "ok" || base?.kind !== "ok") return parsed;
+	const map = doc.getMap<string>(FRONTMATTER_KEY);
+	const values = { ...parsed.values };
+	for (const [key, value] of Object.entries(values)) {
+		const held = map.get(key);
+		if (held === undefined || held === value || base.values[key] !== value) continue;
+		const own = parseFrontmatterBlock(emitFrontmatter([key], { [key]: held }));
+		const name = own.kind === "ok" ? own.order[0] : undefined;
+		if (own.kind === "ok" && name !== undefined && sameValue(own, name, parsed, key))
+			values[key] = held;
+	}
+	return { ...parsed, values };
 }
 
 /** Upsert parsed frontmatter into the doc's Y.Map/Y.Array (only changed keys
@@ -187,13 +211,20 @@ export function adoptHiddenKeys(
  *  inside ONE transaction (frontmatter split/parse, then the seed-once +
  *  minimal-diff body gate). ONE transaction so bare ops don't ship a truncated
  *  intermediate state (e2e test_83). `lca` = the doc already has history →
- *  diff; otherwise seed once. */
-export function seedContentInto(doc: Y.Doc, text: Y.Text, raw: string, lca: boolean): void {
+ *  diff; otherwise seed once. `from`: the text the edit was made on, when it is
+ *  known (`keepUnedited`). */
+export function seedContentInto(
+	doc: Y.Doc,
+	text: Y.Text,
+	raw: string,
+	lca: boolean,
+	from?: string,
+): void {
 	// Where markdown enters the doc: LF only from here on (line-endings.ts).
 	const content = toLf(raw);
 	const { fmBlock, body: splitBody } = splitFrontmatter(content);
-	const parsed: FrontmatterParse =
-		fmBlock === null ? { kind: "empty" } : parseForDoc(doc, fmBlock);
+	const read: FrontmatterParse = fmBlock === null ? { kind: "empty" } : parseForDoc(doc, fmBlock);
+	const parsed = from === undefined ? read : keepUnedited(doc, read, from);
 
 	// Three cases, and the first fix for #483 defect 2 collapsed two of them.
 	//

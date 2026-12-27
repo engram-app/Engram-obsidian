@@ -2,7 +2,15 @@
 // the backend Elixir Engram.Notes.Frontmatter. No Obsidian imports so it is
 // unit-testable under bun and reusable.
 
-import { isMap, isScalar, parseDocument, stringify as yamlStringify } from "yaml";
+import {
+	type Document,
+	isMap,
+	isScalar,
+	parseDocument,
+	type ScalarTag,
+	visit,
+	stringify as yamlStringify,
+} from "yaml";
 import type * as Y from "yjs";
 import { toLf } from "./line-endings";
 
@@ -100,6 +108,58 @@ function sortDeep(v: unknown): unknown {
 	return v;
 }
 
+/** JSON for a value read by `numbersAsTyped`: a bigint is an integer (every
+ *  digit kept), so any `number` here is a float. */
+function typedJson(v: unknown): string {
+	if (typeof v === "bigint") return v.toString();
+	if (typeof v === "number") return floatText(v);
+	if (Array.isArray(v)) return `[${v.map(typedJson).join(",")}]`;
+	if (v !== null && typeof v === "object") {
+		const parts = Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}:${typedJson(x)}`);
+		return `{${parts.join(",")}}`;
+	}
+	return JSON.stringify(v ?? null);
+}
+
+/** A float as the canonical emitter writes it (engram_core's `erlang_float`;
+ *  the web app has the same function): the shortest digits, as a decimal or
+ *  with an exponent, whichever is shorter. */
+function floatText(n: number): string {
+	if (!Number.isFinite(n)) return "null";
+	const sign = n < 0 || Object.is(n, -0) ? "-" : "";
+	const [mantissa = "0", power = "0"] = Math.abs(n).toExponential().split("e");
+	const digits = mantissa.replace(".", "");
+	const exponent = Number(power);
+	const scientific = `${digits[0]}.${digits.slice(1) || "0"}e${exponent}`;
+	const point = exponent + 1;
+	let decimal = `${digits.slice(0, point)}.${digits.slice(point)}`;
+	if (point <= 0) decimal = `0.${"0".repeat(-point)}${digits}`;
+	else if (point >= digits.length) decimal = `${digits.padEnd(point, "0")}.0`;
+	const wholeAndBig = Number.isInteger(n) && Math.abs(n) >= 2 ** 53;
+	return sign + (wholeAndBig || scientific.length < decimal.length ? scientific : decimal);
+}
+
+const PLAIN_INTEGER = /^(?:0|-?[1-9]\d*)$/;
+
+/** Give each number of `parsed` the value the server and the web read: a number
+ *  only if it would be written back with the same characters, else text, its
+ *  source (Engram#3392). `01234` is a postcode and `1.10` a version: there the
+ *  characters are the value. Not the top-level keys: see `spellings`. Returns
+ *  whether there was a number. */
+function numbersAsTyped(parsed: Document.Parsed, topKeys: ReadonlySet<unknown>): boolean {
+	let found = false;
+	visit(parsed, {
+		Scalar(_key, node) {
+			const { value, source } = node;
+			if (typeof value !== "number" || source === undefined || topKeys.has(node)) return;
+			found = true;
+			if (PLAIN_INTEGER.test(source)) node.value = BigInt(source);
+			else if (floatText(value) !== source) node.value = source;
+		},
+	});
+	return found;
+}
+
 /** A frontmatter block is one of three things, and they need OPPOSITE handling.
  *
  *  `parseFrontmatter` collapses all three into `null`, which is what made #483
@@ -124,6 +184,9 @@ export type FrontmatterParse =
 			 *  the parser gave it (`1.5`), where they differ. The server and the
 			 *  web keep the source text; see `inDocNames` (note-seed.ts). */
 			spellings: Record<string, string>;
+			/** Each value with its numbers as plugins up to 1.49.0 read them
+			 *  (`1.10` as 1.1), where that differs from `values`. */
+			byValue: Record<string, string>;
 	  }
 	| { kind: "empty" }
 	| { kind: "degraded" };
@@ -131,6 +194,7 @@ export type FrontmatterParse =
 export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	if (fmBlock.trim() === "") return { kind: "empty" };
 	let doc: unknown;
+	let typed: unknown;
 	let keys: string[];
 	const spellings: Record<string, string> = {};
 	try {
@@ -138,7 +202,9 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 		if (parsed.errors.length > 0) return { kind: "degraded" };
 		doc = parsed.toJS();
 		keys = [];
+		const topKeys = new Set<unknown>();
 		for (const { key } of isMap(parsed.contents) ? parsed.contents.items : []) {
+			topKeys.add(key);
 			const known = isScalar<string | number | boolean | null>(key) ? key : null;
 			const name = String(known?.value ?? "");
 			keys.push(name);
@@ -146,6 +212,7 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 				if (known.source && known.source !== name) spellings[name] = known.source;
 			}
 		}
+		typed = numbersAsTyped(parsed, topKeys) ? parsed.toJS() : doc;
 	} catch {
 		return { kind: "degraded" };
 	}
@@ -156,14 +223,19 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	const map = doc as Record<string, unknown>;
 	const order = sourceKeyOrder(keys, map);
 	const values: Record<string, string> = {};
-	for (const k of Object.keys(map)) values[k] = canonicalJson(map[k]);
+	const byValue: Record<string, string> = {};
+	for (const k of Object.keys(map)) {
+		values[k] = typedJson(sortDeep((typed as Record<string, unknown>)[k]));
+		const old = canonicalJson(map[k]);
+		if (old !== values[k]) byValue[k] = old;
+	}
 	// Two source keys that meet in one name are not renamed: `1.50` beside a
 	// quoted `"1.50"` (the spelling is taken), or beside `"1.5"` (the value kept
 	// for `1.5` is the quoted key's, not `1.50`'s).
 	for (const [k, written] of Object.entries(spellings)) {
 		if (order.includes(written) || keys.indexOf(k) !== keys.lastIndexOf(k)) delete spellings[k];
 	}
-	return { kind: "ok", order, values, spellings };
+	return { kind: "ok", order, values, spellings, byValue };
 }
 
 /** Back-compat shape for callers that only need "did it give me a mapping".
@@ -218,8 +290,27 @@ export function useCanonicalEmitter(emit: BlockEmitter | null): void {
 // server's text and this one can differ in bytes there. keepDiskFrontmatter
 // keeps such a difference off disk when the meaning matches.
 function emitKey(key: string, valueJson: string): string {
-	const value: unknown = JSON.parse(valueJson);
-	return ensureTrailingNewline(yamlStringify({ [key]: value }));
+	return ensureTrailingNewline(
+		yamlStringify({ [key]: jsonValue(valueJson) }, { customTags: (tags) => [FLOAT, ...tags] }),
+	);
+}
+
+/** A float in the canonical spelling: `yaml`'s own would write 1.0 as `1`. */
+const FLOAT: ScalarTag = {
+	tag: "tag:yaml.org,2002:float",
+	identify: (v) => typeof v === "number",
+	default: true,
+	// `yaml` passes over a tag without one; it is only for reading, unused here.
+	test: /(?!)/,
+	resolve: Number,
+	stringify: ({ value }) => floatText(value as number),
+};
+
+/** JSON's value with integers as bigints: JSON is YAML, and `JSON.parse` would
+ *  round a long one. */
+function jsonValue(json: string): unknown {
+	const value: unknown = JSON.parse(json);
+	return typeof value === "string" ? value : parseDocument(json, { intAsBigInt: true }).toJS();
 }
 
 // `raws` holds DEGRADED keys the backend could not parse as YAML, mapped to
@@ -268,7 +359,13 @@ export function withFrontmatter(fmBlock: string | null, body: string): string {
  *  Parsed with `parseFrontmatterBlock`, so YAML formatting (flow vs block
  *  lists, spacing, quoting, comments) does not count: same keys in the same
  *  order with the same canonical values. No block and an empty one match.
- *  A block that does not parse only matches itself byte for byte. */
+ *  A block that does not parse only matches itself byte for byte.
+ *
+ *  A file's `1.10` also matches a doc's number 1.1: that is what an older plugin
+ *  or server stored for it. If it did not, every such note would read as edited
+ *  after the upgrade, and the doc's 1.1 would be written over the file. An edit
+ *  of that property stores the text (`keepUnedited`, note-seed.ts). `1.10` and
+ *  `1.100` are both typed, so they differ. */
 export function sameFrontmatterMeaning(a: string | null, b: string | null): boolean {
 	if (a === b) return true;
 	const pa = a === null ? ({ kind: "empty" } as const) : parseFrontmatterBlock(a);
@@ -284,9 +381,27 @@ export function sameFrontmatterMeaning(a: string | null, b: string | null): bool
 			const as = pa.spellings[a] ?? a;
 			const bs = pb.spellings[b] ?? b;
 			const sameKey = a === b || as === bs || a === bs || as === b;
-			return sameKey && pa.values[a] === pb.values[b];
+			return sameKey && sameValue(pa, a, pb, b);
 		})
 	);
+}
+
+export type ParsedBlock = Extract<FrontmatterParse, { kind: "ok" }>;
+
+/** Is `pa`'s value of `a` `pb`'s of `b`, or the number an older plugin or server
+ *  stored for it? See `sameFrontmatterMeaning`. */
+export function sameValue(pa: ParsedBlock, a: string, pb: ParsedBlock, b: string): boolean {
+	const [va, vb] = [pa.values[a]!, pb.values[b]!];
+	if (va === vb) return true;
+	const [na, nb] = [pa.byValue[a] ?? va, pb.byValue[b] ?? vb];
+	// One side must hold numbers only, or two typed texts would be compared.
+	return na === nb && (onlyNumbers(va, na) || onlyNumbers(vb, nb));
+}
+
+/** Whether `value` is `byValue` with no number kept as text: they then hold the
+ *  same data, spelled `1.0` and `1`. */
+function onlyNumbers(value: string, byValue: string): boolean {
+	return value === byValue || canonicalJson(JSON.parse(value)) === byValue;
 }
 
 /** What must go between a properties block and body text put after it. A closing

@@ -3,10 +3,14 @@
  * PR 683): a real SyncEngine + createCrdtWiring + ProviderRegistry over an
  * in-memory vault, and the backend e2e fixture's frontmatter shapes.
  */
+
 import { mock } from "bun:test";
+import { IndexeddbPersistence } from "y-indexeddb";
 import "fake-indexeddb/auto";
 import { TFile, TFolder } from "obsidian";
+import type * as Y from "yjs";
 import type { EngramApi } from "../../src/api";
+import { frontmatterOf } from "../../src/crdt/frontmatter-codec";
 import { NoteIdMap } from "../../src/crdt/note-id-map";
 import type { ProviderRegistry } from "../../src/crdt/provider-registry";
 import { createCrdtWiring } from "../../src/crdt/wiring";
@@ -154,4 +158,18 @@ export function fmVault(notes: Record<string, string>, ctime = 1_000, idOf?: Map
 		};
 	};
 	return { ids, files, live, app, map, disk, engine, reg, copies, sent, diskSynced };
+}
+
+/** A closed note synced earlier: `doc` persisted, `disk` at its baseline. */
+export async function syncedNote(doc: Y.Doc, disk: string) {
+	const d = fmDevice("synced-note", disk);
+	const store = new IndexeddbPersistence((d.reg as any).storeName(d.ID), doc);
+	await store.whenSynced;
+	await store.destroy();
+	d.engine.recordCrdtBaseline(d.PATH, disk);
+	const ingest = async (text: string) => {
+		d.disk.set(d.PATH, text);
+		await d.reg.applyLocalEdit(d.ID, text, undefined, async () => d.disk.get(d.PATH) as string);
+	};
+	return { ...d, ingest, state: async () => frontmatterOf(await d.reg.getDoc(d.ID)) };
 }
