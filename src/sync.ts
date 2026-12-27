@@ -344,6 +344,11 @@ export function exceedsCrdtNoteLimit(content: string, maxBytes: number): boolean
 	return maxBytes > 0 && new TextEncoder().encode(content).length > maxBytes;
 }
 
+/** Two notes trade names: one file waits beside the other, under a name with the
+ *  end of its note's id, so that the next start knows whose it is. */
+const SWAP_ID = 6;
+const SWAP_NAME = new RegExp(` \\(moving ([^()]{${SWAP_ID}})\\)(?:\\.[^./]+)?$`);
+
 /** A push or a check for unsent edits found the file of another note. */
 const OTHERS_FILE = "the file is another note's by now";
 
@@ -1988,6 +1993,7 @@ export class SyncEngine {
 		// The manifest in hand is as fresh as it gets — resolve any trashes the
 		// destructive-op guard deferred while ownership was unknowable.
 		await this.sweepPendingOrphans();
+		await this.finishSwaps(switched);
 		return applied;
 	}
 
@@ -4345,6 +4351,37 @@ export class SyncEngine {
 		}, 0);
 	}
 
+	private swapsFinished = false;
+
+	/** Once per start: the app ended while a file had the name between two
+	 *  (`makeWay`). To its note's path, or, when that has a file by now, away like
+	 *  any old file of a note: an edit that is only in it goes to a copy. */
+	private async finishSwaps(switched: () => boolean): Promise<void> {
+		if (this.swapsFinished) return;
+		this.swapsFinished = true;
+		for (const file of this.app.vault.getFiles()) {
+			const end = SWAP_NAME.exec(file.path)?.[1];
+			if (!end || this.followingFiles.noteOf(file)) continue;
+			const ids = Object.values(this.noteIdMap?.toJSON() ?? {}).filter((id) =>
+				id.endsWith(end),
+			);
+			const noteId = ids.length === 1 ? ids[0] : undefined;
+			const to = noteId && this.noteIdMap?.pathForId(noteId);
+			if (!noteId || !to) continue;
+			const from = file.path;
+			if (await this.renameFollowingIdentity(from, to, noteId)) continue;
+			if (switched()) return;
+			await this.putAwayOldCopy(
+				from,
+				file,
+				{ path: to, noteId, synced: {} },
+				switched,
+				(text) => this.trashKeeping(file, text, to, switched),
+			);
+			if (switched()) return;
+		}
+	}
+
 	private async settleFiles(): Promise<void> {
 		for (const [id, file] of [...this.followingFiles]) {
 			const to = this.noteIdMap?.pathForId(id);
@@ -4385,7 +4422,7 @@ export class SyncEngine {
 		if (!this.app.vault.getAbstractFileByPath(normalizePath(next)))
 			return this.renameFollowingIdentity(path, next, owner);
 		if (!this.passingNoteAt(normalizePath(next), owner)) return false;
-		const beside = path.replace(/(\.[^./]+)?$/, ` (moving ${owner.slice(-6)})$1`);
+		const beside = path.replace(/(\.[^./]+)?$/, ` (moving ${owner.slice(-SWAP_ID)})$1`);
 		if (!(await this.renameFollowingIdentity(path, beside, owner))) return false;
 		this.settleFilesSoon();
 		return true;
@@ -10165,6 +10202,7 @@ export class SyncEngine {
 				// next catch-up seeds them as explicit server folders. The walk
 				// keeps explicit folders and any with children.
 				await this.tidyLeftFolders(from);
+				this.settleFilesSoon(); // files in it can be other notes' (#908)
 				return;
 			} catch (e) {
 				rlog().warn(
@@ -10220,6 +10258,7 @@ export class SyncEngine {
 		this.rekeyMoved(done, false);
 		// One that could not move stays its note's until the retry.
 		for (const id of going) if (!this.fileOnItsWay(id)) this.followingFiles.delete(id);
+		this.settleFilesSoon();
 		for (const [o, id, n] of stuck) await this.noteStuck(o, id, n);
 		await this.leaveMovedFolder(from, change.seq);
 	}

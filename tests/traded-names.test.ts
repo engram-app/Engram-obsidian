@@ -1,5 +1,6 @@
 /** Two notes trade names while neither file can move: the other one is in the way (#908). */
 import { expect, setDefaultTimeout, test } from "bun:test";
+import * as Y from "yjs";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { tick } from "./helpers/room-device";
 
@@ -110,4 +111,118 @@ test("three notes trade names in a circle, one with an unsent edit", async () =>
 	expect([a, b, c].map((n) => server.text(n))).toEqual([A, B, `${C}MINE\n`]);
 	expect([a, b, c].map((n) => d.disk.get(n.path))).toEqual([A, B, `${C}MINE\n`]);
 	expect(d.disk.size).toBe(3);
+});
+
+for (const edited of [false, true])
+	test(`the app dies while a file has the name between two (unsent edit: ${edited})`, async () => {
+		const { server, d: first, a, c } = await start();
+		const { vault } = first.app;
+		const { rename } = vault;
+		let between = "";
+		vault.rename = async (f: unknown, to: string) => {
+			if (between) return new Promise(() => undefined); // dead from here on
+			await rename(f, to);
+			if (to.includes("(moving ")) between = to;
+		};
+		trade(server, a, c);
+		void first.engine.reconcileNoteIdMapFromManifest();
+		for (let n = 0; n < 200 && !between; n++) await tick(1);
+		expect(between).not.toBe("");
+		if (edited) first.save(between, `${first.disk.get(between)}MINE\n`, false);
+		const d: any = await first.restart(true);
+		await d.connect(true);
+		await tick(60);
+		await settle(d);
+		await d.end();
+		// Both notes have their own text, no file keeps the name between two, and the
+		// edit is somewhere the user finds it.
+		expect(server.text(a)).toBe(A);
+		expect(server.text(c).replace("MINE\n", "")).toBe(C);
+		for (const n of [a, c]) expect(d.disk.get(n.path)).toBe(server.text(n));
+		expect([...d.disk.keys()].filter((p: string) => p.includes("(moving"))).toEqual([]);
+		if (edited) expect([...d.disk.values()].join("")).toContain("MINE");
+	});
+
+test("renamed again while its file is on the way: one move at a time, the edit stays", async () => {
+	const server = makeServer("twice", { "dir/a.md": A });
+	const d: any = await movingDevice(server, () => 1);
+	await tick(60);
+	const [a] = [...server.notes.values()] as any[];
+	const { vault } = d.app;
+	const { rename, createFolder } = vault;
+	let running = 0;
+	let most = 0;
+	let made = () => {};
+	const folder = new Promise<void>((resolve) => {
+		made = resolve;
+	});
+	vault.createFolder = async (path: string) => {
+		await folder; // the first move waits for its folder
+		return createFolder(path);
+	};
+	vault.rename = async (f: { path: string }, to: string) => {
+		if (!to.endsWith(".md")) return rename(f, to);
+		most = Math.max(most, ++running);
+		try {
+			made(); // a second move goes at the same time
+			await tick(20);
+			return await rename(f, to);
+		} finally {
+			running--;
+		}
+	};
+	server.renameNote(a, "up/a.md", true);
+	await tick(10);
+	server.renameNote(a, "dir/c.md", false);
+	setTimeout(() => made(), 60); // no second one came
+	void d.catchUp();
+	await tick(5);
+	d.save([...d.disk.keys()][0], `${A}MINE\n`, false);
+	await tick(120);
+	await settle(d);
+	await d.engine.pushModifiedFiles(new Date(0).toISOString()).catch(() => undefined);
+	await tick(80);
+	await d.end();
+	expect(most).toBe(1);
+	expect(a.path).toBe("dir/c.md");
+	expect([server.text(a), ...d.disk.values()].join("")).toContain("MINE");
+	expect(d.disk.get("dir/c.md")).toBe(server.text(a));
+});
+
+test("a note takes a name whose file has not left, and the folder is renamed: each keeps its text", async () => {
+	const B = "# B\n\nWater the plants.\n";
+	const server = makeServer("folder", { "dir/a.md": A, "dir/b.md": B });
+	const d: any = await movingDevice(server, () => 1);
+	await tick(60);
+	const [a, b] = [...server.notes.values()] as any[];
+	await d.app.vault.createFolder("new"); // so the files go one by one
+	await tick(20);
+	d.map.store.commit();
+	await tick(5);
+	const mine: Y.Doc = d.map.store.doc;
+	const peer = new Y.Doc();
+	Y.applyUpdate(peer, Y.encodeStateAsUpdate(mine));
+	const paths = peer.getMap([...mine.share.keys()][0] as string) as Y.Map<any>;
+	const move = (from: string, to: string) => {
+		peer.transact(() => {
+			const row = paths.get(from);
+			paths.delete(from);
+			paths.set(to, { ...row });
+		});
+		Y.applyUpdate(mine, Y.encodeStateAsUpdate(peer), "remote");
+	};
+	server.renameNote(a, "far/a.md", false);
+	server.renameNote(b, "dir/a.md", false);
+	move("dir/a.md", "far/a.md");
+	move("dir/b.md", "dir/a.md");
+	expect(server.renameFolder("dir", "new", true)).toBe(true);
+	await tick(60);
+	await settle(d);
+	const at = [...d.disk].find(([, t]: any) => t.includes("Book the train."))?.[0] as string;
+	d.save(at, `${d.disk.get(at)}LATER\n`);
+	await tick(80);
+	await settle(d);
+	await d.end();
+	expect([a, b].map((n) => server.text(n))).toEqual([`${A}LATER\n`, B]);
+	expect(Object.fromEntries(d.disk)).toEqual({ "far/a.md": `${A}LATER\n`, "new/a.md": B });
 });
