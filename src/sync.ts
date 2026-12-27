@@ -4235,8 +4235,9 @@ export class SyncEngine {
 		return !this.syncState.has(here) && this.syncState.has(next) ? next : here;
 	}
 
-	/** Per note, its file when a remote rename moved the id and the row first: the
-	 *  disk follows a moment later. */
+	/** Per note, its file while a remote rename takes it to another path. The id and
+	 *  the row go first and the file follows, or, into a folder that is there
+	 *  already, the files go first and their ids follow together. */
 	private readonly followingFiles = this.track(["vault", "destroy"], new Map<string, TFile>());
 
 	/** The file of a note whose path has none yet, because the rename that takes
@@ -4252,7 +4253,9 @@ export class SyncEngine {
 			!this.app.vault.getFileByPath(normalizePath(next)) &&
 			this.app.vault.getFileByPath(at) === file &&
 			(this.noteIdMap?.get(at) ?? noteId) === noteId;
-		if (file && !waits) this.followingFiles.delete(noteId);
+		// Not moved yet: its rename may be about to start.
+		const home = at && next && at === normalizePath(next);
+		if (file && !waits && !home) this.followingFiles.delete(noteId);
 		return waits ? file : null;
 	}
 
@@ -9971,8 +9974,19 @@ export class SyncEngine {
 		// record.
 		const done: [string, string][] = [];
 		const stuck: [string, string | null, string][] = [];
+		// A save in a file that is there before its id is that note's: with a new id
+		// two notes had one file, and each undid the other's text (#865).
+		const going: string[] = [];
+		const goes = (o: string) => {
+			const id = ids?.get(o);
+			const file = this.app.vault.getFileByPath?.(o);
+			if (!id || !file) return;
+			this.followingFiles.set(id, file);
+			going.push(id);
+		};
 		for (const [o, n] of free) {
 			const id = ids?.get(o) ?? ids?.get(n) ?? null;
+			goes(o);
 			if (!(await this.renameFollowingIdentity(o, n)) && this.app.vault.getFileByPath?.(o)) {
 				stuck.push([o, id, n]);
 			}
@@ -9981,9 +9995,11 @@ export class SyncEngine {
 		for (const [o, n] of clashes) {
 			if (!this.app.vault.getFileByPath?.(o)) continue;
 			const copy = stampedCopyPath(n, "conflict");
+			goes(o);
 			if (await this.renameFollowingIdentity(o, copy)) done.push([o, copy]);
 		}
 		this.rekeyMoved(done, false);
+		for (const id of going) this.followingFiles.delete(id);
 		for (const [o, id, n] of stuck) await this.noteStuck(o, id, n);
 		await this.leaveMovedFolder(from, change.seq);
 	}
