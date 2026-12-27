@@ -2,7 +2,16 @@
 // the backend Elixir Engram.Notes.Frontmatter. No Obsidian imports so it is
 // unit-testable under bun and reusable.
 
-import { isMap, isScalar, parseDocument, stringify as yamlStringify } from "yaml";
+import {
+	type Document,
+	isMap,
+	isNode,
+	isScalar,
+	parseDocument,
+	type ScalarTag,
+	visit,
+	stringify as yamlStringify,
+} from "yaml";
 import type * as Y from "yjs";
 import { toLf } from "./line-endings";
 
@@ -100,6 +109,78 @@ function sortDeep(v: unknown): unknown {
 	return v;
 }
 
+/** JSON for a value read by `numbersAsTyped`: a bigint is an integer (every
+ *  digit kept), so any `number` here is a float. */
+function typedJson(v: unknown): string {
+	if (typeof v === "bigint") return v.toString();
+	if (typeof v === "number") return floatText(v);
+	if (Array.isArray(v)) return `[${v.map(typedJson).join(",")}]`;
+	if (v !== null && typeof v === "object") {
+		const parts = Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}:${typedJson(x)}`);
+		return `{${parts.join(",")}}`;
+	}
+	return JSON.stringify(v ?? null);
+}
+
+/** A float as the canonical emitter writes it (engram_core's `erlang_float`;
+ *  the web app asks the wasm, which can be missing here): the shortest digits, as a decimal or
+ *  with an exponent, whichever is shorter. */
+function floatText(n: number): string {
+	if (!Number.isFinite(n)) return "null";
+	const sign = n < 0 || Object.is(n, -0) ? "-" : "";
+	const [mantissa = "0", power = "0"] = Math.abs(n).toExponential().split("e");
+	const digits = mantissa.replace(".", "");
+	const exponent = Number(power);
+	const scientific = `${digits[0]}.${digits.slice(1) || "0"}e${exponent}`;
+	const point = exponent + 1;
+	let decimal = `${digits.slice(0, point)}.${digits.slice(point)}`;
+	if (point <= 0) decimal = `0.${"0".repeat(-point)}${digits}`;
+	else if (point >= digits.length) decimal = `${digits.padEnd(point, "0")}.0`;
+	const wholeAndBig = Number.isInteger(n) && Math.abs(n) >= 2 ** 53;
+	return sign + (wholeAndBig || scientific.length < decimal.length ? scientific : decimal);
+}
+
+const PLAIN_INTEGER = /^(?:0|-?[1-9]\d*)$/;
+
+/** Give each number of `parsed` the value the server and the web read: a number
+ *  only if it would be written back with the same characters, else text, its
+ *  source (Engram#3392). `01234` is a postcode and `1.10` a version: there the
+ *  characters are the value. A nested key is always its source, or `1.0` would
+ *  be named `1`; a top-level one is not touched: see `spellings`. Returns whether
+ *  there was a number. */
+function numbersAsTyped(parsed: Document.Parsed, topKeys: ReadonlySet<unknown>): boolean {
+	let found = false;
+	visit(parsed, {
+		Scalar(at, node) {
+			const { value, source } = node;
+			if (typeof value !== "number" || source === undefined || topKeys.has(node)) return;
+			found = true;
+			if (at === "key") node.value = source;
+			else if (PLAIN_INTEGER.test(source)) node.value = BigInt(source);
+			else if (floatText(value) !== source) node.value = source;
+		},
+	});
+	return found;
+}
+
+/** Whether a map inside a property has two keys with one name (`01` and `"01"`):
+ *  one of their values would be lost. The server keeps such a property as text. */
+function namesTwice(parsed: Document.Parsed): boolean {
+	let twice = false;
+	visit(parsed, {
+		Map(_at, node) {
+			if (node === parsed.contents) return;
+			const names = node.items.map(({ key }) =>
+				isScalar<string | number | bigint | boolean | null>(key)
+					? String(key.value ?? "")
+					: key,
+			);
+			twice ||= new Set(names).size !== names.length;
+		},
+	});
+	return twice;
+}
+
 /** A frontmatter block is one of three things, and they need OPPOSITE handling.
  *
  *  `parseFrontmatter` collapses all three into `null`, which is what made #483
@@ -124,6 +205,9 @@ export type FrontmatterParse =
 			 *  the parser gave it (`1.5`), where they differ. The server and the
 			 *  web keep the source text; see `inDocNames` (note-seed.ts). */
 			spellings: Record<string, string>;
+			/** Each value with its numbers as plugins up to 1.49.0 read them
+			 *  (`1.10` as 1.1), where that differs from `values`. */
+			byValue: Record<string, string>;
 	  }
 	| { kind: "empty" }
 	| { kind: "degraded" };
@@ -131,6 +215,7 @@ export type FrontmatterParse =
 export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	if (fmBlock.trim() === "") return { kind: "empty" };
 	let doc: unknown;
+	let typed: unknown;
 	let keys: string[];
 	const spellings: Record<string, string> = {};
 	try {
@@ -138,7 +223,9 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 		if (parsed.errors.length > 0) return { kind: "degraded" };
 		doc = parsed.toJS();
 		keys = [];
+		const topKeys = new Set<unknown>();
 		for (const { key } of isMap(parsed.contents) ? parsed.contents.items : []) {
+			topKeys.add(key);
 			const known = isScalar<string | number | boolean | null>(key) ? key : null;
 			const name = String(known?.value ?? "");
 			keys.push(name);
@@ -146,6 +233,8 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 				if (known.source && known.source !== name) spellings[name] = known.source;
 			}
 		}
+		typed = numbersAsTyped(parsed, topKeys) ? parsed.toJS() : doc;
+		if (namesTwice(parsed)) return { kind: "degraded" };
 	} catch {
 		return { kind: "degraded" };
 	}
@@ -156,14 +245,19 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 	const map = doc as Record<string, unknown>;
 	const order = sourceKeyOrder(keys, map);
 	const values: Record<string, string> = {};
-	for (const k of Object.keys(map)) values[k] = canonicalJson(map[k]);
+	const byValue: Record<string, string> = {};
+	for (const k of Object.keys(map)) {
+		values[k] = typedJson(sortDeep((typed as Record<string, unknown>)[k]));
+		const old = canonicalJson(map[k]);
+		if (old !== values[k]) byValue[k] = old;
+	}
 	// Two source keys that meet in one name are not renamed: `1.50` beside a
 	// quoted `"1.50"` (the spelling is taken), or beside `"1.5"` (the value kept
 	// for `1.5` is the quoted key's, not `1.50`'s).
 	for (const [k, written] of Object.entries(spellings)) {
 		if (order.includes(written) || keys.indexOf(k) !== keys.lastIndexOf(k)) delete spellings[k];
 	}
-	return { kind: "ok", order, values, spellings };
+	return { kind: "ok", order, values, spellings, byValue };
 }
 
 /** Back-compat shape for callers that only need "did it give me a mapping".
@@ -218,8 +312,27 @@ export function useCanonicalEmitter(emit: BlockEmitter | null): void {
 // server's text and this one can differ in bytes there. keepDiskFrontmatter
 // keeps such a difference off disk when the meaning matches.
 function emitKey(key: string, valueJson: string): string {
-	const value: unknown = JSON.parse(valueJson);
-	return ensureTrailingNewline(yamlStringify({ [key]: value }));
+	return ensureTrailingNewline(
+		yamlStringify({ [key]: jsonValue(valueJson) }, { customTags: (tags) => [FLOAT, ...tags] }),
+	);
+}
+
+/** A float in the canonical spelling: `yaml`'s own would write 1.0 as `1`. */
+const FLOAT: ScalarTag = {
+	tag: "tag:yaml.org,2002:float",
+	identify: (v) => typeof v === "number",
+	default: true,
+	// `yaml` passes over a tag without one; it is only for reading, unused here.
+	test: /(?!)/,
+	resolve: Number,
+	stringify: ({ value }) => floatText(value as number),
+};
+
+/** JSON's value with integers as bigints: JSON is YAML, and `JSON.parse` would
+ *  round a long one. */
+function jsonValue(json: string): unknown {
+	const value: unknown = JSON.parse(json);
+	return typeof value === "string" ? value : parseDocument(json, { intAsBigInt: true }).toJS();
 }
 
 // `raws` holds DEGRADED keys the backend could not parse as YAML, mapped to
@@ -268,8 +381,19 @@ export function withFrontmatter(fmBlock: string | null, body: string): string {
  *  Parsed with `parseFrontmatterBlock`, so YAML formatting (flow vs block
  *  lists, spacing, quoting, comments) does not count: same keys in the same
  *  order with the same canonical values. No block and an empty one match.
- *  A block that does not parse only matches itself byte for byte. */
-export function sameFrontmatterMeaning(a: string | null, b: string | null): boolean {
+ *  A block that does not parse only matches itself byte for byte.
+ *
+ *  A file's `1.10` also matches a doc's number 1.1: that is what an older plugin
+ *  or server stored for it. If it did not, every such note would read as edited
+ *  after the upgrade, and the doc's 1.1 would be written over the file. An edit
+ *  of that property stores the text (`keepUnedited`, note-seed.ts). `1.10` and
+ *  `1.100` are both typed, so they differ. Not for `a`'s keys in
+ *  `edited`, whose number is known to be an edit. */
+export function sameFrontmatterMeaning(
+	a: string | null,
+	b: string | null,
+	edited?: ReadonlySet<string>,
+): boolean {
 	if (a === b) return true;
 	const pa = a === null ? ({ kind: "empty" } as const) : parseFrontmatterBlock(a);
 	const pb = b === null ? ({ kind: "empty" } as const) : parseFrontmatterBlock(b);
@@ -284,9 +408,44 @@ export function sameFrontmatterMeaning(a: string | null, b: string | null): bool
 			const as = pa.spellings[a] ?? a;
 			const bs = pb.spellings[b] ?? b;
 			const sameKey = a === b || as === bs || a === bs || as === b;
-			return sameKey && pa.values[a] === pb.values[b];
+			return (
+				sameKey &&
+				(edited?.has(as) || edited?.has(a)
+					? pa.values[a] === pb.values[b]
+					: sameValue(pa, a, pb, b))
+			);
 		})
 	);
+}
+
+export type ParsedBlock = Extract<FrontmatterParse, { kind: "ok" }>;
+
+/** Is `pa`'s value of `a` `pb`'s of `b`, or the number an older plugin or server
+ *  stored for it? See `sameFrontmatterMeaning`. */
+export function sameValue(pa: ParsedBlock, a: string, pb: ParsedBlock, b: string): boolean {
+	const [va, vb] = [pa.values[a]!, pb.values[b]!];
+	if (va === vb) return true;
+	const [na, nb] = [pa.byValue[a] ?? va, pb.byValue[b] ?? vb];
+	// One side must hold numbers only, or two typed texts would be compared.
+	return na === nb && (onlyNumbers(va, na) || onlyNumbers(vb, nb));
+}
+
+/** Whether changing `from` to `to` (both JSON) is an edit, not one number spelled
+ *  another way (`1` and `1.0`). `"1.10"` to `1.1` is one. A doc can hold a value
+ *  that is not JSON; that one is compared as it is. */
+export function isValueEdit(from: string, to: string): boolean {
+	if (from === to) return false;
+	try {
+		return canonicalJson(JSON.parse(from)) !== canonicalJson(JSON.parse(to));
+	} catch {
+		return true;
+	}
+}
+
+/** Whether `value` is `byValue` with no number kept as text: they then hold the
+ *  same data, spelled `1.0` and `1`. */
+function onlyNumbers(value: string, byValue: string): boolean {
+	return value === byValue || canonicalJson(JSON.parse(value)) === byValue;
 }
 
 /** What must go between a properties block and body text put after it. A closing
@@ -299,8 +458,17 @@ export function fenceGap(block: string, body: string): string {
 /** `next` carrying `disk`'s own frontmatter bytes when the two blocks mean the
  *  same (see `sameFrontmatterMeaning`); otherwise `next` unchanged. A write
  *  built from the doc's projection then never rewrites YAML the user wrote
- *  (comments, flow lists, spacing) that the doc only re-serialised. */
-export function keepDiskFrontmatter(rawNext: string, rawDisk: string): string {
+ *  (comments, flow lists, spacing) that the doc only re-serialised.
+ *
+ *  When they differ, `next` still keeps disk's lines of each property that
+ *  matches by number: for a note an older plugin synced, the file has the only
+ *  copy of what was typed (`01234` for the doc's 1234). `edited`: the keys whose
+ *  number another device typed, never kept from disk. */
+export function keepDiskFrontmatter(
+	rawNext: string,
+	rawDisk: string,
+	edited?: ReadonlySet<string>,
+): string {
 	// Compare and keep in LF, the doc's form, so a CRLF file never comes back
 	// as a CRLF block over an LF body (line-endings.ts).
 	const next = toLf(rawNext);
@@ -308,9 +476,51 @@ export function keepDiskFrontmatter(rawNext: string, rawDisk: string): string {
 	if (next === disk) return next;
 	const n = splitFrontmatter(next);
 	const d = splitFrontmatter(disk);
-	if (!sameFrontmatterMeaning(n.fmBlock, d.fmBlock)) return next;
+	if (!sameFrontmatterMeaning(n.fmBlock, d.fmBlock, edited))
+		return withFrontmatter(keepTypedNumbers(n.fmBlock, d.fmBlock, edited), n.body);
 	const block = disk.slice(0, disk.length - d.body.length);
 	return block + fenceGap(block, n.body) + n.body;
+}
+
+/** `next` with `disk`'s own lines for each property that only matches by number
+ *  (see `keepDiskFrontmatter`). `next` itself when there is none, or when those
+ *  lines do not stand on their own (a flow block, an anchor). */
+function keepTypedNumbers(
+	next: string | null,
+	disk: string | null,
+	edited?: ReadonlySet<string>,
+): string | null {
+	if (next === null || disk === null) return next;
+	const [pn, pd] = [parseFrontmatterBlock(next), parseFrontmatterBlock(disk)];
+	if (pn.kind !== "ok" || pd.kind !== "ok" || Object.keys(pd.byValue).length === 0) return next;
+	const lines = propertyLines(disk);
+	const kept: Record<string, string> = {};
+	for (const key of pn.order) {
+		const typed = pd.order.find((k) => k === key || pd.spellings[k] === key);
+		const own = typed === undefined ? undefined : lines[typed];
+		if (typed === undefined || own === undefined || edited?.has(key)) continue;
+		if (pn.values[key] !== pd.values[typed] && sameValue(pn, key, pd, typed)) kept[key] = own;
+	}
+	if (Object.keys(kept).length === 0) return next;
+	const block = emitFrontmatter(pn.order, pn.values, kept);
+	return sameFrontmatterMeaning(next, block, edited) ? block : next;
+}
+
+/** The source lines of each property of a readable block, by the parser's name. */
+function propertyLines(fmBlock: string): Record<string, string> {
+	const { contents } = parseDocument(fmBlock);
+	const lines: Record<string, string> = {};
+	for (const { key, value } of isMap(contents) ? contents.items : []) {
+		if (
+			!isScalar<string | number | boolean | null>(key) ||
+			!isNode(value) ||
+			!key.range ||
+			!value.range
+		)
+			continue;
+		lines[String(key.value ?? "")] = fmBlock.slice(key.range[0], value.range[2]).trimEnd();
+	}
+	return lines;
 }
 
 /** What a flush of `projection` leaves on disk, and the projection itself.
@@ -325,10 +535,11 @@ export function keepDiskFrontmatter(rawNext: string, rawDisk: string): string {
 export function flushTarget(
 	projection: string,
 	disk: string | null,
+	edited?: ReadonlySet<string>,
 ): { projection: string; onDisk: string } {
 	return {
 		projection,
-		onDisk: disk === null ? projection : keepDiskFrontmatter(projection, disk),
+		onDisk: disk === null ? projection : keepDiskFrontmatter(projection, disk, edited),
 	};
 }
 
