@@ -5,6 +5,17 @@ import type { TFile } from "obsidian";
  *  folder was renamed. */
 export class FollowingFiles extends Map<string, TFile> {
 	private notes = new WeakMap<TFile, string>();
+	private owners = new WeakMap<TFile, string>();
+
+	/** The note whose text `file` has, as last seen: written for it, or taken in as
+	 *  its edit. Stays when the file has arrived, or its note has another path. */
+	ownerOf(file: TFile): string | null {
+		return this.owners.get(file) ?? null;
+	}
+
+	own(noteId: string, file: TFile): void {
+		this.owners.set(file, noteId);
+	}
 
 	noteOf(file: TFile): string | null {
 		return this.notes.get(file) ?? null;
@@ -13,6 +24,7 @@ export class FollowingFiles extends Map<string, TFile> {
 	override set(noteId: string, file: TFile): this {
 		this.delete(noteId);
 		this.notes.set(file, noteId);
+		this.owners.set(file, noteId);
 		return super.set(noteId, file);
 	}
 
@@ -24,6 +36,7 @@ export class FollowingFiles extends Map<string, TFile> {
 
 	override clear(): void {
 		this.notes = new WeakMap();
+		this.owners = new WeakMap();
 		super.clear();
 	}
 }
