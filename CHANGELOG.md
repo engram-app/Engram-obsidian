@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.49.0](https://github.com/engram-app/Engram-obsidian/compare/1.48.2...1.49.0) (2026-12-27)
+
+
+### Features
+
+* keep older notes a first sync replaces ([#878](https://github.com/engram-app/Engram-obsidian/issues/878)) ([15624fe](https://github.com/engram-app/Engram-obsidian/commit/15624fefefc82f37427053c6aef85c65514017a0))
+
+
+### Bug Fixes
+
+* hold note writes while a rename waits ([#898](https://github.com/engram-app/Engram-obsidian/issues/898)) ([716708b](https://github.com/engram-app/Engram-obsidian/commit/716708b2079a227f6dad4390b60329e40d123559))
+* keep an edit when a rename lands mid-read ([#889](https://github.com/engram-app/Engram-obsidian/issues/889)) ([2fb2b36](https://github.com/engram-app/Engram-obsidian/commit/2fb2b36b58c8e3cf16ed4152c94aa2591ce2be20))
+* keep both texts until the copy is written ([#901](https://github.com/engram-app/Engram-obsidian/issues/901)) ([d4ca1b8](https://github.com/engram-app/Engram-obsidian/commit/d4ca1b8a6bdfe9d4f36d726a38d2c0568c092f62))
+* keep newer text when typing before load ([#893](https://github.com/engram-app/Engram-obsidian/issues/893)) ([0d7a941](https://github.com/engram-app/Engram-obsidian/commit/0d7a9413129cffb0d7e1da1970c25a8290ab4a34))
+* keep offline edits when renames cross ([#884](https://github.com/engram-app/Engram-obsidian/issues/884)) ([b7f7293](https://github.com/engram-app/Engram-obsidian/commit/b7f7293831f17efa4df885d9041cfbf8d5dc0e6c))
+* keep properties that are still being typed ([#886](https://github.com/engram-app/Engram-obsidian/issues/886)) ([71af38c](https://github.com/engram-app/Engram-obsidian/commit/71af38cfae74ad799284970cb01b5811edf98c4c))
+* keep typing when renamed before load ([#896](https://github.com/engram-app/Engram-obsidian/issues/896)) ([931a835](https://github.com/engram-app/Engram-obsidian/commit/931a835253eb0ed32e1c77954c46975bb2c6b1d5))
+* log why an idle note needed a repair ([#880](https://github.com/engram-app/Engram-obsidian/issues/880)) ([7de5702](https://github.com/engram-app/Engram-obsidian/commit/7de5702d16eb07adb51c24804db2133212812326))
+* no doubled or lost text after a restart ([#876](https://github.com/engram-app/Engram-obsidian/issues/876)) ([519a657](https://github.com/engram-app/Engram-obsidian/commit/519a657cff70cc66f6597d6929984f0f8b950ac9))
+* no false conflict copy after a delete ([#891](https://github.com/engram-app/Engram-obsidian/issues/891)) ([1e96dda](https://github.com/engram-app/Engram-obsidian/commit/1e96ddaad923332cf3a93f42ccd2cbc5c2bd81d4))
+* run type and lint checks before push ([#875](https://github.com/engram-app/Engram-obsidian/issues/875)) ([31df3ef](https://github.com/engram-app/Engram-obsidian/commit/31df3ef31873ffa81aa3cc2314606775868d19bd))
+* stop translate job failing on URL keys ([#881](https://github.com/engram-app/Engram-obsidian/issues/881)) ([d745027](https://github.com/engram-app/Engram-obsidian/commit/d74502796ed24e84116d741cac8021d7fc6bbf39))
+* the startup check always runs ([#872](https://github.com/engram-app/Engram-obsidian/issues/872)) ([df90e40](https://github.com/engram-app/Engram-obsidian/commit/df90e40b08d2b7ef8fb010da597165112d61220b))
+
 ## [1.48.2](https://github.com/engram-app/Engram-obsidian/compare/1.48.1...1.48.2) (2026-12-25)
 
 
