@@ -144,20 +144,40 @@ const PLAIN_INTEGER = /^(?:0|-?[1-9]\d*)$/;
 /** Give each number of `parsed` the value the server and the web read: a number
  *  only if it would be written back with the same characters, else text, its
  *  source (Engram#3392). `01234` is a postcode and `1.10` a version: there the
- *  characters are the value. Not the top-level keys: see `spellings`. Returns
- *  whether there was a number. */
+ *  characters are the value. A nested key is always its source, or `1.0` would
+ *  be named `1`; a top-level one is not touched: see `spellings`. Returns whether
+ *  there was a number. */
 function numbersAsTyped(parsed: Document.Parsed, topKeys: ReadonlySet<unknown>): boolean {
 	let found = false;
 	visit(parsed, {
-		Scalar(_key, node) {
+		Scalar(at, node) {
 			const { value, source } = node;
 			if (typeof value !== "number" || source === undefined || topKeys.has(node)) return;
 			found = true;
-			if (PLAIN_INTEGER.test(source)) node.value = BigInt(source);
+			if (at === "key") node.value = source;
+			else if (PLAIN_INTEGER.test(source)) node.value = BigInt(source);
 			else if (floatText(value) !== source) node.value = source;
 		},
 	});
 	return found;
+}
+
+/** Whether a map inside a property has two keys with one name (`01` and `"01"`):
+ *  one of their values would be lost. The server keeps such a property as text. */
+function namesTwice(parsed: Document.Parsed): boolean {
+	let twice = false;
+	visit(parsed, {
+		Map(_at, node) {
+			if (node === parsed.contents) return;
+			const names = node.items.map(({ key }) =>
+				isScalar<string | number | bigint | boolean | null>(key)
+					? String(key.value ?? "")
+					: key,
+			);
+			twice ||= new Set(names).size !== names.length;
+		},
+	});
+	return twice;
 }
 
 /** A frontmatter block is one of three things, and they need OPPOSITE handling.
@@ -213,6 +233,7 @@ export function parseFrontmatterBlock(fmBlock: string): FrontmatterParse {
 			}
 		}
 		typed = numbersAsTyped(parsed, topKeys) ? parsed.toJS() : doc;
+		if (namesTwice(parsed)) return { kind: "degraded" };
 	} catch {
 		return { kind: "degraded" };
 	}

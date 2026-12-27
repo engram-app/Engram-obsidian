@@ -12,6 +12,7 @@ import {
 	frontmatterOf,
 	keepDiskFrontmatter,
 	parseFrontmatter,
+	parseFrontmatterBlock,
 	sameNoteMeaning,
 } from "../src/crdt/frontmatter-codec";
 import { seedContentInto } from "../src/crdt/note-seed";
@@ -64,6 +65,17 @@ test.each(["0", "7", "-12", "1.5", "-1.5", "1.0", "0.25", "1.0e3", "123456789012
 		expect(parseFrontmatter(`v: {b: 1, a: ${typed}}\n`)!.values).toEqual({
 			v: `{"a":${typed},"b":1}`,
 		});
+	},
+);
+
+test.each(["1.0", "0.0", "1.0e3", "7"])("a nested key typed %s keeps its characters", (key) => {
+	expect(parseFrontmatter(`v:\n  ${key}: x\n`)!.values.v).toBe(JSON.stringify({ [key]: "x" }));
+});
+
+test.each(['v:\n  01: a\n  "01": b\n', "v:\n  - {1.10: a, '1.10': b}\n"])(
+	"a nested number key beside its quoted twin is not read, so neither is lost: %j",
+	(block) => {
+		expect(parseFrontmatterBlock(block).kind).toBe("degraded");
 	},
 );
 
