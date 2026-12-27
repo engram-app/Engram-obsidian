@@ -3650,9 +3650,16 @@ export class SyncEngine {
 			// Text that lands while that loads the doc is asked about too: an edit was
 			// never sent, but our own write of the server's text needs no copy (#885).
 			const asks = this.asksAboutLateText(path, noteId);
+			// Whatever the answer about the older text: a write that landed meanwhile
+			// took its record too, so the older text reads as an edit.
 			let keep = neverSynced || (await this.shouldKeepDriftCopy(path, disk, noteId));
-			const now = await this.app.vault.cachedRead(file);
-			if (!keep && now !== disk) keep = await asks(now);
+			let now = await this.app.vault.cachedRead(file);
+			let judged = disk;
+			for (let round = 0; !neverSynced && now !== judged; round++) {
+				keep = round === HELD_TEXT_ROUNDS || (await asks(now));
+				judged = now;
+				if (round < HELD_TEXT_ROUNDS) now = await this.app.vault.cachedRead(file);
+			}
 			if (!keep || switched()) return { ...safe, text: now, asks };
 			const copy = await this.keepHeldText(path, now);
 			rlog().info(

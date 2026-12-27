@@ -112,3 +112,65 @@ test("deleted while its file is being updated: no file and no copy of the old te
 	expect([...d.disk.keys()]).toEqual([]);
 	await d.end();
 });
+
+/** The delete reads the file's old text. Before it judges that, `lands` changes
+ *  the file. */
+async function deleteReadsOldText(lands: (d: any, theirs: () => Promise<void>) => Promise<void>) {
+	const server = makeServer(`del-write${++runs}`, { [PATH]: TEXT });
+	const d: any = await movingDevice(server, () => 1);
+	await tick(60);
+	const note = [...server.notes.values()][0] as Parameters<typeof server.edit>[0];
+	let go!: () => void;
+	const held = new Promise<void>((done) => (go = done));
+	let reached = false;
+	const takeIn = d.engine.takeInUnseen.bind(d.engine);
+	d.engine.takeInUnseen = async (...a: unknown[]) => {
+		const next = await takeIn(...a);
+		reached = true;
+		await held;
+		return next;
+	};
+	server.edit(note, 2, " THEIRS");
+	await waitFor(() => reached, "the write is on its way", 5000);
+
+	const judge = d.engine.shouldKeepDriftCopy.bind(d.engine);
+	let first = true;
+	d.engine.shouldKeepDriftCopy = async (...a: unknown[]) => {
+		if (first) {
+			first = false;
+			await lands(d, async () => {
+				go();
+				await waitFor(() => d.disk.get(PATH)?.includes("THEIRS"), "the write lands", 5000);
+				await tick(40); // and its record
+			});
+		}
+		return judge(...a);
+	};
+	server.remove(note, false);
+	await d.engine.handleStreamEvent({
+		event_type: "delete",
+		kind: "note",
+		id: note.id,
+		path: PATH,
+		seq: note.seq,
+		timestamp: Date.now(),
+	});
+	go();
+	await tick(200);
+	const files = Object.fromEntries(d.disk) as Record<string, string>;
+	await d.end();
+	return files;
+}
+
+test("the server's own text lands while the delete judges the older text: no copy", async () => {
+	expect(await deleteReadsOldText((_d, theirs) => theirs())).toEqual({});
+});
+
+test("the server's text lands, then the user types: the typing is in a copy", async () => {
+	const files = await deleteReadsOldText(async (d, theirs) => {
+		await theirs();
+		d.disk.set(PATH, `${d.disk.get(PATH)}MINE\n`);
+	});
+	expect(files[PATH]).toBeUndefined();
+	expect(Object.values(files).filter((text) => text.includes("MINE"))).toHaveLength(1);
+});
