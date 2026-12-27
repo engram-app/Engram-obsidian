@@ -185,7 +185,7 @@ export class NoteIdMap {
 		if (before !== null && before !== id) this.onIdChanged?.(path);
 	}
 
-	/** Fired when `set` or `rename` moves `path` off an id it already resolved to (a
+	/** Fired when `set` moves `path` off an id it already resolved to (a
 	 *  manifest heal replacing a stray local mint, a cross-wire repair). An
 	 *  editor binding re-resolves its id only inside a CM update, so an idle
 	 *  editor bound under the old id stays on that dead doc while the wire syncs
@@ -227,12 +227,8 @@ export class NoteIdMap {
 		// Unchanged contract: renaming a path this map has never seen is a no-op
 		// for the CALLER's purposes. The store still records the redirect, which
 		// is what stops a folder move minting a second id for the same file.
-		const before = this.store.get(newPath);
 		this.store.rename(oldPath, newPath);
 		this.flush();
-		// An open editor sees the new path before this runs, and asking for its id
-		// minted one: it is bound to that empty doc (#894).
-		if (before !== null && before !== this.store.get(newPath)) this.onIdChanged?.(newPath);
 	}
 
 	/** See `SyncStore.restoreMove`. */

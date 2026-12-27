@@ -21,6 +21,7 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 		enrollment: { enroll: () => {}, reset: () => {} } as any,
 		resolveId: (p) => d.map.getOrMint(p),
 		resolveExistingId: (p) => d.map.get(p),
+		pathForId: (id) => d.map.pathForId(id),
 		flushToDisk: (p, text) =>
 			d.engine.flushReleased
 				? d.engine.flushReleased(p, text)
@@ -103,7 +104,7 @@ function pane(d: Vault, path: string, onSave: () => void, onClose: () => void) {
 		update([tr], before);
 	};
 	ed.dispatch = (s: any) => {
-		if (!s.changes) return;
+		if (!s.changes) return void update([], ed.text); // CodeMirror updates its plugins
 		dirty = true; // Obsidian saves what a plugin painted, too
 		change(s.changes, s.annotations ? ed : undefined, false);
 	};

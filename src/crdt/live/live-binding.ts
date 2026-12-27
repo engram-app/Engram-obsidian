@@ -65,6 +65,9 @@ import {
 /** Interval for the drift backstop. */
 const DRIFT_CHECK_MS = 3000;
 
+/** How often an editor of a renamed note asks whether the id map has followed. */
+const ID_FOLLOWS_MS = 50;
+
 /** Shift CM change offsets past `block` ("" leaves them untouched). Used to map
  *  body-Y.Text coordinates to the editor's coordinates when a frontmatter block
  *  starts the CM document (Source mode). */
@@ -124,6 +127,8 @@ function syncDispatch(view: EditorView, changes: ChangeSpec): void {
 export interface LiveBindingCoordinator {
 	/** Resolve (minting if new) the note_id that keys the resident doc for a path. */
 	resolveId(path: string): string;
+	/** Where the note with this id is now (`NoteIdMap.pathForId`). */
+	pathForId?(noteId: string): string | null;
 	/** Sync handle to the resident Y.Text + a ready promise (IndexedDB hydration). */
 	residentText(noteId: string): { text: Y.Text; ready: Promise<void> };
 	/** Lineage generation of the resident doc (`ProviderRegistry.generationSync`).
@@ -171,6 +176,13 @@ let viewSeq = 0;
 
 function editorOwner(editor: EditorView): EditorOwnerInfo | undefined {
 	return editor.state.field(editorInfoField, false) as EditorOwnerInfo | undefined;
+}
+
+/** Has the id map this note at `path`? Yes too when it has it nowhere: what the
+ *  path answers then is all there is to know. */
+function idIsAt(noteId: string, path: string | null): boolean {
+	const at = coordinator?.pathForId ? coordinator.pathForId(noteId) : null;
+	return at === null || at === path;
 }
 
 /** The markdown file path this editor currently shows, or null when it is not the
@@ -244,6 +256,11 @@ export class LiveBindingValue implements PluginValue {
 	/** The file whose text the editor is known to hold (a rename keeps the same
 	 *  object). Outlives a re-attach: it is how a reused editor is told apart. */
 	private loadedFile: object | null = null;
+	/** The note this editor had when its file was renamed, while the id map does
+	 *  not have it at the new path. Bound to nothing until then: that path may
+	 *  still answer with the note that had the name before, or mint an id (#894). */
+	private movedId: string | null = null;
+	private movedTimer: number | null = null;
 	/** `ready` of the resident doc has resolved for this attach. */
 	private hydrated = false;
 	private destroyed = false;
@@ -279,7 +296,13 @@ export class LiveBindingValue implements PluginValue {
 		// changes) — which the old EditorController needed an external rebindPath()
 		// call to handle. Re-attaching to the new resident Y.Text covers both.
 		const path = editorPath(this.editor);
-		const noteId = path && coordinator ? coordinator.resolveId(path) : null;
+		// A rename keeps the file object, and the editor's text with it.
+		const sameFile =
+			path === this.path ||
+			(this.loadedFile !== null && this.loadedFile === editorOwner(this.editor)?.file);
+		const was = this.movedId ?? (path !== this.path ? this.noteId : null);
+		const movedId = sameFile && was !== null && !idIsAt(was, path) ? was : null;
+		const noteId = path && coordinator && movedId === null ? coordinator.resolveId(path) : null;
 		const bound = {
 			path: this.path,
 			noteId: this.noteId,
@@ -298,10 +321,6 @@ export class LiveBindingValue implements PluginValue {
 			// so the reconcile FORWARDS the editor into the new doc instead of reverting
 			// that keystroke. A programmatic file-load re-attach is not a user event.
 			const carriedUserEdit = u.docChanged && hasUserEdit(u);
-			// A rename keeps the file object, and the editor's text with it.
-			const sameFile =
-				path === bound.path ||
-				(this.loadedFile !== null && this.loadedFile === editorOwner(this.editor)?.file);
 			// Typing already held from an earlier unbound stretch on this same file
 			// (a re-attach that found the doc mid-reset left the binding unbound, or
 			// a rename before the doc loaded): keep it and its base, or this attach
@@ -309,6 +328,7 @@ export class LiveBindingValue implements PluginValue {
 			const held = sameFile && !this.ready && this.dirtySinceAttach;
 			const heldBase = this.preEditText;
 			this.detach();
+			this.movedId = movedId;
 			this.attach();
 			if (this.awaitingFile) {
 				// The update that showed us the new file can be its load.
@@ -448,6 +468,10 @@ export class LiveBindingValue implements PluginValue {
 			this.loadedFile === null ? editorIsBlanked(this.editor) : this.loadedFile !== file;
 		if (!this.awaitingFile) this.loadedFile = file;
 		if (!coordinator) return;
+		if (this.movedId !== null) {
+			this.waitForId(this.movedId, path);
+			return;
+		}
 		const noteId = coordinator.resolveId(path);
 		let resident: { text: Y.Text; ready: Promise<void> };
 		try {
@@ -466,6 +490,15 @@ export class LiveBindingValue implements PluginValue {
 		coordinator.onBind(path, this.viewId);
 		this.fileEdit = coordinator.keepFileEdit?.(noteId) ?? null;
 		void ready.then(() => this.onReady(noteId, text));
+	}
+
+	/** The update this sends finds the id at `path`, and attaches. */
+	private waitForId(noteId: string, path: string): void {
+		this.gen = 0;
+		this.movedTimer = window.setTimeout(() => {
+			if (idIsAt(noteId, path)) this.editor.dispatch({});
+			else this.waitForId(noteId, path);
+		}, ID_FOLLOWS_MS);
 	}
 
 	private onReady(noteId: string, text: Y.Text): void {
@@ -844,6 +877,9 @@ export class LiveBindingValue implements PluginValue {
 		if (this.deferObserver && this.ytext) this.ytext.unobserve(this.deferObserver);
 		if (this.keepFileTimer !== null) window.clearTimeout(this.keepFileTimer);
 		this.keepFileTimer = null;
+		if (this.movedTimer !== null) window.clearTimeout(this.movedTimer);
+		this.movedTimer = null;
+		this.movedId = null;
 		const asked = this.fileEdit !== null && !this.ready;
 		this.fileEdit = null;
 		this.gateOpenUnsub?.();
