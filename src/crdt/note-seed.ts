@@ -10,11 +10,13 @@ import { diffIntoYText, seedOnce } from "./bridge";
 import { canvasIsEmpty } from "./canvas-codec";
 import {
 	CONTENT_KEY,
+	emitFrontmatter,
 	FRONTMATTER_KEY,
 	type FrontmatterParse,
 	ORDER_KEY,
 	parseFrontmatterBlock,
 	RAW_FRONTMATTER_KEY,
+	sameValue,
 	splitFrontmatter,
 	uniqueKeyOrder,
 } from "./frontmatter-codec";
@@ -71,14 +73,40 @@ function inDocNames(doc: Y.Doc, parsed: FrontmatterParse): FrontmatterParse {
 		const written = parsed.spellings[k];
 		return written === undefined || (holds(k) && !holds(written)) ? k : written;
 	};
-	const values: Record<string, string> = {};
-	for (const [k, v] of Object.entries(parsed.values)) values[nameOf(k)] = v;
-	return { ...parsed, order: parsed.order.map(nameOf), values };
+	const renamed = (record: Record<string, string>) =>
+		Object.fromEntries(Object.entries(record).map(([k, v]) => [nameOf(k), v]));
+	return {
+		...parsed,
+		order: parsed.order.map(nameOf),
+		values: renamed(parsed.values),
+		byValue: renamed(parsed.byValue),
+	};
 }
 
 /** A block read for `doc`: every ingest goes through here. */
 function parseForDoc(doc: Y.Doc, fmBlock: string): FrontmatterParse {
 	return inDocNames(doc, parseFrontmatterBlock(fmBlock));
+}
+
+/** `parsed` with the doc's own value for each property that is as it was in
+ *  `from`, the block the edit was made on, and that the doc holds as the number an
+ *  older plugin or server stored (`1.10` as 1.1). The file still says `1.10`
+ *  there, but nobody typed it now: written into the doc, it would undo another
+ *  device's change of `1.10` to `1.1`. */
+function keepUnedited(doc: Y.Doc, parsed: FrontmatterParse, from: string | null): FrontmatterParse {
+	const base = from === null ? null : parseForDoc(doc, from);
+	if (parsed.kind !== "ok" || base?.kind !== "ok") return parsed;
+	const map = doc.getMap<string>(FRONTMATTER_KEY);
+	const values = { ...parsed.values };
+	for (const [key, value] of Object.entries(values)) {
+		const held = map.get(key);
+		if (held === undefined || held === value || base.values[key] !== value) continue;
+		const own = parseFrontmatterBlock(emitFrontmatter([key], { [key]: held }));
+		const name = own.kind === "ok" ? own.order[0] : undefined;
+		if (own.kind === "ok" && name !== undefined && sameValue(own, name, parsed, key))
+			values[key] = held;
+	}
+	return { ...parsed, values };
 }
 
 /** Upsert parsed frontmatter into the doc's Y.Map/Y.Array (only changed keys
@@ -187,13 +215,21 @@ export function adoptHiddenKeys(
  *  inside ONE transaction (frontmatter split/parse, then the seed-once +
  *  minimal-diff body gate). ONE transaction so bare ops don't ship a truncated
  *  intermediate state (e2e test_83). `lca` = the doc already has history →
- *  diff; otherwise seed once. */
-export function seedContentInto(doc: Y.Doc, text: Y.Text, raw: string, lca: boolean): void {
+ *  diff; otherwise seed once. `from`: the text the edit was made on, when it is
+ *  known (`keepUnedited`). */
+export function seedContentInto(
+	doc: Y.Doc,
+	text: Y.Text,
+	raw: string,
+	lca: boolean,
+	from?: string,
+): void {
 	// Where markdown enters the doc: LF only from here on (line-endings.ts).
 	const content = toLf(raw);
 	const { fmBlock, body: splitBody } = splitFrontmatter(content);
-	const parsed: FrontmatterParse =
-		fmBlock === null ? { kind: "empty" } : parseForDoc(doc, fmBlock);
+	const read: FrontmatterParse = fmBlock === null ? { kind: "empty" } : parseForDoc(doc, fmBlock);
+	const parsed =
+		from === undefined ? read : keepUnedited(doc, read, splitFrontmatter(toLf(from)).fmBlock);
 
 	// Three cases, and the first fix for #483 defect 2 collapsed two of them.
 	//
@@ -255,11 +291,13 @@ function hasFrontmatter(doc: Y.Doc): boolean {
  *  Same three-way split as above, and it matters MORE here: this runs on every
  *  autosave while the user is mid-keystroke, so a degraded block must be inert
  *  — and an emptied one must still clear, or properties could never be deleted
- *  from an open note. */
-export function seedFrontmatterInto(doc: Y.Doc, content: string): void {
+ *  from an open note.
+ *
+ *  `from`: the block the file had before this save, if known. See `keepUnedited`. */
+export function seedFrontmatterInto(doc: Y.Doc, content: string, from: string | null = null): void {
 	const { fmBlock } = splitFrontmatter(toLf(content));
 	const parsed: FrontmatterParse =
-		fmBlock === null ? { kind: "empty" } : parseForDoc(doc, fmBlock);
+		fmBlock === null ? { kind: "empty" } : keepUnedited(doc, parseForDoc(doc, fmBlock), from);
 	if (parsed.kind === "degraded") return;
 	if (parsed.kind === "empty") applyFrontmatterInto(doc, [], {});
 	else applyFrontmatterInto(doc, parsed.order, parsed.values);

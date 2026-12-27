@@ -149,3 +149,22 @@ test.each(RENDERABLE.map((c) => [c.name, c] as const))(
 		}
 	},
 );
+
+// `floatText` is a copy of the Rust printer, for a device without wasm. A
+// difference would make two devices rewrite each other's properties.
+test("floats render the same with and without wasm", () => {
+	const near = [2 ** 53 - 1, 2 ** 53, 2 ** 53 + 2, 1e15, 1e16, 1e21, 1e22];
+	const small = [0.1, 0.001, 0.0001, 0.00001, 0.000123, 1.5e-7, 5e-324, 2.2250738585072014e-308];
+	const other = [0, 1, 10, 100, 1000, 10000, 1.1, 123456.789, 1e5, 1.7976931348623157e308];
+	const floats = [...near, ...small, ...other].flatMap((n) => [n, -n]);
+	const values = Object.fromEntries(floats.map((n, i) => [`k${i}`, n.toExponential()]));
+	const order = Object.keys(values);
+	const rust = emitFrontmatter(order, values);
+	expect(rust).toBe(wasmCore()!.frontmatterBlock(order, values, {}));
+	useCanonicalEmitter(null);
+	try {
+		expect(emitFrontmatter(order, values)).toBe(rust);
+	} finally {
+		useCanonicalEmitter(wasmCore()!.frontmatterBlock);
+	}
+});

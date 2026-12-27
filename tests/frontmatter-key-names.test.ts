@@ -5,7 +5,6 @@
  * file is never rewritten or reverted over the difference.
  */
 import { describe, expect, test } from "bun:test";
-import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 import {
 	CONTENT_KEY,
@@ -17,7 +16,7 @@ import {
 	sameNoteMeaning,
 } from "../src/crdt/frontmatter-codec";
 import { liftBodyFence, seedContentInto, seedFrontmatterInto } from "../src/crdt/note-seed";
-import { fmDevice } from "./helpers/first-sync-fm";
+import { syncedNote as synced } from "./helpers/first-sync-fm";
 
 function docOf(order: string[], values: Record<string, string>): Y.Doc {
 	const doc = new Y.Doc();
@@ -101,20 +100,6 @@ test("the file's own spelling matches either name, and only that key", () => {
 	expect(sameNoteMeaning(file("1.50: b"), disk)).toBe(false);
 	expect(sameNoteMeaning(file("1.51: a"), disk)).toBe(false);
 });
-
-/** A closed note synced earlier: `doc` persisted, `disk` at its baseline. */
-async function synced(doc: Y.Doc, disk: string) {
-	const d = fmDevice("key-names", disk);
-	const store = new IndexeddbPersistence((d.reg as any).storeName(d.ID), doc);
-	await store.whenSynced;
-	await store.destroy();
-	d.engine.recordCrdtBaseline(d.PATH, disk);
-	const ingest = async (text: string) => {
-		d.disk.set(d.PATH, text);
-		await d.reg.applyLocalEdit(d.ID, text, undefined, async () => d.disk.get(d.PATH) as string);
-	};
-	return { ...d, ingest, state: async () => frontmatterOf(await d.reg.getDoc(d.ID)) };
-}
 
 // What 1.45.0 leaves for each line (run on its code): the value under the
 // parser's name, and no order entry. `shown` is a doc whose order has it.

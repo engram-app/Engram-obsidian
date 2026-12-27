@@ -3924,7 +3924,11 @@ export class SyncEngine {
 			}
 			if (text === null || text.trim() === "") return null;
 			return onDiskNow instanceof TFile
-				? flushTarget(text, await this.app.vault.cachedRead(onDiskNow)).onDisk
+				? flushTarget(
+						text,
+						await this.app.vault.cachedRead(onDiskNow),
+						id ? this.crdt?.remotelyEdited?.(id) : undefined,
+					).onDisk
 				: text;
 		};
 		// A write that did not come through `settleUndecided` settles it too.
@@ -8816,6 +8820,8 @@ export class SyncEngine {
 				);
 				return;
 			}
+			// Before the save becomes the baseline.
+			const from = id === null ? null : (this.crdt?.knownProperties?.(id) ?? null);
 			const unsent = id !== null && (this.isUnackedMint(id) || this.ownGenesis.has(id));
 			if (file instanceof TFile && !unsent && !this.awaitsServer(file.path)) {
 				void this.recordLiveBoundBaseline(file);
@@ -8838,7 +8844,7 @@ export class SyncEngine {
 				if (fmId) {
 					void this.app.vault
 						.cachedRead(file)
-						.then((disk) => this.crdt?.ingestFrontmatter(fmId, disk))
+						.then((disk) => this.crdt?.ingestFrontmatter(fmId, disk, from))
 						.catch((e) =>
 							rlog().warn(
 								"crdt",
