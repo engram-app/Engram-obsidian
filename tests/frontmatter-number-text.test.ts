@@ -157,3 +157,59 @@ test("an unchanged older file writes nothing into the doc", async () => {
 	expect(Y.encodeStateVector(await d.reg.getDoc(d.ID))).toEqual(before);
 	await d.reg.destroyAll();
 });
+
+// The same through an open note, whose saves bring in only the properties.
+test.each([
+	["ver: 1.10\nn: 3", "ver: 1.10\nn: 3", "1.1"],
+	["ver: 1.10\nn: 3", "ver: 1.10\nn: 4", "1.1"],
+	["ver: 1.1\nn: 3", "ver: 1.10\nn: 3", '"1.10"'],
+])("open note over a doc with 1.1: %j -> %j", async (from, to, ver) => {
+	const d = await syncedNote(docWith({ ver: "1.1", n: "3" }), file(from));
+	await d.ingest(file(from));
+	d.live.isBound = () => true;
+	for (const body of ["body typed\n", "body typed more\n"]) {
+		d.disk.set(d.PATH, file(to, body));
+		d.engine.handleModify(d.file);
+		await new Promise((r) => setTimeout(r, 60));
+		expect((await d.state()).values).toEqual({ ver, n: to.at(-1)! });
+	}
+	await d.reg.destroyAll();
+});
+
+test.each([
+	["1.10", "1.1"],
+	["01234", "1234"],
+])("another device types %s, then changes it to %s", async (typed, num) => {
+	const d = await syncedNote(docWith({ v: num }), file(`v: ${typed}`));
+	const remote = async (value: string) => {
+		const peer = new Y.Doc();
+		Y.applyUpdate(peer, Y.encodeStateAsUpdate(await d.reg.getDoc(d.ID)));
+		const seen = Y.encodeStateVector(peer);
+		peer.getMap("frontmatter").set("v", value);
+		await d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(peer, seen));
+	};
+	await remote(`"${typed}"`);
+	expect(d.disk.get(d.PATH)).toBe(file(`v: ${typed}`));
+	await remote(num);
+	expect(d.disk.get(d.PATH)).toBe(file(`v: ${num}`));
+	await d.reg.destroyAll();
+});
+
+test("a value that is not JSON does not stop another device's change", async () => {
+	const d = await syncedNote(docWith({ v: "not json", n: "3" }), file("v: x\nn: 3"));
+	const peer = new Y.Doc();
+	Y.applyUpdate(peer, Y.encodeStateAsUpdate(await d.reg.getDoc(d.ID)));
+	const seen = Y.encodeStateVector(peer);
+	peer.getMap("frontmatter").set("v", '"y"');
+	expect(await d.reg.applyRemoteUpdate(d.ID, Y.encodeStateAsUpdate(peer, seen))).toBe(true);
+	expect(d.disk.get(d.PATH)).toBe(file("v: y\nn: 3"));
+	await d.reg.destroyAll();
+});
+
+test("a body edit leaves an older number under a number key alone", async () => {
+	const d = await syncedNote(docWith({ "1.50": "1.1" }), file("1.50: 1.10"));
+	await d.ingest(file("1.50: 1.10"));
+	await d.ingest(file("1.50: 1.10", "body typed\n"));
+	expect((await d.state()).values).toEqual({ "1.50": "1.1" });
+	await d.reg.destroyAll();
+});

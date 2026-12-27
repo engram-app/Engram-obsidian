@@ -27,8 +27,10 @@ import { EarlyEdits } from "./early-edits";
 import {
 	CONTENT_KEY,
 	differsInRefusedProperties,
+	FRONTMATTER_KEY,
 	frontmatterOf,
 	holdsRefusedProperties,
+	isValueEdit,
 	keepDiskFrontmatter,
 	projectNote,
 	rawFrontmatterOf,
@@ -269,6 +271,10 @@ interface Entry {
 	 *  An open editor still has that one, so a save with it is no edit of them.
 	 *  Undefined when no such flush runs. */
 	replacedFm: string | null | undefined;
+	/** Counts remote edits of a property's value, 0 once a flush wrote them. While
+	 *  set, a flush takes the doc's 1.1 over the file's `1.10`: another device
+	 *  typed it, it is not what an older plugin stored for the file. */
+	remoteValueEdits: number;
 	/** Editor-echo window (Engram#2480 B3). Hash of the doc's text right before
 	 *  the first remote merge after an EDITOR edit (any local origin but a disk
 	 *  ingest or the IndexedDB replay): what an open editor's buffer held. Disk
@@ -671,14 +677,34 @@ export class ProviderRegistry {
 	 *
 	 *  Awaits `entry()`, never `ensureEntrySync`: writing into a doc that has not
 	 *  finished its IndexedDB replay mints ops on an empty doc and forks the
-	 *  lineage, which is the trap the pre-handshake seed gate exists for. */
-	async ingestFrontmatter(noteId: string, content: string): Promise<void> {
+	 *  lineage, which is the trap the pre-handshake seed gate exists for.
+	 *
+	 *  `from`: the block the file had before this save (`knownProperties`). */
+	async ingestFrontmatter(
+		noteId: string,
+		content: string,
+		from: string | null = null,
+	): Promise<void> {
 		const e = await this.entry(noteId);
 		if (this.awaitsServerState(noteId)) return; // the binding's load resolves it
 		// Saved under the write of another device's change to the properties.
 		if (e.replacedFm !== undefined && splitFrontmatter(content).fmBlock === e.replacedFm)
 			return;
-		seedFrontmatterInto(e.doc, content);
+		seedFrontmatterInto(e.doc, content, from);
+	}
+
+	/** The properties block the file had at the last baseline, for the next
+	 *  save's `ingestFrontmatter`. Take it before that save is recorded as the
+	 *  baseline. Null when there is none or it is not known. */
+	knownProperties(noteId: string): string | null {
+		const e = this.entries.get(noteId);
+		if (e?.readFm !== undefined) return e.readFm;
+		return e?.mergeBase ? splitFrontmatter(toLf(e.mergeBase)).fmBlock : null;
+	}
+
+	/** Did another device edit a property's value since the last flush? */
+	hasRemoteValueEdit(noteId: string): boolean {
+		return (this.entries.get(noteId)?.remoteValueEdits ?? 0) > 0;
 	}
 
 	/** True while `noteId`'s doc must accept no local input: the server holds
@@ -816,6 +842,7 @@ export class ProviderRegistry {
 			remoteSeq: 0,
 			lastFlushedFm: null,
 			replacedFm: undefined,
+			remoteValueEdits: 0,
 			localHead: null,
 			localHeadAt: 0,
 			localDirty: false,
@@ -861,6 +888,17 @@ export class ProviderRegistry {
 			entry.deliveredReceipt = snapshotOf(doc);
 			entry.ackedIsDoc = false;
 		});
+		if (kind === "note") {
+			doc.getMap<string>(FRONTMATTER_KEY).observe((event, tr) => {
+				if (tr.origin !== provider && tr.origin !== REMOTE) return;
+				for (const [key, change] of event.changes.keys) {
+					const now = event.target.get(key);
+					if (change.action === "update" && now !== undefined)
+						if (isValueEdit(change.oldValue as string, now))
+							entry.remoteValueEdits += 1;
+				}
+			});
+		}
 		// Disk-flush listener: a REMOTE merge (origin === provider from
 		// readSyncMessage, or REMOTE from applyRemoteUpdate) writes back to disk.
 		// Local edits (editor/default origin) and IndexedDB replay do NOT flush.
@@ -959,6 +997,7 @@ export class ProviderRegistry {
 			// Still open when the first load's own flush failed or hung: disk may
 			// hold the input it was resolving, so this one resolves it too.
 			const firstLoad = entry.firstLoadOpen;
+			const edits = entry.remoteValueEdits;
 			let ok: boolean | undefined;
 			try {
 				ok = await this.opts.onFlushToDisk(noteId, projected, fmChanged, firstLoad);
@@ -967,6 +1006,8 @@ export class ProviderRegistry {
 			}
 			if (ok === false) throw new Error(`flushFromCrdt write failure for ${noteId}`);
 			entry.firstLoadOpen = false;
+			// Not one that came in during the write: its own flush follows.
+			if (entry.remoteValueEdits === edits) entry.remoteValueEdits = 0;
 		};
 		const limited = async (): Promise<void> => {
 			const writing = write();

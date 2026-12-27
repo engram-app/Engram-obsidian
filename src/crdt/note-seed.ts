@@ -73,9 +73,14 @@ function inDocNames(doc: Y.Doc, parsed: FrontmatterParse): FrontmatterParse {
 		const written = parsed.spellings[k];
 		return written === undefined || (holds(k) && !holds(written)) ? k : written;
 	};
-	const values: Record<string, string> = {};
-	for (const [k, v] of Object.entries(parsed.values)) values[nameOf(k)] = v;
-	return { ...parsed, order: parsed.order.map(nameOf), values };
+	const renamed = (record: Record<string, string>) =>
+		Object.fromEntries(Object.entries(record).map(([k, v]) => [nameOf(k), v]));
+	return {
+		...parsed,
+		order: parsed.order.map(nameOf),
+		values: renamed(parsed.values),
+		byValue: renamed(parsed.byValue),
+	};
 }
 
 /** A block read for `doc`: every ingest goes through here. */
@@ -84,13 +89,12 @@ function parseForDoc(doc: Y.Doc, fmBlock: string): FrontmatterParse {
 }
 
 /** `parsed` with the doc's own value for each property that is as it was in
- *  `from`, the text the edit was made on, and that the doc holds as the number an
+ *  `from`, the block the edit was made on, and that the doc holds as the number an
  *  older plugin or server stored (`1.10` as 1.1). The file still says `1.10`
  *  there, but nobody typed it now: written into the doc, it would undo another
  *  device's change of `1.10` to `1.1`. */
-function keepUnedited(doc: Y.Doc, parsed: FrontmatterParse, from: string): FrontmatterParse {
-	const { fmBlock } = splitFrontmatter(toLf(from));
-	const base = fmBlock === null ? null : parseForDoc(doc, fmBlock);
+function keepUnedited(doc: Y.Doc, parsed: FrontmatterParse, from: string | null): FrontmatterParse {
+	const base = from === null ? null : parseForDoc(doc, from);
 	if (parsed.kind !== "ok" || base?.kind !== "ok") return parsed;
 	const map = doc.getMap<string>(FRONTMATTER_KEY);
 	const values = { ...parsed.values };
@@ -224,7 +228,8 @@ export function seedContentInto(
 	const content = toLf(raw);
 	const { fmBlock, body: splitBody } = splitFrontmatter(content);
 	const read: FrontmatterParse = fmBlock === null ? { kind: "empty" } : parseForDoc(doc, fmBlock);
-	const parsed = from === undefined ? read : keepUnedited(doc, read, from);
+	const parsed =
+		from === undefined ? read : keepUnedited(doc, read, splitFrontmatter(toLf(from)).fmBlock);
 
 	// Three cases, and the first fix for #483 defect 2 collapsed two of them.
 	//
@@ -286,11 +291,13 @@ function hasFrontmatter(doc: Y.Doc): boolean {
  *  Same three-way split as above, and it matters MORE here: this runs on every
  *  autosave while the user is mid-keystroke, so a degraded block must be inert
  *  — and an emptied one must still clear, or properties could never be deleted
- *  from an open note. */
-export function seedFrontmatterInto(doc: Y.Doc, content: string): void {
+ *  from an open note.
+ *
+ *  `from`: the block the file had before this save, if known. See `keepUnedited`. */
+export function seedFrontmatterInto(doc: Y.Doc, content: string, from: string | null = null): void {
 	const { fmBlock } = splitFrontmatter(toLf(content));
 	const parsed: FrontmatterParse =
-		fmBlock === null ? { kind: "empty" } : parseForDoc(doc, fmBlock);
+		fmBlock === null ? { kind: "empty" } : keepUnedited(doc, parseForDoc(doc, fmBlock), from);
 	if (parsed.kind === "degraded") return;
 	if (parsed.kind === "empty") applyFrontmatterInto(doc, [], {});
 	else applyFrontmatterInto(doc, parsed.order, parsed.values);
