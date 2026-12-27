@@ -4340,6 +4340,8 @@ export class SyncEngine {
 	private readonly carried = this.track(["vault", "destroy"], new Set<string>());
 
 	private settleTimer: number | null = null;
+	private filesSettled: Promise<void> = Promise.resolve();
+	private folderMoves = 0;
 
 	/** Files that could not go with their note yet: try again when the claims of
 	 *  this moment are all in. */
@@ -4347,7 +4349,7 @@ export class SyncEngine {
 		if (this.settleTimer !== null) return;
 		this.settleTimer = this.time.setTimeout(() => {
 			this.settleTimer = null;
-			void this.settleFiles();
+			this.filesSettled = this.filesSettled.then(() => this.settleFiles());
 		}, 0);
 	}
 
@@ -4359,7 +4361,7 @@ export class SyncEngine {
 	private async finishSwaps(switched: () => boolean): Promise<void> {
 		if (this.swapsFinished) return;
 		this.swapsFinished = true;
-		for (const file of this.app.vault.getFiles()) {
+		for (const file of this.app.vault.getFiles?.() ?? []) {
 			const end = SWAP_NAME.exec(file.path)?.[1];
 			if (!end || this.followingFiles.noteOf(file)) continue;
 			const ids = Object.values(this.noteIdMap?.toJSON() ?? {}).filter((id) =>
@@ -4384,6 +4386,7 @@ export class SyncEngine {
 
 	private async settleFiles(): Promise<void> {
 		for (const [id, file] of [...this.followingFiles]) {
+			if (this.folderMoves > 0) return; // again when that is done
 			const to = this.noteIdMap?.pathForId(id);
 			if (!to || this.carried.has(id)) continue;
 			if (normalizePath(to) === normalizePath(file.path)) continue;
@@ -10139,6 +10142,19 @@ export class SyncEngine {
 		change: FolderChange,
 		at?: FolderMovePaths,
 	): Promise<void> {
+		// The ids go first, the folder takes the files along: none goes on its own
+		// meanwhile. After it, a file in there can still be another note's (#908).
+		this.folderMoves++;
+		try {
+			await this.filesSettled;
+			await this.moveFolderOnDisk(change, at);
+		} finally {
+			this.folderMoves--;
+			this.settleFilesSoon();
+		}
+	}
+
+	private async moveFolderOnDisk(change: FolderChange, at?: FolderMovePaths): Promise<void> {
 		const index = this.folderOps.index;
 		if (!at && !change.deleted && !this.resolvingFolders) {
 			const known = this.folderMovePaths(change);
@@ -10202,7 +10218,6 @@ export class SyncEngine {
 				// next catch-up seeds them as explicit server folders. The walk
 				// keeps explicit folders and any with children.
 				await this.tidyLeftFolders(from);
-				this.settleFilesSoon(); // files in it can be other notes' (#908)
 				return;
 			} catch (e) {
 				rlog().warn(
@@ -10258,7 +10273,6 @@ export class SyncEngine {
 		this.rekeyMoved(done, false);
 		// One that could not move stays its note's until the retry.
 		for (const id of going) if (!this.fileOnItsWay(id)) this.followingFiles.delete(id);
-		this.settleFilesSoon();
 		for (const [o, id, n] of stuck) await this.noteStuck(o, id, n);
 		await this.leaveMovedFolder(from, change.seq);
 	}
