@@ -72,6 +72,13 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 - Text at a name that changed hands, which neither note has on record, goes to a copy.
 - A note deleted while its file moves: the move takes the file away when it ends (`moveFollowingIdentity`).
 
+**Two notes can trade names, and then neither file can move first** (`tests/traded-names.test.ts`, #908):
+- `ownerOf(file)` is the note whose text the file has, whatever its path says. It is learned when text is written or taken in, never in bulk from the id map: that can be cross-wired.
+- A note owns one file, the newest. A write that ends after the user renamed its file claimed that file again, and the note later put it over its newer one.
+- `makeWay` moves the file in the way to its own note's path, or beside it (`x (moving <id>).md`) when the notes trade. `settleFiles` tries again when that path is free, and waits for folder moves. `finishSwaps` cleans up after a crash.
+- One move per file and per note at a time (`renaming`, `carried`). Two at once lost an edit.
+- A push that finds another note's file stops and starts over (`OTHERS_FILE`).
+
 `tests/waiting-edit-moves-random.test.ts` runs these against each other in random order. A new step belongs in its list.
 
 ## Gotchas

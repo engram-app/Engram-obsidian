@@ -4459,6 +4459,9 @@ export class SyncEngine {
 		return noteId && this.fileOnItsWay(noteId) ? noteId : null;
 	}
 
+	/** Pushes of a file that stopped with `OTHERS_FILE`. */
+	private readonly othersFileTries = new WeakMap<TFile, number>();
+
 	/** Is this the file of another note that still exists, whatever its path says? */
 	private isOthersFile(file: TFile, noteId: string): boolean {
 		const owner = this.followingFiles.ownerOf(file);
@@ -12552,7 +12555,11 @@ export class SyncEngine {
 					"push",
 					`Names were traded during the push, again: ${noteRef(file.path)}`,
 				);
-				this.time.setTimeout(() => void this.pushFile(file), 0);
+				// At once the first time, then slower: names that stay tangled must
+				// not make it spin.
+				const tries = this.othersFileTries.get(file) ?? 0;
+				this.othersFileTries.set(file, tries + 1);
+				this.time.setTimeout(() => void this.pushFile(file), Math.min(tries * 250, 5000));
 				return false;
 			}
 			if (e instanceof LimitExceededError && planLimitOf(e.reason)) {
