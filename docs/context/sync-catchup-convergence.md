@@ -52,6 +52,10 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 | `renamePath`, `rekeyMoved` | No need: the row moves with its baseline and `unconfirmed`. The caller lets a running write end first (`moveIfIdRelocated`), or the write follows its file |
 | `dropPath` | Only after the file is gone or put away, or for a note that is uploaded anew (`resendUnprovenNotes`) |
 
+**A write and a delete can cross.** Both wait on disk, so each asks again after its waits (`tests/delete-during-write.test.ts`):
+- A write stops once its note is gone (`WriteTry.gone`). The delete took the row, so the write made the file anew, or saved the file's old text as a replaced copy (#902).
+- `keepUnconfirmedText` judges the text the file holds now, whatever it said about the text it read first. Judged against the row a write had just stored, the older text read as an unsent edit, and the server's own text went into a conflict copy (#885).
+
 `tests/waiting-edit-moves-random.test.ts` runs these against each other in random order. A new step belongs in its list.
 
 ## Gotchas
