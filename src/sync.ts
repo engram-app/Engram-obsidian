@@ -5445,7 +5445,7 @@ export class SyncEngine {
 	async keepConflictCopy(
 		path: string,
 		text: string,
-		why = "load gate: open editor diverged from the server",
+		why = "open editor diverged from the loaded doc",
 		heldAt = path,
 	): Promise<boolean> {
 		const normalized = normalizePath(path);
@@ -5494,19 +5494,19 @@ export class SyncEngine {
 				await this.app.vault.modify(file, text);
 				rlog().warn(
 					"conflict",
-					`load gate: restored the editor's text over ${noteRef(normalized)}`,
+					`open editor: restored its text over ${noteRef(normalized)}`,
 				);
 				return;
 			}
 			const copy = await this.writeDriftConflictCopy(normalized, text);
 			rlog().warn(
 				"conflict",
-				`load gate: ${noteRef(normalized)} was deleted; kept the editor's text in ${noteRef(copy)}`,
+				`open editor: ${noteRef(normalized)} was deleted; kept its text in ${noteRef(copy)}`,
 			);
 		} catch (e) {
 			rlog().error(
 				"conflict",
-				`load gate: could not restore the editor's text for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
+				`open editor: could not restore its text for ${noteRef(normalized)}: ${errMsg(e, normalized)}`,
 			);
 		}
 	}
