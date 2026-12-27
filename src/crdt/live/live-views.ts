@@ -83,6 +83,8 @@ export interface CrdtLiveViewsDeps {
 	 *  empty and, crucially, carries no tombstone. Flushing that wrote a 0-byte
 	 *  file at the just-deleted path (2026-07-28). */
 	resolveExistingId(path: string): string | null;
+	/** `NoteIdMap.pathForId`. */
+	pathForId?(noteId: string): string | null;
 	/** The existing disk flush (SyncEngine.flushFromCrdt). Called on last release. */
 	flushToDisk(path: string, content: string): Promise<void>;
 	/** Optional: surface a last-release flush/projection failure (the doc is left
@@ -142,6 +144,10 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 
 	resolveId(path: string): string {
 		return this.deps.resolveId(path);
+	}
+
+	pathForId(noteId: string): string | null {
+		return this.deps.pathForId?.(noteId) ?? null;
 	}
 
 	residentText(noteId: string): { text: Y.Text; ready: Promise<void> } {

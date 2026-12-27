@@ -3370,6 +3370,7 @@ export default class EngramSyncPlugin extends Plugin {
 							// on open, even for a brand-new never-pushed note.
 							resolveId: (path) => this.noteIdMap.getOrMint(path),
 							resolveExistingId: (path) => this.noteIdMap.get(path),
+							pathForId: (id) => this.noteIdMap.pathForId(id),
 							// Refused: the editor let go of the doc but stays open, and
 							// Obsidian saves it.
 							flushToDisk: async (path, content) => {
