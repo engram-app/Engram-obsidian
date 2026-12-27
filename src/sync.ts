@@ -3442,7 +3442,7 @@ export class SyncEngine {
 	private readonly creatingPaths = this.track(["vault", "destroy"], new Set<string>());
 	private readonly deferredDuringCreate = this.track(
 		["vault", "destroy"],
-		new Map<string, NoteChange>(),
+		new Map<string, { change: NoteChange; noteId: string | null }>(),
 	);
 
 	beginCreate(path: string): void {
@@ -3452,11 +3452,16 @@ export class SyncEngine {
 	async endCreate(path: string): Promise<void> {
 		const normalized = normalizePath(path);
 		this.creatingPaths.delete(normalized);
-		const change = this.deferredDuringCreate.get(normalized);
-		if (!change) return;
+		const parked = this.deferredDuringCreate.get(normalized);
+		if (!parked) return;
 		this.deferredDuringCreate.delete(normalized);
+		const { change, noteId } = parked;
+		// The note went on meanwhile: this text is an old one of it, and its file may
+		// have another name (#865).
+		if ((change.seq ?? 0) < (this.feedSeq.get(noteId ?? "") ?? 0)) return;
+		const at = (noteId && this.noteIdMap?.pathForId(noteId)) || change.path;
 		try {
-			await this.applyChange(change);
+			await this.applyChange({ ...change, path: at });
 		} catch (e) {
 			rlog().warn(
 				"pull",
@@ -17354,7 +17359,7 @@ export class SyncEngine {
 						if (localDiverged && this.creatingPaths.has(normalized)) {
 							// Disk is this note's own pre-create bytes, not a local edit
 							// (see `creatingPaths`). Parked; `endCreate` replays it.
-							this.deferredDuringCreate.set(normalized, change);
+							this.deferredDuringCreate.set(normalized, { change, noteId });
 							rlog().info(
 								"pull",
 								`CRDT catch-up: own create in flight, deferring ${noteRef(change.path)}`,

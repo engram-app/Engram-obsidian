@@ -1,6 +1,7 @@
 /** A rename arrives as the note at its new path, then a delete at the old one.
  *  When the note is back at the old path before that delete is handled, the file
- *  there is the note's own and stays (#865). */
+ *  there is the note's own and stays (#865). The same for a row that waited
+ *  while the note was being created: older than what came since, it is dropped. */
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { tick } from "./helpers/room-device";
@@ -107,3 +108,26 @@ test("moved into the old folder name after the folder's rename: it goes there", 
 		files: ["dir/b.md", "moved/a.md"],
 	});
 });
+
+for (const newer of [true, false])
+	test(`a row waits for the note's create, the note moves on: ${newer ? "dropped" : "applied where the note is"}`, async () => {
+		const { server, d, note, feed } = await device();
+		d.engine.beginCreate(PATH);
+		d.disk.set(PATH, `${TEXT}MINE\n`); // what the create sends
+		server.edit(note, 2, " THEIRS");
+		await feed();
+		expect(d.disk.get(PATH)).toContain("MINE"); // parked
+		if (newer) {
+			server.renameNote(note, "moved/a.md", false);
+			await feed();
+			await tick(60);
+			d.disk.set("moved/a.md", "the newest text\n");
+		} else expect(d.rename(PATH, "moved/a.md")).toBe(true);
+		await d.engine.endCreate(PATH);
+		await tick(60);
+		const files = Object.fromEntries(d.disk);
+		await d.end();
+		expect(files[PATH]).toBeUndefined();
+		if (newer) expect(files["moved/a.md"]).toBe("the newest text\n");
+		else expect(files["moved/a.md"]).toContain("THEIRS");
+	});
