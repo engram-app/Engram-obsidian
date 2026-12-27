@@ -1442,7 +1442,8 @@ export class SyncEngine {
 			// target taken (e2e test_107 one-folder-op case). The folder move
 			// reads the record (`fileOfNote`); a single note's move is followed
 			// when its row materializes, as before.
-			if (!remote && file) void this.renameFollowingIdentity(file.path, to, id);
+			if (!remote && file && !this.carried.has(id))
+				void this.renameFollowingIdentity(file.path, to, id);
 		});
 	}
 
@@ -4329,6 +4330,9 @@ export class SyncEngine {
 		this.followingFiles.set(holder, file);
 	}
 
+	/** Notes whose file `moveFileAfterNote` takes along. */
+	private readonly carried = this.track(["vault", "destroy"], new Set<string>());
+
 	private settleTimer: number | null = null;
 
 	/** Files that could not go with their note yet: try again when the claims of
@@ -4344,7 +4348,8 @@ export class SyncEngine {
 	private async settleFiles(): Promise<void> {
 		for (const [id, file] of [...this.followingFiles]) {
 			const to = this.noteIdMap?.pathForId(id);
-			if (!to || normalizePath(to) === normalizePath(file.path)) continue;
+			if (!to || this.carried.has(id)) continue;
+			if (normalizePath(to) === normalizePath(file.path)) continue;
 			if (this.app.vault.getFileByPath?.(file.path) !== file) continue;
 			await this.renameFollowingIdentity(file.path, to, id);
 		}
@@ -4382,11 +4387,7 @@ export class SyncEngine {
 		if (!this.passingNoteAt(normalizePath(next), owner)) return false;
 		const beside = path.replace(/(\.[^./]+)?$/, ` (moving ${owner.slice(-6)})$1`);
 		if (!(await this.renameFollowingIdentity(path, beside, owner))) return false;
-		this.time.setTimeout(() => {
-			const to = this.noteIdMap?.pathForId(owner);
-			const file = this.followingFiles.get(owner);
-			if (to && file) void this.renameFollowingIdentity(file.path, to, owner);
-		}, 0);
+		this.settleFilesSoon();
 		return true;
 	}
 
@@ -12977,11 +12978,20 @@ export class SyncEngine {
 	 *  where the caller found it: moved by the user since, it is not ours to move
 	 *  (#865). */
 	private async renameInVault(file: TAbstractFile, from: string, to: string): Promise<void> {
+		await this.renaming.get(file)?.catch(() => undefined); // one at a time per file
 		if (normalizePath(file.path) !== normalizePath(from)) throw new Error("moved meanwhile");
 		assertVaultPath(file.path, "move");
 		assertVaultPath(to, "move a file to");
-		await this.app.vault.rename(file, to);
+		const move = this.app.vault.rename(file, to);
+		this.renaming.set(file, move);
+		try {
+			await move;
+		} finally {
+			if (this.renaming.get(file) === move) this.renaming.delete(file);
+		}
 	}
+
+	private readonly renaming = new WeakMap<TAbstractFile, Promise<void>>();
 
 	/** Every engine trash: Obsidian's `fileManager.trashFile`, so the user's
 	 *  "Deleted files" option is honoured, then the local `.trash` when the
@@ -16541,7 +16551,17 @@ export class SyncEngine {
 		// does (see renamePath): the old key still goes away, so a later create
 		// there isn't echo-suppressed, but the evidence is not destroyed.
 		this.renamePath(normalizePath(priorPath), normalizePath(newPath), "remote");
-		await this.moveFileAfterNote(id, priorPath, newPath, synced, switched);
+		// Its file is still being moved: who does that follows the note to here. A
+		// second move at the same time left the file behind, with its edit (#908).
+		if (!this.carried.has(id)) {
+			this.carried.add(id);
+			try {
+				await this.moveFileAfterNote(id, priorPath, newPath, synced, switched);
+			} finally {
+				this.carried.delete(id);
+				this.settleFilesSoon();
+			}
+		}
 		return this.noteIdMap?.pathForId(id) ?? newPath;
 	}
 
@@ -21892,6 +21912,10 @@ export class SyncEngine {
 		if (this.moveSweepTimer !== null) {
 			this.time.clearTimeout(this.moveSweepTimer);
 			this.moveSweepTimer = null;
+		}
+		if (this.settleTimer !== null) {
+			this.time.clearTimeout(this.settleTimer);
+			this.settleTimer = null;
 		}
 		if (this.seqHealTimer !== null) {
 			this.time.clearTimeout(this.seqHealTimer);

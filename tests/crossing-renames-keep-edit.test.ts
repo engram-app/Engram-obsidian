@@ -262,18 +262,14 @@ test("the file follows its note while the event for its old path is handled: it 
 	const { vault, fileManager } = d.app;
 	const { rename } = vault;
 	const { trashFile } = fileManager;
-	const tries: string[] = [];
+	let byOther: Promise<unknown> | null = null;
 	vault.rename = async (f: unknown, to: string) => {
-		tries.push(to);
 		if (to === "moved/c.md") server.renameNote(note, "moved/b.md", true);
-		// Two go for the note's new path. The first is refused, and looks at the file
-		// it has left while the second one moves it.
-		if (to === "moved/b.md") {
-			if (tries.filter((t) => t === to).length === 1) {
-				for (let n = 0; n < 100 && tries.length < 3; n++) await tick(1);
-				throw new Error("EIO");
-			}
-			await tick(2);
+		// The move to the note's new path is refused, and looks at the file it has
+		// left while something else puts that there.
+		if (to === "moved/b.md" && !byOther) {
+			byOther = tick(2).then(() => rename(f, to));
+			throw new Error("EIO");
 		}
 		return rename(f, to);
 	};
@@ -292,7 +288,8 @@ test("the file follows its note while the event for its old path is handled: it 
 	}
 	const [text, files] = [server.text(note), new Map(d.disk)];
 	await d.end();
-	expect(tries).toEqual(["moved/c.md", "moved/b.md", "moved/b.md"]);
+	expect(byOther).not.toBeNull();
+	expect(await byOther?.then(() => "moved")).toBe("moved");
 	expect(files.get("moved/b.md")).toBe(text);
 	expect(text).toContain("<THEIRS>");
 	expect([...files.values()].join("\n")).toContain("<MINE>");
