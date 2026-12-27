@@ -9501,10 +9501,11 @@ export class SyncEngine {
 			let heldIn: Map<string, Set<string>> | null = null;
 			let serverPaths: Set<string> | null = null;
 			for (const { row, at } of moves) {
-				// The move's seq fences stale rows naming the old path: the live
-				// event's own, else the manifest's (the move is at or before it).
-				const seq = row.id === live?.id ? live.seq : manifest?.change_seq;
 				const here = this.folderOps.index.pathFor(row.id);
+				// The move's seq fences stale rows naming the old path: the live
+				// event's own, else one from the manifest.
+				const seqFrom = (from: string) =>
+					row.id === live?.id ? live.seq : this.manifestMoveSeq(manifest, from, at);
 				// A folder with OUR op pending: the manifest is the server's state
 				// from before that op, not another writer. Holding it would let its
 				// expiry undo the user's own move; the op's answer settles it.
@@ -9521,7 +9522,7 @@ export class SyncEngine {
 				if (here !== null) {
 					if (here !== at) {
 						this.learnAncestors(row, server);
-						await this.followFolderMoveOnDisk({ ...row, seq });
+						await this.followFolderMoveOnDisk({ ...row, seq: seqFrom(here) });
 						if (switched()) return;
 					}
 					continue;
@@ -9542,7 +9543,10 @@ export class SyncEngine {
 				const was = this.localPathForFolder(at, direct.get(at) ?? [], heldIn, serverPaths);
 				if (was === null || was === at) continue;
 				this.learnAncestors(row, server);
-				await this.followFolderMoveOnDisk({ ...row, seq }, { from: was, to: at });
+				await this.followFolderMoveOnDisk(
+					{ ...row, seq: seqFrom(was) },
+					{ from: was, to: at },
+				);
 				if (switched()) return;
 			}
 		}
@@ -9643,6 +9647,22 @@ export class SyncEngine {
 			if (this.folderOps.index.pathFor(r.id) === null) this.folderOps.index.set(r);
 			p = r.parent_id;
 		}
+	}
+
+	/** A seq no lower than that of the server's folder move `from` -> `to`, which
+	 *  the manifest does not name: the manifest's own. A note it lists in `from`
+	 *  came there after the move, and its row must not count as older (#865). */
+	private manifestMoveSeq(
+		manifest: ManifestResponse | null | undefined,
+		from: string,
+		to: string,
+	): number | undefined {
+		let seq = manifest?.change_seq;
+		if (seq === undefined || from === to) return seq;
+		for (const n of manifest?.notes ?? [])
+			if (n.seq !== undefined && n.seq < seq && normalizePath(n.path).startsWith(`${from}/`))
+				seq = n.seq;
+		return seq;
 	}
 
 	/** True while a manifest fetch resolves an unknown folder: the moves it
@@ -15421,6 +15441,16 @@ export class SyncEngine {
 				);
 				return;
 			}
+			// The note left this path and came back: this is the first rename's old leg,
+			// come late. The file here is the note's, and may be its only one (#865).
+			const heldSeq = Math.max(
+				this.syncState.get(normalized)?.seq ?? 0,
+				this.feedSeq.get(roomId ?? "") ?? 0,
+			);
+			if (event.seq !== undefined && event.seq < heldSeq) {
+				rlog().info("ws", `Delete older than the note ignored: ${noteRef(normalized)}`);
+				return;
+			}
 			const existing = this.app.vault.getFileByPath(normalized);
 			if (existing && targetId && currentId && targetId !== currentId) {
 				rlog().info(
@@ -16346,12 +16376,19 @@ export class SyncEngine {
 		});
 	}
 
+	/** Per note, the newest seq at which the feed had it alive this session. Its
+	 *  sync row can be behind: it follows the file's write, and a move meanwhile
+	 *  can leave it at the older one. */
+	private readonly feedSeq = this.track(["vault", "destroy"], new Map<string, number>());
+
 	/** THE single deterministic apply for markdown sync (Phase C). Every op —
 	 *  live fan-out or catch-up replay — converges through here, dispatched by
 	 *  `kind`. Owns id learning/retirement and id-keyed relocation; delegates the
 	 *  materialize/merge/tombstone/resurrection logic to the shared `applyChange`
 	 *  core. Attachments are NOT ops (they stay on the binary channel). */
 	async applyOp(op: SyncOp): Promise<boolean> {
+		if (op.kind === "upsert" && op.seq !== undefined)
+			this.feedSeq.set(op.id, Math.max(op.seq, this.feedSeq.get(op.id) ?? 0));
 		// Folder-marker rows leak into the op feed with a null path (markers carry
 		// no path_ciphertext server-side). They are unappliable client-side and
 		// previously THREW inside applyChange's shouldIgnore (`null.startsWith`),
