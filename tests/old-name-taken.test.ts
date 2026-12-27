@@ -39,7 +39,7 @@ async function backOnline() {
 		]);
 		return { "dir2/a.md": server.text(a), "dir/a.md": B };
 	};
-	return { d, b, settle, each };
+	return { server, d, b, settle, each };
 }
 
 test("each note keeps its own text, and the offline edit is kept", async () => {
@@ -63,4 +63,39 @@ test("the edit is sent when the other note has the name and the file is still th
 	const files = await settle();
 	expect(sent).toBe(true);
 	expect(files).toEqual(each());
+});
+
+/** `act` runs while the other note has the name and the file is still there. What
+ *  the plugin knows of the other note right after it. */
+async function whileTaken(act: (d: any, file: any) => Promise<unknown>) {
+	const at = await backOnline();
+	const { d, b } = at;
+	const { createFolder } = d.app.vault;
+	let known: { id: string | null; row: boolean } | undefined;
+	d.app.vault.createFolder = async (path: string) => {
+		const made = await createFolder(path);
+		if (path === "dir2" && !known) {
+			d.map.set("dir/a.md", b.id); // as the server's list of notes does
+			const file = d.file("dir/a.md");
+			await act(d, file);
+			await tick(10);
+			known = { id: d.map.get("dir/a.md"), row: d.engine.syncState.has("dir/a.md") };
+		}
+		return made;
+	};
+	const files = await at.settle();
+	expect(at.server.text(b)).toBe(B);
+	expect([b.path, !!b.deleted]).toEqual(["dir/a.md", false]);
+	return { ...at, files, known };
+}
+
+test("the user renames that file: the other note keeps its name", async () => {
+	const { b, files, known } = await whileTaken((d) => d.rename("dir/a.md", "dir/mine.md"));
+	expect(known?.id).toBe(b.id);
+	expect(Object.values(files).join("")).toContain("MINE");
+});
+
+test("the user deletes that file: the other note is not deleted", async () => {
+	const { b, known } = await whileTaken((d, f) => d.app.fileManager.trashFile(f));
+	expect(known?.id).toBe(b.id);
 });

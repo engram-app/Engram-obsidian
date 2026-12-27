@@ -42,6 +42,8 @@ async function run(
 	pane.save();
 	pane.close();
 	await tick(60 + 2 * readMs);
+	// A slow machine needs longer for the last write (#910).
+	for (let i = 0; i < 100 && d.disk.get(PATH) !== d.text(); i++) await tick(20);
 	end();
 	return { server: d.text() as string, files: [...d.disk] as [string, string][] };
 }

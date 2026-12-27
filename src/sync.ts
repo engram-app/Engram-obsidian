@@ -1432,7 +1432,7 @@ export class SyncEngine {
 			// target taken (e2e test_107 one-folder-op case). The folder move
 			// reads the record (`fileOfNote`); a single note's move is followed
 			// when its row materializes, as before.
-			if (!remote) void this.renameFollowingIdentity(from, to);
+			if (!remote) void this.renameFollowingIdentity(from, to, id);
 		});
 	}
 
@@ -1584,11 +1584,16 @@ export class SyncEngine {
 	/** True when nothing is left at `from` for this move (moved, or no file
 	 *  there); false when the target is taken or the rename failed. Asked again
 	 *  while it runs: the same answer, not a second rename of the file. */
-	private async renameFollowingIdentity(from: string, to: string): Promise<boolean> {
+	private async renameFollowingIdentity(
+		from: string,
+		to: string,
+		/** The note, for a caller in the middle of changing the id map. */
+		noteId?: string,
+	): Promise<boolean> {
 		const key = `${normalizePath(from)}\n${normalizePath(to)}`;
 		const running = this.movesRunning.get(key);
 		if (running) return running;
-		const move = this.moveFollowingIdentity(from, to);
+		const move = this.moveFollowingIdentity(from, to, noteId);
 		this.movesRunning.set(key, move);
 		try {
 			return await move;
@@ -1597,7 +1602,11 @@ export class SyncEngine {
 		}
 	}
 
-	private async moveFollowingIdentity(from: string, to: string): Promise<boolean> {
+	private async moveFollowingIdentity(
+		from: string,
+		to: string,
+		mover: string | undefined,
+	): Promise<boolean> {
 		const src = normalizePath(from);
 		const dest = normalizePath(to);
 		if (src === dest) return true;
@@ -1607,6 +1616,9 @@ export class SyncEngine {
 		if (!isVaultPath(dest)) return false;
 		const file = this.app.vault.getFileByPath?.(src);
 		if (!file) return true;
+		const noteId = mover ?? this.noteIdMap?.get(dest) ?? this.noteIdMap?.get(src) ?? undefined;
+		const gone = this.goneSinceNow(noteId);
+		const synced = this.syncState.get(this.rowPathOf(file, noteId))?.hash;
 		if (this.app.vault.getAbstractFileByPath?.(dest)) {
 			rlog().warn(
 				"pull",
@@ -1650,6 +1662,11 @@ export class SyncEngine {
 			// The move may have emptied a folder the server moved away: remove it
 			// (removeEmptyFolders keeps user-intended empty folders).
 			await this.removeEmptyFolders(src);
+			// Deleted while its file was on the way: the delete found none at `dest`.
+			if (noteId && gone()) {
+				const text = await this.app.vault.read(file);
+				await this.takeAwayLate(file, noteId, fnv1a(text) === synced ? text : "");
+			}
 			return true;
 		} catch (e) {
 			this.files.clearMarker(src, "remotelyRenamed");
@@ -9090,13 +9107,16 @@ export class SyncEngine {
 			return;
 		}
 
-		// Moved with its folder, the id not yet: the delete is that note's.
-		if (!this.noteIdMap?.get(file.path) && !this.isEngineDeleteEcho(file.path))
+		// On its way to another path: the delete is that note's, also when another
+		// one has this name by now.
+		let path = file.path;
+		if (!this.isEngineDeleteEcho(path))
 			for (const [id, moving] of this.followingFiles) {
 				const at = moving === file ? this.noteIdMap?.pathForId(id) : null;
 				// A note with a file of its own there keeps its id.
-				if (at && !this.app.vault.getFileByPath(normalizePath(at)))
-					this.noteIdMap?.rename(at, file.path);
+				if (!at || this.app.vault.getFileByPath(normalizePath(at))) continue;
+				if (this.heldByAnother(path, id)) path = at;
+				else this.noteIdMap?.rename(at, path);
 			}
 
 		// Gated (#247): journal it. The echo guards above already ran, at event
@@ -9106,11 +9126,11 @@ export class SyncEngine {
 		// would strand it, and it would later swallow a real user delete). For
 		// these deleteSyncedPath only does local bookkeeping, never a send.
 		if (this.gateHolds() && !this.isEngineDeleteEcho(file.path)) {
-			this.journalGateEvent({ op: "delete", path: file.path });
+			this.journalGateEvent({ op: "delete", path });
 			this.kickGateReplay();
 			return;
 		}
-		await this.deleteSyncedPath(file.path);
+		await this.deleteSyncedPath(path);
 	}
 
 	/** True when a delete event at `path` is the engine's own (a remote delete
@@ -10588,7 +10608,7 @@ export class SyncEngine {
 	 *  has its id under another path at that moment. */
 	private noteBeforeRename(oldPath: string, newPath: string): string | null {
 		const file = this.app.vault.getFileByPath?.(normalizePath(newPath));
-		return this.noteIdMap?.get(oldPath) ?? (file ? this.noteOnItsWay(file) : null);
+		return (file && this.noteOnItsWay(file)) ?? this.noteIdMap?.get(oldPath) ?? null;
 	}
 
 	/** Where the row and the base of the file the user just renamed from `oldPath`
@@ -10599,7 +10619,8 @@ export class SyncEngine {
 	private rowPathBeforeRename(oldPath: string, id: string | null): string {
 		const from = normalizePath(oldPath);
 		const next = id ? this.noteIdMap?.pathForId(id) : null;
-		if (!next || this.syncState.has(from)) return from;
+		const others = !!id && this.heldByAnother(from, id);
+		if (!next || (this.syncState.has(from) && !others)) return from;
 		const ahead = normalizePath(next);
 		return this.app.vault.getAbstractFileByPath(ahead) ? from : ahead;
 	}
@@ -10632,9 +10653,7 @@ export class SyncEngine {
 		const noteId = isBinary ? null : this.noteBeforeRename(oldPath, newPath);
 		const rowAt = isBinary ? normalizePath(oldPath) : this.rowPathBeforeRename(oldPath, noteId);
 		if (!isBinary) {
-			const idAt = this.noteIdMap?.get(oldPath)
-				? oldPath
-				: noteId && this.noteIdMap?.pathForId(noteId);
+			const idAt = noteId && this.noteIdMap?.pathForId(noteId);
 			this.noteIdMap?.rename(idAt || rowAt, newPath);
 			this.notePendingLocalMove(oldPath, newPath);
 		}
@@ -18743,6 +18762,7 @@ export class SyncEngine {
 			const own = !!existing && !!mover && this.noteOnItsWay(existing) === mover;
 			if (!existing || this.app.vault.getAbstractFileByPath?.(normalized)) return undefined;
 			await this.renameFollowingIdentity(cameFrom, normalized);
+			if (gone()) return null; // the move has taken the file away
 			// Re-check rather than assume: a failed move falls through to the
 			// create below, which is the old behaviour and still converges.
 			const moved = this.app.vault.getFileByPath?.(normalized);
