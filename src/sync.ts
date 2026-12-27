@@ -9030,7 +9030,9 @@ export class SyncEngine {
 		if (!this.noteIdMap?.get(file.path) && !this.isEngineDeleteEcho(file.path))
 			for (const [id, moving] of this.followingFiles) {
 				const at = moving === file ? this.noteIdMap?.pathForId(id) : null;
-				if (at) this.noteIdMap?.rename(at, file.path);
+				// A note with a file of its own there keeps its id.
+				if (at && !this.app.vault.getFileByPath(normalizePath(at)))
+					this.noteIdMap?.rename(at, file.path);
 			}
 
 		// Gated (#247): journal it. The echo guards above already ran, at event

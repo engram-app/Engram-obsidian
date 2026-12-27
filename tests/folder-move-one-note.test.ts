@@ -173,3 +173,29 @@ test("the user renames a file another device's rename is about to move: the user
 	expect(paths).toEqual(["old/mine.md"]);
 	expect(alive(server)).toEqual(["old/mine.md"]);
 });
+
+test("the user finishes a stuck move by hand: the note keeps its id", async () => {
+	const { server, d } = await twoNotes();
+	const { rename } = d.app.vault;
+	d.app.vault.rename = async (f: any, to: string) => {
+		if (f.path === "old/a.md") throw new Error("EBUSY");
+		return rename(f, to);
+	};
+	const note = [...server.notes.values()][0] as any;
+	server.renameFolder("old", "new", false); // the per-note events come later
+	const m = server.manifest();
+	const row = m.folders.find((f) => f.name === "new") as any;
+	await d.engine.onFolderChanged({ ...row, seq: m.change_seq });
+	await d.app.vault.create("new/a.md", TEXT);
+	await tick(40);
+	await d.app.fileManager.trashFile(d.file("old/a.md"));
+	await tick(60);
+	const id = d.map.get("new/a.md");
+	d.save("new/a.md", `${TEXT}MINE\n`);
+	await tick(100);
+	const paths = alive(server);
+	await d.end();
+	expect(id).toBe(note.id);
+	expect(paths).toEqual(["new/a.md", "new/b.md"]);
+	expect(server.text(note)).toBe(`${TEXT}MINE\n`);
+});
