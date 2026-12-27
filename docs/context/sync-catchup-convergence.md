@@ -61,6 +61,10 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 - A delete waits for its own note's move to that path (`moveEnded`). Before the move is recorded, it reads as the old leg of a rename and is dropped.
 - An old leg at a path that another note holds does nothing.
 
+**A folder move has a gap between file and id** (`tests/folder-move-one-note.test.ts`, #865):
+- Into a folder that is there already, each file moves first and all ids follow in one batch. `followingFiles` holds each file from before its move until then, so a save in between belongs to its note. Without that it got a new id, and two notes undid each other in one file.
+- A conflict copy whose folder went away is written beside the note where it is now (`writeNewCopyBeside`). A failed copy puts the text into the note itself, under a marker.
+
 `tests/waiting-edit-moves-random.test.ts` runs these against each other in random order. A new step belongs in its list.
 
 ## Gotchas
