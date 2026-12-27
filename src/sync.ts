@@ -1419,10 +1419,13 @@ export class SyncEngine {
 		map?.setCommitHold?.((p) => this.folderOps.touches(p));
 		// Follow identity with the bytes. The store reports a claim MOVING; this
 		// engine owns the vault, so it performs the corresponding file move.
+		map?.setReplaceHandler?.((path, holder) => {
+			this.rememberFileAt(normalizePath(path), holder);
+			this.settleFilesSoon();
+		});
 		map?.setRelocateHandler?.((from, to, id, remote) => {
 			// Whose file is where, before the claim changes the answer: a note that
 			// loses its path here, and a file at `from` that is another note's (#908).
-			this.rememberFileAt(normalizePath(to), id);
 			const file = this.fileToMove(id, normalizePath(from));
 			if (file) this.followingFiles.set(id, file);
 			// RECORD FIRST, move second. The move can lose: a concurrent flush or
@@ -4238,6 +4241,11 @@ export class SyncEngine {
 		disk: string,
 		changed: boolean,
 	): Promise<"write" | "again" | "leave"> {
+		// Another note's file: its text is no edit of this one, and stays (#908).
+		if (noteId && this.isOthersFile(file, noteId)) {
+			this.settleFilesSoon();
+			return "leave";
+		}
 		if (disk.trim() === "") return "write"; // nothing to keep
 		const at = this.rowPathOf(file, noteId);
 		const own = this.flushingHash.get(normalized)?.has(fnv1a(disk)) === true;
@@ -4314,13 +4322,32 @@ export class SyncEngine {
 		if (!owner || owner === noteId) this.followingFiles.set(noteId, file);
 	}
 
-	/** `next` is about to get `path`: the file there stays the note's that has the
-	 *  path until now. */
-	private rememberFileAt(path: string, next: string): void {
+	/** `holder` is about to lose `path` to another note: the file there stays its. */
+	private rememberFileAt(path: string, holder: string): void {
 		const file = this.app.vault.getFileByPath?.(path);
-		const holder = this.noteIdMap?.get(path);
-		if (!file || !holder || holder === next || this.followingFiles.noteOf(file)) return;
+		if (!file || this.followingFiles.noteOf(file) || this.isOthersFile(file, holder)) return;
 		this.followingFiles.set(holder, file);
+	}
+
+	private settleTimer: number | null = null;
+
+	/** Files that could not go with their note yet: try again when the claims of
+	 *  this moment are all in. */
+	private settleFilesSoon(): void {
+		if (this.settleTimer !== null) return;
+		this.settleTimer = this.time.setTimeout(() => {
+			this.settleTimer = null;
+			void this.settleFiles();
+		}, 0);
+	}
+
+	private async settleFiles(): Promise<void> {
+		for (const [id, file] of [...this.followingFiles]) {
+			const to = this.noteIdMap?.pathForId(id);
+			if (!to || normalizePath(to) === normalizePath(file.path)) continue;
+			if (this.app.vault.getFileByPath?.(file.path) !== file) continue;
+			await this.renameFollowingIdentity(file.path, to, id);
+		}
 	}
 
 	/** The file that moves with note `id`: its own when that is known, else the one
@@ -4409,6 +4436,11 @@ export class SyncEngine {
 	 *  replaced this one's. */
 	private async clearTheWay(path: string, noteId: string | undefined): Promise<void> {
 		const file = this.app.vault.getFileByPath?.(path);
+		if (file && noteId && this.isOthersFile(file, noteId)) {
+			const owner = this.followingFiles.ownerOf(file) as string;
+			if (!this.followingFiles.noteOf(file)) this.followingFiles.set(owner, file);
+			if (await this.makeWay(path, noteId)) return;
+		}
 		const owner = file && this.noteOnItsWay(file);
 		const to = owner && owner !== noteId && this.noteIdMap?.pathForId(owner);
 		if (to) await this.renameFollowingIdentity(path, to);
@@ -16484,7 +16516,8 @@ export class SyncEngine {
 				? undefined
 				: this.syncState.get(normalizePath(priorPath))?.hash,
 		};
-		this.rememberFileAt(normalizePath(newPath), id);
+		const taken = this.noteIdMap?.get(normalizePath(newPath));
+		if (taken && taken !== id) this.rememberFileAt(normalizePath(newPath), taken);
 		const own = this.fileToMove(id, normalizePath(priorPath));
 		if (own) this.followingFiles.set(id, own);
 		this.noteIdMap?.rename(priorPath, newPath);

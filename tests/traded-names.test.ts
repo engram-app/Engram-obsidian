@@ -91,3 +91,23 @@ test("traded names, settled, then an edit", async () => {
 	expect(server.text(a)).toBe(`${A}LATER\n`);
 	expect(server.text(c)).toBe(C);
 });
+
+test("three notes trade names in a circle, one with an unsent edit", async () => {
+	const B = "# B\n\nWater the plants.\n";
+	const server = makeServer("circle", { "dir/a.md": A, "dir/b.md": B, "dir/c.md": C });
+	const d: any = await movingDevice(server, () => 1);
+	await tick(60);
+	const [a, b, c] = [...server.notes.values()] as any[];
+	server.renameNote(a, "tmp/x.md", false);
+	server.renameNote(c, "dir/a.md", false);
+	server.renameNote(b, "dir/c.md", false);
+	server.renameNote(a, "dir/b.md", false);
+	d.save("dir/c.md", `${C}MINE\n`);
+	await d.engine.reconcileNoteIdMapFromManifest();
+	await tick(20);
+	await settle(d);
+	await d.end();
+	expect([a, b, c].map((n) => server.text(n))).toEqual([A, B, `${C}MINE\n`]);
+	expect([a, b, c].map((n) => d.disk.get(n.path))).toEqual([A, B, `${C}MINE\n`]);
+	expect(d.disk.size).toBe(3);
+});
