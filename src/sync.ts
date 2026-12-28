@@ -5163,8 +5163,15 @@ export class SyncEngine {
 		// The path the baseline is under: a rename during the read moves it.
 		const at = () => this.rowPathOf(file, noteId);
 		let disk: string;
+		let baseline: number | undefined;
 		try {
-			disk = await this.readWithBaseline(file, noteId);
+			// `readWithBaseline`, but inline: its extra async step comes too late for
+			// typing that is saved right now. The open note then shows the server's
+			// text, and the typing is only in the conflict copy.
+			do {
+				baseline = this.syncState.get(at())?.hash;
+				disk = await this.app.vault.cachedRead(file);
+			} while (this.syncState.get(at())?.hash !== baseline);
 		} catch {
 			return true; // unreadable — let the remote apply proceed rather than block sync
 		}
