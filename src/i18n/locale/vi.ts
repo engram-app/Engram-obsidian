@@ -231,6 +231,8 @@ const vi: Dict = {
 		"Engram: máy chủ chấp nhận thiết bị này. Quá trình đồng bộ hóa đang được tiếp tục.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: máy chủ đã trả lời cho một tài khoản khác, nên đồng bộ hóa đang tạm dừng. Thông tin đăng nhập của bạn được giữ nguyên. Để khắc phục, hãy đăng xuất rồi đăng nhập lại trong phần cài đặt Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: máy chủ có phiên bản khác của các tệp {count}. Phiên bản của bạn nằm trong "{folder}".',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: máy chủ có phiên bản {count} ghi chú khác. Phiên bản của bạn nằm trong "{folder}".',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":

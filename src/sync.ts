@@ -23,7 +23,7 @@ import { plaintextDigestHex } from "./attachment-transfer";
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
-import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
+import { buffersEqual, fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { sameCanvas } from "./crdt/canvas-codec";
 import { isDestroyedError } from "./crdt/destroyed-error";
 import { DISK_LIMIT_MS } from "./crdt/disk-limit";
@@ -5591,12 +5591,37 @@ export class SyncEngine {
 			);
 			return false;
 		}
+		this.armReplacedNotice();
+		return true;
+	}
+
+	/** Save an attachment's bytes there when they are the only ones left: no sync
+	 *  has recorded them (a file from before the first sync, or an unsent edit).
+	 *  Again if the file changes meanwhile. Throws when that cannot be done: the
+	 *  file must then stay. */
+	private async saveReplacedAttachment(
+		normalized: string,
+		file: TFile,
+		incoming: ArrayBuffer,
+	): Promise<void> {
+		const synced = this.syncState.get(normalized)?.hash;
+		for (let round = 0; round < HELD_TEXT_ROUNDS; round++) {
+			const bytes = await this.app.vault.readBinary(file);
+			if (bytes.byteLength === 0 || buffersEqual(bytes, incoming)) return;
+			if (synced === fnv1aBase64(bytes)) return;
+			await this.replaced.save(normalized, bytes);
+			this.armReplacedNotice();
+			if (buffersEqual(await this.app.vault.readBinary(file), bytes)) return;
+		}
+		throw new Error(`Attachment keeps changing, left alone: ${noteRef(normalized)}`);
+	}
+
+	private armReplacedNotice(): void {
 		if (this.replacedNoticeTimer !== null) this.time.clearTimeout(this.replacedNoticeTimer);
 		this.replacedNoticeTimer = this.time.setTimeout(
 			() => this.flushReplacedNotice(),
 			REPLACED_NOTICE_DEBOUNCE_MS,
 		);
-		return true;
 	}
 
 	private replacedNoticeTimer: number | null = null;
@@ -5611,14 +5636,19 @@ export class SyncEngine {
 			);
 			return;
 		}
-		const { count, folder } = this.replaced.take();
+		const { count, attachments, folder } = this.replaced.take();
 		if (count === 0) return;
-		rlog().info("conflict", `Older texts replaced by the server's and saved: ${count}`);
+		rlog().info("conflict", `Older files replaced by the server's and saved: ${count}`);
 		new Notice(
-			t(
-				'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".',
-				{ count, folder },
-			),
+			attachments
+				? t(
+						'Engram: the server had a different version of {count} files. Your versions are in "{folder}".',
+						{ count, folder },
+					)
+				: t(
+						'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".',
+						{ count, folder },
+					),
 			REPLACED_NOTICE_DURATION_MS,
 		);
 	}
@@ -10727,13 +10757,10 @@ export class SyncEngine {
 		if (rec.restored && fnv1aBase64(bytes) !== rec.hash) return done(); // replaced while off
 		rec.restored = false;
 		const at = this.app.vault.getAbstractFileByPath(to);
-		if (
-			at instanceof TFile &&
-			this.arrayBuffersEqual(await this.app.vault.readBinary(at), bytes)
-		) {
+		if (at instanceof TFile && buffersEqual(await this.app.vault.readBinary(at), bytes)) {
 			// Re-read right before the trash: bytes written into the old file
 			// meanwhile are not the target's, and fall through to a copy.
-			if (this.arrayBuffersEqual(await this.app.vault.readBinary(file), bytes)) {
+			if (buffersEqual(await this.app.vault.readBinary(file), bytes)) {
 				if (left()) return done();
 				await this.trashRemotelyDeleted(file);
 				await this.removeEmptyFolders(from);
@@ -18540,20 +18567,21 @@ export class SyncEngine {
 			return false;
 		}
 
+		// A download is seconds long. Landed after a switch, its row would tell the
+		// new vault this file is synced, and that vault's next reconcile trashes it
+		// as server-deleted.
+		const switched = this.vaultFence();
+		const stale = () => switched();
 		// Fetch content if not provided
 		let serverHash = change.content_hash;
 		let resolvedBase64 = contentBase64;
 		let resolvedBytes = contentBytes;
 		if (resolvedBase64 === undefined && resolvedBytes === undefined) {
-			// A download is seconds long. Landed after a switch, its row would
-			// tell the new vault this file is synced, and that vault's next
-			// reconcile trashes it as server-deleted.
-			const switched = this.vaultFence();
 			let fetched: AttachmentDetail;
 			try {
 				fetched = await this.api.getAttachment(change.path);
 			} catch (e) {
-				if (switched()) return false;
+				if (stale()) return false;
 				if (isVerifyPending(e)) {
 					// Not a failure: the server is still verifying a fresh upload. The
 					// cursor has moved past this row (or will), so rewind it to just
@@ -18574,7 +18602,7 @@ export class SyncEngine {
 				await this.handleBlobMissing(normalized, change.content_hash, e);
 				return false;
 			}
-			if (switched()) return false;
+			if (stale()) return false;
 			resolvedBase64 = fetched.content_base64;
 			resolvedBytes = fetched.bytes;
 			// Prefer the value that came WITH the bytes we are about to write:
@@ -18616,7 +18644,7 @@ export class SyncEngine {
 			// Skip if content is identical — prevents modify event and push-back loop
 			if (existing.stat.size === buffer.byteLength) {
 				const localBuffer = await this.app.vault.readBinary(existing);
-				if (this.arrayBuffersEqual(localBuffer, buffer)) {
+				if (buffersEqual(localBuffer, buffer)) {
 					settle();
 					rlog().info(
 						"pull",
@@ -18625,8 +18653,11 @@ export class SyncEngine {
 					return false;
 				}
 			}
+			await this.saveReplacedAttachment(normalized, existing, buffer);
+			if (stale()) return false;
 			this.markRecentlyFlushed(normalized);
 			await this.app.vault.modifyBinary(existing, buffer);
+			this.replaced.done(normalized);
 			settle();
 			rlog().info(
 				"pull",
@@ -22097,17 +22128,6 @@ export class SyncEngine {
 		);
 		this.emitStatus();
 		return flushed;
-	}
-
-	/** Fast byte-level comparison of two ArrayBuffers. */
-	private arrayBuffersEqual(a: ArrayBuffer, b: ArrayBuffer): boolean {
-		if (a.byteLength !== b.byteLength) return false;
-		const va = new Uint8Array(a);
-		const vb = new Uint8Array(b);
-		for (let i = 0; i < va.length; i++) {
-			if (va[i] !== vb[i]) return false;
-		}
-		return true;
 	}
 
 	/** Plugin unload: attachment deletes not yet acknowledged (in the batch

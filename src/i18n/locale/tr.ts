@@ -264,6 +264,11 @@ const tr: Dict = {
 		"Engram: Sunucu bu cihazı tekrar kabul etti. Senkronizasyon devam ediyor.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: sunucu başka bir hesap için yanıt verdi, bu yüzden senkronizasyon duraklatıldı. Oturumunuz korundu. Düzeltmek için Engram ayarlarından çıkış yapıp tekrar giriş yapın.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		{
+			one: 'Engram: Sunucu, {count} dosyanın farklı bir sürümüne sahip. Sizin sürümünüz "{folder}" konumunda.',
+			other: 'Engram: Sunucuda {count} dosyanın farklı bir sürümü bulunuyor. Sizin sürümleriniz "{folder}" konumunda.',
+		},
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		{
 			one: 'Engram: Sunucu, {count} notun farklı bir sürümüne sahipti. Sizin sürümünüz "{folder}" konumunda.',

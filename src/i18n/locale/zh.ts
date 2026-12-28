@@ -214,6 +214,8 @@ const zh: Dict = {
 		"Engram: 服务器已重新接受此设备。同步正在恢复。",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram：服务器返回了另一个账户的响应，因此同步已暂停。您的登录信息已保留。要解决此问题，请在 Engram 设置中退出并重新登录。",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: 服务器有不同版本的 {count} 文件。您的版本在 "{folder}"。',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: 服务器上的 {count} 笔记版本不同。您的版本在 "{folder}"。',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":

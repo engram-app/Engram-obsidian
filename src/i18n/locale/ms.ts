@@ -234,6 +234,8 @@ const ms: Dict = {
 		"Engram: pelayan menerima peranti ini semula. Proses sync sedang disambung semula.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: pelayan menjawab untuk akaun lain, jadi penyegerakan dijeda. Log masuk anda dikekalkan. Untuk membetulkannya, log keluar dan log masuk semula dalam tetapan Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: pelayan mempunyai versi berbeza bagi fail {count}. Versi anda berada dalam "{folder}".',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: pelayan mempunyai versi {count} nota yang berbeza. Versi anda berada dalam "{folder}".',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":

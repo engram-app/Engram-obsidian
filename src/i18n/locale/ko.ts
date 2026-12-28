@@ -230,6 +230,8 @@ const ko: Dict = {
 		"Engram: 서버가 이 장치를 다시 허용합니다. 동기화가 재개됩니다.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: 서버가 다른 계정으로 응답하여 동기화가 일시 중지되었습니다. 로그인 정보는 그대로 유지됩니다. 해결하려면 Engram 설정에서 로그아웃한 후 다시 로그인하세요.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: 서버에 {count} 파일의 다른 버전이 있습니다. 고객님의 버전은 "{folder}"에 있습니다.',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: 서버에 {count} 노트의 다른 버전이 있습니다. 고객님의 버전은 "{folder}"에 있습니다.',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":

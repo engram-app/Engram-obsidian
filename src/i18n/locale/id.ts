@@ -237,6 +237,8 @@ const id: Dict = {
 		"Engram: server menerima perangkat ini lagi. Sinkronisasi sedang dilanjutkan.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: server menjawab untuk akun lain, jadi sinkronisasi dijeda. Login Anda tetap disimpan. Untuk memperbaikinya, keluar lalu masuk lagi di pengaturan Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: server memiliki versi berbeda dari file {count}. Versi Anda ada di "{folder}".',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: server memiliki versi {count} catatan yang berbeda. Versi Anda ada di "{folder}".',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":

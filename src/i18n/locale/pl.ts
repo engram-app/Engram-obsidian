@@ -298,6 +298,13 @@ const pl: Dict = {
 		"Engram: serwer ponownie akceptuje to urządzenie. Synchronizacja jest wznawiana.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: serwer odpowiedział dla innego konta, więc synchronizacja jest wstrzymana. Twoje logowanie zostało zachowane. Aby to naprawić, wyloguj się i zaloguj ponownie w ustawieniach Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		{
+			one: 'Engram: serwer miał inną wersję {count} pliku. Twoja wersja znajduje się w "{folder}".',
+			few: 'Engram: serwer miał inną wersję {count} plików. Twoje wersje znajdują się w "{folder}".',
+			many: 'Engram: serwer miał inną wersję {count} plików. Twoje wersje znajdują się w "{folder}".',
+			other: 'Engram: serwer miał inną wersję {count} plików. Twoje wersje znajdują się w "{folder}".',
+		},
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		{
 			one: 'Engram: serwer miał inną wersję {count} notatki. Twoja wersja znajduje się w "{folder}".',
