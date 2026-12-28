@@ -4,23 +4,22 @@ import { browserSafeUrl } from "./auth-state";
 import { devLog } from "./dev-log";
 import { waitForDeviceAuthorization } from "./device-flow-socket";
 import { suggestDeviceName } from "./device-name";
-import { errMsg } from "./error-util";
 import { t } from "./i18n";
 import type EngramSyncPlugin from "./main";
+import {
+	clearPendingLink,
+	type DeviceFlowResult,
+	exchangeDeviceCode,
+	loadPendingLink,
+	type PendingLink,
+	savePendingLink,
+} from "./pending-link";
 
 /** How long a resume waits before probing when the socket claims to be live.
  *  Long enough that a working socket has already completed the flow (making the
  *  probe a no-op via `aborted`), short enough to beat the 30s fallback tick.
  *  Mirrors channel.ts's RESUME_PROBE_MS, which exists for the same reason. */
 const RESUME_PROBE_MS = 5_000;
-
-export interface DeviceFlowResult {
-	access_token: string;
-	refresh_token: string;
-	vault_id: string;
-	user_email: string;
-	expires_in: number;
-}
 
 // RFC 8628 §3.3.1 `verification_uri_complete`: hand the browser the code so
 // /link prefills (and auto-verifies) instead of making the user retype what
@@ -65,8 +64,18 @@ export class DeviceFlowModal extends Modal {
 	/** Pending deferred resume probe, held so resetFlow can cancel it. */
 	private resumeProbe: number | null = null;
 	private aborted = false;
+	/** The code this attempt waits on. */
+	private deviceCode: string | null = null;
+	/** "Check again" was pressed and has not been answered yet. */
+	private checkAsked = false;
 
-	constructor(app: App, plugin: EngramSyncPlugin) {
+	/** `resume`: a link started before a reload. Shows its code again and keeps
+	 *  waiting on it, without opening the browser a second time. */
+	constructor(
+		app: App,
+		plugin: EngramSyncPlugin,
+		private resume?: PendingLink,
+	) {
 		super(app);
 		this.plugin = plugin;
 	}
@@ -78,6 +87,14 @@ export class DeviceFlowModal extends Modal {
 		contentEl.addClass("engram-flow-modal");
 		contentEl.empty();
 		contentEl.createEl("h2", { text: t("Link Obsidian to Engram") });
+		// Only the first time: "Generate new code" comes back here for a new one.
+		const { resume } = this;
+		this.resume = undefined;
+		if (resume) {
+			this.renderCodeScreen(contentEl, resume);
+			this.startPolling(resume.device_code);
+			return;
+		}
 		const statusEl = contentEl.createEl("p", { text: t("Starting...") });
 
 		void this.beginDeviceFlow(contentEl, statusEl);
@@ -85,12 +102,23 @@ export class DeviceFlowModal extends Modal {
 
 	private async beginDeviceFlow(contentEl: HTMLElement, statusEl: HTMLElement): Promise<void> {
 		try {
+			if (await this.collectEarlierLink()) return;
+			if (this.aborted) {
+				this.resolve(null);
+				return;
+			}
 			const resp = await this.startDeviceFlow();
 			// onClose may have run during that request (up to 15s). Without this,
 			// a cancelled flow still pops a browser window at the user and arms a
 			// socket, an interval and a document listener that the teardown has
 			// already come and gone for — nothing but a plugin unload clears them.
 			if (this.aborted) return;
+			savePendingLink(this.app, {
+				device_code: resp.device_code,
+				user_code: resp.user_code,
+				api_url: EngramApi.normalizeBaseUrl(this.plugin.settings.apiUrl),
+				started_at: Date.now(),
+			});
 			this.renderCodeScreen(contentEl, resp);
 			this.startPolling(resp.device_code);
 			// Last, deliberately — see openVerificationPage.
@@ -100,6 +128,35 @@ export class DeviceFlowModal extends Modal {
 				t("Failed to start device flow. Check your Engram URL and try again."),
 			);
 		}
+	}
+
+	/** Pressing "Sign in" again after an approval that was never collected must
+	 *  finish that link, not start another one. True when it did. */
+	private async collectEarlierLink(): Promise<boolean> {
+		const apiUrl = EngramApi.normalizeBaseUrl(this.plugin.settings.apiUrl);
+		const earlier = loadPendingLink(this.app, apiUrl);
+		if (!earlier) return false;
+		this.exchanging = true;
+		const outcome = await exchangeDeviceCode(apiUrl, earlier.device_code);
+		this.exchanging = false;
+		if (outcome.status !== "linked") return false;
+		this.finish(outcome.result);
+		return true;
+	}
+
+	/** Hand the tokens to the caller. Also after the modal was closed: the server
+	 *  has used the code up and registered the device, so dropping them here
+	 *  would leave a device that can never sync. */
+	private finish(result: DeviceFlowResult): void {
+		clearPendingLink(this.app);
+		this.resolve(result);
+		this.resolve = () => {};
+		this.resetFlow();
+		// Close and get out of the way. The caller persists the tokens and
+		// goes straight into the first-sync preview — a step that confirms
+		// "yes it connected" and then makes you click again is a speed bump,
+		// and the sync preview already names what happens next.
+		if (!this.aborted) this.close();
 	}
 
 	/** Tear down everything belonging to ONE attempt at the flow.
@@ -129,13 +186,16 @@ export class DeviceFlowModal extends Modal {
 		}
 		this.exchanging = false;
 		this.pendingAuthorized = false;
+		this.checkAsked = false;
 	}
 
 	onClose(): void {
 		this.aborted = true;
+		// A request in flight may come back with the tokens: it resolves instead.
+		const collecting = this.exchanging;
 		this.resetFlow();
 		this.contentEl.empty();
-		this.resolve(null);
+		if (!collecting) this.resolve(null);
 	}
 
 	waitForResult(): Promise<DeviceFlowResult | null> {
@@ -185,10 +245,7 @@ export class DeviceFlowModal extends Modal {
 		};
 	}
 
-	private renderCodeScreen(
-		contentEl: HTMLElement,
-		resp: { user_code: string; verification_url: string },
-	): void {
+	private renderCodeScreen(contentEl: HTMLElement, resp: { user_code: string }): void {
 		contentEl.empty();
 		contentEl.createEl("h2", { text: t("Link Obsidian to Engram") });
 		contentEl.createEl("p", { text: t("Your code:") });
@@ -214,7 +271,36 @@ export class DeviceFlowModal extends Modal {
 
 		const btnContainer = contentEl.createDiv({ cls: "modal-button-container" });
 		const cancelBtn = btnContainer.createEl("button", { text: t("Cancel") });
-		cancelBtn.addEventListener("click", () => this.close());
+		cancelBtn.addEventListener("click", () => {
+			clearPendingLink(this.app);
+			this.close();
+		});
+		const checkBtn = btnContainer.createEl("button", {
+			text: t("Check again"),
+			cls: "mod-cta",
+		});
+		checkBtn.addEventListener("click", () => this.checkNow());
+	}
+
+	/** "Check again": ask the server now, and say what it answered. A request
+	 *  already running (often one the phone froze) is followed by a fresh one. */
+	private checkNow(): void {
+		if (!this.deviceCode) return;
+		this.checkAsked = true;
+		this.waitingEl?.setText(t("Checking..."));
+		const apiUrl = EngramApi.normalizeBaseUrl(this.plugin.settings.apiUrl);
+		void this.exchangeNow(apiUrl, this.deviceCode);
+	}
+
+	/** Answer a "Check again" press, once its own request has come back. */
+	private showCheckAnswer(status: "pending" | "error"): void {
+		if (!this.checkAsked || this.pendingAuthorized) return;
+		this.checkAsked = false;
+		this.waitingEl?.setText(
+			status === "pending"
+				? t("Not approved yet. Approve the link in your browser, then check again.")
+				: t("Could not reach Engram. Check your connection, then check again."),
+		);
 	}
 
 	/** Send the user to the verification page. Called AFTER startPolling, never
@@ -253,6 +339,7 @@ export class DeviceFlowModal extends Modal {
 	}
 
 	private startPolling(deviceCode: string): void {
+		this.deviceCode = deviceCode;
 		const apiUrl = EngramApi.normalizeBaseUrl(this.plugin.settings.apiUrl);
 
 		// Primary path: the server tells us the instant the browser authorizes,
@@ -273,10 +360,6 @@ export class DeviceFlowModal extends Modal {
 			},
 		);
 
-		// Wall-clock deadline, not a tick counter: a 15s-timeout request holding
-		// its 5s tick hostage made `elapsed += 5` undercount real time.
-		const startedAt = Date.now();
-		const maxSeconds = 300;
 		// One request at a time: the interval fires regardless of whether the
 		// previous poll (up to 15s) is still in flight, which stacked up to three
 		// concurrent token requests.
@@ -288,7 +371,7 @@ export class DeviceFlowModal extends Modal {
 			if (this.aborted || this.exchanging) return;
 			this.exchanging = true;
 			try {
-				await this.pollOnce(apiUrl, deviceCode, startedAt, maxSeconds);
+				await this.pollOnce(apiUrl, deviceCode);
 			} finally {
 				this.exchanging = false;
 			}
@@ -394,7 +477,7 @@ export class DeviceFlowModal extends Modal {
 		}
 		this.exchanging = true;
 		try {
-			await this.pollOnce(apiUrl, deviceCode, Date.now(), 300);
+			await this.pollOnce(apiUrl, deviceCode);
 		} finally {
 			this.exchanging = false;
 		}
@@ -410,63 +493,28 @@ export class DeviceFlowModal extends Modal {
 		await this.exchangeNow(apiUrl, deviceCode);
 	}
 
-	private async pollOnce(
-		apiUrl: string,
-		deviceCode: string,
-		startedAt: number,
-		maxSeconds: number,
-	): Promise<void> {
-		if ((Date.now() - startedAt) / 1000 >= maxSeconds) {
-			if (this.pollInterval) window.clearInterval(this.pollInterval);
-			this.renderExpired();
+	private async pollOnce(apiUrl: string, deviceCode: string): Promise<void> {
+		const outcome = await exchangeDeviceCode(apiUrl, deviceCode);
+		if (outcome.status === "linked") {
+			this.finish(outcome.result);
 			return;
 		}
-
-		try {
-			const resp = await withTimeout(
-				requestUrl({
-					url: `${apiUrl}/auth/device/token`,
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ device_code: deviceCode }),
-					throw: false,
-				}),
-				15_000,
-			);
-
-			// Still waiting for the human to approve. 400 is the RFC 8628 §3.5
-			// status (engram#device-auth); 428 is what this endpoint returned
-			// before 2026-08 and is kept so an older backend still links.
-			// Unrecognised statuses also fall through to "keep polling" below —
-			// that is what made the server-side flip safe for already-installed
-			// builds, but it is implicit, so name the pending statuses here.
-			if (resp.status === 400 || resp.status === 428) return;
-
-			if (resp.status >= 200 && resp.status < 300) {
-				if (this.pollInterval) window.clearInterval(this.pollInterval);
-				this.disposeSocket?.();
-				this.disposeSocket = null;
-				const result = resp.json as DeviceFlowResult;
-				this.resolve(result);
-				this.resolve = () => {};
-				// Close and get out of the way. The caller persists the tokens and
-				// goes straight into the first-sync preview — a step that confirms
-				// "yes it connected" and then makes you click again is a speed bump,
-				// and the sync preview already names what happens next.
-				this.close();
-				return;
-			}
-
-			if (resp.status === 410) {
-				if (this.pollInterval) window.clearInterval(this.pollInterval);
-				this.renderExpired();
-				return;
-			}
-		} catch (e) {
-			// Network error / timeout: keep polling, but leave a debug trace so a
-			// systematically failing endpoint is visible instead of silent.
-			devLog().log("device-flow", `poll failed: ${errMsg(e)}`);
+		// Closed while the request ran: nothing left to draw, but the caller is
+		// still waiting (see onClose).
+		if (this.aborted) {
+			this.resolve(null);
+			return;
 		}
+		if (outcome.status === "error") {
+			// Keep polling, but leave a trace so a systematically failing endpoint
+			// is visible instead of silent.
+			devLog().log("device-flow", `poll failed: ${outcome.error}`);
+		}
+		// Only the server ends the wait. Timers stop while the phone shows the
+		// browser, so by our own clock a code approved in time looks expired on
+		// the first tick back.
+		if (outcome.status === "expired") this.renderExpired();
+		else this.showCheckAnswer(outcome.status);
 	}
 
 	private renderExpired(): void {
@@ -476,6 +524,7 @@ export class DeviceFlowModal extends Modal {
 		// exchanged a dead device_code and re-rendered this same screen.
 		// Idempotent, and "Generate new code" calls it again before re-opening.
 		this.resetFlow();
+		clearPendingLink(this.app);
 		const contentEl = this.contentEl;
 		contentEl.empty();
 		contentEl.createEl("h2", { text: t("Link Obsidian to Engram") });
