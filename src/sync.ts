@@ -4015,9 +4015,7 @@ export class SyncEngine {
 		// A repeat try reads past Obsidian's cache, which may be what was stale.
 		const onDisk =
 			file instanceof TFile
-				? await (tried.round > 0
-						? this.app.vault.read(file)
-						: this.app.vault.cachedRead(file))
+				? await this.readWithBaseline(file, loadId, tried.round > 0)
 				: null;
 		// An empty canvas is no text of the server's: never over a file of ours.
 		if (
@@ -4294,11 +4292,17 @@ export class SyncEngine {
 	/** The file's text, no older than its baseline. A write of the server's text
 	 *  that ends during the read moves the merge base with it, and the text from
 	 *  before would then read as the user taking the server's words out. */
-	private async readWithBaseline(file: TFile, noteId: string | null): Promise<string> {
+	private async readWithBaseline(
+		file: TFile,
+		noteId: string | null | undefined,
+		pastCache = false,
+	): Promise<string> {
 		const recorded = () => this.syncState.get(this.rowPathOf(file, noteId))?.hash;
 		for (let tries = 0; ; tries++) {
 			const before = recorded();
-			const text = await this.app.vault.cachedRead(file);
+			const text = await (pastCache
+				? this.app.vault.read(file)
+				: this.app.vault.cachedRead(file));
 			if (recorded() === before || tries === 3) return text;
 		}
 	}
@@ -5159,14 +5163,8 @@ export class SyncEngine {
 		// The path the baseline is under: a rename during the read moves it.
 		const at = () => this.rowPathOf(file, noteId);
 		let disk: string;
-		let baseline: number | undefined;
 		try {
-			// Again when a write landed during the read: older text against the
-			// newer baseline reads as the user deleting what that write brought.
-			do {
-				baseline = this.syncState.get(at())?.hash;
-				disk = await this.app.vault.cachedRead(file);
-			} while (this.syncState.get(at())?.hash !== baseline);
+			disk = await this.readWithBaseline(file, noteId);
 		} catch {
 			return true; // unreadable — let the remote apply proceed rather than block sync
 		}
@@ -5292,7 +5290,7 @@ export class SyncEngine {
 		for (let round = 0; round < HELD_TEXT_ROUNDS; round++) {
 			let disk: string;
 			try {
-				disk = await this.app.vault.cachedRead(file);
+				disk = await this.readWithBaseline(file, noteId);
 			} catch {
 				return { text: server, base, handled }; // unreadable: nothing we can see
 			}
@@ -10557,7 +10555,11 @@ export class SyncEngine {
 			return true;
 		}
 		if (rec.id === null) return this.resolveStuckAttachment(from, file, rec);
+		// Another move can take the file to its new path during any read here. It is
+		// the note's one file then, not an old copy of it.
+		const left = () => normalizePath(file.path) !== from;
 		const text = await this.app.vault.read(file);
+		if (left()) return true;
 		if (rec.restored && fnv1a(text) !== rec.hash) return true; // replaced while off
 		rec.restored = false;
 		const to = this.noteIdMap?.pathForId(rec.id) ?? null;
@@ -10576,10 +10578,12 @@ export class SyncEngine {
 				`Stuck move gave up after ${rec.tries} tries: ${noteRef(from)} -> ${noteRef(to)}, keeping it as a conflict copy`,
 			);
 			await this.keepHeldText(to, text);
+			if (left()) return true;
 			await this.trashKeeping(file, text, to);
 			return true;
 		}
 		const same = at instanceof TFile && (await this.app.vault.read(at)) === text;
+		if (left()) return true;
 		if (!same) {
 			// The copy already made for this text, when an earlier try made one:
 			// the trash below can fail on every retry.
@@ -10588,6 +10592,7 @@ export class SyncEngine {
 				"pull",
 				`Stuck move: ${noteRef(to)} is taken, kept the old file as ${noteRef(copy)}`,
 			);
+			if (left()) return true;
 		}
 		await this.trashKeeping(file, text, to);
 		return true;
@@ -10612,7 +10617,9 @@ export class SyncEngine {
 		const to = rec.to;
 		// The row is gone (deleted on the server): the normal path handles it.
 		if (!to || to === from || !this.syncState.has(to)) return done();
+		const left = () => normalizePath(file.path) !== from; // see `resolveStuckMove`
 		const bytes = await this.app.vault.readBinary(file);
+		if (left()) return done();
 		if (rec.restored && fnv1aBase64(bytes) !== rec.hash) return done(); // replaced while off
 		rec.restored = false;
 		const at = this.app.vault.getAbstractFileByPath(to);
@@ -10623,6 +10630,7 @@ export class SyncEngine {
 			// Re-read right before the trash: bytes written into the old file
 			// meanwhile are not the target's, and fall through to a copy.
 			if (this.arrayBuffersEqual(await this.app.vault.readBinary(file), bytes)) {
+				if (left()) return done();
 				await this.trashRemotelyDeleted(file);
 				await this.removeEmptyFolders(from);
 				return done();
@@ -18871,8 +18879,10 @@ export class SyncEngine {
 		for (let round = 0; round < HELD_TEXT_ROUNDS; round++) {
 			const disk =
 				round > 0
-					? await this.app.vault.read(file)
-					: (opts.checked ?? opts.read ?? (await this.app.vault.cachedRead(file)));
+					? await this.readWithBaseline(file, this.noteIdMap?.get(normalized), true)
+					: (opts.checked ??
+						opts.read ??
+						(await this.readWithBaseline(file, this.noteIdMap?.get(normalized))));
 			if (disk !== opts.checked) {
 				const server = (await opts.latest?.()) ?? content;
 				const raced = opts.raced === true && this.holdsLocalText(normalized, server, disk);

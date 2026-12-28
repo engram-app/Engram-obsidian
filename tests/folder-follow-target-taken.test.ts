@@ -540,3 +540,35 @@ test("stuck attachment: a retry that finds the old file gone clears its Sync Cen
 	expect(engine.issues.get(IMG)).toBeUndefined();
 	expect(engine.exportFolderIndex().stuck).toEqual([]);
 });
+
+// The retry holds the file it found at the old path. Another move takes that same
+// file to its new path while the retry reads it, and the retry then trashed the
+// only file of the note as its old copy.
+for (const what of ["note", "attachment"] as const)
+	test(`a stranded ${what} moves while the retry reads it: its one file is not trashed`, async () => {
+		const [from, to] =
+			what === "note" ? [`${OLD}/sub/b.md`, `${NEW}/sub/b.md`] : [IMG, IMG_NEW];
+		const failing = [from];
+		const { engine, tree, app } =
+			what === "note" ? await setup({ before: {}, failing }) : await strandImage({ failing });
+		if (what === "note") await (engine as any).followFolderMoveOnDisk(move);
+		expect(tree.has(from)).toBe(true);
+		failing.length = 0;
+		const how = what === "note" ? "read" : "readBinary";
+		const read = app.vault[how];
+		let moved = false;
+		app.vault[how] = async (f: TFile) => {
+			const bytes = await read(f);
+			if (!moved && f.path === from) {
+				moved = true;
+				await app.vault.rename(f, to);
+			}
+			return bytes;
+		};
+		await (engine as any).retryStuckMoves();
+		expect(moved).toBe(true);
+		expect(tree.has(to)).toBe(true);
+		expect(tree.has(from)).toBe(false);
+		expect([...tree.keys()].filter((p) => p.includes("(conflict "))).toEqual([]);
+		expect(engine.exportFolderIndex().stuck).toEqual([]);
+	});

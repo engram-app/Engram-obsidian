@@ -80,6 +80,8 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 - A push that finds another note's file stops and starts over (`OTHERS_FILE`).
 - A file waits for a running rename of any folder above it (`foldersAtRest`). Moved in between, it went along to a path nobody asked for and the note got a second file.
 - Our own folder move fires a rename event per file, with no mark that it was ours. `wentWithOurFolder` drops it when the note already has another path: taken for a user's rename, it undid the other device's newer name on the server (part of #911). If the note is still at the event's old path, the user renamed it meanwhile, and the event must run.
+- Judge a file's text only when it was read with `readWithBaseline`. A write that ends during a plain read moves the baseline, and the older text then reads as the user deleting the server's words.
+- A retry that holds a file across an `await` checks its path again before it trashes it (`resolveStuckMove`): another move can have taken that same file to its new path.
 
 `tests/waiting-edit-moves-random.test.ts` runs these against each other in random order. A new step belongs in its list.
 
