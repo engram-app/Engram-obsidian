@@ -3956,7 +3956,10 @@ export class SyncEngine {
 				this.app.vault.getFileByPath(normalizePath(path)) ??
 				(tried.id ? this.fileOnItsWay(tried.id) : null) ??
 				undefined;
-			if (tried.file) return normalizePath(tried.file.path);
+			// Out of the vault since: its last path is not the note's any more, and a
+			// write there made a second file.
+			const at = tried.file && normalizePath(tried.file.path);
+			if (at && this.app.vault.getFileByPath(at) === tried.file) return at;
 			return this.inboundLandingPath(
 				(tried.id && this.noteIdMap?.pathForId(tried.id)) || path,
 			);

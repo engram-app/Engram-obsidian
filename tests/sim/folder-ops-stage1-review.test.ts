@@ -3,14 +3,17 @@
 // Review #689: the first server stage ships ONLY features.folder_ops plus the
 // folder_op/folder_changed wire. No manifest `folders`, crdt_create ignores
 // folder_id/name, no index_v1.
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Replica } from "./replica";
 import { boot, cleanup, type Topology } from "./scenarios";
-import type { FolderRenameOrder } from "./vault-fs";
+import { type FolderRenameOrder, listing } from "./vault-fs";
 
 afterAll(() => Replica.restoreGlobals());
+afterEach(() => {
+	listing.reversed = false;
+});
 const onDisk = (r: Replica, rel: string) => fs.existsSync(path.join(r.vaultDir, rel));
 const read = (r: Replica, rel: string) => {
 	const p = path.join(r.vaultDir, rel);
@@ -42,8 +45,11 @@ function settled(r: Replica) {
 
 describe("stage-1 server (folder_ops, no folder ids)", () => {
 	const orders: FolderRenameOrder[] = ["folder-first", "children-first", "split"];
-	for (const [i, order] of orders.entries()) {
-		test(`${order}: per-file, no folder_op, nothing pending or held, converged`, async () => {
+	const runs = [false, true].flatMap((r) => orders.map((order, i) => [order, i, r] as const));
+	for (const [order, i, reversed] of runs) {
+		const name = reversed ? `${order}, listed in reverse` : order;
+		test(`${name}: per-file, no folder_op, nothing pending or held, converged`, async () => {
+			listing.reversed = reversed;
 			const t = await stage1(2700 + i);
 			try {
 				const [a, b] = t.replicas;
