@@ -27,8 +27,14 @@ describe("planLoadErrorMessage", () => {
 describe("planLoadErrorMessage by failure reason", () => {
 	test("each typed reason gets its own copy; only untyped errors blame the connection", () => {
 		const msg = (r: any) => planLoadErrorMessage(true, new PreviewUnavailableError(r));
-		const all = ["join_rejected", "no_vault", "identity_mismatch", "timeout"].map(msg);
-		expect(new Set(all).size).toBe(4);
+		const all = [
+			"join_rejected",
+			"no_vault",
+			"identity_mismatch",
+			"no_local_store",
+			"timeout",
+		].map(msg);
+		expect(new Set(all).size).toBe(all.length);
 		for (const m of all) expect(m).not.toMatch(/connection/i);
 		expect(planLoadErrorMessage(true, new Error("fetch failed"))).toMatch(/connection/i);
 		// signed out still wins over the reason

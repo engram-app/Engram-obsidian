@@ -78,6 +78,7 @@ import { announceOutsideVaultImports, outsideImportsNoticeFragment } from "./out
 import { parsePlanState } from "./plan-state";
 import { atomicWriteJson, resilientReadJson } from "./plugin-data-io";
 import { setPluginVersion } from "./plugin-version";
+import { PreviewUnavailableError } from "./preview-error";
 import { destroyRemoteLog, initRemoteLog, LOG_LIMIT_STORE_KEY, rlog } from "./remote-log";
 import { SearchModal } from "./search-modal";
 import { SEARCH_VIEW_TYPE, SearchView } from "./search-view";
@@ -2983,6 +2984,16 @@ export default class EngramSyncPlugin extends Plugin {
 		await this.syncEngine.runSelfHealSweep("join");
 	}
 
+	private missingStorageShown = false;
+
+	private stopForMissingStorage(): void {
+		this.syncEngine.setLocalStoreMissing();
+		if (this.missingStorageShown) return;
+		this.missingStorageShown = true;
+		rlog().anomaly("crdt", "indexeddb_missing");
+		new Notice(planLoadErrorMessage(true, new PreviewUnavailableError("no_local_store")), 0);
+	}
+
 	/** Attempt to connect the WebSocket channel with retry on getMe() failure. */
 	private connectChannel(attempt = 0, epoch = this.channelEpoch): void {
 		rlog().info(
@@ -2990,9 +3001,13 @@ export default class EngramSyncPlugin extends Plugin {
 			`connectChannel(attempt=${attempt}) — apiKeyLen=${this.settings.apiKey?.length ?? 0} refreshTokenLen=${this.settings.refreshToken?.length ?? 0} hasAuthProvider=${this.authProvider !== null} authProviderType=${this.authProvider?.constructor.name ?? "none"} vaultId=${this.settings.vaultId ?? "null"}`,
 		);
 
+		// Names the step that failed: everything below lands in one catch, and
+		// blaming getMe() for a missing `indexedDB` hid the cause of #799.
+		let step = "getMe()";
 		this.api
 			.getMe()
 			.then(async (user) => {
+				step = "channel setup";
 				// A newer setupNoteStream() superseded this connect while getMe()
 				// was in flight — abort so we don't create an orphan channel.
 				if (epoch !== this.channelEpoch) {
@@ -3252,6 +3267,13 @@ export default class EngramSyncPlugin extends Plugin {
 				// and unwired while the server refuses the topic (`setCrdtRefused`).
 				if (this.settings.vaultId) {
 					const dbPrefix = this.settings.vaultId;
+					// The note docs live in IndexedDB. iOS Lockdown Mode removes the
+					// global from every web view, and no retry in this session brings
+					// it back: say so instead of looping (#799).
+					if (typeof indexedDB === "undefined") {
+						this.stopForMissingStorage();
+						return;
+					}
 					// One-time schema upgrade: wipe v1 CRDT stores if needed.
 					if (typeof indexedDB.databases === "function") {
 						await ensureDocSchema(dbPrefix, window.localStorage, {
@@ -3618,8 +3640,8 @@ export default class EngramSyncPlugin extends Plugin {
 			})
 			.catch((e) => {
 				// biome-ignore lint/suspicious/noConsole: error boundary
-				console.error("Engram Sync: failed to fetch user id for channel", e);
-				rlog().error("channel", `getMe() failed (attempt ${attempt + 1}): ${errMsg(e)}`);
+				console.error(`Engram Sync: ${step} failed for channel`, e);
+				rlog().error("channel", `${step} failed (attempt ${attempt + 1}): ${errMsg(e)}`);
 
 				// Retry forever (capped exponential backoff) — a finite attempt cap
 				// left live sync permanently dead after a >30s backend outage, with
