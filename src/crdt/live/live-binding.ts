@@ -14,9 +14,9 @@
 // more editor changes the plugin forwards to Y.Text as ordinary deltas. Every
 // paint of doc content goes through `syncDispatch`, which keeps it out of CM6
 // history: otherwise Ctrl+Z undoes a REMOTE edit and forwards the inverse as a
-// local one, reverting it on every device (Engram#2480). The drift repair is
-// the one exception (unchanged, a known pre-existing issue): its re-adopt can
-// both undo remote text and erase dropped typing, so it needs its own fix.
+// local one, reverting it on every device (Engram#2480). That holds for the drift
+// repair too, so undo cannot bring back typing it takes away: that goes into a
+// copy first.
 //
 // Doc hydration is async (the anti-lag design): the plugin binds immediately
 // against the resident (possibly still-hydrating) Y.Text and does the initial
@@ -112,8 +112,7 @@ const ySyncAnnotation = Annotation.define<EditorView>();
  *  `syncDispatchAnnotations` (single-user history): the echo guard, plus
  *  `addToHistory: false` so the user's undo stack holds only their own edits
  *  (CM6 maps those through this change instead), plus `remote` to mark it as
- *  another actor's. Every paint of doc content uses it; only the drift
- *  repair's re-adopt does not (see the header). */
+ *  another actor's. Every paint of doc content uses it. */
 function syncDispatch(view: EditorView, changes: ChangeSpec): void {
 	view.dispatch({
 		changes,
@@ -577,10 +576,16 @@ export class LiveBindingValue implements PluginValue, Pane {
 	/** While this note is held, another pane's save was loaded over what was typed
 	 *  here. This editor was the only place that had it. */
 	private onTypingReplaced(typed: string, now: string): void {
-		if (this.path && !holdsAllOf(now, typed))
-			this.boundCoordinator?.holdText?.(this.path, typed);
+		this.holdUnlessIn(now, typed);
 		this.dirtySinceAttach = false;
 		this.preEditText = now;
+	}
+
+	/** `now` takes the place of `typed` in this editor, the only place that had it:
+	 *  keep what `now` lacks in a copy. `whole`: the text of that copy. */
+	private holdUnlessIn(now: string, typed: string, whole = typed): void {
+		if (this.path && !holdsAllOf(now, typed))
+			this.boundCoordinator?.holdText?.(this.path, whole);
 	}
 
 	/** `NoteHold`: what is typed from here on is merged from the text there is now,
@@ -901,7 +906,8 @@ export class LiveBindingValue implements PluginValue, Pane {
 	 *  dropped (a swallowed dispatch/transact error, a filtered transaction) they
 	 *  diverge; re-adopt the doc into the editor so the two never stay out of sync.
 	 *  The doc is authoritative for a live-bound synced note, so adopting toward it is
-	 *  the safe restore. Skipped during IME composition (a diff mid-composition would
+	 *  the safe restore. Typing the doc never got goes into a copy first: there is no
+	 *  common base to merge it from. Skipped during IME composition (a diff mid-composition would
 	 *  corrupt the input). Reschedules itself; cleared on detach. */
 	private scheduleDriftCheck(): void {
 		if (this.driftTimer !== null) window.clearTimeout(this.driftTimer);
@@ -930,14 +936,10 @@ export class LiveBindingValue implements PluginValue, Pane {
 				"crdt-live-binding",
 				`drift on ${noteRef(this.path)} (editor ${editorText.length} vs doc ${docText.length}) - re-adopting`,
 			);
+			this.holdUnlessIn(docText, editorText, fullText);
 			try {
-				this.editor.dispatch({
-					changes: shiftChanges(
-						textDiffToChangeSpec(editorText, docText),
-						fullText.slice(0, prefix),
-					),
-					annotations: [ySyncAnnotation.of(this.editor)],
-				});
+				const changes = textDiffToChangeSpec(editorText, docText);
+				syncDispatch(this.editor, shiftChanges(changes, fullText.slice(0, prefix)));
 			} catch (err) {
 				rlog().error(
 					"crdt-live-binding",
