@@ -468,8 +468,9 @@ export interface ProviderRegistryOpts {
 	 *  (`SyncEngine.baselineDiffers`)? */
 	baselineDiffers?: (noteId: string, text: string) => boolean;
 	/** The text the note's file was made from, asked when the doc has no merge base
-	 *  (`SyncEngine.baseOfFile`). Null: not known. */
-	baseOfFile?: (noteId: string, docText: string) => string | null | undefined;
+	 *  (`SyncEngine.baseOfFile`). Null: not known, so both texts are kept. Always
+	 *  wired in the plugin; a registry on its own diffs the two. */
+	baseOfFile?: (noteId: string, docText: string) => string | null;
 	/** The server holds this note. With an empty doc that means this device has
 	 *  not loaded the server's state yet, so local input must wait (see
 	 *  `awaitsServerState`). */
@@ -1272,12 +1273,12 @@ export class ProviderRegistry {
 		let base = history ? (echo === "echo" ? diskContent : this.diskBaseFor(noteId, e)) : null;
 		// The server's text came in as the doc's first, while this edit was read
 		// from disk (#873): a two-way diff would delete the other device's lines.
-		if (history && base === null && e.filledByServer && e.kind === "note") {
+		const { baseOfFile } = this.opts;
+		if (history && base === null && e.filledByServer && e.kind === "note" && baseOfFile) {
 			const now = this.project(e);
-			const from = this.opts.baseOfFile?.(noteId, now);
-			if (from === null && !sameNoteMeaning(now, diskContent))
+			base = baseOfFile(noteId, now);
+			if (base === null && !sameNoteMeaning(now, diskContent))
 				return this.keepBoth(noteId, e, diskContent);
-			base = from ?? null;
 		}
 		if (base !== null && e.kind === "note") {
 			if (this.mergeDiskFrom(noteId, e, base, diskContent)) {

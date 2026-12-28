@@ -3225,14 +3225,14 @@ export class SyncEngine {
 
 	/** The text the file at `path` was made from, for a doc that has text and no
 	 *  merge base (`provableBase`). Null: not known, so what the doc has more may be
-	 *  another device's, as for a row that records no text (hash 0). Undefined only
-	 *  when the note has no row. */
-	baseOfFile(noteId: string, docText: string): string | null | undefined {
+	 *  another device's: a row that records no text (hash 0), or no row at all, as
+	 *  while a note's first create meets the server's note of that name (#815). */
+	baseOfFile(noteId: string, docText: string): string | null {
 		const path = this.rowPathOfId(noteId);
 		const normalized = path === null ? null : normalizePath(path);
 		const row = normalized === null ? undefined : this.syncState.get(normalized);
-		if (normalized === null || row === undefined) return undefined;
-		return row.hash === 0 ? null : this.provableBase(normalized, docText);
+		if (normalized === null || row === undefined || row.hash === 0) return null;
+		return this.provableBase(normalized, docText);
 	}
 
 	/** A row that records no text (hash 0: the server did not know the note, or only
