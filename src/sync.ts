@@ -16531,6 +16531,10 @@ export class SyncEngine {
 				eventTs > (this.lastRelocationTs.get(id) ?? 0)
 			)
 				this.lastRelocationTs.set(id, eventTs);
+			// The shared path list came first: it moved the id and only recorded that the
+			// file must follow. Writers leave a file on its way alone, so nobody else
+			// moves it, and it kept its old name (#913).
+			if (this.fileOnItsWay(id)) this.settleFilesSoon();
 			// RENAME TRACE (2/3). This return decides move-vs-recreate for every
 			// inbound relocation and was silent, so a vault where it fires EVERY
 			// time looked identical to one where renames work.
