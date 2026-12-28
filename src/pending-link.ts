@@ -1,5 +1,6 @@
 import { type App, requestUrl } from "obsidian";
 import { withTimeout } from "./api";
+import { devLog } from "./dev-log";
 import { errMsg } from "./error-util";
 
 const STORE_KEY = "engram-pending-device-link";
@@ -41,20 +42,41 @@ export type ExchangeOutcome =
  * copy of the device code with it, so an approved link was never collected.
  *
  * Device-local and per vault (never synced). The code works once and for
- * minutes; it is removed as soon as it is used, refused or cancelled.
+ * minutes; it is removed as soon as it is used, refused or cancelled, or the
+ * vault is signed in some other way.
+ *
+ * Best effort: storage can be full or blocked, and the open link screen does not
+ * need it. A failure only means the link cannot be picked up after a reload.
  */
 export function savePendingLink(app: App, link: PendingLink): void {
-	app.saveLocalStorage(STORE_KEY, link);
+	const saved = tryStorage("save", () => {
+		app.saveLocalStorage(STORE_KEY, link);
+		return true;
+	});
+	// The code this one replaces must not be the one found later.
+	if (!saved) clearPendingLink(app);
 }
 
 export function clearPendingLink(app: App): void {
-	app.saveLocalStorage(STORE_KEY, null);
+	tryStorage("clear", () => app.saveLocalStorage(STORE_KEY, null));
+}
+
+function tryStorage<T>(what: string, use: () => T): T | null {
+	try {
+		return use();
+	} catch (e) {
+		devLog().log("device-flow", `pending link ${what} failed: ${errMsg(e)}`);
+		return null;
+	}
 }
 
 /** The started link for this server, or null (and forgotten) when there is none
  *  worth asking about. */
 export function loadPendingLink(app: App, apiUrl: string, now = Date.now()): PendingLink | null {
-	const raw = app.loadLocalStorage(STORE_KEY) as Partial<PendingLink> | null;
+	const raw = tryStorage(
+		"load",
+		() => app.loadLocalStorage(STORE_KEY) as Partial<PendingLink> | null,
+	);
 	if (!raw) return null;
 	const { device_code, user_code, api_url, started_at } = raw;
 	if (

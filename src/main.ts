@@ -1507,6 +1507,8 @@ export default class EngramSyncPlugin extends Plugin {
 	/** True while a link attempt owns the pending code (modal or resume check),
 	 *  so two of them never spend the single-use code. */
 	private linking = false;
+	/** The link screen while it is open, so an unload can close it. */
+	private linkScreen: DeviceFlowModal | null = null;
 
 	/** Sign in: run the link screen, then save the login and offer first sync.
 	 *  Reports its own failure, so a button handler cannot swallow one. */
@@ -1518,16 +1520,44 @@ export default class EngramSyncPlugin extends Plugin {
 		}
 		this.linking = true;
 		try {
-			const result = await new DeviceFlowModal(this.app, this, resume).waitForResult();
-			if (result) await this.completeDeviceLink(result);
+			const screen = new DeviceFlowModal(this.app, this, resume);
+			this.linkScreen = screen;
+			const result = await screen.waitForResult();
+			if (result) await this.completeDeviceLink(result, screen.apiUrl);
 		} catch (e) {
 			this.notifySignInFailed(e);
 		} finally {
+			this.linkScreen = null;
 			this.linking = false;
 		}
 	}
 
-	private async completeDeviceLink(result: DeviceFlowResult): Promise<void> {
+	/** False once the user moved on during a link: another server, another
+	 *  login or API key, or this plugin instance is gone. */
+	private stillWantsLink(apiUrl: string): boolean {
+		return (
+			!this.unloaded &&
+			!this.hasAuthConfigured() &&
+			EngramApi.normalizeBaseUrl(this.settings.apiUrl) === apiUrl
+		);
+	}
+
+	/** Save the tokens that `apiUrl` answered with. They can arrive seconds after
+	 *  the link screen closed, so they are dropped when no longer wanted: saved
+	 *  next to another server's URL, the next refresh would send them there.
+	 *  True when they were saved. */
+	private async completeDeviceLink(result: DeviceFlowResult, apiUrl: string): Promise<boolean> {
+		if (!this.stillWantsLink(apiUrl)) {
+			devLog().log("device-flow", "tokens dropped: sign-in state changed meanwhile");
+			if (!this.unloaded) {
+				new Notice(
+					t(
+						"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.",
+					),
+				);
+			}
+			return false;
+		}
 		await this.saveOAuthTokens(result.refresh_token, result.vault_id, result.user_email);
 		this.settingTab?.rerender();
 		// Go straight into the first-sync preview. Linking connects the
@@ -1536,13 +1566,18 @@ export default class EngramSyncPlugin extends Plugin {
 		// here" screen rather than sitting behind it. Tokens are persisted
 		// above, so the sync can authenticate.
 		void this.doSyncWithFirstSyncCheck();
+		return true;
 	}
 
 	/** Collect a link whose screen is gone: Obsidian was reloaded or discarded
 	 *  while the user was in the browser, or they closed the screen on return.
 	 *  After a reload a link that is not collected yet gets its screen back. */
 	private async resumeDeviceLink(from: "reload" | "foreground"): Promise<void> {
-		if (this.linking || this.hasAuthConfigured()) return;
+		if (this.unloaded || this.linking) return;
+		if (this.hasAuthConfigured()) {
+			clearPendingLink(this.app);
+			return;
+		}
 		const apiUrl = EngramApi.normalizeBaseUrl(this.settings.apiUrl);
 		const pending = loadPendingLink(this.app, apiUrl);
 		if (!pending) return;
@@ -1550,17 +1585,19 @@ export default class EngramSyncPlugin extends Plugin {
 		this.linking = true;
 		try {
 			const outcome = await exchangeDeviceCode(apiUrl, pending.device_code);
+			// The next instance owns the stored link now.
+			if (this.unloaded) return;
 			devLog().log("device-flow", `resume after ${from}: ${outcome.status}`);
 			if (outcome.status === "linked") {
 				clearPendingLink(this.app);
-				await this.completeDeviceLink(outcome.result);
+				if (!(await this.completeDeviceLink(outcome.result, apiUrl))) return;
 				// The only trace that this path is what links people (#682).
 				const age_s = Math.round((Date.now() - pending.started_at) / 1000);
 				rlog().anomaly("auth", "device_link_resumed", { age_s }, from);
 			} else if (outcome.status === "expired") {
 				clearPendingLink(this.app);
 			} else {
-				reopen = from === "reload";
+				reopen = from === "reload" && this.stillWantsLink(apiUrl);
 			}
 		} catch (e) {
 			this.notifySignInFailed(e);
@@ -1688,6 +1725,9 @@ export default class EngramSyncPlugin extends Plugin {
 		// over the NEW instance's data.json and fork the rotating token chain
 		// (two live refreshers → server reuse detection revokes the family).
 		this.unloaded = true;
+		// A Modal is not a child of the plugin: left open it would keep spending
+		// the device code that the next instance waits on.
+		this.linkScreen?.close();
 		// A connect still waiting (getMe, the wasm core) must not open a socket
 		// for an instance that is gone.
 		this.channelEpoch++;
@@ -1984,6 +2024,9 @@ export default class EngramSyncPlugin extends Plugin {
 			)
 		)
 			clearUpgradeRefusal();
+		// Signed in by any route: an older device link must not sign this vault in
+		// again after the user clears the login.
+		if (this.hasAuthConfigured()) clearPendingLink(this.app);
 		reconcileDiagnosticsWindow(this.settings, Date.now());
 		this.api.updateConfig(this.settings.apiUrl, this.settings.apiKey);
 		this.api.setVaultId(this.settings.vaultId);

@@ -294,6 +294,8 @@ const de: Dict = {
 		"Engram: Deine Anmeldung ist abgelaufen – öffne die Engram-Einstellungen, um die Verbindung wiederherzustellen.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: Die Adresse deines Servers verwendet http://, sodass dein Anmelde-Token unverschlüsselt über das Internet übertragen wird. Ändere dies in den Engram-Einstellungen zu https://.",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: Dein Server oder Login hat sich geändert, daher wurde die letzte Anmeldung nicht verwendet. Melde dich erneut an, falls du es noch benötigst.",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: Dein Server läuft in Version {version}, was zu alt für dieses Plugin ist, daher kann die Synchronisierung nicht hergestellt werden. Aktualisiere den Server auf {min} oder neuer.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {

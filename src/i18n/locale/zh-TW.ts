@@ -241,6 +241,8 @@ const zhTW: Dict = {
 		"Engram：您的登入已過期 — 請在 Engram 設定中重新連接。",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: 您的伺服器位址使用 http://，您的登入憑證將以未加密的方式在網路上傳輸。請在 Engram 的設定中將其變更為 https://。",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: 您的伺服器或登入資訊已變更，因此上次登入的資訊無效。如果仍需要，請重新登入。",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: 您的伺服器運行版本 {version}，該版本過於舊，此插件無法連接。請將伺服器更新至 {min} 或更新版本。",
 	"Engram: {count} attachments skipped. See Sync Center for why.":

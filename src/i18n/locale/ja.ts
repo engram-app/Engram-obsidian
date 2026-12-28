@@ -260,6 +260,8 @@ const ja: Dict = {
 		"Engram: ログインが期限切れです。Engram の設定を開いて再接続してください。",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: サーバーアドレスがhttp://を使用しているため、サインイントークンが暗号化されずにインターネット上で送信されます。Engramの設定でhttps://に変更してください。",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: サーバーまたはログイン情報が変更されたため、前回サインインの情報は使用できません。必要であれば、再度サインインしてください。",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: サーバーのバージョンが{version}であり、これはこのプラグインに対して古すぎます。そのため、同期できません。サーバーを{min}以降にアップデートしてください。",
 	"Engram: {count} attachments skipped. See Sync Center for why.":

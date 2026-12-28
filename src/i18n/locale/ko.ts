@@ -256,6 +256,8 @@ const ko: Dict = {
 		"Engram: 로그인 만료되었습니다. 다시 연결하려면 Engram 설정으로 이동하세요.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: 서버 주소가 http://를 사용하는 경우, 인증 토큰이 암호화되지 않은 상태로 인터넷을 통해 전송됩니다. Engram 설정에서 https://로 변경하세요.",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: 서버 또는 로그인 정보가 변경되어, 마지막 로그인 정보가 사용되지 않았습니다. 필요한 경우 다시 로그인하세요.",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: 서버가 버전 {version}을 실행 중인데, 이 플러그인은 이보다 최신 버전이 필요합니다. 서버를 {min} 이상으로 업데이트하세요.",
 	"Engram: {count} attachments skipped. See Sync Center for why.":

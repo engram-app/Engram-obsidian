@@ -293,6 +293,8 @@ const tr: Dict = {
 		"Engram: oturum açma süreniz doldu — yeniden bağlanmak için Engram ayarlarını açın.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: sunucu adresiniz http:// kullandığı için, giriş token'ınız internet üzerinden şifrelenmeden iletilir. Engram ayarlarında bunu https:// olarak değiştirin.",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: Sunucunuz veya giriş bilgileriniz değişti, bu yüzden son giriş kullanılmadı. Hala ihtiyacınız varsa tekrar giriş yapın.",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: sunucunuz {version} sürümünü çalıştırıyor, bu sürüm bu eklenti için çok eski, bu yüzden senkronizasyon bağlantısı kurulamıyor. Sunucuyu {min} veya daha yeni bir sürüme güncelleyin.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {

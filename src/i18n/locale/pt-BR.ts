@@ -315,6 +315,8 @@ const ptBR: Dict = {
 		"Engram: sua sessão expirou — abra as configurações de Engram para reconectar.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: o endereço do seu servidor usa http://, então seu token de login viaja sem criptografia pela internet. Altere para https:// nas configurações de Engram.",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: seu servidor ou login foram alterados, então o último acesso não foi utilizado. Faça login novamente se você ainda precisar.",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: seu servidor está na versão {version}, que é muito antiga para este plugin, portanto, a sincronização não pode ser estabelecida. Atualize o servidor para a versão {min} ou superior.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {

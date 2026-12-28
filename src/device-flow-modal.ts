@@ -9,6 +9,7 @@ import type EngramSyncPlugin from "./main";
 import {
 	clearPendingLink,
 	type DeviceFlowResult,
+	type ExchangeOutcome,
 	exchangeDeviceCode,
 	loadPendingLink,
 	type PendingLink,
@@ -66,6 +67,10 @@ export class DeviceFlowModal extends Modal {
 	private aborted = false;
 	/** The code this attempt waits on. */
 	private deviceCode: string | null = null;
+	/** Normalized API base of this attempt. Read once: the setting can change
+	 *  while a request runs, and a code or token must only ever go back to the
+	 *  server it came from. The caller checks it before saving the tokens. */
+	apiUrl: string;
 	/** "Check again" was pressed and has not been answered yet. */
 	private checkAsked = false;
 
@@ -78,6 +83,11 @@ export class DeviceFlowModal extends Modal {
 	) {
 		super(app);
 		this.plugin = plugin;
+		this.apiUrl = resume?.api_url ?? this.configuredApiUrl();
+	}
+
+	private configuredApiUrl(): string {
+		return EngramApi.normalizeBaseUrl(this.plugin.settings.apiUrl);
 	}
 
 	onOpen(): void {
@@ -91,8 +101,7 @@ export class DeviceFlowModal extends Modal {
 		const { resume } = this;
 		this.resume = undefined;
 		if (resume) {
-			this.renderCodeScreen(contentEl, resume);
-			this.startPolling(resume.device_code);
+			this.waitOn(contentEl, resume);
 			return;
 		}
 		const statusEl = contentEl.createEl("p", { text: t("Starting...") });
@@ -100,12 +109,28 @@ export class DeviceFlowModal extends Modal {
 		void this.beginDeviceFlow(contentEl, statusEl);
 	}
 
+	/** Show a code that already exists and wait for its approval. */
+	private waitOn(contentEl: HTMLElement, link: PendingLink): void {
+		this.renderCodeScreen(contentEl, link);
+		this.startPolling(link.device_code);
+	}
+
 	private async beginDeviceFlow(contentEl: HTMLElement, statusEl: HTMLElement): Promise<void> {
 		try {
-			if (await this.collectEarlierLink()) return;
-			if (this.aborted) {
-				this.resolve(null);
-				return;
+			const earlier = loadPendingLink(this.app, this.apiUrl);
+			if (earlier) {
+				const outcome = await this.collectEarlierLink(earlier);
+				if (outcome === "linked") return;
+				if (this.aborted) {
+					this.resolve(null);
+					return;
+				}
+				// No answer: the user may well have approved this code, so a new
+				// one must not replace it.
+				if (outcome === "error") {
+					this.waitOn(contentEl, earlier);
+					return;
+				}
 			}
 			const resp = await this.startDeviceFlow();
 			// onClose may have run during that request (up to 15s). Without this,
@@ -116,7 +141,7 @@ export class DeviceFlowModal extends Modal {
 			savePendingLink(this.app, {
 				device_code: resp.device_code,
 				user_code: resp.user_code,
-				api_url: EngramApi.normalizeBaseUrl(this.plugin.settings.apiUrl),
+				api_url: this.apiUrl,
 				started_at: Date.now(),
 			});
 			this.renderCodeScreen(contentEl, resp);
@@ -131,17 +156,13 @@ export class DeviceFlowModal extends Modal {
 	}
 
 	/** Pressing "Sign in" again after an approval that was never collected must
-	 *  finish that link, not start another one. True when it did. */
-	private async collectEarlierLink(): Promise<boolean> {
-		const apiUrl = EngramApi.normalizeBaseUrl(this.plugin.settings.apiUrl);
-		const earlier = loadPendingLink(this.app, apiUrl);
-		if (!earlier) return false;
+	 *  finish that link, not start another one. */
+	private async collectEarlierLink(earlier: PendingLink): Promise<ExchangeOutcome["status"]> {
 		this.exchanging = true;
-		const outcome = await exchangeDeviceCode(apiUrl, earlier.device_code);
+		const outcome = await exchangeDeviceCode(this.apiUrl, earlier.device_code);
 		this.exchanging = false;
-		if (outcome.status !== "linked") return false;
-		this.finish(outcome.result);
-		return true;
+		if (outcome.status === "linked") this.finish(outcome.result);
+		return outcome.status;
 	}
 
 	/** Hand the tokens to the caller. Also after the modal was closed: the server
@@ -187,6 +208,8 @@ export class DeviceFlowModal extends Modal {
 		this.exchanging = false;
 		this.pendingAuthorized = false;
 		this.checkAsked = false;
+		// "Check again" stays on screen until something redraws it.
+		this.deviceCode = null;
 	}
 
 	onClose(): void {
@@ -211,7 +234,6 @@ export class DeviceFlowModal extends Modal {
 		verification_url: string;
 		expires_in: number;
 	}> {
-		const apiUrl = EngramApi.normalizeBaseUrl(this.plugin.settings.apiUrl);
 		// Trim before sending so we don't ship trailing whitespace from a
 		// corrupted Obsidian config; omit the field entirely when empty so the
 		// backend doesn't store a useless empty hint. (Backend also clamps the
@@ -226,7 +248,7 @@ export class DeviceFlowModal extends Modal {
 		if (deviceName) body.device_name = deviceName;
 		const resp = await withTimeout(
 			requestUrl({
-				url: `${apiUrl}/auth/device`,
+				url: `${this.apiUrl}/auth/device`,
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(body),
@@ -288,8 +310,7 @@ export class DeviceFlowModal extends Modal {
 		if (!this.deviceCode) return;
 		this.checkAsked = true;
 		this.waitingEl?.setText(t("Checking..."));
-		const apiUrl = EngramApi.normalizeBaseUrl(this.plugin.settings.apiUrl);
-		void this.exchangeNow(apiUrl, this.deviceCode);
+		void this.exchangeNow(this.apiUrl, this.deviceCode);
 	}
 
 	/** Answer a "Check again" press, once its own request has come back. */
@@ -309,11 +330,7 @@ export class DeviceFlowModal extends Modal {
 	 *  topic is joined — and Phoenix does not replay a broadcast to a late
 	 *  subscriber, so that push is simply gone. Joining first closes the gap. */
 	private openVerificationPage(resp: { user_code: string; verification_url: string }): void {
-		const url = verificationUrlWithCode(
-			resp.verification_url,
-			resp.user_code,
-			this.plugin.settings.apiUrl,
-		);
+		const url = verificationUrlWithCode(resp.verification_url, resp.user_code, this.apiUrl);
 		if (!url) {
 			devLog().log("device-flow", "refused to open an unsafe verification URL");
 			new Notice(
@@ -340,7 +357,7 @@ export class DeviceFlowModal extends Modal {
 
 	private startPolling(deviceCode: string): void {
 		this.deviceCode = deviceCode;
-		const apiUrl = EngramApi.normalizeBaseUrl(this.plugin.settings.apiUrl);
+		const { apiUrl } = this;
 
 		// Primary path: the server tells us the instant the browser authorizes,
 		// so completion is immediate instead of landing somewhere in a 5s
@@ -549,6 +566,7 @@ export class DeviceFlowModal extends Modal {
 			// starts a fresh set — see resetFlow.
 			this.resetFlow();
 			this.aborted = false;
+			this.apiUrl = this.configuredApiUrl();
 			this.onOpen();
 		});
 	}
