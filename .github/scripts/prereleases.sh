@@ -117,10 +117,7 @@ cmd_release_less_tags() {
 cmd_orphans() {
 	require_env
 	local stable id tag pr state base note
-	# Highest stable release, by numeric version rather than publish order.
-	stable=$(gh release list --limit 100 --json tagName,isPrerelease \
-		--jq '[.[] | select(.isPrerelease==false) | .tagName | ltrimstr("v")]
-		      | sort_by(split(".") | map(tonumber? // 0)) | last')
+	stable=$(bash "$(dirname "$0")/releases.sh" newest-stable)
 	stable="${stable:-0.0.0}"
 	echo "current stable: ${stable}" >&2
 

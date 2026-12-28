@@ -3,8 +3,19 @@ name: Release Please
 on:
   push:
     branches: [main]
+  # Repairs a release whose push run failed after release-please cut the tag (a
+  # rerun cannot, because release_created is then false). Missing files are
+  # built, attested and uploaded from that tag; a release still held back as a
+  # pre-release is published.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing stable release that is missing files or still a pre-release, e.g. 1.49.1"
+        required: true
+        type: string
 
 permissions:
+  actions: read
   contents: write
   pull-requests: write
   attestations: write
@@ -42,11 +53,69 @@ jobs:
 
       - uses: googleapis/release-please-action@v5
         id: release
+        if: github.event_name == 'push'
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           # App token so the Release PR + tag satisfy protect-main / protect-tags.
           token: ${{ steps.app-token.outputs.token }}
+
+      # From the workflow's own commit: the tag checked out below can predate
+      # the script, so it is copied out of the workspace.
+      - name: Fetch the release scripts
+        uses: actions/checkout@v7
+
+      - name: Keep the release scripts
+        run: cp .github/scripts/releases.sh "$RUNNER_TEMP/"
+
+      # The one place that decides what the steps below do: the release just
+      # cut, or the existing one named by a manual run. `upload` adds its files,
+      # `publish` marks it stable.
+      - name: Pick the release to publish
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATED: ${{ steps.release.outputs.release_created }}
+          CREATED_TAG: ${{ steps.release.outputs.tag_name }}
+          REPAIR_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            if [ "$CREATED" = "true" ]; then
+              echo "upload=true" >> "$GITHUB_OUTPUT"
+              echo "tag=$CREATED_TAG" >> "$GITHUB_OUTPUT"
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          [[ "$REPAIR_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::'$REPAIR_TAG' is not a stable version tag"; exit 1; }
+          # Never replace the files of a release people already installed. A
+          # complete one that is still held back only needs publishing.
+          MISSING=$(bash "$RUNNER_TEMP/releases.sh" missing-assets "$REPAIR_TAG")
+          HELD=$(gh release view "$REPAIR_TAG" --json isPrerelease --jq .isPrerelease)
+          [ -n "$MISSING" ] || [ "$HELD" = "true" ] \
+            || { echo "::error::$REPAIR_TAG is already published with all its files"; exit 1; }
+          # The full suite is not run again here, so CI must have passed on
+          # exactly this commit.
+          SHA=$(gh api "repos/$GH_REPO/commits/tags/$REPAIR_TAG" --jq .sha)
+          PASSED=$(gh run list --workflow ci.yml --commit "$SHA" --branch main --event push \
+            --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
+          [ "$PASSED" -gt 0 ] \
+            || { echo "::error::CI has not passed on $REPAIR_TAG ($SHA)"; exit 1; }
+          [ -z "$MISSING" ] || echo "upload=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$REPAIR_TAG" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      # release-please publishes as "Latest" before any file exists. As a
+      # pre-release, a failed build or test leaves "Latest" on the last good one.
+      - name: Hold the release back until its files are up
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh release edit "$TAG" --prerelease
 
       - name: Add versions.json entry to the release PR
         # release-please bumps manifest.json in the release PR but can't add the
@@ -126,28 +195,29 @@ jobs:
             fi
           done
 
-      # --- everything below only runs when a release was just created ---
+      # --- everything below only runs when there is a release to publish ---
 
       - uses: actions/checkout@v7
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.publish == 'true'
         with:
+          ref: refs/tags/${{ steps.target.outputs.tag }}
           fetch-depth: 0
           # App token so `gh release upload` can write to the release.
           token: ${{ steps.app-token.outputs.token }}
 
-      - if: steps.release.outputs.release_created == 'true'
+      - if: steps.target.outputs.upload == 'true'
         run: bun install --frozen-lockfile
 
       - name: Build
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.upload == 'true'
         run: bun run build
 
       - name: Test
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.upload == 'true' && github.event_name == 'push'
         run: bun test
 
       - name: Attest build provenance
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.upload == 'true'
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
@@ -156,13 +226,26 @@ jobs:
             styles.css
 
       - name: Upload plugin assets to the release
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.upload == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ steps.release.outputs.tag_name }}
+          TAG: ${{ steps.target.outputs.tag }}
         run: |
           set -euo pipefail
           gh release upload "$TAG" main.js manifest.json styles.css --clobber
+
+      # Skipped when anything above failed. "Latest" goes to the highest stable
+      # version, so repairing an old release does not move it backwards.
+      - name: Publish the release
+        if: steps.target.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --prerelease=false
+          NEWEST=$(bash "$RUNNER_TEMP/releases.sh" newest-stable)
+          gh release edit "$NEWEST" --latest
 
       # `always() &&` is load-bearing. A bare `if:` implies `success() && ...`,
       # so ANY earlier step failing skips this one — which is precisely the
@@ -172,10 +255,10 @@ jobs:
       # assertion lives in release-audit.yml, which is a separate workflow on
       # push + cron and therefore cannot be short-circuited by this job at all.
       - name: Verify release is stable
-        if: always() && steps.release.outputs.release_created == 'true'
+        if: always() && steps.target.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ steps.release.outputs.tag_name }}
+          TAG: ${{ steps.target.outputs.tag }}
         run: |
           set -euo pipefail
           META=$(gh release view "$TAG" --json isDraft,isPrerelease)
@@ -184,18 +267,15 @@ jobs:
 
           # Obsidian installs a plugin from these three assets. A release
           # without them is published, "Latest", and completely unusable.
-          ASSETS=$(gh release view "$TAG" --json assets --jq '[.assets[].name]')
-          for f in main.js manifest.json styles.css; do
-            echo "$ASSETS" | jq -e --arg f "$f" 'index($f)' >/dev/null \
-              || { echo "::error::$TAG is missing required asset $f (assets: $ASSETS)"; exit 1; }
-          done
+          MISSING=$(bash "$RUNNER_TEMP/releases.sh" missing-assets "$TAG")
+          [ -z "$MISSING" ] || { echo "::error::$TAG is missing required assets: $MISSING"; exit 1; }
           echo "Verified $TAG has main.js, manifest.json and styles.css"
 
       - name: Announce release (announcements)
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ steps.release.outputs.tag_name }}
+          TAG: ${{ steps.target.outputs.tag }}
           WEBHOOK: ${{ secrets.DISCORD_ANNOUNCEMENTS_WEBHOOK_URL }}
         run: |
           set -uo pipefail
