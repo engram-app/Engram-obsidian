@@ -172,3 +172,49 @@ test("two moves that wait for the same one run one after the other", async () =>
 	await d.end();
 	expect([most, file.path]).toEqual([1, "dir/2.md"]);
 });
+
+test("the app dies during a trade of notes that were renamed before: no waiting name is left", async () => {
+	const server = makeServer("again", {
+		"dir/a.md": "# A\n\ntrain\n",
+		"dir/c.md": "# C\n\ncat\n",
+	});
+	let d: any = await movingDevice(server, () => 1);
+	await tick(60);
+	const [a, c] = [...server.notes.values()] as any[];
+	d = await d.restart(false); // its id list now comes from what was saved
+	await d.connect(true);
+	await tick(60);
+	server.renameNote(a, "dir/a2.md", true);
+	server.renameNote(c, "dir/c2.md", true);
+	await tick(60);
+	await d.catchUp();
+	await tick(60);
+	const { rename } = d.app.vault;
+	let between = "";
+	d.app.vault.rename = async (f: unknown, to: string) => {
+		if (between) return new Promise(() => undefined);
+		await rename(f, to);
+		if (to.includes("(moving ")) between = to;
+	};
+	server.renameNote(c, "tmp/x.md", false);
+	server.renameNote(a, "dir/c2.md", false);
+	server.renameNote(c, "dir/a2.md", false);
+	void d.engine.reconcileNoteIdMapFromManifest();
+	for (let n = 0; n < 300 && !between; n++) await tick(1);
+	d.save(between, `${d.disk.get(between)}MINE\n`, false);
+	d = await d.restart(true);
+	await d.startupCheck();
+	await d.connect(true);
+	await tick(60);
+	for (let i = 0; i < 4; i++) {
+		await d.catchUp();
+		await d.engine.pushModifiedFiles(new Date(0).toISOString()).catch(() => undefined);
+		await tick(80);
+	}
+	const paths = [...d.disk.keys(), ...[...server.notes.values()].map((n: any) => n.path)];
+	const all = [...d.disk.values()].join("");
+	await d.end();
+	expect(between).not.toBe("");
+	expect(paths.filter((p: string) => p.includes("(moving "))).toEqual([]);
+	expect(all).toContain("MINE");
+});

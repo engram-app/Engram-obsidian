@@ -4398,7 +4398,10 @@ export class SyncEngine {
 		const owner = this.putBeside.get(file) ?? this.followingFiles.ownerOf(file);
 		const ids = owner?.endsWith(end)
 			? [owner]
-			: Object.values(this.noteIdMap?.toJSON() ?? {}).filter((id) => id.endsWith(end));
+			: // Once each: the list has the paths a note left as well.
+				[...new Set(Object.values(this.noteIdMap?.toJSON() ?? {}))].filter((id) =>
+					id.endsWith(end),
+				);
 		const id = ids.length === 1 ? (ids[0] ?? null) : null;
 		return id && this.noteIdMap?.pathForId(id) !== file.path ? id : null;
 	}
