@@ -102,6 +102,7 @@ export class NoteIdMap {
 		// the first vault change, which is the quiet half of every "works until you
 		// switch vaults" bug.
 		if (this.relocateHandler) store.onRelocate = this.relocateHandler;
+		if (this.replaceHandler) store.onReplace = this.replaceHandler;
 		if (this.commitHold) store.holdsCommit = this.commitHold;
 	}
 
@@ -156,6 +157,14 @@ export class NoteIdMap {
 	 *  vault. Set here rather than on the store directly so callers keep dealing
 	 *  with one identity object and a `rebind` (vault switch) cannot silently
 	 *  leave the handler attached to the discarded store. */
+	private replaceHandler: ((path: string, holder: string) => void) | null = null;
+
+	/** See `SyncStore.onReplace`. */
+	setReplaceHandler(fn: (path: string, holder: string) => void): void {
+		this.replaceHandler = fn;
+		this.store.onReplace = fn;
+	}
+
 	setRelocateHandler(fn: (from: string, to: string, id: string, remote?: boolean) => void): void {
 		this.relocateHandler = fn;
 		this.store.onRelocate = fn;

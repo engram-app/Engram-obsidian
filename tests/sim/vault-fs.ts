@@ -51,6 +51,15 @@ export interface WriteJournalEntry {
  *  - `split`: the folder and the first descendant now, the rest on a later
  *    tick (a timer), so a same-tick batch cannot see them. */
 export type FolderRenameOrder = "folder-first" | "children-first" | "split";
+/** The order a folder is listed in is the disk's: by name here, or the other way
+ *  round, so that a run does not depend on the machine (CI was red, this box not). */
+export const listing = { reversed: false };
+
+function list(dir: string): fs.Dirent[] {
+	const entries = fs.readdirSync(dir, { withFileTypes: true });
+	entries.sort((a, b) => (a.name < b.name ? -1 : 1));
+	return listing.reversed ? entries.reverse() : entries;
+}
 
 export interface SimApp {
 	/** Move a folder on disk, then fire the per-item rename events in `order`. */
@@ -106,7 +115,7 @@ export function makeVault(rootDir: string, events: VaultEvents = {}): SimApp {
 	}
 
 	function walkFiles(rel: string, out: Map<string, TFile>): void {
-		for (const entry of fs.readdirSync(abs(rel) || rootDir, { withFileTypes: true })) {
+		for (const entry of list(abs(rel) || rootDir)) {
 			const childRel = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isDirectory()) walkFiles(childRel, out);
 			else if (entry.isFile()) {
@@ -144,7 +153,7 @@ export function makeVault(rootDir: string, events: VaultEvents = {}): SimApp {
 	function buildFolder(rel: string): TFolder {
 		const displayPath = rel === "" ? "/" : rel;
 		const children: (TFile | TFolder)[] = [];
-		for (const entry of fs.readdirSync(abs(rel) || rootDir, { withFileTypes: true })) {
+		for (const entry of list(abs(rel) || rootDir)) {
 			const childRel = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isDirectory()) children.push(buildFolder(childRel));
 			else if (entry.isFile()) children.push(index.get(childRel) ?? new TFile(childRel));
@@ -280,7 +289,7 @@ export function makeVault(rootDir: string, events: VaultEvents = {}): SimApp {
 			async list(rel) {
 				const files: string[] = [];
 				const folders: string[] = [];
-				for (const entry of fs.readdirSync(abs(rel), { withFileTypes: true })) {
+				for (const entry of list(abs(rel))) {
 					(entry.isDirectory() ? folders : files).push(
 						rel ? `${rel}/${entry.name}` : entry.name,
 					);
@@ -320,7 +329,7 @@ export function makeVault(rootDir: string, events: VaultEvents = {}): SimApp {
 	/** Every descendant (files and folders) under `rel`, depth-first. */
 	function descendants(rel: string): string[] {
 		const out: string[] = [];
-		for (const entry of fs.readdirSync(abs(rel), { withFileTypes: true })) {
+		for (const entry of list(abs(rel))) {
 			const childRel = `${rel}/${entry.name}`;
 			out.push(childRel);
 			if (entry.isDirectory()) out.push(...descendants(childRel));

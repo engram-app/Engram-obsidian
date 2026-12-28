@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { device, PATH, tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
 
 for (const how of ["note", "folder"] as const)
 	test(`another device's ${how} rename lands during the write of the server's text: the waiting edit is kept`, async () => {
@@ -257,3 +258,58 @@ test("an edit the startup check took in is saved again before the other device's
 	expect(all).toContain("MINE. MORE");
 	expect(all).toContain("THEIRS");
 });
+
+// Two writes of one note at a time: the first is about to put the other device's
+// line in the file when the second reads that, and has its text only after.
+for (const how of ["write", "first load"] as const)
+	test(`the server's text lands while another ${how} reads the file: it is not taken out again`, async () => {
+		const d: any = await device(LINES.join("\n"));
+		d.app.workspace.getLeavesOfType = () => [];
+		d.connect(true);
+		d.reg.enroll(d.id, "test");
+		await tick(100);
+		const { vault } = d.app;
+		const { process, cachedRead } = vault;
+		let go = () => {};
+		const held = new Promise<void>((done) => {
+			go = done;
+		});
+		let writing = false;
+		vault.process = async (...a: any[]) => {
+			writing = true;
+			await held;
+			return process(...a);
+		};
+		d.server.getText("content").insert("# Trip\n\n".length, "Another line THEIRS.\n\n");
+		// Taken out and put back is wrong too: the next round only sometimes does.
+		let undone = false;
+		d.server.on("update", () => {
+			undone ||= !d.text().includes("THEIRS");
+		});
+		const first = d.reg.applyRemoteUpdate(d.id, Y.encodeStateAsUpdate(d.server));
+		await waitFor(() => writing, "the first write");
+		// A write reads the file for the doc's text first: the read that is judged
+		// is its second.
+		let reads = how === "write" ? 2 : 1;
+		vault.cachedRead = async (f: any) => {
+			const text = await cachedRead(f);
+			if (--reads === 0) {
+				go();
+				await first;
+			}
+			return text;
+		};
+		if (how === "write") await d.engine.flushFromCrdt(PATH, d.text());
+		else
+			await d.engine.resolveDriftOnLoad(PATH, vault.getFileByPath(PATH), d.id, {
+				text: d.text(),
+				base: null,
+				handled: null,
+			});
+		await tick(60);
+		expect(reads).toBeLessThanOrEqual(0);
+		expect(d.disk.get(PATH)).toContain("THEIRS");
+		expect(await d.reg.projectedText(d.id)).toContain("THEIRS");
+		expect(d.text()).toContain("THEIRS");
+		expect(undone).toBe(false);
+	});

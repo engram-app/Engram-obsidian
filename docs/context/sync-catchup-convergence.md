@@ -72,6 +72,20 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 - Text at a name that changed hands, which neither note has on record, goes to a copy.
 - A note deleted while its file moves: the move takes the file away when it ends (`moveFollowingIdentity`).
 
+**Two notes can trade names, and then neither file can move first** (`tests/traded-names.test.ts`, #908):
+- `ownerOf(file)` is the note whose text the file has, whatever its path says. It is learned when text is written or taken in, never in bulk from the id map: that can be cross-wired.
+- A note owns one file, the newest. A write that ends after the user renamed its file claimed that file again, and the note later put it over its newer one.
+- `makeWay` moves the file in the way to its own note's path, or beside it (`x (moving <id>).md`) when the notes trade. `settleFiles` tries again when that path is free, and waits for folder moves. `finishSwaps` cleans up what is left, on every reconcile.
+- The name between two never leaves the device (`holdsBeside`, `tests/traded-names-stay-local.test.ts`): the server takes a create for a known id at another path as a rename, and the note got that name everywhere. Any code that sends `file.path` checks it right before the send. The held push runs when the file has arrived, and a conflict copy is named after the note's path (`copyNameFor`).
+- A file that has arrived leaves `followingFiles`. Left in it, `settleFiles` moved it back after the user had moved it. `ownerOf` stays.
+- One move per file and per note at a time (`renaming`, `carried`). Two at once lost an edit.
+- A push that finds another note's file stops and starts over (`OTHERS_FILE`).
+- A file waits for a running rename of any folder above it (`foldersAtRest`). Moved in between, it went along to a path nobody asked for and the note got a second file.
+- Our own folder move fires a rename event per file, with no mark that it was ours. `wentWithOurFolder` drops it when the note already has another path: taken for a user's rename, it undid the other device's newer name on the server (part of #911). If the note is still at the event's old path, the user renamed it meanwhile, and the event must run.
+- Judge a file's text only when it was read with `readWithBaseline`. A write that ends during a plain read moves the baseline, and the older text then reads as the user deleting the server's words. `captureDiskDriftBeforeRemote` does the same inline: one async step more there, and typing saved at that moment is left only in the conflict copy, not in the open note.
+- A move that comes through the shared path list only records that the file must follow. The note's row then finds the id at its new path already, so `moveToNewPath` must start the move there too (`tests/list-moves-note.test.ts`, #913): writers leave a file on its way alone.
+- A retry that holds a file across an `await` checks its path again before it trashes it (`resolveStuckMove`): another move can have taken that same file to its new path.
+
 `tests/waiting-edit-moves-random.test.ts` runs these against each other in random order. A new step belongs in its list.
 
 ## Gotchas

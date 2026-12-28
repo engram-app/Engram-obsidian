@@ -137,7 +137,9 @@ test("the same, with an unsent edit in the file: the edit is in a copy", async (
 	server.remove(note, false);
 	await gone(note.id, "moved/b.md", note.seq);
 	await moved;
-	await tick(60);
+	// A fixed wait was too short on a busy machine, about 1 run in 80.
+	await waitFor(() => !d.disk.has("moved/b.md"), "the old file is gone");
+	await tick(20);
 	const files = Object.fromEntries(d.disk) as Record<string, string>;
 	await d.end();
 	expect(files["moved/b.md"]).toBeUndefined();

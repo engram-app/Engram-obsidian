@@ -344,6 +344,14 @@ export function exceedsCrdtNoteLimit(content: string, maxBytes: number): boolean
 	return maxBytes > 0 && new TextEncoder().encode(content).length > maxBytes;
 }
 
+/** Two notes trade names: one file waits beside the other, under a name with the
+ *  end of its note's id, so that the next start knows whose it is. */
+const SWAP_ID = 6;
+const SWAP_NAME = new RegExp(` \\(moving ([^()]{${SWAP_ID}})\\)(?:\\.[^./]+)?$`);
+
+/** A push or a check for unsent edits found the file of another note. */
+const OTHERS_FILE = "the file is another note's by now";
+
 export async function routeModify(
 	file: { crdtEligible: boolean; noteId: string; readContent: () => Promise<string> },
 	crdt: {
@@ -1416,9 +1424,15 @@ export class SyncEngine {
 		map?.setCommitHold?.((p) => this.folderOps.touches(p));
 		// Follow identity with the bytes. The store reports a claim MOVING; this
 		// engine owns the vault, so it performs the corresponding file move.
+		map?.setReplaceHandler?.((path, holder) => {
+			this.rememberFileAt(normalizePath(path), holder);
+			this.settleFilesSoon();
+		});
 		map?.setRelocateHandler?.((from, to, id, remote) => {
-			const file = this.app.vault.getFileByPath?.(normalizePath(from));
-			if (file) this.followFile(id, file);
+			// Whose file is where, before the claim changes the answer: a note that
+			// loses its path here, and a file at `from` that is another note's (#908).
+			const file = this.fileToMove(id, normalizePath(from));
+			if (file) this.followingFiles.set(id, file);
 			// RECORD FIRST, move second. The move can lose: a concurrent flush or
 			// the discovery create may reach the new path first, and then this
 			// rename finds the target occupied and gives up -- which is exactly how
@@ -1433,7 +1447,8 @@ export class SyncEngine {
 			// target taken (e2e test_107 one-folder-op case). The folder move
 			// reads the record (`fileOfNote`); a single note's move is followed
 			// when its row materializes, as before.
-			if (!remote) void this.renameFollowingIdentity(from, to, id);
+			if (!remote && file && !this.carried.has(id))
+				void this.renameFollowingIdentity(file.path, to, id);
 		});
 	}
 
@@ -1603,6 +1618,15 @@ export class SyncEngine {
 		}
 	}
 
+	/** The records of a file we moved from `src` to `dest` go along. Not the row of a
+	 *  note that has the old path by now. */
+	private recordsFollow(src: string, dest: string): void {
+		const id = this.noteIdMap?.get(dest);
+		if (id && this.heldByAnother(src, id) && this.syncState.has(dest)) return;
+		this.baseStore?.rename(src, dest);
+		this.renamePath(src, dest, "remote");
+	}
+
 	private async moveFollowingIdentity(
 		from: string,
 		to: string,
@@ -1620,7 +1644,10 @@ export class SyncEngine {
 		const noteId = mover ?? this.noteIdMap?.get(dest) ?? this.noteIdMap?.get(src) ?? undefined;
 		const gone = this.goneSinceNow(noteId);
 		const synced = this.syncState.get(this.rowPathOf(file, noteId))?.hash;
-		if (this.app.vault.getAbstractFileByPath?.(dest)) {
+		if (
+			this.app.vault.getAbstractFileByPath?.(dest) &&
+			!(noteId && (await this.makeWay(dest, noteId)))
+		) {
 			rlog().warn(
 				"pull",
 				`Identity move skipped, target taken: ${noteRef(src)} -> ${noteRef(dest)}`,
@@ -1652,13 +1679,12 @@ export class SyncEngine {
 			// Done AFTER the rename, not before, so a failed move leaves the
 			// bookkeeping intact rather than destroying state for a file that never
 			// went anywhere.
-			// Not the row of a note that has the old path by now.
-			const id = this.noteIdMap?.get(dest);
-			if (!(id && this.heldByAnother(src, id) && this.syncState.has(dest))) {
-				this.baseStore?.rename(src, dest);
-				this.renamePath(src, dest, "remote");
-			}
+			this.recordsFollow(src, dest);
 			this.rememberFileFor(dest);
+			// Arrived: from here on the file is the user's to move. `ownerOf` stays.
+			if (noteId && normalizePath(this.noteIdMap?.pathForId(noteId) ?? "") === dest)
+				this.followingFiles.delete(noteId);
+			if (this.heldBeside.has(file)) this.settleFilesSoon();
 			rlog().info("pull", `Followed identity move: ${noteRef(src)} -> ${noteRef(dest)}`);
 			// The move may have emptied a folder the server moved away: remove it
 			// (removeEmptyFolders keeps user-intended empty folders).
@@ -1672,8 +1698,11 @@ export class SyncEngine {
 		} catch (e) {
 			this.files.clearMarker(src, "remotelyRenamed");
 			this.files.clearMarker(dest, "remotelyRenamed");
-			// Moved by someone else meanwhile: nothing is left here.
-			if (normalizePath(file.path) !== src) return true;
+			// Moved by someone else meanwhile: nothing is left here. Who did that may
+			// have left the records to this move.
+			const now = normalizePath(file.path);
+			if (now === dest && this.syncState.has(src)) this.recordsFollow(src, dest);
+			if (now !== src) return true;
 			// Not fatal and not silent: the note still converges through the
 			// create/delete pair, just without keeping its file identity.
 			rlog().warn(
@@ -1975,6 +2004,7 @@ export class SyncEngine {
 		// The manifest in hand is as fresh as it gets — resolve any trashes the
 		// destructive-op guard deferred while ownership was unknowable.
 		await this.sweepPendingOrphans();
+		await this.finishSwaps(switched);
 		return applied;
 	}
 
@@ -3937,7 +3967,10 @@ export class SyncEngine {
 				this.app.vault.getFileByPath(normalizePath(path)) ??
 				(tried.id ? this.fileOnItsWay(tried.id) : null) ??
 				undefined;
-			if (tried.file) return normalizePath(tried.file.path);
+			// Out of the vault since: its last path is not the note's any more, and a
+			// write there made a second file.
+			const at = tried.file && normalizePath(tried.file.path);
+			if (at && this.app.vault.getFileByPath(at) === tried.file) return at;
 			return this.inboundLandingPath(
 				(tried.id && this.noteIdMap?.pathForId(tried.id)) || path,
 			);
@@ -3996,9 +4029,7 @@ export class SyncEngine {
 		// A repeat try reads past Obsidian's cache, which may be what was stale.
 		const onDisk =
 			file instanceof TFile
-				? await (tried.round > 0
-						? this.app.vault.read(file)
-						: this.app.vault.cachedRead(file))
+				? await this.readWithBaseline(file, loadId, tried.round > 0)
 				: null;
 		// An empty canvas is no text of the server's: never over a file of ours.
 		if (
@@ -4020,6 +4051,7 @@ export class SyncEngine {
 			// Disk already holds this content, but the baseline may still be
 			// missing (an earlier flush created the file before this fix). Record
 			// it so a later server tombstone isn't misread as a resurrection.
+			if (tried.id) this.followingFiles.own(tried.id, file);
 			this.recordCrdtBaseline(this.rowPathOf(file, loadId), content, { settles: true });
 			// A write still in flight here may land before or after this read:
 			// it must check disk before it records.
@@ -4183,6 +4215,7 @@ export class SyncEngine {
 				// An edit the file brought along is on disk but not synced: the
 				// baseline is the text under it. Recorded as synced, the next
 				// server text was written over it (#825).
+				if (landed instanceof TFile && tried.id) this.followingFiles.own(tried.id, landed);
 				const row = landed instanceof TFile ? this.rowPathOf(landed, loadId) : normalized;
 				this.recordCrdtBaseline(row, wrote.synced, { settles: true });
 				if (loadedId && resolved?.handled) this.mergedOnLoad.set(loadedId, written);
@@ -4227,6 +4260,11 @@ export class SyncEngine {
 		disk: string,
 		changed: boolean,
 	): Promise<"write" | "again" | "leave"> {
+		// Another note's file: its text is no edit of this one, and stays (#908).
+		if (noteId && this.isOthersFile(file, noteId)) {
+			this.settleFilesSoon();
+			return "leave";
+		}
 		if (disk.trim() === "") return "write"; // nothing to keep
 		const at = this.rowPathOf(file, noteId);
 		const own = this.flushingHash.get(normalized)?.has(fnv1a(disk)) === true;
@@ -4268,11 +4306,17 @@ export class SyncEngine {
 	/** The file's text, no older than its baseline. A write of the server's text
 	 *  that ends during the read moves the merge base with it, and the text from
 	 *  before would then read as the user taking the server's words out. */
-	private async readWithBaseline(file: TFile, noteId: string | null): Promise<string> {
+	private async readWithBaseline(
+		file: TFile,
+		noteId: string | null | undefined,
+		pastCache = false,
+	): Promise<string> {
 		const recorded = () => this.syncState.get(this.rowPathOf(file, noteId))?.hash;
 		for (let tries = 0; ; tries++) {
 			const before = recorded();
-			const text = await this.app.vault.cachedRead(file);
+			const text = await (pastCache
+				? this.app.vault.read(file)
+				: this.app.vault.cachedRead(file));
 			if (recorded() === before || tries === 3) return text;
 		}
 	}
@@ -4303,6 +4347,190 @@ export class SyncEngine {
 		if (!owner || owner === noteId) this.followingFiles.set(noteId, file);
 	}
 
+	/** `holder` is about to lose `path` to another note: the file there stays its. */
+	private rememberFileAt(path: string, holder: string): void {
+		const file = this.app.vault.getFileByPath?.(path);
+		if (!file || this.followingFiles.noteOf(file) || this.isOthersFile(file, holder)) return;
+		this.followingFiles.set(holder, file);
+	}
+
+	/** Notes whose file `moveFileAfterNote` takes along. */
+	private readonly carried = this.track(["vault", "destroy"], new Set<string>());
+
+	private settleTimer: number | null = null;
+	private filesSettled: Promise<void> = Promise.resolve();
+	private folderMoves = 0;
+
+	/** Files that could not go with their note yet: try again when the claims of
+	 *  this moment are all in. */
+	private settleFilesSoon(): void {
+		if (this.settleTimer !== null) return;
+		this.settleTimer = this.time.setTimeout(() => {
+			this.settleTimer = null;
+			void this.settleFilesNow().then(() => this.pushHeldBeside());
+		}, 0);
+	}
+
+	private settleFilesNow(): Promise<void> {
+		this.filesSettled = this.filesSettled.then(() => this.settleFiles());
+		return this.filesSettled;
+	}
+
+	/** Files whose push or rename came while they had the name between two
+	 *  (`makeWay`): pushed when they have arrived. */
+	private readonly heldBeside = this.track(["vault", "destroy"], new Set<TFile>());
+
+	private pushHeldBeside(): void {
+		for (const file of [...this.heldBeside]) {
+			if (this.waitsBesideFor(file)) continue;
+			this.heldBeside.delete(file);
+			if (this.app.vault.getFileByPath?.(file.path) === file) this.pushAgainIn(file, 0);
+		}
+	}
+
+	/** The note whose file this is while it has the name between two (`makeWay`),
+	 *  also after a restart. Null for any other file: one the user gave such a name
+	 *  does not end with the id of a note that lives elsewhere. */
+	private waitsBesideFor(file: TFile): string | null {
+		const end = SWAP_NAME.exec(file.path)?.[1];
+		if (!end) return null;
+		// Not `ownerOf` alone: that goes to the newest file when the note got another.
+		const owner = this.putBeside.get(file) ?? this.followingFiles.ownerOf(file);
+		const ids = owner?.endsWith(end)
+			? [owner]
+			: // Once each: the list has the paths a note left as well.
+				[...new Set(Object.values(this.noteIdMap?.toJSON() ?? {}))].filter((id) =>
+					id.endsWith(end),
+				);
+		const id = ids.length === 1 ? (ids[0] ?? null) : null;
+		return id && this.noteIdMap?.pathForId(id) !== file.path ? id : null;
+	}
+
+	/** `makeWay` put this file beside for that note. */
+	private readonly putBeside = new WeakMap<TFile, string>();
+
+	/** The path a copy of the text at `path` is named after: not the name between two. */
+	private copyNameFor(path: string): string {
+		const file = SWAP_NAME.test(path) ? this.app.vault.getFileByPath?.(path) : null;
+		const id = file && this.waitsBesideFor(file);
+		return normalizePath((id && this.noteIdMap?.pathForId(id)) || path);
+	}
+
+	/** That name is ours and never leaves this device: sent, it became the note's
+	 *  name everywhere. True when `file` has it now; its push runs again later. */
+	private holdsBeside(file: TFile): boolean {
+		if (!this.waitsBesideFor(file)) return false;
+		this.heldBeside.add(file);
+		this.settleFilesSoon();
+		return true;
+	}
+
+	private readonly pushAgainTimers = this.track(
+		["vault", "destroy"],
+		new Map<TFile, number>(),
+		(timer) => this.time.clearTimeout(timer),
+	);
+
+	/** Push `file` again in `ms`, in this vault only and not past a closed gate. */
+	private pushAgainIn(file: TFile, ms: number): void {
+		const switched = this.vaultFence();
+		const armed = this.pushAgainTimers.get(file);
+		if (armed !== undefined) this.time.clearTimeout(armed);
+		const timer = this.time.setTimeout(() => {
+			this.pushAgainTimers.delete(file);
+			// Every reopen of a closed gate sweeps for unsent edits.
+			if (switched() || this.syncBlocked) return;
+			if (this.gateHolds()) this.handleModify(file);
+			else void this.pushFile(file);
+		}, ms);
+		this.pushAgainTimers.set(file, timer);
+	}
+
+	/** On each reconcile: files that still have the name between two (`makeWay`),
+	 *  because the app ended meanwhile or their note's path stayed taken. To that
+	 *  path, or, when it has a file of the note by now, away like any old file of a
+	 *  note: an edit that is only in it goes to a copy. */
+	private async finishSwaps(switched: () => boolean): Promise<void> {
+		const beside = () =>
+			(this.app.vault.getFiles?.() ?? []).filter((file) => SWAP_NAME.test(file.path));
+		if (beside().length === 0) return;
+		await this.settleFilesNow();
+		for (const file of beside()) {
+			if (switched() || this.folderMoves > 0) return;
+			const noteId = this.waitsBesideFor(file);
+			const path = noteId && this.noteIdMap?.pathForId(noteId);
+			// Being moved right now: whoever does that brings it home.
+			if (!noteId || !path || this.carried.has(noteId) || this.renaming.has(file)) continue;
+			const from = file.path;
+			const to = normalizePath(path);
+			await this.clearTheWay(to, noteId);
+			if (switched()) return;
+			if (await this.renameFollowingIdentity(from, to, noteId)) continue;
+			if (switched()) return;
+			const there = this.app.vault.getFileByPath?.(to);
+			// Nothing there: the move failed, try next time. Another note's file: it
+			// leaves that path itself.
+			if (!there || this.isOthersFile(there, noteId) || this.passingNoteAt(to, noteId))
+				continue;
+			await this.putAwayOldCopy(
+				from,
+				file,
+				{ path: to, noteId, synced: {} },
+				switched,
+				(text) => this.trashKeeping(file, text, to, switched),
+			);
+		}
+	}
+
+	private async settleFiles(): Promise<void> {
+		for (const [id, file] of [...this.followingFiles]) {
+			if (this.folderMoves > 0) return; // again when that is done
+			const to = this.noteIdMap?.pathForId(id);
+			if (!to || this.carried.has(id)) continue;
+			if (normalizePath(to) === normalizePath(file.path)) continue;
+			if (this.app.vault.getFileByPath?.(file.path) !== file) continue;
+			await this.renameFollowingIdentity(file.path, to, id);
+		}
+	}
+
+	/** The file that moves with note `id`: its own when that is known, else the one
+	 *  at `from`, unless that is another note's. */
+	private fileToMove(id: string, from: string): TFile | null {
+		const own = this.followingFiles.get(id);
+		if (own && this.app.vault.getFileByPath?.(normalizePath(own.path)) === own) return own;
+		const file = this.app.vault.getFileByPath?.(from) ?? null;
+		const owner = file && this.followingFiles.noteOf(file);
+		return owner && owner !== id ? null : file;
+	}
+
+	/** The note whose file is in the way at `path`, when that note's own path is
+	 *  another one by now. */
+	private passingNoteAt(path: string, id: string): string | null {
+		const file = this.app.vault.getFileByPath?.(path);
+		const owner = file ? this.followingFiles.noteOf(file) : null;
+		const next = owner && owner !== id ? this.noteIdMap?.pathForId(owner) : null;
+		return next && normalizePath(next) !== path ? owner : null;
+	}
+
+	/** Get the file at `path` out of the way of note `id`: to its own note's path,
+	 *  or, when the notes trade names, beside it until that path is free. True when
+	 *  `path` is free. */
+	private async makeWay(path: string, id: string): Promise<boolean> {
+		await Promise.resolve(); // the claims of one manifest come in one go
+		const owner = this.passingNoteAt(path, id);
+		const next = owner && this.noteIdMap?.pathForId(owner);
+		if (!owner || !next) return false;
+		if (!this.app.vault.getAbstractFileByPath(normalizePath(next)))
+			return this.renameFollowingIdentity(path, next, owner);
+		if (!this.passingNoteAt(normalizePath(next), owner)) return false;
+		const beside = path.replace(/(\.[^./]+)?$/, ` (moving ${owner.slice(-SWAP_ID)})$1`);
+		const file = this.app.vault.getFileByPath?.(path);
+		if (file) this.putBeside.set(file, owner);
+		if (!(await this.renameFollowingIdentity(path, beside, owner))) return false;
+		this.settleFilesSoon();
+		return true;
+	}
+
 	/** The file of a note whose path has none yet, because the rename that takes
 	 *  it there still runs. A write there would make a second file, and the first
 	 *  one's text would then count as an edit of it. */
@@ -4313,7 +4541,9 @@ export class SyncEngine {
 		const waits =
 			at &&
 			next &&
-			!this.app.vault.getFileByPath(normalizePath(next)) &&
+			at !== normalizePath(next) &&
+			(!this.app.vault.getFileByPath(normalizePath(next)) ||
+				this.passingNoteAt(normalizePath(next), noteId) !== null) &&
 			this.app.vault.getFileByPath(at) === file;
 		// Not moved yet: its rename may be about to start.
 		const home = at && next && at === normalizePath(next);
@@ -4329,9 +4559,20 @@ export class SyncEngine {
 		return noteId && this.fileOnItsWay(noteId) ? noteId : null;
 	}
 
+	/** Pushes of a file that stopped with `OTHERS_FILE`. */
+	private readonly othersFileTries = new WeakMap<TFile, number>();
+
+	/** Is this the file of another note that still exists, whatever its path says? */
+	private isOthersFile(file: TFile, noteId: string): boolean {
+		const owner = this.followingFiles.ownerOf(file);
+		return !!owner && owner !== noteId && this.noteIdMap?.pathForId(owner) != null;
+	}
+
 	/** The note a file belongs to. Not always the one its path names. */
 	private noteOfFile(file: TFile): string | null {
-		return this.noteOnItsWay(file) ?? this.noteIdMap?.get(file.path) ?? null;
+		const here = this.noteIdMap?.get(file.path) ?? null;
+		if (here && this.isOthersFile(file, here)) return this.followingFiles.ownerOf(file);
+		return this.noteOnItsWay(file) ?? here;
 	}
 
 	/** `noteId` is about to have its file at `path`. A file still there that is on
@@ -4339,6 +4580,11 @@ export class SyncEngine {
 	 *  replaced this one's. */
 	private async clearTheWay(path: string, noteId: string | undefined): Promise<void> {
 		const file = this.app.vault.getFileByPath?.(path);
+		if (file && noteId && this.isOthersFile(file, noteId)) {
+			const owner = this.followingFiles.ownerOf(file) as string;
+			if (!this.followingFiles.noteOf(file)) this.followingFiles.set(owner, file);
+			if (await this.makeWay(path, noteId)) return;
+		}
 		const owner = file && this.noteOnItsWay(file);
 		const to = owner && owner !== noteId && this.noteIdMap?.pathForId(owner);
 		if (to) await this.renameFollowingIdentity(path, to);
@@ -4939,8 +5185,17 @@ export class SyncEngine {
 		keepCleared = false,
 	): Promise<string | null> {
 		if (!this.crdt) return null;
-		const consumed = await this.crdt.applyLocalEdit(noteId, disk, undefined, reread);
+		// Whose text this is was decided before the read, and names can have been
+		// traded since (#908).
+		if (this.isOthersFile(file, noteId)) throw new Error(OTHERS_FILE);
+		const same = async () => {
+			const text = reread ? await reread() : await this.app.vault.cachedRead(file);
+			if (this.isOthersFile(file, noteId)) throw new Error(OTHERS_FILE);
+			return text;
+		};
+		const consumed = await this.crdt.applyLocalEdit(noteId, disk, undefined, reread && same);
 		if (consumed === null) return null;
+		this.followingFiles.own(noteId, file);
 		const path = this.rowPathOf(file, noteId);
 		if (keepCleared && this.syncState.get(path)?.unbanked)
 			this.crdt.setMergeBase?.(noteId, consumed);
@@ -5006,8 +5261,9 @@ export class SyncEngine {
 		let disk: string;
 		let baseline: number | undefined;
 		try {
-			// Again when a write landed during the read: older text against the
-			// newer baseline reads as the user deleting what that write brought.
+			// `readWithBaseline`, but inline: its extra async step comes too late for
+			// typing that is saved right now. The open note then shows the server's
+			// text, and the typing is only in the conflict copy.
 			do {
 				baseline = this.syncState.get(at())?.hash;
 				disk = await this.app.vault.cachedRead(file);
@@ -5137,7 +5393,7 @@ export class SyncEngine {
 		for (let round = 0; round < HELD_TEXT_ROUNDS; round++) {
 			let disk: string;
 			try {
-				disk = await this.app.vault.cachedRead(file);
+				disk = await this.readWithBaseline(file, noteId);
 			} catch {
 				return { text: server, base, handled }; // unreadable: nothing we can see
 			}
@@ -5693,7 +5949,7 @@ export class SyncEngine {
 		heldAt = path,
 		own?: OwnCopy,
 	): Promise<boolean> {
-		const normalized = normalizePath(path);
+		const normalized = this.copyNameFor(normalizePath(path));
 		return this.keepBoth(
 			normalized,
 			why,
@@ -5793,7 +6049,7 @@ export class SyncEngine {
 	}
 
 	/** Write `localDisk` to a dated `<name> (conflict <date>).md` copy beside
-	 *  `normalized`. The copy gets NO synced row: it is a new local file the
+	 *  `original`. The copy gets NO synced row: it is a new local file the
 	 *  server has never seen, so the vault create event pushes it like any
 	 *  other. Stamping it synced made pushFile echo-skip it and the manifest
 	 *  reconcile trash it as server-deleted (#1931).
@@ -5804,10 +6060,11 @@ export class SyncEngine {
 	 *  `into`: an earlier copy and the text it was written with. It takes
 	 *  `localDisk` when it still holds exactly that; else a new copy is made. */
 	private async writeDriftConflictCopy(
-		normalized: string,
+		original: string,
 		localDisk: string,
 		into?: { path: string; text: string },
 	): Promise<string> {
+		const normalized = this.copyNameFor(original);
 		// Asked first: a rename meanwhile takes the id off this path.
 		const noteId = this.noteIdMap?.get(normalized);
 		const path =
@@ -9415,6 +9672,10 @@ export class SyncEngine {
 		this.serverTombstones.delete(normalizePath(oldPath));
 		this.serverTombstones.delete(normalizePath(file.path));
 		this.forgetStuckMove(oldPath);
+		if (file instanceof TFile && this.wentWithOurFolder(file, oldPath)) {
+			this.settleFilesSoon();
+			return;
+		}
 		const ops = this.folderOps.enabled();
 		if (file instanceof TFolder) {
 			this.renameWaitingFolderCreates(oldPath, file.path);
@@ -9990,6 +10251,19 @@ export class SyncEngine {
 		change: FolderChange,
 		at?: FolderMovePaths,
 	): Promise<void> {
+		// The ids go first, the folder takes the files along: none goes on its own
+		// meanwhile. After it, a file in there can still be another note's (#908).
+		this.folderMoves++;
+		try {
+			await this.filesSettled;
+			await this.moveFolderOnDisk(change, at);
+		} finally {
+			this.folderMoves--;
+			this.settleFilesSoon();
+		}
+	}
+
+	private async moveFolderOnDisk(change: FolderChange, at?: FolderMovePaths): Promise<void> {
 		const index = this.folderOps.index;
 		if (!at && !change.deleted && !this.resolvingFolders) {
 			const known = this.folderMovePaths(change);
@@ -10088,7 +10362,7 @@ export class SyncEngine {
 			const id = ids?.get(o);
 			const file = this.app.vault.getFileByPath?.(o);
 			if (!id || !file) return;
-			this.followingFiles.set(id, file);
+			this.followFile(id, file);
 			going.push(id);
 		};
 		for (const [o, n] of free) {
@@ -10385,7 +10659,11 @@ export class SyncEngine {
 			return true;
 		}
 		if (rec.id === null) return this.resolveStuckAttachment(from, file, rec);
+		// Another move can take the file to its new path during any read here. It is
+		// the note's one file then, not an old copy of it.
+		const left = () => normalizePath(file.path) !== from;
 		const text = await this.app.vault.read(file);
+		if (left()) return true;
 		if (rec.restored && fnv1a(text) !== rec.hash) return true; // replaced while off
 		rec.restored = false;
 		const to = this.noteIdMap?.pathForId(rec.id) ?? null;
@@ -10404,10 +10682,12 @@ export class SyncEngine {
 				`Stuck move gave up after ${rec.tries} tries: ${noteRef(from)} -> ${noteRef(to)}, keeping it as a conflict copy`,
 			);
 			await this.keepHeldText(to, text);
+			if (left()) return true;
 			await this.trashKeeping(file, text, to);
 			return true;
 		}
 		const same = at instanceof TFile && (await this.app.vault.read(at)) === text;
+		if (left()) return true;
 		if (!same) {
 			// The copy already made for this text, when an earlier try made one:
 			// the trash below can fail on every retry.
@@ -10416,6 +10696,7 @@ export class SyncEngine {
 				"pull",
 				`Stuck move: ${noteRef(to)} is taken, kept the old file as ${noteRef(copy)}`,
 			);
+			if (left()) return true;
 		}
 		await this.trashKeeping(file, text, to);
 		return true;
@@ -10440,7 +10721,9 @@ export class SyncEngine {
 		const to = rec.to;
 		// The row is gone (deleted on the server): the normal path handles it.
 		if (!to || to === from || !this.syncState.has(to)) return done();
+		const left = () => normalizePath(file.path) !== from; // see `resolveStuckMove`
 		const bytes = await this.app.vault.readBinary(file);
+		if (left()) return done();
 		if (rec.restored && fnv1aBase64(bytes) !== rec.hash) return done(); // replaced while off
 		rec.restored = false;
 		const at = this.app.vault.getAbstractFileByPath(to);
@@ -10451,6 +10734,7 @@ export class SyncEngine {
 			// Re-read right before the trash: bytes written into the old file
 			// meanwhile are not the target's, and fall through to a copy.
 			if (this.arrayBuffersEqual(await this.app.vault.readBinary(file), bytes)) {
+				if (left()) return done();
 				await this.trashRemotelyDeleted(file);
 				await this.removeEmptyFolders(from);
 				return done();
@@ -10573,6 +10857,10 @@ export class SyncEngine {
 			);
 			return;
 		}
+
+		// Our own move, its marker cleared by the event of another one through the
+		// same name; or a rename by the user whose file had to make way since.
+		if (file instanceof TFile && this.holdsBeside(file)) return;
 
 		if (this.gateHolds()) {
 			this.journalGateEvent({ op: "rename", oldPath, path: file.path });
@@ -11419,6 +11707,7 @@ export class SyncEngine {
 		 *  loop through direct uploads that fail their read-back. */
 		route: "any" | "server" = "any",
 	): Promise<boolean> {
+		if (this.holdsBeside(file)) return false;
 		if (this.pushing.has(file.path)) return false;
 		// Every id, row and file decision below is the active vault's. A switch
 		// while the push awaits (a slot, the create ack, the REST reply) drops
@@ -11558,7 +11847,7 @@ export class SyncEngine {
 		// hold can arrive while this file waits.
 		if (isBinary && !force && this.uploadsHeld()) return this.holdUpload(file);
 		await this.acquirePushSlot();
-		if (switched()) {
+		if (switched() || this.holdsBeside(file)) {
 			this.releasePushSlot();
 			return false;
 		}
@@ -11683,6 +11972,7 @@ export class SyncEngine {
 				// Costs one extra cachedRead, and only on the non-echo path — every
 				// echo already returned above without taking a slot.
 				const content = await this.app.vault.cachedRead(file);
+				if (this.holdsBeside(file)) return false;
 				const hash = fnv1a(content);
 
 				// note_id-keyed CRDT rework (Task 5): resolve (or mint) this note's
@@ -11978,6 +12268,8 @@ export class SyncEngine {
 						);
 						const genesisUpdate = chosenGenesis?.update;
 						if (switched()) return false;
+						// Made way since: `pushedPath` is another note's name by now.
+						if (this.holdsBeside(file)) return false;
 						reachedServer = true;
 						const {
 							docId: serverId,
@@ -12218,7 +12510,8 @@ export class SyncEngine {
 							"crdt",
 							`crdt_create failed, enqueued for durable retry: ${noteRef(pushedPath)} | ${String(err)}`,
 						);
-						this.crdtEnqueue?.({ kind: "create", docId: noteId, path: pushedPath });
+						if (!this.holdsBeside(file))
+							this.crdtEnqueue?.({ kind: "create", docId: noteId, path: pushedPath });
 						return false;
 					} finally {
 						await this.endCreate(pushedPath);
@@ -12233,6 +12526,7 @@ export class SyncEngine {
 				// or a genesis reject) is NOT REST-pushed: it stays on disk and
 				// re-pushes over CRDT on reconnect. LWW (no version/base_hash → no
 				// 409/conflict surface); the server may still sanitize the path.
+				if (this.holdsBeside(file)) return false;
 				if (
 					this.isCrdtEligible(file) &&
 					!exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES)
@@ -12382,6 +12676,18 @@ export class SyncEngine {
 			this.reportVaultNotFound(e);
 			// A reply for a vault that is no longer active decides nothing here.
 			if (switched()) return false;
+			if (e instanceof Error && e.message === OTHERS_FILE) {
+				rlog().info(
+					"push",
+					`Names were traded during the push, again: ${noteRef(file.path)}`,
+				);
+				// At once the first time, then slower: names that stay tangled must
+				// not make it spin.
+				const tries = this.othersFileTries.get(file) ?? 0;
+				this.othersFileTries.set(file, tries + 1);
+				this.pushAgainIn(file, Math.min(tries * 250, 5000));
+				return false;
+			}
 			if (e instanceof LimitExceededError && planLimitOf(e.reason)) {
 				this.tripPlanLimit(e.reason, parentFolder(pushedPath));
 			}
@@ -12858,10 +13164,55 @@ export class SyncEngine {
 	 *  where the caller found it: moved by the user since, it is not ours to move
 	 *  (#865). */
 	private async renameInVault(file: TAbstractFile, from: string, to: string): Promise<void> {
+		// One at a time per file. No wait when none runs: that step alone let others in
+		// between the caller's checks and the move.
+		for (let run = this.renaming.get(file); run; run = this.renaming.get(file))
+			await run.catch(() => undefined);
 		if (normalizePath(file.path) !== normalizePath(from)) throw new Error("moved meanwhile");
 		assertVaultPath(file.path, "move");
 		assertVaultPath(to, "move a file to");
-		await this.app.vault.rename(file, to);
+		const folder = file instanceof TFolder ? normalizePath(file.path) : null;
+		if (folder !== null) this.movingFolders.set(folder, normalizePath(to));
+		const move = this.app.vault.rename(file, to);
+		this.renaming.set(file, move);
+		try {
+			await move;
+		} finally {
+			if (folder !== null) this.movingFolders.delete(folder);
+			if (this.renaming.get(file) === move) this.renaming.delete(file);
+		}
+	}
+
+	private readonly renaming = new WeakMap<TAbstractFile, Promise<void>>();
+
+	/** The folders `renameInVault` is moving: from where to where. */
+	private readonly movingFolders = this.track(["vault", "destroy"], new Map<string, string>());
+
+	/** Did `file` only go along with a folder we are moving, and is its note known?
+	 *  That note can have been renamed by another device since: the event then named
+	 *  a path it no longer had, passed for a rename by the user, and took the other
+	 *  device's name back, on the server too (#911). */
+	private wentWithOurFolder(file: TFile, oldPath: string): boolean {
+		const id = this.followingFiles.noteOf(file);
+		if (!id) return false;
+		const from = normalizePath(oldPath);
+		// Still the note's own path: the user gave it that name while the folder
+		// moved, and their rename has to go along with the folder.
+		if (this.noteIdMap?.pathForId(id) === from) return false;
+		const at = normalizePath(file.path);
+		return [...this.movingFolders].some(
+			([dir, to]) => from.startsWith(`${dir}/`) && at === to + from.slice(dir.length),
+		);
+	}
+
+	/** Until no folder above `file` is being renamed by us. Renamed in between, the
+	 *  file went along to a path nobody asked for, its note got a second file, and
+	 *  the older text won later (#908). */
+	private async foldersAtRest(file: TFile): Promise<void> {
+		for (let dir = file.parent; dir; dir = dir.parent) {
+			const move = this.renaming.get(dir);
+			if (move) await move.catch(() => undefined);
+		}
 	}
 
 	/** Every engine trash: Obsidian's `fileManager.trashFile`, so the user's
@@ -16290,6 +16641,10 @@ export class SyncEngine {
 				eventTs > (this.lastRelocationTs.get(id) ?? 0)
 			)
 				this.lastRelocationTs.set(id, eventTs);
+			// The shared path list came first: it moved the id and only recorded that the
+			// file must follow. Writers leave a file on its way alone, so nobody else
+			// moves it, and it kept its old name (#913).
+			if (this.fileOnItsWay(id)) this.settleFilesSoon();
 			// RENAME TRACE (2/3). This return decides move-vs-recreate for every
 			// inbound relocation and was silent, so a vault where it fires EVERY
 			// time looked identical to one where renames work.
@@ -16397,6 +16752,10 @@ export class SyncEngine {
 				? undefined
 				: this.syncState.get(normalizePath(priorPath))?.hash,
 		};
+		const taken = this.noteIdMap?.get(normalizePath(newPath));
+		if (taken && taken !== id) this.rememberFileAt(normalizePath(newPath), taken);
+		const own = this.fileToMove(id, normalizePath(priorPath));
+		if (own) this.followingFiles.set(id, own);
 		this.noteIdMap?.rename(priorPath, newPath);
 		// Carry the merge base WITH the note, exactly as the local rename leg does
 		// (`handleRename` → `baseStore.rename` + `dropPath(dropBase: false)`).
@@ -16418,7 +16777,17 @@ export class SyncEngine {
 		// does (see renamePath): the old key still goes away, so a later create
 		// there isn't echo-suppressed, but the evidence is not destroyed.
 		this.renamePath(normalizePath(priorPath), normalizePath(newPath), "remote");
-		await this.moveFileAfterNote(id, priorPath, newPath, synced, switched);
+		// Its file is still being moved: who does that follows the note to here. A
+		// second move at the same time left the file behind, with its edit (#908).
+		if (!this.carried.has(id)) {
+			this.carried.add(id);
+			try {
+				await this.moveFileAfterNote(id, priorPath, newPath, synced, switched);
+			} finally {
+				this.carried.delete(id);
+				this.settleFilesSoon();
+			}
+		}
 		return this.noteIdMap?.pathForId(id) ?? newPath;
 	}
 
@@ -16436,7 +16805,9 @@ export class SyncEngine {
 		// server feed, but a non-normalized key would silently miss the trash and
 		// leave the duplicate this fix exists to remove). rename() above keeps the
 		// RAW priorPath — it must match the byPath key exactly to re-key the id.
-		const oldFile = this.app.vault.getFileByPath(normalizePath(priorPath));
+		// The note's own file, which can still be on its way to there (#908).
+		const oldFile = this.fileToMove(id, normalizePath(priorPath));
+		if (oldFile) await this.foldersAtRest(oldFile);
 
 		// A remote rename is a RENAME. Ask Obsidian to move the file, so the file
 		// keeps its identity: open editors follow it, undo history survives, the
@@ -16454,11 +16825,19 @@ export class SyncEngine {
 		// already did that (`genesis_relocate_live` enqueues the rewrite for
 		// non-obsidian origins). Rewriting again here would break the
 		// exactly-one-rewriter invariant and double-apply.
-		let from = normalizePath(priorPath);
+		let from = normalizePath(oldFile?.path ?? priorPath);
 		let to = normalizePath(newPath);
+		if (from === to) {
+			if (normalizePath(this.noteIdMap?.pathForId(id) ?? "") === to)
+				this.followingFiles.delete(id);
+			return;
+		}
 		const gone = this.goneSinceNow(id);
 		const noteAt = () => normalizePath(this.noteIdMap?.pathForId(id) ?? to);
-		while (oldFile && !this.app.vault.getAbstractFileByPath(to)) {
+		const free = async (path: string) =>
+			!this.app.vault.getAbstractFileByPath(path) || (await this.makeWay(path, id));
+		while (oldFile && (await free(to))) {
+			if (switched()) return;
 			const target = to;
 			try {
 				const parent = parentFolder(to);
@@ -18625,8 +19004,10 @@ export class SyncEngine {
 		for (let round = 0; round < HELD_TEXT_ROUNDS; round++) {
 			const disk =
 				round > 0
-					? await this.app.vault.read(file)
-					: (opts.checked ?? opts.read ?? (await this.app.vault.cachedRead(file)));
+					? await this.readWithBaseline(file, this.noteIdMap?.get(normalized), true)
+					: (opts.checked ??
+						opts.read ??
+						(await this.readWithBaseline(file, this.noteIdMap?.get(normalized))));
 			if (disk !== opts.checked) {
 				const server = (await opts.latest?.()) ?? content;
 				const raced = opts.raced === true && this.holdsLocalText(normalized, server, disk);
@@ -21764,6 +22145,10 @@ export class SyncEngine {
 		if (this.moveSweepTimer !== null) {
 			this.time.clearTimeout(this.moveSweepTimer);
 			this.moveSweepTimer = null;
+		}
+		if (this.settleTimer !== null) {
+			this.time.clearTimeout(this.settleTimer);
+			this.settleTimer = null;
 		}
 		if (this.seqHealTimer !== null) {
 			this.time.clearTimeout(this.seqHealTimer);

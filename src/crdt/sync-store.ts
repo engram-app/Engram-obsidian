@@ -210,6 +210,11 @@ export class SyncStore {
 	 *  usable headless (tests, the index room before the engine exists). */
 	onRelocate?: (from: string, to: string, note_id: string, remote?: boolean) => void;
 
+	/** Notified when a claim takes `path` from another note, before it does. That
+	 *  note has no path until its own claim comes, so `onRelocate` cannot tell
+	 *  where its file is. */
+	onReplace?: (path: string, holder: string) => void;
+
 	/** Paths whose staged state `commit()` must keep LOCAL for now: the paths a
 	 *  still-pending folder op touches. This doc is authoritative for paths
 	 *  (the server derives note rows from it, peers read their id maps from
@@ -561,6 +566,8 @@ export class SyncStore {
 		// Without it, two paths resolve to one id and `pathForId` answers with
 		// whichever was written last, which is how inbound CRDT content for a note
 		// gets flushed onto the wrong file.
+		const holder = this.get(resolved);
+		if (holder && holder !== meta.note_id) this.onReplace?.(resolved, holder);
 		const prior = this.pathForId(meta.note_id);
 		if (prior && prior !== resolved) {
 			this.overlay.delete(prior);
