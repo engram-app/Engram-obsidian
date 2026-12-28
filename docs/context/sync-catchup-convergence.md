@@ -75,7 +75,9 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 **Two notes can trade names, and then neither file can move first** (`tests/traded-names.test.ts`, #908):
 - `ownerOf(file)` is the note whose text the file has, whatever its path says. It is learned when text is written or taken in, never in bulk from the id map: that can be cross-wired.
 - A note owns one file, the newest. A write that ends after the user renamed its file claimed that file again, and the note later put it over its newer one.
-- `makeWay` moves the file in the way to its own note's path, or beside it (`x (moving <id>).md`) when the notes trade. `settleFiles` tries again when that path is free, and waits for folder moves. `finishSwaps` cleans up after a crash.
+- `makeWay` moves the file in the way to its own note's path, or beside it (`x (moving <id>).md`) when the notes trade. `settleFiles` tries again when that path is free, and waits for folder moves. `finishSwaps` cleans up what is left, on every reconcile.
+- The name between two never leaves the device (`holdsBeside`, `tests/traded-names-stay-local.test.ts`): the server takes a create for a known id at another path as a rename, and the note got that name everywhere. Any code that sends `file.path` checks it right before the send. The held push runs when the file has arrived, and a conflict copy is named after the note's path (`copyNameFor`).
+- A file that has arrived leaves `followingFiles`. Left in it, `settleFiles` moved it back after the user had moved it. `ownerOf` stays.
 - One move per file and per note at a time (`renaming`, `carried`). Two at once lost an edit.
 - A push that finds another note's file stops and starts over (`OTHERS_FILE`).
 - A file waits for a running rename of any folder above it (`foldersAtRest`). Moved in between, it went along to a path nobody asked for and the note got a second file.
