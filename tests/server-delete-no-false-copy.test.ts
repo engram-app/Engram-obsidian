@@ -37,7 +37,7 @@ async function inWindow(
 	let first = true;
 	// The engine catches what `act` throws: it is thrown again below.
 	let acted: Promise<unknown> = Promise.resolve();
-	const once = () => (acted = Promise.resolve(act(x)));
+	const once = () => (acted = (async () => act(x))());
 	d.engine[during] = async (...args: unknown[]) => {
 		const now = first;
 		first = false;
