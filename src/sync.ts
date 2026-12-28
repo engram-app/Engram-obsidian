@@ -1618,6 +1618,15 @@ export class SyncEngine {
 		}
 	}
 
+	/** The records of a file we moved from `src` to `dest` go along. Not the row of a
+	 *  note that has the old path by now. */
+	private recordsFollow(src: string, dest: string): void {
+		const id = this.noteIdMap?.get(dest);
+		if (id && this.heldByAnother(src, id) && this.syncState.has(dest)) return;
+		this.baseStore?.rename(src, dest);
+		this.renamePath(src, dest, "remote");
+	}
+
 	private async moveFollowingIdentity(
 		from: string,
 		to: string,
@@ -1670,12 +1679,7 @@ export class SyncEngine {
 			// Done AFTER the rename, not before, so a failed move leaves the
 			// bookkeeping intact rather than destroying state for a file that never
 			// went anywhere.
-			// Not the row of a note that has the old path by now.
-			const id = this.noteIdMap?.get(dest);
-			if (!(id && this.heldByAnother(src, id) && this.syncState.has(dest))) {
-				this.baseStore?.rename(src, dest);
-				this.renamePath(src, dest, "remote");
-			}
+			this.recordsFollow(src, dest);
 			this.rememberFileFor(dest);
 			rlog().info("pull", `Followed identity move: ${noteRef(src)} -> ${noteRef(dest)}`);
 			// The move may have emptied a folder the server moved away: remove it
@@ -1690,8 +1694,11 @@ export class SyncEngine {
 		} catch (e) {
 			this.files.clearMarker(src, "remotelyRenamed");
 			this.files.clearMarker(dest, "remotelyRenamed");
-			// Moved by someone else meanwhile: nothing is left here.
-			if (normalizePath(file.path) !== src) return true;
+			// Moved by someone else meanwhile: nothing is left here. Who did that may
+			// have left the records to this move.
+			const now = normalizePath(file.path);
+			if (now === dest && this.syncState.has(src)) this.recordsFollow(src, dest);
+			if (now !== src) return true;
 			// Not fatal and not silent: the note still converges through the
 			// create/delete pair, just without keeping its file identity.
 			rlog().warn(
@@ -13060,7 +13067,10 @@ export class SyncEngine {
 	 *  where the caller found it: moved by the user since, it is not ours to move
 	 *  (#865). */
 	private async renameInVault(file: TAbstractFile, from: string, to: string): Promise<void> {
-		await this.renaming.get(file)?.catch(() => undefined); // one at a time per file
+		// One at a time per file. No wait when none runs: that step alone let others in
+		// between the caller's checks and the move.
+		const running = this.renaming.get(file);
+		if (running) await running.catch(() => undefined);
 		if (normalizePath(file.path) !== normalizePath(from)) throw new Error("moved meanwhile");
 		assertVaultPath(file.path, "move");
 		assertVaultPath(to, "move a file to");
