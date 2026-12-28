@@ -8969,12 +8969,14 @@ export class SyncEngine {
 		},
 	): Promise<void> {
 		const normalized = normalizePath(file.path);
+		const switched = this.vaultFence();
 		await this.saveUnsentBytes(file);
+		if (switched()) return;
 		this.noteServerTombstone(normalized, opts?.seq);
 		if (opts?.kept && file instanceof TFile) {
-			const { text, copyAt, switched, asks } = opts.kept;
-			await this.trashKeeping(file, text, copyAt, switched, asks);
-			if (switched()) return;
+			const { text, copyAt, asks } = opts.kept;
+			await this.trashKeeping(file, text, copyAt, opts.kept.switched, asks);
+			if (opts.kept.switched()) return;
 		} else {
 			await this.trashRemotelyDeleted(file);
 			await this.removeEmptyFolders(normalized);
@@ -19034,7 +19036,8 @@ export class SyncEngine {
 		} catch (e) {
 			if (switched()) return false;
 			const failure = categorizeError(e);
-			if (failure.rateLimited) {
+			// One file's state, although the server names a Retry-After with it.
+			if (failure.rateLimited && !isVerifyPending(e)) {
 				this.pausePulls(failure.retryAfterMs);
 				return false;
 			}

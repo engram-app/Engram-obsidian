@@ -23,6 +23,9 @@ const BAD = "a/bad.png";
 const GOOD = "a/good.png";
 const asked = (d: Device, path: string) => d.gets.filter((p) => p === path).length;
 const flush = () => new Promise((r) => setTimeout(r, 10));
+/** The server's reply for an upload it still checks: it names a wait too. */
+const verifyPending = () =>
+	Object.assign(httpError(503, { code: "verify_pending" }), { headers: { "retry-after": "5" } });
 
 describe("a failed download during catch-up", () => {
 	test("is tried again once its wait ends, without a new catch-up", async () => {
@@ -526,8 +529,33 @@ describe("many or slow downloads", () => {
 		const d = device([row(BAD)]);
 		d.refuse.set(BAD, httpError(502));
 		await d.engine.catchUp();
-		d.refuse.set(BAD, httpError(503, { code: "verify_pending" }));
+		d.refuse.set(BAD, verifyPending());
 		for (let i = 0; i < 6; i++) await d.retryDue();
 		expect(d.engine.issues.get(BAD)).toMatchObject({ category: "server" });
+	});
+
+	test("an upload the server still checks holds up no other retry", async () => {
+		const d = device([row(BAD), row(GOOD, { seq: 2 })]);
+		d.refuse.set(BAD, httpError(502));
+		d.refuse.set(GOOD, httpError(502));
+		await d.engine.catchUp();
+		d.refuse.set(BAD, verifyPending());
+		d.refuse.delete(GOOD);
+		await d.retryDue();
+		expect(d.disk.get(GOOD)).toEqual(SERVER);
+	});
+
+	test("a delete stops when the vault switches while its copy is made", async () => {
+		const d = device([], { [GOOD]: bytesOf("mine") });
+		d.synced(GOOD, bytesOf("old"));
+		d.onCreate = (p: string) => {
+			if (!p.startsWith(REPLACED_NOTES_FOLDER)) return;
+			d.engine.settings.vaultId = "v2";
+			void d.engine.resetForVaultChange();
+			d.synced(GOOD, bytesOf("mine"));
+		};
+		await d.engine.applySyncChange(row(GOOD, { seq: 2, deleted: true }));
+		expect(d.disk.has(GOOD)).toBe(true);
+		expect(d.engine.syncState.get(GOOD)).toBeDefined();
 	});
 });
