@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.49.2](https://github.com/engram-app/Engram-obsidian/compare/1.49.1...1.49.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* notes that trade names keep their text ([#915](https://github.com/engram-app/Engram-obsidian/issues/915)) ([48e5523](https://github.com/engram-app/Engram-obsidian/commit/48e5523219571ec1c7d6e27db854acc14bcc61f6))
+
 ## [1.49.1](https://github.com/engram-app/Engram-obsidian/compare/1.49.0...1.49.1) (2026-12-27)
 
 
