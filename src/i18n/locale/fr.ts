@@ -614,6 +614,8 @@ const fr: Dict = {
 		"Le serveur Engram n'accepte plus cette version du plugin, donc les notes ne sont ni envoyées ni reçues. Les modifications effectuées sur cet appareil restent ici jusqu'à ce que tu mettes à jour.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Le serveur Engram n'accepte plus cette version du plugin. {versions} Les modifications effectuées sur cet appareil restent ici jusqu'à ce que tu mettes à jour.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Le téléchargement a échoué. Tes modifications de ce fichier restent sur cet appareil jusqu'à ce que cela fonctionne.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Le fichier dépasse la limite de taille du serveur. Compresse-le ou divise-le, puis il sera synchronisé.",
 	"The file is too large for the server.": "Le fichier est trop volumineux pour le serveur.",

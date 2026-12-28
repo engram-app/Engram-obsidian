@@ -4,6 +4,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -77,6 +78,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -150,6 +152,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -223,6 +226,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -296,6 +300,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -369,6 +374,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -442,6 +448,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -515,6 +522,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -588,6 +596,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -661,6 +670,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -734,6 +744,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -807,6 +818,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -880,6 +892,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -953,6 +966,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -1026,6 +1040,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."
@@ -1099,6 +1114,7 @@
 			"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.": "Engram, the app, is the one that found the files. {count} is the number of files and {folders} names the folder they are in.",
 			"Engram: recovered plugin settings from a backup after a corrupted save.": "The settings file broke while saving, and the plugin restored it from a backup copy.",
 			"Temporary errors. These clear themselves once the server recovers.": "Recovers means the server starts working normally again.",
+			"The download failed. Edits to this file stay on this device until it works.": "Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 			"{count} missing on server": "Sync Center badge: how many files exist locally but not on the server.",
 			"{count} need attention": "Sync Center badge: how many files need the user to act.",
 			"{count} retrying": "Sync Center badge: how many files are being retried after an error."

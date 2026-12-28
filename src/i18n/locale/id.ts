@@ -542,6 +542,8 @@ const id: Dict = {
 		"Server Engram tidak lagi menerima versi plugin ini, sehingga catatan tidak dikirim atau diterima. Perubahan yang dibuat di perangkat ini akan tetap di sini sampai Anda memperbarui.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Server Engram tidak lagi menerima versi plugin ini. {versions} Perubahan yang dibuat di perangkat ini akan tetap di sini sampai Anda memperbarui.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Unduhan gagal. Perubahan pada berkas ini tetap di perangkat Anda sampai berhasil.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Ukuran berkas melebihi batas server. Kompres atau bagi berkas tersebut, lalu lakukan sinkronisasi.",
 	"The file is too large for the server.": "File terlalu besar untuk server.",

@@ -634,6 +634,8 @@ const pl: Dict = {
 		"Serwer Engram nie obsługuje już tej wersji wtyczki, więc notatki nie są wysyłane ani odbierane. Zmiany wprowadzone na tym urządzeniu pozostają tutaj, dopóki nie zaktualizujesz.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Serwer Engram nie obsługuje już tej wersji wtyczki. {versions} Zmiany wprowadzone na tym urządzeniu pozostają tutaj, dopóki nie zaktualizujesz.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Pobieranie nie powiodło się. Zmiany w tym pliku pozostają na tym urządzeniu do momentu poprawnego działania.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Plik przekracza limit rozmiaru serwera. Skompresuj lub podziel go, a następnie synchronizacja się wykona.",
 	"The file is too large for the server.": "Plik jest zbyt duży dla serwera.",

@@ -614,6 +614,8 @@ const ptBR: Dict = {
 		"O servidor Engram não aceita mais esta versão do plugin, portanto, as notas não estão sendo enviadas ou recebidas. As alterações feitas neste dispositivo permanecem aqui até você atualizar.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"O servidor Engram não aceita mais esta versão do plugin. {versions} As alterações feitas neste dispositivo permanecem aqui até você atualizar.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"O download falhou. As edições neste arquivo permanecem neste dispositivo até que funcione.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"O arquivo excede o limite de tamanho do servidor. Comprima ou divida-o, então ele será sincronizado.",
 	"The file is too large for the server.": "O arquivo é muito grande para o servidor.",

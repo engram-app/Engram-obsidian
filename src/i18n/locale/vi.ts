@@ -536,6 +536,8 @@ const vi: Dict = {
 		"Máy chủ Engram không còn hỗ trợ phiên bản plugin này, vì vậy ghi chú không được gửi hoặc nhận. Các thay đổi bạn thực hiện trên thiết bị này sẽ vẫn ở đây cho đến khi bạn cập nhật.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Máy chủ Engram không còn hỗ trợ phiên bản plugin này. {versions} Các thay đổi thực hiện trên thiết bị này sẽ vẫn ở đây cho đến khi bạn cập nhật.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Tải xuống không thành công. Các chỉnh sửa của bạn cho tệp này sẽ chỉ được lưu trên thiết bị này cho đến khi quá trình tải xuống thành công.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Tệp vượt quá giới hạn kích thước của máy chủ. Nén hoặc chia nhỏ nó, sau đó nó sẽ được đồng bộ hóa.",
 	"The file is too large for the server.": "Tệp quá lớn đối với máy chủ.",

@@ -536,6 +536,8 @@ const ja: Dict = {
 		"Engramサーバーは、このプラグインのバージョンに対応していません。そのため、ノートの送受信ができません。このデバイスで行った変更は、アップデートするまでここで保存されます。",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Engram サーバーは、このプラグインのバージョンをサポートしていません。{versions} このデバイスで行った変更は、アップデートするまでここで保持されます。",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"ダウンロードに失敗しました。このファイルの編集内容は、正常に完了するまでこのデバイスに保存されます。",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"ファイルがサーバーのサイズ制限を超えています。圧縮するか分割し、再度同期してください。",
 	"The file is too large for the server.": "ファイルがサーバーの許容量を超えています。",

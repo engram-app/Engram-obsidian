@@ -636,6 +636,8 @@ const ru: Dict = {
 		"Сервер Engram больше не принимает эту версию плагина, поэтому заметки не отправляются и не получаются. Изменения, сделанные на этом устройстве, остаются здесь до обновления.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Сервер Engram больше не принимает эту версию плагина. {versions} Изменения, сделанные на этом устройстве, остаются здесь, пока вы не обновите.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Загрузка не удалась. Изменения в этом файле сохраняются только на этом устройстве до успешной загрузки.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Размер файла превышает ограничение сервера. Сжатие или разделение файла позволит синхронизировать его.",
 	"The file is too large for the server.": "Файл слишком большой для сервера.",

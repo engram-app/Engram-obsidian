@@ -500,6 +500,8 @@ const zh: Dict = {
 		"Engram 服务器不再接受此插件版本，因此笔记无法发送或接收。在此设备上进行的更改将在此处保留，直到您更新。",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Engram 服务器不再接受此插件版本。{versions} 在此设备上进行的更改将在此处保留，直到您更新。",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"下载失败。此文件的修改保存在本地，直到下载成功。",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"文件超过服务器大小限制。压缩或拆分后，即可同步。",
 	"The file is too large for the server.": "文件过大，服务器无法处理。",
