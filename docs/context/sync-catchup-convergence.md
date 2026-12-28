@@ -78,6 +78,8 @@ The question is `isKeptElsewhere`: does the doc or a copy have the file's text?
 - `makeWay` moves the file in the way to its own note's path, or beside it (`x (moving <id>).md`) when the notes trade. `settleFiles` tries again when that path is free, and waits for folder moves. `finishSwaps` cleans up after a crash.
 - One move per file and per note at a time (`renaming`, `carried`). Two at once lost an edit.
 - A push that finds another note's file stops and starts over (`OTHERS_FILE`).
+- A file waits for a running rename of any folder above it (`foldersAtRest`). Moved in between, it went along to a path nobody asked for and the note got a second file.
+- Our own folder move fires a rename event per file, with no mark that it was ours. `wentWithOurFolder` drops it when the note already has another path: taken for a user's rename, it undid the other device's newer name on the server (part of #911). If the note is still at the event's old path, the user renamed it meanwhile, and the event must run.
 
 `tests/waiting-edit-moves-random.test.ts` runs these against each other in random order. A new step belongs in its list.
 
