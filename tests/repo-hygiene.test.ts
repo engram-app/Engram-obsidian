@@ -96,6 +96,22 @@ describe("repo — CI workflows present (release process invariants)", () => {
 		for (const name of ["actions/checkout", "Build", "Attest", "Upload plugin assets"])
 			expect(step(name)?.if).toBe("steps.target.outputs.publish == 'true'");
 	});
+
+	test("release-please.yml keeps a release a pre-release until its files are uploaded", () => {
+		const doc = parse(readMaybe(".github/workflows/release-please.yml"));
+		const steps: { name?: string; if?: string; run?: string }[] =
+			doc.jobs["release-please"].steps;
+		const at = (name: string) => steps.findIndex((s) => s.name === name);
+		const hold = at("Hold the release back until its files are up");
+		const publish = at("Publish the release");
+		expect(steps[hold]?.run).toContain("--prerelease");
+		expect(hold).toBeLessThan(at("Build"));
+		expect(publish).toBeGreaterThan(at("Upload plugin assets to the release"));
+		expect(publish).toBeLessThan(at("Verify release is stable"));
+		// No status function, so a failed build, test or upload skips it.
+		expect(steps[publish]?.if).toBe("steps.target.outputs.publish == 'true'");
+		expect(steps[publish]?.run).toContain("--prerelease=false");
+	});
 });
 
 describe("repo — README structure (Obsidian developer policies)", () => {

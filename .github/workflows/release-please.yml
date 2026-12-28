@@ -95,6 +95,15 @@ jobs:
           echo "tag=$REPAIR_TAG" >> "$GITHUB_OUTPUT"
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
+      # release-please publishes as "Latest" before any file exists. As a
+      # pre-release, a failed build or test leaves "Latest" on the last good one.
+      - name: Hold the release back until its files are up
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh release edit "$TAG" --prerelease
+
       - name: Add versions.json entry to the release PR
         # release-please bumps manifest.json in the release PR but can't add the
         # keyed versions.json entry (version -> minAppVersion). Patch it onto the
@@ -211,6 +220,20 @@ jobs:
         run: |
           set -euo pipefail
           gh release upload "$TAG" main.js manifest.json styles.css --clobber
+
+      # Skipped when anything above failed. "Latest" goes to the highest stable
+      # version, so repairing an old release does not move it backwards.
+      - name: Publish the release
+        if: steps.target.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --prerelease=false
+          NEWEST=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+            --json tagName --jq '.[].tagName' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          gh release edit "$NEWEST" --latest
 
       # `always() &&` is load-bearing. A bare `if:` implies `success() && ...`,
       # so ANY earlier step failing skips this one — which is precisely the
