@@ -21,6 +21,8 @@ jobs:
   audit:
     runs-on: [self-hosted, linux, x64, isolated]
     steps:
+      - uses: actions/checkout@v7
+
       - name: Audit all releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -57,12 +59,9 @@ jobs:
                 # tag formats: 0.5.6 and 0.5.9 predate styles.css and would make
                 # this audit permanently red for history nobody installs.
                 if [ "${TAG%%.*}" -ge 1 ] 2>/dev/null; then
-                  for f in main.js manifest.json styles.css; do
-                    case ",$ASSETS," in
-                      *",$f,"*) ;;
-                      *) echo "::error::Stable release ${TAG} is missing required asset ${f} (has: ${ASSETS:-none})"
-                         ERRORS=$((ERRORS + 1)) ;;
-                    esac
+                  for f in $(bash .github/scripts/releases.sh lacking "$ASSETS"); do
+                    echo "::error::Stable release ${TAG} is missing required asset ${f} (has: ${ASSETS:-none})"
+                    ERRORS=$((ERRORS + 1))
                   done
                 fi
               # RC: x.y.z-rc.N. Must be prerelease=true.
