@@ -13,14 +13,17 @@ export interface PullRetry {
 	contentHash?: string;
 	/** Failed tries that counted. */
 	attempts: number;
-	/** Absent: given up until the next start, or until the user asks. */
-	nextAttemptAt?: number;
-	/** The Sync Center issue recorded when it was given up. */
+	nextAttemptAt: number;
+	/** The Sync Center issue recorded after the quick tries. */
 	listedAs?: SyncIssueCategory;
 }
 
 export class PullRetries {
 	private readonly entries = new Map<string, PullRetry>();
+	/** No download before this: the server refused the device, not one file. */
+	private pausedUntil = 0;
+	/** Pauses in a row, for the next one's length. */
+	private streak = 0;
 
 	put(entry: PullRetry): void {
 		this.entries.set(entry.path, entry);
@@ -36,23 +39,46 @@ export class PullRetries {
 
 	clear(): void {
 		this.entries.clear();
+		this.answered();
+	}
+
+	paths(): IterableIterator<string> {
+		return this.entries.keys();
+	}
+
+	/** Hold every download back. More refusals during one pause are the same
+	 *  answer: they can only make it longer. */
+	pause(now: number, waitMs: (streak: number) => number): void {
+		if (!this.paused(now)) this.streak += 1;
+		this.pausedUntil = Math.max(this.pausedUntil, now + waitMs(this.streak));
+	}
+
+	paused(now: number): boolean {
+		return now < this.pausedUntil;
+	}
+
+	/** The server serves this device again. */
+	answered(): void {
+		this.pausedUntil = 0;
+		this.streak = 0;
 	}
 
 	due(now: number): PullRetry[] {
-		return [...this.entries.values()].filter((e) => (e.nextAttemptAt ?? Infinity) <= now);
+		if (this.paused(now)) return [];
+		return [...this.entries.values()].filter((e) => e.nextAttemptAt <= now);
 	}
 
 	/** When the next one is due, or undefined when none waits. */
 	nextDue(): number | undefined {
-		const next = Math.min(
-			...[...this.entries.values()].map((e) => e.nextAttemptAt ?? Infinity),
-		);
-		return next === Infinity ? undefined : next;
+		if (this.entries.size === 0) return undefined;
+		const next = Math.min(...[...this.entries.values()].map((e) => e.nextAttemptAt));
+		return Math.max(next, this.pausedUntil);
 	}
 
-	/** Every entry is due, a given-up one too. It keeps its count, so that one
-	 *  gets a single try. */
+	/** Every entry is due now, whatever it waited for. It keeps its count, so a
+	 *  listed one gets a single try. */
 	wakeAll(): void {
+		this.answered();
 		for (const e of this.entries.values()) this.put({ ...e, nextAttemptAt: 0 });
 	}
 
@@ -62,12 +88,11 @@ export class PullRetries {
 
 	/** From data.json: tolerant of anything malformed. A new start tries all. */
 	hydrate(data: unknown): void {
-		this.entries.clear();
+		this.clear();
 		if (!Array.isArray(data)) return;
 		for (const e of data as Array<Partial<PullRetry> | null>) {
 			if (typeof e?.path !== "string" || !isVaultPath(e.path)) continue;
-			this.put({ ...e, path: e.path, attempts: Number(e.attempts) || 0 });
+			this.put({ ...e, path: e.path, attempts: Number(e.attempts) || 0, nextAttemptAt: 0 });
 		}
-		this.wakeAll();
 	}
 }
