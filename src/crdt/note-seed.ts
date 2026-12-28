@@ -179,8 +179,13 @@ export function applyFrontmatterInto(
 /** Take in what can be read of `fmBlock`, a block with a line in it that is no
  *  YAML: only what was changed since `from`. The bad line stays in the file, and
  *  the doc keeps its own value of that property (`readableEdit`). */
-function applyReadableInto(doc: Y.Doc, fmBlock: string, from: string): void {
-	const edit = readableEdit(from, fmBlock, (block) => inDocNames(doc, block));
+function applyReadableInto(
+	doc: Y.Doc,
+	fmBlock: string,
+	from: string,
+	stale?: ReadonlySet<string>,
+): void {
+	const edit = readableEdit(from, fmBlock, (block) => inDocNames(doc, block), stale);
 	if (!edit) return;
 	const map = doc.getMap<string>(FRONTMATTER_KEY);
 	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
@@ -317,16 +322,69 @@ function hasFrontmatter(doc: Y.Doc): boolean {
  *  inert, and an emptied block must still clear, or properties could never be
  *  deleted from an open note.
  *
- *  `from`: the block the file had before this save ("" for none), null if not
- *  known. See `keepUnedited` and `applyReadableInto`. */
-export function seedFrontmatterInto(doc: Y.Doc, content: string, from: string | null = null): void {
+ *  `from`: the block the file had before this save, null if not known. See
+ *  `keepUnedited` and `applyReadableInto`. `stale`: the properties this save has as
+ *  they were before a write the user has not seen: the doc keeps its own.
+ *  True when the doc kept something of its own that a readable block lacks, so
+ *  the file is behind. */
+export function seedFrontmatterInto(
+	doc: Y.Doc,
+	content: string,
+	from: FileProperties | null = null,
+	stale: ReadonlySet<string> = new Set(),
+): boolean {
 	const { fmBlock } = splitFrontmatter(toLf(content));
 	const parsed: FrontmatterParse =
-		fmBlock === null ? { kind: "empty" } : keepUnedited(doc, parseForDoc(doc, fmBlock), from);
-	if (parsed.kind === "ok") applyFrontmatterInto(doc, parsed.order, parsed.values);
-	else if (parsed.kind === "empty") applyFrontmatterInto(doc, [], {});
-	else if (fmBlock !== null && from !== null && !holdsBlockInBody(doc))
-		applyReadableInto(doc, fmBlock, from);
+		fmBlock === null
+			? { kind: "empty" }
+			: keepUnedited(doc, parseForDoc(doc, fmBlock), from?.block ?? null);
+	if (parsed.kind === "degraded") {
+		if (fmBlock !== null && from !== null && !holdsBlockInBody(doc))
+			applyReadableInto(doc, fmBlock, from.block, stale);
+		return false;
+	}
+	const { order, values, kept } = withDocsOwn(doc, parsed, from, stale);
+	applyFrontmatterInto(doc, order, values);
+	return kept;
+}
+
+/** The properties of a note's file. `partial`: it also has a line that is no YAML,
+ *  which `block` lacks. */
+export interface FileProperties {
+	block: string;
+	partial: boolean;
+}
+
+/** `parsed` with the doc's own for each property the user did not change: one in
+ *  `stale`, or, once a line that was no YAML is repaired, one that is as it was
+ *  beside that line. The doc may have a newer value of it, which could not be
+ *  written to the file without taking the line away. */
+function withDocsOwn(
+	doc: Y.Doc,
+	parsed: Exclude<FrontmatterParse, { kind: "degraded" }>,
+	from: FileProperties | null,
+	stale: ReadonlySet<string>,
+): { order: string[]; values: Record<string, string>; kept: boolean } {
+	const now = parsed.kind === "ok" ? parsed : { order: [], values: {} as Record<string, string> };
+	const base = from?.partial ? parseForDoc(doc, from.block) : null;
+	const was = base?.kind === "ok" ? base.values : {};
+	const own = doc.getMap<string>(FRONTMATTER_KEY).toJSON() as Record<string, string>;
+	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
+	const shown = uniqueKeyOrder(doc.getArray<string>(ORDER_KEY).toArray());
+	const keep = (k: string) =>
+		stale.has(k) || (base !== null && !raws.has(k) && was[k] === now.values[k]);
+	const order = now.order.filter((k) => !keep(k) || shown.includes(k));
+	const lines = shown.map((k) => [k]);
+	for (const [i, k] of shown.entries())
+		if (!order.includes(k) && keep(k)) order.splice(placeAfter(order, lines, i), 0, k);
+	const values: Record<string, string> = {};
+	for (const k of order) {
+		const value = keep(k) ? own[k] : now.values[k];
+		if (value !== undefined) values[k] = value;
+	}
+	const kept =
+		order.length !== now.order.length || order.some((k) => values[k] !== now.values[k]);
+	return { order, values, kept };
 }
 
 /** Did the block go into the body, because the doc had no properties when it was

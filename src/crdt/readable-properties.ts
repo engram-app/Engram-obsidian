@@ -99,18 +99,20 @@ export interface ReadableEdit {
 /** The edit that made `now` from `from`, or null when it cannot be told. Only
  *  what the user changed: `now` can hold old values beside the bad line, and
  *  another device may have changed those. A bad line's own property is neither
- *  changed nor gone. `named` gives a block's keys the names the reader uses. */
+ *  changed nor gone, nor is one in `stale`: `now` has it as it was before a write
+ *  the user has not seen. `named` gives a block's keys the names the reader uses. */
 export function readableEdit(
 	from: string,
 	now: string,
 	named: (block: ParsedBlock) => ParsedBlock = (block) => block,
+	stale: ReadonlySet<string> = new Set(),
 ): ReadableEdit | null {
 	const [a, b] = [readLines(from), readLines(now)];
 	if (!a || !b) return null;
 	const [was, is] = [named(a.good), named(b.good)].map((x) => new Map(Object.entries(x.values)));
-	const set = new Map([...is!].filter(([k, v]) => was!.get(k) !== v));
+	const set = new Map([...is!].filter(([k, v]) => was!.get(k) !== v && !stale.has(k)));
 	const left = b.unnamed ? [] : [...was!.keys(), ...a.bad];
-	const gone = new Set(left.filter((k) => !is!.has(k) && !b.bad.has(k)));
+	const gone = new Set(left.filter((k) => !is!.has(k) && !b.bad.has(k) && !stale.has(k)));
 	return {
 		set,
 		gone,
@@ -141,13 +143,31 @@ export function placeAfter(
 	return 0;
 }
 
-/** Does `now` still have the old value of every property that the write of `to`
- *  over `from` changed? Then it was made from `from`. */
-export function madeFromOld(from: string, to: string, now: string): boolean {
-	const [written, own] = [readableEdit(from, to), readableEdit(from, now)];
-	if (!written || !own) return false;
-	const keys = [...written.set.keys(), ...written.gone];
-	return keys.length > 0 && !keys.some((k) => own.set.has(k) || own.gone.has(k));
+/** The properties of a block by the parser's name, one read at a time where a
+ *  line in it is no YAML. */
+export interface PropertyValues {
+	values: ReadonlyMap<string, string>;
+	spellings: Readonly<Record<string, string>>;
+	/** Names that are there, but whose value cannot be read. */
+	unread: ReadonlySet<string>;
+	/** Is there a line that names no property? It can be any that is missing. */
+	unnamed: boolean;
+}
+
+/** Null when the block cannot be cut up for certain. */
+export function readValues(fmBlock: string): PropertyValues | null {
+	const whole = parseFrontmatterBlock(fmBlock);
+	if (whole.kind === "empty")
+		return { values: new Map(), spellings: {}, unread: new Set(), unnamed: false };
+	const lines = whole.kind === "ok" ? null : readLines(fmBlock);
+	const good = whole.kind === "ok" ? whole : lines?.good;
+	if (!good) return null;
+	return {
+		values: new Map(Object.entries(good.values)),
+		spellings: good.spellings,
+		unread: lines?.bad ?? new Set(),
+		unnamed: lines?.unnamed ?? false,
+	};
 }
 
 /** The block a reader has who had `from` and took in what can be read of `now`. */

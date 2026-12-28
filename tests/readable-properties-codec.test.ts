@@ -1,7 +1,7 @@
 /** `readableEdit` and `readableBlock`, without a note around them. */
 import { describe, expect, test } from "bun:test";
 import { parseFrontmatterBlock } from "../src/crdt/frontmatter-codec";
-import { madeFromOld, readableBlock, readableEdit } from "../src/crdt/readable-properties";
+import { readableBlock, readableEdit } from "../src/crdt/readable-properties";
 
 const block = (...lines: string[]) => lines.map((l) => `${l}\n`).join("");
 const edit = (from: string, now: string) => {
@@ -43,8 +43,8 @@ test("each shape read on its own is what the whole block reads as", () => {
 		expect(Object.fromEntries(read!.set)).toEqual(whole.values);
 		// Nor is there anything to do between the block and itself.
 		expect(edit(block(...lines), block(...lines))).toEqual({ set: {}, gone: [] });
-		// A bad line anywhere changes nothing of that.
-		for (let at = 0; at <= lines.length; at++) {
+		// A bad line anywhere changes nothing of that (one order has every place).
+		for (let at = 0; i === 0 && at <= lines.length; at++) {
 			const now = block(...lines.slice(0, at), "bad: Foo: Bar", ...lines.slice(at));
 			expect(edit("", now)).toEqual({ set: whole.values, gone: [] });
 		}
@@ -87,11 +87,4 @@ test("the block as read: the old lines, with the edit in them", () => {
 	expect(readableBlock(from, block("c: x: y"))).toBeNull();
 	expect(readableBlock(null, block("a: 1", "due"))).toBe(block("a: 1"));
 	expect(readableBlock(null, block("due"))).toBeNull();
-});
-
-test("a save from before a write has the old value of all it changed", () => {
-	const [from, to] = [block("a: 1", "b: 2", "c: 3"), block("a: 9", "b: 2")];
-	expect(madeFromOld(from, to, block("a: 1", "b: 5", "c: 3", "due"))).toBe(true);
-	expect(madeFromOld(from, to, block("a: 9", "b: 2", "due: x: y"))).toBe(false);
-	expect(madeFromOld(from, from, from)).toBe(false);
 });

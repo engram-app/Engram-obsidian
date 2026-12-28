@@ -4,7 +4,7 @@
  * and `dispatch`. Like Obsidian it saves its text to the file (`save`, also on
  * close) and shows a file changed on disk when nothing unsaved is in it.
  */
-import { ChangeSet, Text } from "@codemirror/state";
+import { ChangeSet, Text, Transaction } from "@codemirror/state";
 import { LiveBindingValue, setLiveBindingCoordinator } from "../../src/crdt/live/live-binding";
 import { CrdtLiveViews } from "../../src/crdt/live/live-views";
 import type { fmVault } from "./first-sync-fm";
@@ -100,7 +100,8 @@ function pane(d: Vault, path: string, onSave: () => void, onClose: () => void) {
 		const tr = {
 			docChanged: !changes.empty,
 			isUserEvent: (x: string) => user && x === "input",
-			annotation: () => own,
+			annotation: (type: unknown) =>
+				type !== Transaction.userEvent ? own : user ? "input" : undefined,
 			startState: state(before),
 			state: state(ed.text),
 			changes,

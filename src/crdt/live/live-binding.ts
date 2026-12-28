@@ -153,6 +153,8 @@ export interface LiveBindingCoordinator {
 	editorSettled?(noteId: string, viewId: string, left?: boolean): void;
 	/** `SyncEngine.editorWaits`: a live editor no longer sends what is typed. */
 	editorWaits?(noteId: string, viewId: string): void;
+	/** `ProviderRegistry.editorShows`: the editor has this text now. */
+	editorShows?(noteId: string, text: string): void;
 	/** `SyncEngine.holdText`: keep trying until `text` is in a copy. */
 	holdText?(path: string, text: string): void;
 	/** Run `cb` once if the load gate opens on an empty server state
@@ -361,6 +363,10 @@ export class LiveBindingValue implements PluginValue, Pane {
 			return;
 		}
 		if (!u.docChanged) return;
+		// Obsidian's load, or its merge of the file into unsaved typing. We paint
+		// the body only.
+		const painted = (tr: Transaction) => tr.annotation(ySyncAnnotation) === this.editor;
+		if (!hasUserEdit(u) && !u.transactions.every(painted)) this.tellShown();
 		if (!this.ready || !this.ytext) {
 			// Typed before the doc finished hydrating: remember it so the reconcile
 			// FORWARDS these edits into the doc instead of reverting them. Only real
@@ -509,11 +515,18 @@ export class LiveBindingValue implements PluginValue, Pane {
 		NoteHold.of(text).join(this);
 		coordinator.enroll(noteId);
 		coordinator.onBind(path, this.viewId);
+		this.tellShown();
 		this.fileEdit = coordinator.keepFileEdit?.(noteId, this.viewId) ?? null;
 		const current = this.currentAttach();
 		void ready.then(() => {
 			if (current()) this.onReady(noteId, text);
 		});
+	}
+
+	/** Which properties this editor shows decides what a save of it changed. */
+	private tellShown(): void {
+		if (this.noteId !== null && !this.awaitingFile)
+			this.boundCoordinator?.editorShows?.(this.noteId, this.editor.state.doc.toString());
 	}
 
 	/** The update this sends finds the id at `path`, and attaches. */
@@ -643,6 +656,7 @@ export class LiveBindingValue implements PluginValue, Pane {
 		this.loadedFile = editorOwner(this.editor)?.file ?? null;
 		this.dirtySinceAttach = false;
 		this.preEditText = this.editor.state.doc.toString();
+		this.tellShown();
 		const text = this.ytext;
 		const noteId = this.noteId;
 		if (!text || !noteId || !this.hydrated) return; // onReady binds
