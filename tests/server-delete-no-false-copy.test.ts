@@ -15,35 +15,42 @@ const mine = ({ d }: any) => d.save(PATH, `${BASE}MINE\n`, false);
 /** The server's newer text is written to the file by the plugin itself. */
 async function theirs({ server, d, note }: any) {
 	server.edit(note, 0, " THEIRS");
-	for (let i = 0; i < 400 && !d.disk.get(PATH)?.includes("THEIRS"); i++) await tick(2);
-	expect(d.disk.get(PATH)).toContain("THEIRS");
+	await waitFor(() => d.disk.get(PATH)?.includes("THEIRS"), "their text in the file");
 }
 
 /** Deletes the note on the server and runs `act` once, in the window that the
- *  engine's `during` opens. What is left on disk. */
+ *  engine's `during` opens. What is left on disk. `slowMs`: how long each disk
+ *  call and message takes from the delete on, as on a busy machine. */
 async function inWindow(
 	during: "shouldKeepDriftCopy" | "trashKeeping" | "applyRemoteRemoval",
 	act: (x: any) => unknown,
-	o: { prep?: (x: any) => unknown; catchUp?: boolean } = {},
+	o: { prep?: (x: any) => unknown; catchUp?: boolean; slowMs?: number } = {},
 ): Promise<string[]> {
 	const server = makeServer(`false-copy${++runs}`, { [PATH]: BASE });
-	const d: any = await movingDevice(server, () => 1);
+	let ms = 1;
+	const d: any = await movingDevice(server, () => ms);
 	const note = [...server.notes.values()][0] as NonNullable<Parameters<typeof server.edit>[0]>;
 	const x = { server, d, note };
 	await o.prep?.(x);
+	ms = o.slowMs ?? ms;
 	const real = d.engine[during].bind(d.engine);
 	let first = true;
+	// The engine catches what `act` throws: it is thrown again below.
+	let acted: Promise<unknown> = Promise.resolve();
+	const once = () => (acted = Promise.resolve(act(x)));
 	d.engine[during] = async (...args: unknown[]) => {
 		const now = first;
 		first = false;
-		if (now && during !== "shouldKeepDriftCopy") await act(x);
+		if (now && during !== "shouldKeepDriftCopy") await once();
 		const answer = await real(...args);
-		if (now && during === "shouldKeepDriftCopy") await act(x);
+		if (now && during === "shouldKeepDriftCopy") await once();
 		return answer;
 	};
 	server.remove(note, !o.catchUp);
 	if (o.catchUp) await d.catchUp();
-	await tick(300);
+	await d.settled(); // the delete is done, however long it took
+	await acted;
+	await tick(300); // and no copy comes after it
 	const left = [...d.disk.values()] as string[];
 	await d.end();
 	expect(first).toBe(false);
@@ -53,6 +60,11 @@ async function inWindow(
 for (const during of ["shouldKeepDriftCopy", "trashKeeping"] as const) {
 	test(`a server edit written during ${during}: no copy`, async () => {
 		expect(await inWindow(during, theirs)).toEqual([]);
+	});
+
+	// Slow enough that the delete is still at work 300 ms after it was sent.
+	test(`a server edit written during ${during}, on a busy machine: no copy`, async () => {
+		expect(await inWindow(during, theirs, { slowMs: 30 })).toEqual([]);
 	});
 
 	test(`an edit saved during ${during} is in a copy`, async () => {
