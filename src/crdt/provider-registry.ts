@@ -34,6 +34,7 @@ import {
 	keepDiskFrontmatter,
 	projectNote,
 	rawFrontmatterOf,
+	sameBesideRaws,
 	sameFrontmatterMeaning,
 	sameNoteMeaning,
 	splitFrontmatter,
@@ -51,6 +52,7 @@ import {
 	seedContentInto,
 	seedFrontmatterInto,
 } from "./note-seed";
+import { madeFromOld, readableBlock } from "./readable-properties";
 import { fromB64, MESSAGE_SYNC, toB64 } from "./wire";
 import { type DeleteRanges, dsCovers, svCovers } from "./yjs-covers";
 
@@ -263,14 +265,17 @@ interface Entry {
 	/** The frontmatter block as of the last flush, so the next one can say
 	 *  whether the frontmatter CHANGED. `null` means "no block". */
 	lastFlushedFm: string | null;
-	/** The last properties block the file had that the doc could read. The file's
-	 *  next edit of them is made from it, also when the merge base has a property
+	/** The last properties block the file had, as the doc read it: without a line it
+	 *  could not (`readableBlock`). The file's next edit of them is made from it, also when the merge base has a property
 	 *  still being typed. Undefined when unknown. Saved with the merge base. */
 	readFm?: string | null;
 	/** While a flush with new properties runs: the block it replaces in the file.
 	 *  An open editor still has that one, so a save with it is no edit of them.
 	 *  Undefined when no such flush runs. */
 	replacedFm: string | null | undefined;
+	/** The block that flushes wrote over, and what they wrote, until an open editor
+	 *  has saved something newer: one with unsaved typing still shows the old block. */
+	overwrittenFm: { from: string; to: string } | null;
 	/** The properties whose value another device edited since the last flush. For
 	 *  these it takes the doc's 1.1 over the file's `1.10`: someone typed it, it is
 	 *  not what an older plugin stored for the file. Replaced, never changed. */
@@ -690,16 +695,24 @@ export class ProviderRegistry {
 		// Saved under the write of another device's change to the properties.
 		if (e.replacedFm !== undefined && splitFrontmatter(content).fmBlock === e.replacedFm)
 			return;
-		seedFrontmatterInto(e.doc, content, from);
+		const { fmBlock } = splitFrontmatter(toLf(content));
+		const old = e.overwrittenFm;
+		const stale = old !== null && madeFromOld(old.from, old.to, fmBlock ?? "");
+		// The write itself is seen here too, and says nothing about the editor.
+		if (old && !stale && !sameFrontmatterMeaning(fmBlock, old.to)) e.overwrittenFm = null;
+		// Its old values are no edit. A block that can be read as a whole still goes
+		// in as a whole.
+		const base = stale && this.refuses(e, content) ? old.from : from;
+		seedFrontmatterInto(e.doc, content, base);
 	}
 
 	/** The properties block the file had at the last baseline, for the next
 	 *  save's `ingestFrontmatter`. Take it before that save is recorded as the
-	 *  baseline. Null when there is none or it is not known. */
+	 *  baseline. "" when it had none, null when it is not known. */
 	knownProperties(noteId: string): string | null {
 		const e = this.entries.get(noteId);
-		if (e?.readFm !== undefined) return e.readFm;
-		return e?.mergeBase ? splitFrontmatter(toLf(e.mergeBase)).fmBlock : null;
+		if (e?.readFm !== undefined) return e.readFm ?? "";
+		return e?.mergeBase ? (splitFrontmatter(toLf(e.mergeBase)).fmBlock ?? "") : null;
 	}
 
 	/** See `Entry.remoteEdits`. */
@@ -842,6 +855,7 @@ export class ProviderRegistry {
 			remoteSeq: 0,
 			lastFlushedFm: null,
 			replacedFm: undefined,
+			overwrittenFm: null,
 			remoteEdits: new Set(),
 			localHead: null,
 			localHeadAt: 0,
@@ -993,6 +1007,10 @@ export class ProviderRegistry {
 			const before = entry.mergeBase ?? null;
 			const replaced = before ? splitFrontmatter(before).fmBlock : entry.lastFlushedFm;
 			entry.replacedFm = fmChanged ? replaced : undefined;
+			if (fmChanged) {
+				const from = entry.overwrittenFm?.from ?? toLf(replaced ?? "");
+				entry.overwrittenFm = { from, to: fmBlock ?? "" };
+			}
 			entry.lastFlushedFm = fmBlock;
 			// Still open when the first load's own flush failed or hung: disk may
 			// hold the input it was resolving, so this one resolves it too.
@@ -1342,8 +1360,8 @@ export class ProviderRegistry {
 		return true;
 	}
 
-	/** `base` as the doc took it in: a block it could not read gives way to the
-	 *  last one it could (`readFm`), or the finished property would clash with the
+	/** `base` as the doc took it in: a block with a line it could not read gives way
+	 *  to what it could (`readFm`), or the finished property would clash with the
 	 *  half-typed one. Not to the doc's own: the file may not have a remote change
 	 *  to them yet, and its old value would then read as the user's edit. */
 	private withReadProperties(e: Entry, base: string): string {
@@ -1529,8 +1547,11 @@ export class ProviderRegistry {
 			e.mergeBaseCleared === (text === null) &&
 			e.mergeBaseInvalid === wasInvalid;
 		if (unchanged && !newlyHeld) return;
-		if (text !== null && !this.refuses(e, text))
-			e.readFm = splitFrontmatter(toLf(text)).fmBlock;
+		if (text !== null) {
+			const block = splitFrontmatter(toLf(text)).fmBlock;
+			if (block === null || !this.refuses(e, text)) e.readFm = block;
+			else if (e.readFm !== undefined) e.readFm = readableBlock(e.readFm, block);
+		}
 		e.mergeBase = text;
 		e.mergeBaseCleared = text === null;
 		this.persistMergeBase(noteId, e);
@@ -1827,12 +1848,15 @@ export class ProviderRegistry {
 	 *  Not after a remote change to the others: that has to reach the file. */
 	lacksOnlyRefused(noteId: string, disk: string): boolean {
 		const e = this.entries.get(noteId);
-		if (!e?.lifetime.active || e.kind !== "note" || e.readFm === undefined) return false;
-		const now = this.project(e);
-		return (
-			differsInRefusedProperties(now, disk, rawsOf(e)) &&
-			sameFrontmatterMeaning(splitFrontmatter(now).fmBlock, e.readFm)
-		);
+		if (!e?.lifetime.active || e.kind !== "note") return false;
+		const { readFm } = e;
+		if (readFm === undefined) return false;
+		const [now, raws] = [this.project(e), rawsOf(e)];
+		if (!differsInRefusedProperties(now, disk, raws)) return false;
+		const own = splitFrontmatter(now).fmBlock;
+		// Or it has just taken in what the file has: that is no news for it either.
+		const taken = readableBlock(readFm, splitFrontmatter(toLf(disk)).fmBlock ?? "");
+		return [readFm, taken].some((block) => sameBesideRaws(own, block, raws));
 	}
 
 	/** Is `disk` what the note's open editor saved? The doc then holds its body.
