@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.49.1](https://github.com/engram-app/Engram-obsidian/compare/1.49.0...1.49.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* a folder rename no longer splits a note ([#907](https://github.com/engram-app/Engram-obsidian/issues/907)) ([e381c5b](https://github.com/engram-app/Engram-obsidian/commit/e381c5babc6d9b86718a2e022e53b82ac503b4d3))
+* a note keeps its text when names change ([#912](https://github.com/engram-app/Engram-obsidian/issues/912)) ([f2416ec](https://github.com/engram-app/Engram-obsidian/commit/f2416ec22a7d2545487b8dd30dfb68932af21ecb))
+* keep numbers in properties as typed ([#906](https://github.com/engram-app/Engram-obsidian/issues/906)) ([bcd4c09](https://github.com/engram-app/Engram-obsidian/commit/bcd4c0969deaa606b50260cf3dcbfc83222375bc))
+* late news no longer undoes a rename or delete ([#903](https://github.com/engram-app/Engram-obsidian/issues/903)) ([6e30f8f](https://github.com/engram-app/Engram-obsidian/commit/6e30f8f87f0d63f9a602eb5ab552c0cc1de74a19))
+
 ## [1.49.0](https://github.com/engram-app/Engram-obsidian/compare/1.48.2...1.49.0) (2026-12-27)
 
 
