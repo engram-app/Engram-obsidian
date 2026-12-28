@@ -1426,8 +1426,10 @@ export class ProviderRegistry {
 		// The server may have changes this device has not seen: see `EarlyEdits`.
 		if (this.awaitsNews(noteId) && e.kind === "note" && docHasAnyHistory(e.doc, e.kind))
 			this.earlyEdits.start(noteId, e.doc);
-		e.overwritten.clear(); // the merge base says what this edit was made from
-		e.doc.transact(() => seedContentInto(e.doc, e.text, content, lca, from), DISK);
+		// The last save of an editor that is gone: it never showed these.
+		const stale = e.overwritten.staleIn(splitFrontmatter(toLf(content)).fmBlock ?? "");
+		e.overwritten.clear();
+		e.doc.transact(() => seedContentInto(e.doc, e.text, content, lca, from, stale), DISK);
 	}
 
 	/** After a merge seeded the doc: if the doc kept work disk lacks (a failed

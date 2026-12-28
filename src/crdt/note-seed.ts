@@ -253,6 +253,7 @@ export function seedContentInto(
 	raw: string,
 	lca: boolean,
 	from?: string,
+	stale: ReadonlySet<string> = new Set(),
 ): void {
 	// Where markdown enters the doc: LF only from here on (line-endings.ts).
 	const content = toLf(raw);
@@ -289,10 +290,11 @@ export function seedContentInto(
 	const body = degraded && !hasFrontmatter(doc) ? content : splitBody;
 
 	doc.transact(() => {
-		if (parsed.kind === "ok") applyFrontmatterInto(doc, parsed.order, parsed.values);
-		else if (parsed.kind === "empty") applyFrontmatterInto(doc, [], {});
-		else if (body === splitBody && fmBlock !== null && base !== null)
-			applyReadableInto(doc, fmBlock, base);
+		if (parsed.kind !== "degraded") {
+			const { order, values } = withDocsOwn(doc, parsed, null, stale);
+			applyFrontmatterInto(doc, order, values);
+		} else if (body === splitBody && fmBlock !== null && base !== null)
+			applyReadableInto(doc, fmBlock, base, stale);
 		if (!seedOnce(text, body, lca)) diffIntoYText(text, body);
 	});
 }
