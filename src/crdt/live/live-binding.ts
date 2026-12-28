@@ -267,6 +267,8 @@ export class LiveBindingValue implements PluginValue, Pane {
 	/** `ready` of the resident doc has resolved for this attach. */
 	private hydrated = false;
 	private destroyed = false;
+	/** Counts attaches (`currentAttach`). */
+	private attachSeq = 0;
 	/** The permanent delta->editor observer, once live. */
 	private observer: ((event: Y.YTextEvent, tr: Y.Transaction) => void) | null = null;
 	/** One-shot observer waiting for an unseeded doc to receive its server seed. */
@@ -459,7 +461,17 @@ export class LiveBindingValue implements PluginValue, Pane {
 		this.editor = null as unknown as EditorView;
 	}
 
+	/** Is the attach that asks now still the current one? For every step that ends
+	 *  later: switching away and back attaches the SAME note and Y.Text again, so
+	 *  comparing those lets both attaches go live, and each remote edit is then
+	 *  painted twice (#561). */
+	private currentAttach(): () => boolean {
+		const seq = this.attachSeq;
+		return () => !this.destroyed && this.attachSeq === seq;
+	}
+
 	private attach(): void {
+		this.attachSeq++;
 		const path = editorPath(this.editor);
 		this.path = path;
 		this.noteId = null;
@@ -499,7 +511,10 @@ export class LiveBindingValue implements PluginValue, Pane {
 		coordinator.enroll(noteId);
 		coordinator.onBind(path, this.viewId);
 		this.fileEdit = coordinator.keepFileEdit?.(noteId, this.viewId) ?? null;
-		void ready.then(() => this.onReady(noteId, text));
+		const current = this.currentAttach();
+		void ready.then(() => {
+			if (current()) this.onReady(noteId, text);
+		});
 	}
 
 	/** The update this sends finds the id at `path`, and attaches. */
@@ -512,8 +527,6 @@ export class LiveBindingValue implements PluginValue, Pane {
 	}
 
 	private onReady(noteId: string, text: Y.Text): void {
-		// A newer attach (file switch / adopt) or destroy superseded this.
-		if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
 		if (this.fileEdit) this.keepFileEdit(noteId, text, this.fileEdit);
 		else this.hydrate(noteId, text);
 	}
@@ -531,8 +544,9 @@ export class LiveBindingValue implements PluginValue, Pane {
 		text: Y.Text,
 		asked: Promise<string | null | false>,
 	): void {
+		const current = this.currentAttach();
 		void asked.then((file) => {
-			if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
+			if (!current()) return;
 			if (file === false) {
 				this.keepFileTimer = window.setTimeout(() => {
 					const again = this.boundCoordinator?.keepFileEdit?.(noteId, this.viewId);
@@ -588,9 +602,10 @@ export class LiveBindingValue implements PluginValue, Pane {
 		const text = this.ytext;
 		const noteId = this.noteId;
 		if (!text || !noteId || !this.standsBy) return;
+		const current = this.currentAttach();
 		// Not here: this can run inside an update of the other pane.
 		queueMicrotask(() => {
-			if (this.destroyed || this.ytext !== text || !this.standsBy) return;
+			if (!current() || !this.standsBy) return;
 			if (NoteHold.of(text).held) return; // resumed again after that
 			this.standsBy = false;
 			this.bindLoaded(noteId, text);
@@ -626,10 +641,11 @@ export class LiveBindingValue implements PluginValue, Pane {
 		const text = this.ytext;
 		const noteId = this.noteId;
 		if (!text || !noteId || !this.hydrated) return; // onReady binds
+		const current = this.currentAttach();
 		// Not here: CM6 refuses a dispatch from inside an update.
 		queueMicrotask(() => {
 			// A re-attach since then binds from its own `onReady`.
-			if (this.destroyed || this.ready || !this.hydrated || this.ytext !== text) return;
+			if (!current() || this.ready) return;
 			this.bindLoaded(noteId, text);
 		});
 	}
@@ -777,12 +793,12 @@ export class LiveBindingValue implements PluginValue, Pane {
 			this.reconcileAndGoLive(text);
 			return;
 		}
-		const stale = () => this.destroyed || this.ytext !== text;
+		const current = this.currentAttach();
 		void c
 			.loadMergeBase(path, noteId)
 			.catch(() => null)
 			.then((base) => {
-				if (stale()) return;
+				if (!current()) return;
 				// The file's older text could not be saved: the editor waits with it.
 				if (c.isLoadUndecided?.(noteId)) return this.waitUndecided(noteId, text);
 				healOnOpen(text, this);
