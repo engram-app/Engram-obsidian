@@ -4,13 +4,12 @@
  * each edit from another device was then painted twice.
  */
 import { afterEach, expect, test } from "bun:test";
-import { EditorState, type TransactionSpec } from "@codemirror/state";
 import * as Y from "yjs";
 import {
 	type LiveBindingCoordinator,
-	LiveBindingValue,
 	setLiveBindingCoordinator,
 } from "../src/crdt/live/live-binding";
+import { stateEditor, useCoordinator } from "./helpers/state-editor";
 
 const TEXT = "one\ntwo\n";
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -31,51 +30,21 @@ function editor(coordinator: Partial<LiveBindingCoordinator>) {
 		notes.set(path, text);
 		loads.set(path, Promise.resolve());
 	}
-	setLiveBindingCoordinator({
-		resolveId: (path) => path,
+	useCoordinator(null, {
 		residentText: (id) => ({ text: notes.get(id)!, ready: loads.get(id)! }),
-		enroll: () => {},
-		onBind: () => {},
-		onRelease: () => {},
-		awaitsServer: () => false,
-		onLoadGateOpen: () => () => {},
-		loadMergeBase: async () => null,
-		keepConflictCopy: async () => true,
 		...coordinator,
 	});
-	let binding: LiveBindingValue | null = null;
-	let state = EditorState.create({ doc: TEXT });
-	const ed: any = { composing: false };
 	// One file object throughout: the text in the editor counts as loaded.
-	const file = { path: "a.md" };
-	const info: any = { file, editor: { cm: ed }, data: TEXT };
-	Object.defineProperty(ed, "state", {
-		get: () =>
-			new Proxy(state, {
-				get: (t, k) => (k === "field" ? () => info : Reflect.get(t, k, t)),
-			}),
-	});
-	ed.dispatch = (spec: TransactionSpec) => {
-		const tr = state.update(spec);
-		const startState = state;
-		state = tr.state;
-		binding?.update({
-			view: ed,
-			docChanged: tr.docChanged,
-			transactions: [tr],
-			state,
-			startState,
-		} as any);
-	};
+	const ed = stateEditor({ path: "a.md", doc: TEXT, data: TEXT });
 	return {
 		notes,
 		loads,
-		start: () => (binding = new LiveBindingValue(ed)),
+		start: ed.start,
 		show: (path: string) => {
-			file.path = path;
+			ed.info.file.path = path;
 			ed.dispatch({});
 		},
-		shown: () => state.doc.toString(),
+		shown: ed.shown,
 	};
 }
 

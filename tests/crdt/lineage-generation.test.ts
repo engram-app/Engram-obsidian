@@ -11,7 +11,6 @@
  * small server model that does what CrdtCompaction.rebase does.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
-import { EditorState, type TransactionSpec } from "@codemirror/state";
 import "fake-indexeddb/auto";
 import * as Y from "yjs";
 import type { EngramApi } from "../../src/api";
@@ -19,13 +18,14 @@ import { NoteChannel } from "../../src/channel";
 import { CONTENT_KEY } from "../../src/crdt/frontmatter-codec";
 import { merge3 } from "../../src/crdt/lca-merge";
 import { LineageRecovery, type LineageRecoveryDeps } from "../../src/crdt/lineage-recovery";
-import { LiveBindingValue, setLiveBindingCoordinator } from "../../src/crdt/live/live-binding";
+import { setLiveBindingCoordinator } from "../../src/crdt/live/live-binding";
 import { needsReattach } from "../../src/crdt/live/live-binding-decisions";
 import { NoteIdMap } from "../../src/crdt/note-id-map";
 import { ProviderRegistry } from "../../src/crdt/provider-registry";
 import { fromB64, toB64 } from "../../src/crdt/wire";
 import { SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
+import { stateEditor, useCoordinator } from "../helpers/state-editor";
 
 // --- channel harness (same shape as tests/channel-crdt.test.ts) -------------
 
@@ -590,47 +590,13 @@ describe("live binding", () => {
 
 // --- the open editor across a lineage reset ----------------------------------
 
-/** Enough of EditorView for the binding: a real CM6 state, dispatch -> update(). */
-function boundEditor(path: string, initial: string) {
-	let binding: LiveBindingValue | null = null;
-	const ed: any = { composing: false };
-	const info = { file: { path }, editor: { cm: ed } };
-	let state = EditorState.create({ doc: initial });
-	Object.defineProperty(ed, "state", {
-		get: () =>
-			new Proxy(state, {
-				get: (t, k) => (k === "field" ? () => info : Reflect.get(t, k, t)),
-			}),
-	});
-	ed.dispatch = (spec: TransactionSpec) => {
-		const tr = state.update(spec);
-		const startState = state;
-		state = tr.state;
-		binding?.update({
-			docChanged: tr.docChanged,
-			transactions: [tr],
-			state,
-			startState,
-		} as any);
-	};
-	ed.type = (at: number, s: string) =>
-		ed.dispatch({ changes: { from: at, insert: s }, userEvent: "input.type" });
-	ed.text = () => state.doc.toString();
-	return { ed, bind: (b: LiveBindingValue) => (binding = b) };
-}
-
 function coordinatorFor(reg: ProviderRegistry, path: string, id: string) {
-	setLiveBindingCoordinator({
+	useCoordinator(null, {
 		resolveId: (p) => (p === path ? id : p),
 		residentText: (n) => reg.residentText(n),
 		generation: (n) => reg.generationSync(n),
-		enroll: () => {},
-		onBind: () => {},
-		onRelease: () => {},
 		awaitsServer: (n) => reg.awaitsServerState(n),
 		onLoadGateOpen: (n, cb) => reg.onLoadGateOpen(n, cb),
-		loadMergeBase: async () => null,
-		keepConflictCopy: async () => true,
 	});
 }
 
@@ -646,9 +612,8 @@ describe("live binding across a lineage reset", () => {
 		const s0 = serverDoc("alpha\n", 7);
 		await reg.applyRemoteUpdate("n1", Y.encodeStateAsUpdate(s0), 0);
 		coordinatorFor(reg, "a.md", "n1");
-		const { ed, bind } = boundEditor("a.md", "alpha\n");
-		const binding = new LiveBindingValue(ed);
-		bind(binding);
+		const ed = stateEditor({ path: "a.md", doc: "alpha\n" });
+		const binding = ed.start();
 		await settle(); // reconcile: noop, live
 
 		const server = compactedServer(s0);
@@ -681,7 +646,7 @@ describe("live binding across a lineage reset", () => {
 		await new LineageRecovery(deps).recover("n1", 1);
 		await settle();
 		expect(await reg.generation("n1")).toBe(1);
-		expect(ed.text()).toBe("Xalpha\n");
+		expect(ed.shown()).toBe("Xalpha\n");
 		expect(await reg.projectedText("n1")).toBe("Xalpha\n");
 		binding.destroy();
 		await reg.destroyAll();

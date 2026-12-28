@@ -14,10 +14,10 @@
  * stand-in the 2480 repro uses; live-binding.ts is the real code under test.
  */
 import { afterEach, expect, test } from "bun:test";
-import { EditorState, type Transaction, type TransactionSpec } from "@codemirror/state";
 import * as Y from "yjs";
 import { FRONTMATTER_KEY, ORDER_KEY } from "../src/crdt/frontmatter-codec";
-import { LiveBindingValue, setLiveBindingCoordinator } from "../src/crdt/live/live-binding";
+import { setLiveBindingCoordinator } from "../src/crdt/live/live-binding";
+import { stateEditor, useCoordinator } from "./helpers/state-editor";
 
 const PATH = "Notes/Crlf.md";
 const ID = "id-crlf";
@@ -25,46 +25,13 @@ const BODY = "\r\n# Heading\r\n\r\nline one\r\nline two\r\n";
 const LF_BODY = BODY.replace(/\r\n/g, "\n");
 const FENCE = "---\r\ntitle: T\r\nstatus: draft\r\n---\r\n";
 
-function editorOver(initial: string) {
-	let binding: LiveBindingValue | null = null;
-	const dispatched: TransactionSpec[] = [];
-	const ed: any = { composing: false };
-	const info = { file: { path: PATH }, editor: { cm: ed } };
-	let state = EditorState.create({ doc: initial });
-	Object.defineProperty(ed, "state", {
-		get: () =>
-			new Proxy(state, {
-				get: (t, k) => (k === "field" ? () => info : Reflect.get(t, k, t)),
-			}),
-	});
-	ed.dispatch = (spec: TransactionSpec | Transaction) => {
-		const tr =
-			"startState" in spec ? (spec as Transaction) : state.update(spec as TransactionSpec);
-		if (!("startState" in spec)) dispatched.push(spec as TransactionSpec);
-		const startState = state;
-		state = tr.state;
-		binding?.update({
-			docChanged: tr.docChanged,
-			transactions: [tr],
-			state,
-			startState,
-		} as any);
-	};
-	return { ed, dispatched, setBinding: (b: LiveBindingValue) => (binding = b) };
-}
-
 function bind(
 	text: Y.Text,
 	opts: { awaitsServer?: boolean; copies?: string[]; base?: string | null } = {},
 ) {
-	setLiveBindingCoordinator({
+	useCoordinator(text, {
 		resolveId: () => ID,
-		residentText: () => ({ text, ready: Promise.resolve() }),
-		enroll: () => {},
-		onBind: () => {},
-		onRelease: () => {},
 		awaitsServer: () => opts.awaitsServer === true,
-		onLoadGateOpen: () => () => {},
 		loadMergeBase: async () => opts.base ?? null,
 		keepConflictCopy: async (_p: string, t: string) => {
 			opts.copies?.push(t);
@@ -85,9 +52,9 @@ test("opening a CRLF file over its LF doc is a no-op: no ops, no repaint, no dri
 	doc.on("update", (_u: Uint8Array, origin: unknown) => updates.push(origin));
 	bind(text);
 	// Obsidian loads the file's CRLF bytes; CodeMirror stores them as LF.
-	const { ed, dispatched, setBinding } = editorOver(BODY);
-	const binding = new LiveBindingValue(ed);
-	setBinding(binding);
+	const ed = stateEditor({ path: PATH, doc: BODY });
+	const { dispatched } = ed;
+	const binding = ed.start();
 	await tick();
 
 	(binding as any).runDriftCheck();
@@ -105,9 +72,9 @@ test("opening a doc that still holds CRs mints nothing and never repaints", asyn
 	let edits = 0;
 	doc.on("update", () => edits++);
 	bind(text);
-	const { ed, dispatched, setBinding } = editorOver(BODY);
-	const binding = new LiveBindingValue(ed);
-	setBinding(binding);
+	const ed = stateEditor({ path: PATH, doc: BODY });
+	const { dispatched } = ed;
+	const binding = ed.start();
 	await tick();
 	(binding as any).runDriftCheck();
 	(binding as any).runDriftCheck();
@@ -116,7 +83,7 @@ test("opening a doc that still holds CRs mints nothing and never repaints", asyn
 	expect(dispatched).toEqual([]);
 
 	// Typing while the doc still holds CRs lands at the right place.
-	const at = ed.state.doc.toString().indexOf("line two");
+	const at = ed.shown().indexOf("line two");
 	ed.dispatch({ changes: { from: at, insert: "typed\n" }, userEvent: "input" });
 	expect(text.toJSON()).toBe("\r\n# Heading\r\n\r\nline one\r\ntyped\nline two\r\n");
 	binding.destroy();
@@ -129,9 +96,9 @@ test("a live CR from an old plugin settles: no extra line, no repaint loop", asy
 	Y.applyUpdate(doc, Y.encodeStateAsUpdate(room));
 	const text = doc.getText("content");
 	bind(text);
-	const { ed, dispatched, setBinding } = editorOver(LF_BODY);
-	const binding = new LiveBindingValue(ed);
-	setBinding(binding);
+	const ed = stateEditor({ path: PATH, doc: LF_BODY });
+	const { dispatched } = ed;
+	const binding = ed.start();
 	await tick();
 
 	// An old plugin seeds a CRLF disk file raw: one CR insert before a LF.
@@ -141,7 +108,7 @@ test("a live CR from an old plugin settles: no extra line, no repaint loop", asy
 	const nl = rt.toJSON().indexOf("\nline two");
 	rt.insert(nl, "\r");
 	sync();
-	expect(ed.state.doc.toString(), "the CR painted as an extra line").toBe(LF_BODY);
+	expect(ed.shown(), "the CR painted as an extra line").toBe(LF_BODY);
 	(binding as any).runDriftCheck();
 	(binding as any).runDriftCheck();
 	expect(dispatched, "the drift check fought the transient CR").toEqual([]);
@@ -150,7 +117,7 @@ test("a live CR from an old plugin settles: no extra line, no repaint loop", asy
 	rt.delete(nl, 1);
 	sync();
 	(binding as any).runDriftCheck();
-	expect(ed.state.doc.toString()).toBe(LF_BODY);
+	expect(ed.shown()).toBe(LF_BODY);
 	expect(text.toJSON()).toBe(LF_BODY);
 	expect(dispatched).toEqual([]);
 	binding.destroy();
@@ -161,9 +128,9 @@ test("a server-known CRLF note through the load gate writes no conflict copy", a
 	const text = doc.getText("content");
 	const copies: string[] = [];
 	bind(text, { awaitsServer: true, copies, base: BODY });
-	const { ed, dispatched, setBinding } = editorOver(BODY);
-	const binding = new LiveBindingValue(ed);
-	setBinding(binding);
+	const ed = stateEditor({ path: PATH, doc: BODY });
+	const { dispatched } = ed;
+	const binding = ed.start();
 	await tick();
 
 	const server = new Y.Doc();
@@ -184,9 +151,8 @@ test("the load gate merges typed edits over a CRLF merge base", async () => {
 	const copies: string[] = [];
 	// The base is the CRLF file as last synced; the server moved on since.
 	bind(text, { awaitsServer: true, copies, base: BODY });
-	const { ed, setBinding } = editorOver(BODY);
-	const binding = new LiveBindingValue(ed);
-	setBinding(binding);
+	const ed = stateEditor({ path: PATH, doc: BODY });
+	const binding = ed.start();
 	await tick();
 	ed.dispatch({ changes: { from: 0, insert: "typed\n" }, userEvent: "input" });
 
@@ -209,9 +175,9 @@ test("opening an old-plugin-damaged note (fence in the body) heals it with one e
 	doc.on("update", () => edits++);
 	bind(text);
 	// The file on disk is the damaged doc's projection: the CRLF block plus body.
-	const { ed, dispatched, setBinding } = editorOver(FENCE + BODY);
-	const binding = new LiveBindingValue(ed);
-	setBinding(binding);
+	const ed = stateEditor({ path: PATH, doc: FENCE + BODY });
+	const { dispatched } = ed;
+	const binding = ed.start();
 	await tick();
 	(binding as any).runDriftCheck();
 
