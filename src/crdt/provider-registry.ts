@@ -1319,6 +1319,9 @@ export class ProviderRegistry {
 		if (history && base === null && e.filledByServer && e.kind === "note" && baseOfFile) {
 			const now = this.project(e);
 			base = baseOfFile(noteId, now);
+			// A create whose reply was lost: the file only adds to what the server has,
+			// so no line of another device can be deleted by it.
+			if (base === null && holdsAllOf(toLf(diskContent), now)) base = now;
 			if (base === null && !sameNoteMeaning(now, diskContent))
 				return this.keepBoth(noteId, e, diskContent);
 		}

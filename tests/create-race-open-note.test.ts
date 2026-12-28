@@ -89,6 +89,25 @@ describe("a new note open here, answered with the server's note", () => {
 		},
 	);
 
+	// The create reached the server and its reply was lost, then the user typed on.
+	test.each([
+		["occupied", false],
+		["occupied", true],
+		[null, false],
+		[null, true],
+	] as const)(
+		"outcome %p, typed in the editor %p: a file that only adds to it needs no copy",
+		async (outcome, typedInEditor) => {
+			const mine = `${THEIRS}typed later\n`;
+			expect(await race({ outcome, typedInEditor, mine })).toEqual({
+				server: mine,
+				file: mine,
+				editor: mine,
+				copies: [],
+			});
+		},
+	);
+
 	test("the same text on both sides: once, no copy", async () => {
 		const same = { outcome: "occupied", typedInEditor: false, mine: THEIRS } as const;
 		expect(await race(same)).toEqual({
