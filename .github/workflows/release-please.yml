@@ -3,8 +3,18 @@ name: Release Please
 on:
   push:
     branches: [main]
+  # Repairs a release that was published without its files: the push run failed
+  # after release-please cut the tag, and a rerun cannot upload because
+  # release_created is then false. Builds, attests and uploads from that tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing stable release that is missing files, e.g. 1.49.1"
+        required: true
+        type: string
 
 permissions:
+  actions: read
   contents: write
   pull-requests: write
   attestations: write
@@ -42,11 +52,48 @@ jobs:
 
       - uses: googleapis/release-please-action@v5
         id: release
+        if: github.event_name == 'push'
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           # App token so the Release PR + tag satisfy protect-main / protect-tags.
           token: ${{ steps.app-token.outputs.token }}
+
+      # The one place that decides what the steps below publish: the release
+      # just cut, or the existing one named by a manual run.
+      - name: Pick the release to publish
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATED: ${{ steps.release.outputs.release_created }}
+          CREATED_TAG: ${{ steps.release.outputs.tag_name }}
+          REPAIR_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            if [ "$CREATED" = "true" ]; then
+              echo "tag=$CREATED_TAG" >> "$GITHUB_OUTPUT"
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          [[ "$REPAIR_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::'$REPAIR_TAG' is not a stable version tag"; exit 1; }
+          # Never replace the files of a release people already installed.
+          MISSING=$(gh release view "$REPAIR_TAG" --json assets \
+            --jq '["main.js","manifest.json","styles.css"] - [.assets[].name] | length')
+          [ "$MISSING" -gt 0 ] \
+            || { echo "::error::$REPAIR_TAG already has all its files"; exit 1; }
+          # The full suite is not run again here, so CI must have passed on
+          # exactly this commit.
+          SHA=$(gh api "repos/$GH_REPO/commits/tags/$REPAIR_TAG" --jq .sha)
+          PASSED=$(gh run list --workflow ci.yml --commit "$SHA" --branch main --event push \
+            --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
+          [ "$PASSED" -gt 0 ] \
+            || { echo "::error::CI has not passed on $REPAIR_TAG ($SHA)"; exit 1; }
+          echo "tag=$REPAIR_TAG" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
 
       - name: Add versions.json entry to the release PR
         # release-please bumps manifest.json in the release PR but can't add the
@@ -126,28 +173,29 @@ jobs:
             fi
           done
 
-      # --- everything below only runs when a release was just created ---
+      # --- everything below only runs when there is a release to publish ---
 
       - uses: actions/checkout@v7
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.publish == 'true'
         with:
+          ref: refs/tags/${{ steps.target.outputs.tag }}
           fetch-depth: 0
           # App token so `gh release upload` can write to the release.
           token: ${{ steps.app-token.outputs.token }}
 
-      - if: steps.release.outputs.release_created == 'true'
+      - if: steps.target.outputs.publish == 'true'
         run: bun install --frozen-lockfile
 
       - name: Build
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.publish == 'true'
         run: bun run build
 
       - name: Test
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.publish == 'true' && github.event_name == 'push'
         run: bun test
 
       - name: Attest build provenance
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.publish == 'true'
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
@@ -156,10 +204,10 @@ jobs:
             styles.css
 
       - name: Upload plugin assets to the release
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ steps.release.outputs.tag_name }}
+          TAG: ${{ steps.target.outputs.tag }}
         run: |
           set -euo pipefail
           gh release upload "$TAG" main.js manifest.json styles.css --clobber
@@ -172,10 +220,10 @@ jobs:
       # assertion lives in release-audit.yml, which is a separate workflow on
       # push + cron and therefore cannot be short-circuited by this job at all.
       - name: Verify release is stable
-        if: always() && steps.release.outputs.release_created == 'true'
+        if: always() && steps.target.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ steps.release.outputs.tag_name }}
+          TAG: ${{ steps.target.outputs.tag }}
         run: |
           set -euo pipefail
           META=$(gh release view "$TAG" --json isDraft,isPrerelease)
@@ -192,10 +240,10 @@ jobs:
           echo "Verified $TAG has main.js, manifest.json and styles.css"
 
       - name: Announce release (announcements)
-        if: steps.release.outputs.release_created == 'true'
+        if: steps.target.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ steps.release.outputs.tag_name }}
+          TAG: ${{ steps.target.outputs.tag }}
           WEBHOOK: ${{ secrets.DISCORD_ANNOUNCEMENTS_WEBHOOK_URL }}
         run: |
           set -uo pipefail

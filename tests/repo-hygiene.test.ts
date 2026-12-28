@@ -15,6 +15,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { parse } from "yaml";
 
 const repoRoot = join(import.meta.dir, "..");
 
@@ -79,6 +80,21 @@ describe("repo — CI workflows present (release process invariants)", () => {
 	// happens there, gated on release_created). It must NOT come back.
 	test("`.github/workflows/release.yml` was removed (consolidated into release-please.yml)", () => {
 		expect(exists(".github/workflows/release.yml")).toBe(false);
+	});
+
+	// 1.49.1 was published without main.js: a test failed after the tag was cut,
+	// and no rerun could upload the files.
+	test("release-please.yml can add the files to a release that has none", () => {
+		const doc = parse(readMaybe(".github/workflows/release-please.yml"));
+		expect(doc.on.workflow_dispatch.inputs.tag.required).toBe(true);
+		const steps: { name?: string; uses?: string; if?: string; with?: { ref?: string } }[] =
+			doc.jobs["release-please"].steps;
+		const step = (name: string) => steps.find((s) => (s.name ?? s.uses)?.startsWith(name));
+		// A manual run must not cut a release, and builds from the tag, not from main.
+		expect(step("googleapis/release-please-action")?.if).toBe("github.event_name == 'push'");
+		expect(step("actions/checkout")?.with?.ref).toContain("steps.target.outputs.tag");
+		for (const name of ["actions/checkout", "Build", "Attest", "Upload plugin assets"])
+			expect(step(name)?.if).toBe("steps.target.outputs.publish == 'true'");
 	});
 });
 
