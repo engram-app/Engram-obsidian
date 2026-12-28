@@ -76,6 +76,7 @@ const fr: Dict = {
 	"Check sync status": "Vérifier le statut de la synchronisation",
 	"Checking for changes.": "Vérification des modifications.",
 	"Checking server…": "Vérification du serveur…",
+	"Checking...": "Vérification en cours...",
 	"Choose sync direction": "Choisis le sens de la synchronisation",
 	Clear: "Effacer",
 	"Clear all": "Effacer tout",
@@ -106,6 +107,8 @@ const fr: Dict = {
 	"Could not load vaults: {error}": "Impossible de charger les coffres : {error}",
 	"Could not reach Engram — check connection":
 		"Impossible de contacter Engram — vérifie ta connexion",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Impossible de contacter Engram. Vérifie ta connexion, puis vérifie à nouveau.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Impossible de créer le coffre — le nom est peut-être invalide ou déjà utilisé.",
 	"Couldn't save a second copy": "Impossible de sauvegarder une deuxième copie",
@@ -266,6 +269,8 @@ const fr: Dict = {
 		"Engram : connecte-toi à nouveau sur cet appareil. Engram conserve maintenant tes informations de connexion dans le stockage sécurisé de cet appareil, au lieu des paramètres du plugin synchronisé.",
 	"Engram: sign-in failed ({error})": "Engram : échec de la connexion ({error})",
 	"Engram: signed out": "Engram : déconnecté",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: vérification de ta dernière connexion. Réessaie dans quelques secondes.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: toujours refusé par le serveur. Nous continuerons à vérifier automatiquement.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -423,6 +428,8 @@ const fr: Dict = {
 		"Aucun coffre n'est sélectionné. Choisis un coffre dans les paramètres de Engram.",
 	"No vaults found — first sync will create one":
 		"Aucun coffre trouvé — la première synchronisation en créera un",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Pas encore approuvé. Approuve le lien dans ton navigateur, puis vérifie à nouveau.",
 	"Not configured": "Non configuré",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Pas encore connecté. Clique pour ouvrir les paramètres et lier ce coffre.",
@@ -637,6 +644,8 @@ const fr: Dict = {
 	"This cannot be undone.": "Cela ne peut pas être annulé.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Ce code a expiré avant que le lien ne soit terminé. Génère un nouveau code pour réessayer.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		'Cet appareil bloque le stockage dont Engram a besoin pour synchroniser. Sur iPhone et iPad, le mode "Lockdown" fait cela : désactive-le pour Obsidian, puis redémarre Obsidian.',
 	"This device's vault is empty. Download {what} from the server?":
 		"Le coffre de cet appareil est vide. Souhaites-tu télécharger {what} depuis le serveur?",
 	"This file type isn't accepted by this server.":

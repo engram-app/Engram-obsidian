@@ -75,6 +75,7 @@ const id: Dict = {
 	"Check sync status": "Periksa status sinkronisasi",
 	"Checking for changes.": "Memeriksa perubahan.",
 	"Checking server…": "Memeriksa server…",
+	"Checking...": "Memeriksa...",
 	"Choose sync direction": "Pilih arah sinkronisasi",
 	Clear: "Bersihkan",
 	"Clear all": "Hapus semua",
@@ -106,6 +107,8 @@ const id: Dict = {
 	"Could not load vaults: {error}": "Tidak dapat memuat Vault: {error}",
 	"Could not reach Engram — check connection":
 		"Tidak dapat terhubung ke Engram — periksa koneksi",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Tidak dapat terhubung ke Engram. Periksa koneksi Anda, lalu periksa lagi.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Tidak dapat membuat vault — nama mungkin tidak valid atau sudah digunakan.",
 	"Couldn't save a second copy": "Tidak dapat menyimpan salinan kedua",
@@ -220,6 +223,8 @@ const id: Dict = {
 		"Engram: masuk kembali di perangkat ini. Engram sekarang menyimpan informasi login Anda di penyimpanan aman perangkat ini, bukan di pengaturan plugin yang disinkronkan.",
 	"Engram: sign-in failed ({error})": "Engram: proses masuk gagal ({error})",
 	"Engram: signed out": "Engram: keluar",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: masih memeriksa login terakhir Anda. Coba lagi dalam beberapa detik.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: masih ditolak oleh server. Kami akan terus memeriksa secara otomatis.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -359,6 +364,8 @@ const id: Dict = {
 		"Tidak ada Vault yang dipilih. Pilih Vault di pengaturan Engram.",
 	"No vaults found — first sync will create one":
 		"Tidak ada Vault yang ditemukan — sinkronisasi pertama akan membuatnya",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Belum disetujui. Setujui tautan di peramban Anda, lalu periksa lagi.",
 	"Not configured": "Belum dikonfigurasi",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Belum terhubung. Klik untuk membuka pengaturan dan menghubungkan Vault ini.",
@@ -569,6 +576,8 @@ const id: Dict = {
 	"This cannot be undone.": "Ini tidak dapat dibatalkan.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Kode ini kedaluwarsa sebelum tautan selesai. Hasilkan kode baru untuk mencoba lagi.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"Perangkat ini memblokir penyimpanan yang dibutuhkan oleh Engram untuk sinkronisasi. Pada iPhone dan iPad, Mode Lockdown melakukan ini: matikan untuk Obsidian, lalu restart Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Vault perangkat ini kosong. Apakah Anda ingin mengunduh {what} dari server?",
 	"This file type isn't accepted by this server.":

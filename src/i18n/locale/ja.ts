@@ -74,6 +74,7 @@ const ja: Dict = {
 	"Check sync status": "同期状況を確認",
 	"Checking for changes.": "変更をチェックしています。",
 	"Checking server…": "サーバーの確認中…",
+	"Checking...": "状態を確認しています...",
 	"Choose sync direction": "同期方向を選択してください",
 	Clear: "クリア",
 	"Clear all": "すべてをクリア",
@@ -103,6 +104,8 @@ const ja: Dict = {
 		"保管庫の作成に失敗しました。接続を確認し、再度お試しください。",
 	"Could not load vaults: {error}": "保管庫の読み込みに失敗しました: {error}",
 	"Could not reach Engram — check connection": "Engramに接続できません。接続を確認してください",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Engram に接続できませんでした。接続を確認後、再度お試しください。",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"保管庫の作成に失敗しました。名前が無効であるか、すでに使用されている可能性があります。",
 	"Couldn't save a second copy": "二番目のコピーを保存できませんでした",
@@ -217,6 +220,8 @@ const ja: Dict = {
 		"Engram: このデバイスで再度サインインしてください。Engram は、以前は同期されたプラグイン設定に保存していたログイン情報を、このデバイスの安全なストレージに保存するようになりました。",
 	"Engram: sign-in failed ({error})": "Engram: ログインに失敗しました ({error})",
 	"Engram: signed out": "Engram: ログアウトされています",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: 最終ログイン情報を確認しています。数秒後に再度お試しください。",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: サーバーからの拒否が続いています。自動的に再試行します。",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -357,6 +362,8 @@ const ja: Dict = {
 		"保管庫が選択されていません。Engram の設定で保管庫を選択してください。",
 	"No vaults found — first sync will create one":
 		"保管庫が見つかりません。初回同期時に作成されます",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"まだ承認されていません。ブラウザでリンクを承認後、再度確認してください。",
 	"Not configured": "設定されていません",
 	"Not connected yet. Click to open settings and link this vault.":
 		"まだ接続されていません。設定を開いて、この保管庫をリンクしてください。",
@@ -563,6 +570,8 @@ const ja: Dict = {
 	"This cannot be undone.": "この操作は取り消せません。",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"このコードはリンクが完了する前に期限切れになりました。再試行するには、新しいコードを生成してください。",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"このデバイスは、Engram が同期するために必要なストレージをブロックしています。iPhone および iPad の場合、ロックダウンモードが原因です。ロックダウンモードをオフにして、Obsidian を再起動してください。",
 	"This device's vault is empty. Download {what} from the server?":
 		"このデバイスの保管庫が空です。サーバーから {what} をダウンロードしますか？",
 	"This file type isn't accepted by this server.":

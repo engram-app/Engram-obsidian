@@ -77,6 +77,7 @@ const ptBR: Dict = {
 	"Check sync status": "Verificar o status da sincronização",
 	"Checking for changes.": "Verificando alterações.",
 	"Checking server…": "Verificando servidor…",
+	"Checking...": "Verificando...",
 	"Choose sync direction": "Escolha a direção da sincronização",
 	Clear: "Limpar",
 	"Clear all": "Limpar tudo",
@@ -108,6 +109,8 @@ const ptBR: Dict = {
 	"Could not load vaults: {error}": "Não foi possível carregar os cofres: {error}",
 	"Could not reach Engram — check connection":
 		"Não foi possível acessar Engram — verifique a conexão",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Não foi possível acessar Engram. Verifique sua conexão, depois verifique novamente.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Não foi possível criar o cofre — o nome pode ser inválido ou já estar em uso.",
 	"Couldn't save a second copy": "Não foi possível salvar uma segunda cópia",
@@ -268,6 +271,8 @@ const ptBR: Dict = {
 		"Engram: faça login novamente neste dispositivo. Engram agora armazena seu login no armazenamento seguro deste dispositivo, em vez das configurações sincronizadas do plugin.",
 	"Engram: sign-in failed ({error})": "Engram: falha ao fazer login ({error})",
 	"Engram: signed out": "Engram: desconectado",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: ainda verificando sua última sessão. Tente novamente em alguns segundos.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: ainda foi rejeitado pelo servidor. Continuaremos verificando automaticamente.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -424,6 +429,8 @@ const ptBR: Dict = {
 		"Nenhum cofre foi selecionado. Escolha um cofre nas configurações de Engram.",
 	"No vaults found — first sync will create one":
 		"Nenhum cofre encontrado — a primeira sincronização criará um",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Ainda não aprovado. Aprove o link no seu navegador, depois verifique novamente.",
 	"Not configured": "Não configurado",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Ainda não conectado. Clique para abrir as configurações e vincular este cofre.",
@@ -637,6 +644,8 @@ const ptBR: Dict = {
 	"This cannot be undone.": "Isso não pode ser desfeito.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Este código expirou antes que o link fosse finalizado. Gere um novo código para tentar novamente.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"Este dispositivo bloqueia o armazenamento que o Engram precisa para sincronizar. Em iPhone e iPad, o Modo de Bloqueio faz isso: desative-o para Obsidian, depois reinicie Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"O cofre deste dispositivo está vazio. Deseja baixar {what} do servidor?",
 	"This file type isn't accepted by this server.":

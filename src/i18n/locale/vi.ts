@@ -72,6 +72,7 @@ const vi: Dict = {
 	"Check sync status": "Kiểm tra trạng thái đồng bộ hóa",
 	"Checking for changes.": "Đang kiểm tra thay đổi.",
 	"Checking server…": "Đang kiểm tra máy chủ…",
+	"Checking...": "Đang kiểm tra...",
 	"Choose sync direction": "Chọn chiều đồng bộ hóa",
 	Clear: "Xóa",
 	"Clear all": "Xóa tất cả",
@@ -101,6 +102,8 @@ const vi: Dict = {
 		"Không thể tạo kho lưu trữ — hãy kiểm tra kết nối của bạn và thử lại.",
 	"Could not load vaults: {error}": "Không thể tải kho lưu trữ: {error}",
 	"Could not reach Engram — check connection": "Không thể kết nối với Engram — kiểm tra kết nối",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Không thể kết nối với Engram. Kiểm tra kết nối của bạn, sau đó kiểm tra lại.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Không thể tạo kho lưu trữ — tên có thể không hợp lệ hoặc đã được sử dụng.",
 	"Couldn't save a second copy": "Không thể lưu bản sao thứ hai",
@@ -214,6 +217,8 @@ const vi: Dict = {
 		"Engram: đăng nhập lại trên thiết bị này. Engram giờ đây lưu thông tin đăng nhập của bạn trong bộ nhớ an toàn của thiết bị, thay vì trong cài đặt plugin đã đồng bộ hóa.",
 	"Engram: sign-in failed ({error})": "Engram: đăng nhập thất bại ({error})",
 	"Engram: signed out": "Engram: Đã đăng xuất",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: vẫn đang kiểm tra lần đăng nhập cuối cùng của bạn. Thử lại sau vài giây.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: vẫn bị từ chối bởi máy chủ. Chúng tôi sẽ tự động kiểm tra lại.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -354,6 +359,8 @@ const vi: Dict = {
 		"Chưa chọn kho lưu trữ. Chọn một kho lưu trữ trong phần Engram.",
 	"No vaults found — first sync will create one":
 		"Không tìm thấy kho lưu trữ nào — lần đồng bộ hóa đầu tiên sẽ tạo một kho",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Chưa được phê duyệt. Xác nhận liên kết trong trình duyệt của bạn, sau đó kiểm tra lại.",
 	"Not configured": "Chưa được cấu hình",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Chưa kết nối. Nhấp để mở cài đặt và liên kết kho lưu trữ này.",
@@ -562,6 +569,8 @@ const vi: Dict = {
 	"This cannot be undone.": "Không thể hoàn tác.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Mã này đã hết hạn trước khi quá trình hoàn tất. Tạo mã mới để thử lại.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"Thiết bị này chặn bộ nhớ mà Engram cần để đồng bộ hóa. Trên iPhone và iPad, Chế độ Lockdown làm điều này: tắt nó cho Obsidian, sau đó khởi động lại Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Kho lưu trữ trên thiết bị này trống. Bạn muốn tải xuống {what} từ máy chủ?",
 	"This file type isn't accepted by this server.":

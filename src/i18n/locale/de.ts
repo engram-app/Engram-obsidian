@@ -74,6 +74,7 @@ const de: Dict = {
 	"Check sync status": "Synchronisierungsstatus prüfen",
 	"Checking for changes.": "Überprüfe auf Änderungen.",
 	"Checking server…": "Server wird geprüft…",
+	"Checking...": "Überprüfe...",
 	"Choose sync direction": "Synchronisationsrichtung wählen",
 	Clear: "Löschen",
 	"Clear all": "Alles löschen",
@@ -104,6 +105,8 @@ const de: Dict = {
 		"Vault konnte nicht erstellt werden – überprüfe deine Verbindung und versuche es erneut.",
 	"Could not load vaults: {error}": "Vaults konnten nicht geladen werden: {error}",
 	"Could not reach Engram — check connection": "Engram nicht erreichbar – Verbindung prüfen",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Engram konnte nicht erreicht werden. Überprüfe deine Verbindung und versuche es erneut.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Vault konnte nicht erstellt werden – der Name ist möglicherweise ungültig oder bereits verwendet.",
 	"Couldn't save a second copy": "Konnte eine zweite Kopie nicht speichern",
@@ -248,6 +251,8 @@ const de: Dict = {
 		"Engram: Melde dich erneut auf diesem Gerät an. Engram speichert jetzt deine Anmeldedaten im sicheren Speicher deines Geräts, anstatt in den synchronisierten Plugin-Einstellungen.",
 	"Engram: sign-in failed ({error})": "Engram: Anmeldung fehlgeschlagen ({error})",
 	"Engram: signed out": "Engram: Abgemeldet",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: Überprüft noch deine letzte Anmeldung. Versuche es in ein paar Sekunden erneut.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: Immer noch vom Server abgelehnt. Wir prüfen dies automatisch weiter.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -399,6 +404,8 @@ const de: Dict = {
 		"Es wurde kein Vault ausgewählt. Wähle einen Vault in den Engram-Einstellungen.",
 	"No vaults found — first sync will create one":
 		"Keine Vaults gefunden – die erste Synchronisierung erstellt eines",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Noch nicht genehmigt. Bestätige den Link in deinem Browser und überprüfe dann erneut.",
 	"Not configured": "Nicht konfiguriert",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Noch keine Verbindung. Klicke, um die Einstellungen zu öffnen und dieses Vault zu verknüpfen.",
@@ -610,6 +617,8 @@ const de: Dict = {
 	"This cannot be undone.": "Das kann nicht rückgängig gemacht werden.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Dieser Code ist abgelaufen, bevor der Link fertig war. Generiere einen neuen Code und versuche es erneut.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"Dieses Gerät blockiert den Speicher, den Engram zum Synchronisieren benötigt. Bei iPhone und iPad bewirkt der Lockdown-Modus dies: Schalte ihn für Obsidian aus und starte Obsidian neu.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Der Vault dieses Geräts ist leer. Möchtest du {what} vom Server herunterladen?",
 	"This file type isn't accepted by this server.":

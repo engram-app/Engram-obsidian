@@ -78,6 +78,7 @@ const es: Dict = {
 	"Check sync status": "Comprobar el estado de la sincronización",
 	"Checking for changes.": "Comprobando cambios.",
 	"Checking server…": "Verificando el servidor…",
+	"Checking...": "Verificando...",
 	"Choose sync direction": "Elige la dirección de sincronización",
 	Clear: "Borrar",
 	"Clear all": "Borrar todo",
@@ -109,6 +110,8 @@ const es: Dict = {
 	"Could not load vaults: {error}": "No se pudieron cargar las bóvedas: {error}",
 	"Could not reach Engram — check connection":
 		"No se pudo conectar con Engram. Verifica la conexión",
+	"Could not reach Engram. Check your connection, then check again.":
+		"No se pudo acceder a Engram. Verifica tu conexión, luego verifica de nuevo.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"No se pudo crear la bóveda. El nombre podría ser inválido o ya estar en uso.",
 	"Couldn't save a second copy": "No se pudo guardar una segunda copia",
@@ -269,6 +272,8 @@ const es: Dict = {
 		"Engram: inicia sesión de nuevo en este dispositivo. Engram ahora guarda tu inicio de sesión en el almacenamiento seguro de este dispositivo, en lugar de en la configuración sincronizada del plugin.",
 	"Engram: sign-in failed ({error})": "Engram: inicio de sesión fallido ({error})",
 	"Engram: signed out": "Engram: desconectado",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: aún verificando tu última sesión. Intenta de nuevo en unos segundos.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: sigue siendo rechazado por el servidor. Seguiremos comprobando automáticamente.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -425,6 +430,8 @@ const es: Dict = {
 		"No se ha seleccionado ninguna bóveda. Elige una bóveda en la configuración de Engram.",
 	"No vaults found — first sync will create one":
 		"No se encontraron bóvedas — la primera sincronización creará una",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Aún no aprobado. Aprueba el enlace en tu navegador, luego verifica de nuevo.",
 	"Not configured": "No configurado",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Aún no está conectado. Haz clic para abrir la configuración y vincular esta bóveda.",
@@ -639,6 +646,8 @@ const es: Dict = {
 	"This cannot be undone.": "Esto no se puede deshacer.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Este código ha expirado antes de que se completara la conexión. Genera un nuevo código para intentarlo de nuevo.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"Este dispositivo bloquea el almacenamiento que Engram necesita para sincronizar. En iPhone y iPad, el Modo de Bloqueo hace esto: desactívalo para Obsidian, luego reinicia Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"La bóveda de este dispositivo está vacía. ¿Descargar {what} del servidor?",
 	"This file type isn't accepted by this server.":

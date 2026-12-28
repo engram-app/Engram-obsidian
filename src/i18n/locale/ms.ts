@@ -73,6 +73,7 @@ const ms: Dict = {
 	"Check sync status": "Semak status penyegerakan",
 	"Checking for changes.": "Memeriksa perubahan.",
 	"Checking server…": "Memeriksa pelayan…",
+	"Checking...": "Memeriksa...",
 	"Choose sync direction": "Pilih arah sync",
 	Clear: "Kosongkan",
 	"Clear all": "Kosongkan semua",
@@ -102,6 +103,8 @@ const ms: Dict = {
 		"Tidak dapat mencipta peti nota — semak sambungan anda dan cuba lagi.",
 	"Could not load vaults: {error}": "Tidak dapat memuatkan peti nota: {error}",
 	"Could not reach Engram — check connection": "Tidak dapat mencapai Engram — semak sambungan",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Tidak dapat mencapai Engram. Semak sambungan anda, kemudian periksa semula.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Tidak dapat mencipta peti nota — nama tersebut mungkin tidak sah atau sudah digunakan.",
 	"Couldn't save a second copy": "Tidak dapat menyimpan salinan kedua",
@@ -217,6 +220,8 @@ const ms: Dict = {
 		"Engram: log masuk semula pada peranti ini. Engram kini menyimpan log masuk anda dalam stor selamat peranti ini, bukannya tetapan plugin yang disegerakkan.",
 	"Engram: sign-in failed ({error})": "Engram: log masuk gagal ({error})",
 	"Engram: signed out": "Engram: telah log keluar",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: masih menyemak log masuk terakhir anda. Cuba lagi dalam beberapa saat.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: masih ditolak oleh pelayan. Kami akan terus menyemak secara automatik.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -356,6 +361,8 @@ const ms: Dict = {
 		"Tiada peti nota dipilih. Pilih peti nota dalam tetapan Engram.",
 	"No vaults found — first sync will create one":
 		"Tiada peti nota ditemui — sync pertama akan mencipta satu",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Belum diluluskan. Luluskan pautan dalam penyemak imbas anda, kemudian periksa semula.",
 	"Not configured": "Belum dikonfigurasikan",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Belum disambungkan. Klik untuk membuka tetapan dan pautkan peti nota ini.",
@@ -566,6 +573,8 @@ const ms: Dict = {
 	"This cannot be undone.": "Ini tidak dapat dibatalkan.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Kod ini telah tamat tempoh sebelum pautan selesai. Jana kod baharu untuk cuba lagi.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"Peranti ini menyekat penyimpanan yang diperlukan oleh Engram untuk disegerakkan. Pada iPhone dan iPad, Mod Kunci (Lockdown Mode) melakukan ini: matikannya untuk Obsidian, kemudian mula semula Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Peti nota peranti ini kosong. Adakah anda ingin memuat turun {what} dari server?",
 	"This file type isn't accepted by this server.":

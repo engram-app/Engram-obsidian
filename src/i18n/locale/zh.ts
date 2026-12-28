@@ -65,6 +65,7 @@ const zh: Dict = {
 	"Check sync status": "检查同步状态",
 	"Checking for changes.": "正在检查更改。",
 	"Checking server…": "正在检查服务器…",
+	"Checking...": "正在检查...",
 	"Choose sync direction": "选择同步方向",
 	Clear: "清除",
 	"Clear all": "清空所有",
@@ -92,6 +93,8 @@ const zh: Dict = {
 		"无法创建仓库 — 请检查您的连接并重试。",
 	"Could not load vaults: {error}": "无法加载知识库: {error}",
 	"Could not reach Engram — check connection": "无法连接到 Engram，请检查连接",
+	"Could not reach Engram. Check your connection, then check again.":
+		"无法连接到 Engram。请检查您的连接，然后再次检查。",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"无法创建仓库 — 可能是名称无效或已被使用。",
 	"Couldn't save a second copy": "无法保存第二个副本",
@@ -197,6 +200,8 @@ const zh: Dict = {
 		"Engram: 请在此设备上重新登录。Engram 现在将您的登录信息保存在此设备的安全存储中，而不是同步的插件设置。",
 	"Engram: sign-in failed ({error})": "Engram: 登录失败 ({error})",
 	"Engram: signed out": "Engram：已注销",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: 正在检查您上次的登录状态。请稍后重试。",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: 仍然被服务器拒绝。我们将自动持续检查。",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -332,6 +337,8 @@ const zh: Dict = {
 	"No vault is selected. Pick a vault in Engram settings.":
 		"未选择任何仓库。在 Engram 设置中选择一个仓库。",
 	"No vaults found — first sync will create one": "未找到知识库 — 首次同步会创建",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"尚未批准。请在浏览器中批准链接，然后再次检查。",
 	"Not configured": "未配置",
 	"Not connected yet. Click to open settings and link this vault.":
 		"尚未连接。点击打开设置并链接此仓库。",
@@ -526,6 +533,8 @@ const zh: Dict = {
 	"This cannot be undone.": "此操作不可撤销。",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"此验证码已过期。请重新生成验证码后重试。",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"此设备阻止了 Engram 同步所需的存储空间。在 iPhone 和 iPad 上，安全模式会执行此操作：关闭安全模式，然后重启 Obsidian。",
 	"This device's vault is empty. Download {what} from the server?":
 		"此设备的仓库为空。从服务器下载 {what} 吗？",
 	"This file type isn't accepted by this server.": "此文件类型不受服务器支持。",

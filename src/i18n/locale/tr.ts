@@ -72,6 +72,7 @@ const tr: Dict = {
 	"Check sync status": "Senkronizasyon durumunu kontrol et",
 	"Checking for changes.": "Değişiklikler kontrol ediliyor.",
 	"Checking server…": "Sunucu kontrol ediliyor…",
+	"Checking...": "Kontrol ediliyor...",
 	"Choose sync direction": "Senkronizasyon yönünü seçin",
 	Clear: "Temizle",
 	"Clear all": "Tümünü temizle",
@@ -102,6 +103,8 @@ const tr: Dict = {
 	"Could not load vaults: {error}": "Kasaları yükleyemedi: {error}",
 	"Could not reach Engram — check connection":
 		"Engram adresine ulaşılamadı — bağlantıyı kontrol edin",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Engram adresine ulaşılamadı. Bağlantınızı kontrol edin, ardından tekrar deneyin.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Kasa oluşturulamadı - isim geçersiz olabilir veya zaten kullanımda olabilir.",
 	"Couldn't save a second copy": "İkinci bir kopyayı kaydedemedik",
@@ -247,6 +250,8 @@ const tr: Dict = {
 		"Engram: Bu cihazda tekrar giriş yapın. Engram artık, senkronize edilmiş eklenti ayarlarının yerine, bu cihazın güvenli depolamasında oturum açma bilgilerinizi saklar.",
 	"Engram: sign-in failed ({error})": "Engram: Giriş başarısız ({error})",
 	"Engram: signed out": "Engram: Oturum kapatıldı",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: Son girişiniz hala kontrol ediliyor. Birkaç saniye sonra tekrar deneyin.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: Sunucu tarafından hala reddedildi. Otomatik olarak kontrol etmeye devam edeceğiz.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -398,6 +403,8 @@ const tr: Dict = {
 		"Kasa seçilmedi. Engram ayarlarından bir kasa seçin.",
 	"No vaults found — first sync will create one":
 		"Kasa bulunamadı — ilk senkronizasyon bir kasa oluşturacaktır",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Henüz onaylanmadı. Tarayıcınızdaki bağlantıyı onaylayın, ardından tekrar kontrol edin.",
 	"Not configured": "Yapılandırılmamış",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Henüz bağlanmadı. Ayarları açmak ve bu kasayı bağlamak için tıklayın.",
@@ -609,6 +616,8 @@ const tr: Dict = {
 	"This cannot be undone.": "Bu geri alınamaz.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Bu kod, bağlantı tamamlanmadan doldu. Lütfen tekrar denemek için yeni bir kod oluşturun.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"Bu cihaz, Engram'ın senkronizasyon için ihtiyaç duyduğu depolamayı engelliyor. iPhone ve iPad'de, Kilitlenme Modu bunu yapar: Obsidian için kapatın, ardından Obsidian'i yeniden başlatın.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Bu cihazın kasası boş. Sunucudan {what} dosyasını indirmek ister misiniz?",
 	"This file type isn't accepted by this server.":
