@@ -13076,7 +13076,7 @@ export class SyncEngine {
 	private readonly renaming = new WeakMap<TAbstractFile, Promise<void>>();
 
 	/** The folders `renameInVault` is moving: from where to where. */
-	private readonly movingFolders = new Map<string, string>();
+	private readonly movingFolders = this.track(["vault", "destroy"], new Map<string, string>());
 
 	/** Did `file` only go along with a folder we are moving, and is its note known?
 	 *  That note can have been renamed by another device since: the event then named
