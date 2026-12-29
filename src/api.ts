@@ -37,6 +37,7 @@ import type {
 	AttachmentResponse,
 	DeleteResponse,
 	ManifestResponse,
+	NoteDetail,
 	NoteResponse,
 	SearchResponse,
 	VaultInfo,
@@ -883,6 +884,12 @@ export class EngramApi {
 			}
 			throw e;
 		}
+	}
+
+	/** A note as the server reads it now, with its text. */
+	async getNote(path: string): Promise<NoteDetail> {
+		const resp = await this.request("GET", `/notes/${encodePath(path)}`);
+		return resp.json as NoteDetail;
 	}
 
 	/** Delete a note. */

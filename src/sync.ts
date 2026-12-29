@@ -17613,7 +17613,12 @@ export class SyncEngine {
 	 *  legacy/oversized REST-note path; CRDT notes converge earlier and return).
 	 *  Returns true when a file was actually created, modified, or trashed.
 	 *  When forceOverwrite is true, bypass the anti-stale version guard. */
-	async applyChange(change: NoteChange, forceOverwrite = false): Promise<boolean> {
+	async applyChange(
+		change: NoteChange,
+		forceOverwrite = false,
+		/** The content was read from the note itself, not from the feed. */
+		confirmed = false,
+	): Promise<boolean> {
 		if (this.shouldIgnore(change.path)) {
 			devLog().log("pull", `applyChange SKIP (ignored): ${change.path}`);
 			return false;
@@ -17625,7 +17630,13 @@ export class SyncEngine {
 		// guard): a row proving a hash maps to "" teaches it, so later
 		// inline-"" broadcasts carrying that exact hash are trusted without a
 		// round-trip. Replaces the learn-by-fetch the E3 purge deleted.
-		if (!change.deleted && change.content === "" && change.content_hash) {
+		// Not a canvas row: its "" proves nothing (`readUnprovenEmpty`).
+		if (
+			!change.deleted &&
+			change.content === "" &&
+			change.content_hash &&
+			!this.isCanvasPath(change.path)
+		) {
 			this.emptyContentHash = change.content_hash;
 		}
 
@@ -18443,6 +18454,16 @@ export class SyncEngine {
 				return false;
 			}
 
+			if (
+				content === "" &&
+				!confirmed &&
+				this.isCanvasPath(normalized) &&
+				!this.holdsNoText(normalized, localContent)
+			) {
+				const current = await this.readUnprovenEmpty(change);
+				return current ? this.applyChange(current, forceOverwrite, true) : false;
+			}
+
 			// Apply remote change (no conflict, or keep-remote chosen)
 			devLog().log("pull", `applyChange OVERWRITE: ${change.path} (len=${content.length})`);
 			if (
@@ -18500,6 +18521,35 @@ export class SyncEngine {
 		}
 		rlog().info("pull", `Created: ${noteRef(change.path)} | len=${content.length}`);
 		return true;
+	}
+
+	/** The feed can send a canvas that has cards as "" (Engram#3209), and nothing in
+	 *  the row tells it from a board the user emptied: the row as the note reads
+	 *  now. Null when that is unknown; the file then stays as it is. */
+	private async readUnprovenEmpty(change: NoteChange): Promise<NoteChange | null> {
+		const switched = this.vaultFence();
+		try {
+			const note = await this.api.getNote(change.path);
+			if (switched()) return null;
+			const { content, content_hash, version = change.version } = note;
+			if (typeof content !== "string") throw new Error("the answer has no text");
+			return { ...change, content, content_hash, version };
+		} catch (e) {
+			if (switched() || isAlreadyGone(e)) return null; // its tombstone follows
+			this.serveRowAgain(change.seq);
+			rlog().warn(
+				"pull",
+				`Empty canvas not confirmed, file left alone: ${noteRef(change.path)} | ${errMsg(e, change.path)}`,
+			);
+			return null;
+		}
+	}
+
+	/** The next replay starts before this feed row, so it comes again. */
+	private serveRowAgain(seq: number | undefined): void {
+		if (seq === undefined) return;
+		const before = Math.max(0, seq - 1);
+		this.seqRewindFloor = Math.min(this.seqRewindFloor ?? before, before);
 	}
 
 	/** Which of one op-log page's attachment rows the vault already holds
@@ -18658,11 +18708,7 @@ export class SyncEngine {
 					// cursor has moved past this row (or will), so rewind it to just
 					// before so the next replay re-serves it. Without a seq (socket
 					// event) the next pull or reconcile re-delivers it.
-					if (seq !== undefined)
-						this.seqRewindFloor = Math.min(
-							this.seqRewindFloor ?? seq - 1,
-							Math.max(0, seq - 1),
-						);
+					this.serveRowAgain(seq);
 					rlog().info(
 						"pull",
 						`Attachment verify pending, will retry: ${noteRef(change.path)}`,

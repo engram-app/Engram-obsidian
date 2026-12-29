@@ -206,6 +206,13 @@ export interface NoteChange {
 	note_id?: string;
 }
 
+/** `GET /notes/<path>`: the fields the plugin reads. */
+export interface NoteDetail {
+	content?: string;
+	content_hash?: string;
+	version?: number;
+}
+
 /** A note row on the op-log feed (`crdt_catchup_since`, folded by
  *  `enumerateServerState` / replayed by `applySyncChange`). `content` is absent
  *  on meta-only rows; `content_hash` is the server's opaque hash. `seq` is the

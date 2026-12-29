@@ -478,6 +478,15 @@ describe("EngramApi", () => {
 		});
 	});
 
+	test("getNote reads one note, with its path encoded", async () => {
+		const note = { content: "text", content_hash: "h", version: 3 };
+		mockRequestUrl.mockResolvedValueOnce({ status: 200, json: note } as any);
+		expect(await api.getNote("Boards/My Board.canvas")).toEqual(note);
+		const opts = mockRequestUrl.mock.calls[0][0] as any;
+		expect(opts.method).toBe("GET");
+		expect(opts.url).toEndWith("/notes/Boards/My%20Board.canvas");
+	});
+
 	describe("deleteNote", () => {
 		test("sends DELETE with encoded path", async () => {
 			mockRequestUrl.mockResolvedValueOnce({
