@@ -234,6 +234,8 @@ const pt: Dict = {
 	"Engram URL": "URL do Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} está disponível. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"O Engram não conseguiu verificar onde este ficheiro está no seu disco, por isso, não o moveu nem o apagou.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
 			one: "O Engram encontrou {count} ficheiro que foi importado de fora do seu cofre para a pasta {folders} devido a um erro de sincronização, problema agora resolvido.",
@@ -687,6 +689,8 @@ const pt: Dict = {
 		"Este dispositivo bloqueia o armazenamento que o Engram precisa para sincronizar. Em iPhone e iPad, o Modo de Bloqueio faz isso: desative-o para o Obsidian, depois reinicie o Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"O cofre deste dispositivo está vazio. Deseja descarregar {what} do servidor?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Este ficheiro está fora do seu cofre, por isso, o Engram não o renomeou. Renomeie-o para {path} manualmente e ele sincronizará novamente.",
 	"This file type isn't accepted by this server.":
 		"Este tipo de ficheiro não é aceite por este servidor.",
 	"This note could not be processed and was skipped.":
@@ -859,6 +863,17 @@ const pt: Dict = {
 		many: "{count} ficheiros já sincronizados",
 		other: "{count} ficheiros já estão atualizados",
 	},
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.": {
+		one: "{count} ficheiro está fora do seu cofre, pelo que o Engram não o renomeou. Consulte o Centro de sincronização.",
+		many: "{count} ficheiros estão fora do seu cofre, pelo que o Engram não os renomeou. Consulte o Centro de sincronização.",
+		other: "{count} ficheiros estão fora do seu cofre, pelo que o Engram não os renomeou. Consulte o Centro de sincronização.",
+	},
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		{
+			one: "{count} ficheiro não pôde ser colocado aqui: este dispositivo já tem ficheiros com os mesmos nomes, ignorando diferenças entre letras maiúsculas e minúsculas. Consulte o Centro de sincronização.",
+			many: "{count} ficheiros não puderam ser colocados aqui: este dispositivo já tem ficheiros com os mesmos nomes, independentemente de letras maiúsculas ou minúsculas. Consulte o Centro de sincronização.",
+			other: "{count} ficheiros não puderam ser colocados aqui: este dispositivo já tem ficheiros com os mesmos nomes, ignorando diferenças entre letras maiúsculas e minúsculas. Consulte o Centro de sincronização.",
+		},
 	"{count} files not included in your plan": {
 		one: "{count} ficheiro não incluído no plano",
 		many: "{count} ficheiros não incluídos no seu plano",
@@ -909,6 +924,8 @@ const pt: Dict = {
 		other: "{label} ({count} na fila)",
 	},
 	"{n} of 5": "{n} de 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"O {path} está fora do seu cofre, por isso, permanece neste dispositivo e não sincroniza mais. Pode restaurá-lo no Centro de sincronização.",
 	"▶ Watch on YouTube": "▶ Ver no YouTube",
 	"⚙️ Advanced": "⚙️ Avançado",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Detetado: {label} / ({formatted} ficheiros)",

@@ -137,6 +137,17 @@ const enPlurals: Dict = {
 	'{count} failed. Run "{command}" for details.': {
 		one: '{count} failed. Run "{command}" for details.',
 	},
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		{
+			one: "{count} file could not be placed here: this device already has a file with the same name, apart from upper and lower case letters. See the Sync Center.",
+		},
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		{
+			one: "{count} file is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.",
+		},
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.": {
+		one: "{count} file is outside your vault, so Engram did not rename it. See the Sync Center.",
+	},
 };
 
 export default enPlurals;

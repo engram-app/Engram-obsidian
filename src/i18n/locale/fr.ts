@@ -232,6 +232,8 @@ const fr: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} est disponible. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram n'a pas pu vérifier où se trouve ce fichier sur ton disque, il ne l'a donc pas déplacé ni supprimé.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
 			one: "Engram a trouvé {count} fichier qui a été importé de l'extérieur de ton coffre dans le dossier {folders} à cause d'un bug de synchronisation, maintenant corrigé.",
@@ -687,6 +689,8 @@ const fr: Dict = {
 		'Cet appareil bloque le stockage dont Engram a besoin pour synchroniser. Sur iPhone et iPad, le mode "Lockdown" fait cela : désactive-le pour Obsidian, puis redémarre Obsidian.',
 	"This device's vault is empty. Download {what} from the server?":
 		"Le coffre de cet appareil est vide. Souhaites-tu télécharger {what} depuis le serveur?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Ce fichier est en dehors de ton coffre, donc Engram ne l'a pas renommé. Renomme-le toi-même en {path} et il se synchronisera à nouveau.",
 	"This file type isn't accepted by this server.":
 		"Ce type de fichier n'est pas accepté par ce serveur.",
 	"This note could not be processed and was skipped.":
@@ -859,6 +863,23 @@ const fr: Dict = {
 		many: "{count} fichiers déjà à jour",
 		other: "{count} fichiers déjà à jour",
 	},
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.": {
+		one: "{count} fichier est en dehors de ton coffre, donc Engram ne l'a pas renommé. Consulte le Centre de synchronisation.",
+		many: "{count} fichiers sont en dehors de ton coffre, donc Engram ne les a pas renommés. Consulte le Centre de synchronisation.",
+		other: "{count} fichiers sont en dehors de ton coffre, donc Engram ne les a pas renommés. Consulte le Centre de synchronisation.",
+	},
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		{
+			one: "{count} fichier est en dehors de ton coffre. Il reste sur cet appareil et n'est plus synchronisé. Tu peux le restaurer dans le Centre de synchronisation.",
+			many: "{count} fichiers sont en dehors de ton coffre. Ils restent sur cet appareil et ne sont plus synchronisés. Tu peux les restaurer dans le Centre de synchronisation.",
+			other: "{count} fichiers sont en dehors de ton coffre. Ils restent sur cet appareil et ne sont plus synchronisés. Tu peux les restaurer dans le Centre de synchronisation.",
+		},
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		{
+			one: "{count} fichier n'a pas pu être placé ici : cet appareil contient déjà des fichiers avec les mêmes noms (en ignorant la casse). Consulte le Centre de synchronisation.",
+			many: "{count} fichiers n'ont pas pu être placés ici : cet appareil contient déjà des fichiers avec les mêmes noms (en ignorant la casse). Consulte le Centre de synchronisation.",
+			other: "{count} fichiers n'ont pas pu être placés ici : cet appareil contient déjà des fichiers avec les mêmes noms (en ignorant la casse). Consulte le Centre de synchronisation.",
+		},
 	"{count} files not included in your plan": {
 		one: "{count} fichier non inclus dans ton abonnement",
 		many: "{count} fichiers non inclus dans ton abonnement",
@@ -905,6 +926,8 @@ const fr: Dict = {
 		other: "{label} ({count} en attente)",
 	},
 	"{n} of 5": "{n} sur 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} est en dehors de ton coffre, il reste donc sur cet appareil et ne se synchronise plus. Tu peux le restaurer dans le Centre de synchronisation.",
 	"▶ Watch on YouTube": "▶ Regarder sur YouTube",
 	"⚙️ Advanced": "⚙️ Avancé",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Détecté : {label} / ({formatted} fichiers)",

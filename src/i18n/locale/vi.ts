@@ -177,6 +177,8 @@ const vi: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} khả dụng. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram không thể kiểm tra vị trí của tệp này trên ổ đĩa của bạn, vì vậy nó không di chuyển hoặc xóa nó.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		"Engram đã tìm thấy {count} tệp được nhập từ bên ngoài kho lưu trữ của bạn vào thư mục {folders} do lỗi đồng bộ hóa, đã được sửa.",
 	"Engram is the backend that powers sync and semantic search.":
@@ -593,6 +595,8 @@ const vi: Dict = {
 		"Thiết bị này chặn bộ nhớ mà Engram cần để đồng bộ hóa. Trên iPhone và iPad, Chế độ Lockdown làm điều này: tắt nó cho Obsidian, sau đó khởi động lại Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Kho lưu trữ trên thiết bị này trống. Bạn muốn tải xuống {what} từ máy chủ?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Tệp này nằm ngoài kho lưu trữ của bạn, vì vậy Engram không đổi tên nó. Bạn hãy tự đổi tên thành {path} và nó sẽ đồng bộ hóa lại.",
 	"This file type isn't accepted by this server.":
 		"Loại tệp này không được chấp nhận bởi máy chủ này.",
 	"This note could not be processed and was skipped.":
@@ -712,6 +716,12 @@ const vi: Dict = {
 		'{count} lần thất bại. Xem "{command}" để biết chi tiết.',
 	"{count} files": "{count} tệp",
 	"{count} files already up to date": "{count} tệp đã được cập nhật",
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.":
+		"{count} tệp nằm ngoài kho lưu trữ của bạn, vì vậy Engram không đổi tên chúng. Xem Trung tâm đồng bộ hóa.",
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		"{count} tệp nằm ngoài kho lưu trữ của bạn, vì vậy chúng vẫn ở thiết bị này và không còn được đồng bộ hóa. Bạn có thể khôi phục chúng trong Trung tâm đồng bộ hóa.",
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		"{count} tệp không thể được lưu ở đây: thiết bị này đã có các tệp có cùng tên (chỉ khác nhau về chữ hoa/thường). Xem Trung tâm đồng bộ hóa.",
 	"{count} files not included in your plan": "{count} tệp không nằm trong gói của bạn",
 	"{count} files queued": "{count} tệp đang chờ xử lý",
 	"{count} ignored": "{count} bị bỏ qua",
@@ -726,6 +736,8 @@ const vi: Dict = {
 	"{formatted} per day": "{formatted} mỗi ngày",
 	"{label} ({count} queued)": "{label} ({count} đang chờ)",
 	"{n} of 5": "{n} trong 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} nằm ngoài kho lưu trữ của bạn, vì vậy nó vẫn ở trên thiết bị này và không còn đồng bộ hóa nữa. Bạn có thể khôi phục nó trong Trung tâm đồng bộ hóa.",
 	"▶ Watch on YouTube": "▶ Xem trên YouTube",
 	"⚙️ Advanced": "⚙️ Nâng cao",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Phát hiện: {label} ({formatted} tệp)",

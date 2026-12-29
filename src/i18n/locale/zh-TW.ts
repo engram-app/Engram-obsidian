@@ -162,6 +162,8 @@ const zhTW: Dict = {
 	"Engram URL": "Engram 位址",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} 可用。{link}。",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram 無法檢查此檔案在您磁碟上的位置，因此未移動或刪除它。",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		"Engram 發現 {count} 個檔案，這些檔案因為同步錯誤，從儲存庫外部被導入到 {folders} 資料夾，此問題已修正。",
 	"Engram is the backend that powers sync and semantic search.":
@@ -561,6 +563,8 @@ const zhTW: Dict = {
 		"此設備阻止了 Engram 同步所需的儲存空間。在 iPhone 和 iPad 上，安全鎖定模式會執行此操作：關閉安全鎖定模式，然後重新啟動 Obsidian。",
 	"This device's vault is empty. Download {what} from the server?":
 		"此裝置的儲存庫是空的。要從伺服器下載 {what} 嗎？",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"此檔案不在您的儲存庫內，因此 Engram 未重新命名它。請自行將其重新命名為 {path}，它將再次同步。",
 	"This file type isn't accepted by this server.": "此檔案類型本伺服器不支援。",
 	"This note could not be processed and was skipped.": "該筆記無法處理，已跳過。",
 	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
@@ -671,6 +675,12 @@ const zhTW: Dict = {
 	'{count} failed. Run "{command}" for details.': '{count} 次失敗。詳情請查看 "{command}"。',
 	"{count} files": "{count} 個檔案",
 	"{count} files already up to date": "{count} 檔案已是最新的",
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.":
+		"{count} 個檔案不在您的儲存庫內，因此 Engram 未重新命名它們。請查看同步中心。",
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		"{count} 個檔案不在您的儲存庫內，因此它們會保留在本機，不再同步。您可以在同步中心恢復它們。",
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		"{count} 個檔案無法放置在此處：此裝置已存在相同名稱的檔案（僅大小寫不同）。請參閱同步中心。",
 	"{count} files not included in your plan": "{count} 個檔案未包含在您的方案中",
 	"{count} files queued": "{count} 個檔案排隊中",
 	"{count} ignored": "已忽略 {count} 個",
@@ -685,6 +695,8 @@ const zhTW: Dict = {
 	"{formatted} per day": "{formatted} 每天",
 	"{label} ({count} queued)": "{label} (已排隊 {count} 項)",
 	"{n} of 5": "{n} / 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} 不在您的儲存庫內，因此它會保留在本裝置上，不再同步。您可以在同步中心恢復它。",
 	"▶ Watch on YouTube": "▶ 在 YouTube 觀看",
 	"⚙️ Advanced": "⚙️ 進階設定",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ 偵測到：{label} / ({formatted} 檔案)",

@@ -230,6 +230,8 @@ const es: Dict = {
 	"Engram URL": "URL de Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} está disponible. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram no pudo verificar dónde está este archivo en tu disco, por lo que no lo movió ni lo eliminó.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
 			one: "Engram encontró {count} archivo que fue importado desde fuera de tu bóveda a la carpeta {folders} debido a un error de sincronización, ahora corregido.",
@@ -684,6 +686,8 @@ const es: Dict = {
 		"Este dispositivo bloquea el almacenamiento que Engram necesita para sincronizar. En iPhone y iPad, el Modo de Bloqueo hace esto: desactívalo para Obsidian, luego reinicia Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"La bóveda de este dispositivo está vacía. ¿Descargar {what} del servidor?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Este archivo está fuera de tu bóveda, por lo que Engram no lo renombró. Renómbralo tú mismo a {path} y se sincronizará de nuevo.",
 	"This file type isn't accepted by this server.":
 		"Este tipo de archivo no es aceptado por este servidor.",
 	"This note could not be processed and was skipped.":
@@ -856,6 +860,23 @@ const es: Dict = {
 		many: "{count} archivos ya están actualizados",
 		other: "{count} archivos ya están actualizados",
 	},
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.": {
+		one: "{count} archivo está fuera de tu bóveda, así que Engram no lo renombró. Consulta el Centro de sincronización.",
+		many: "{count} archivos están fuera de tu bóveda, por lo que Engram no los renombró. Consulta el Centro de sincronización.",
+		other: "{count} archivos están fuera de tu bóveda, así que Engram no los renombró. Consulta el Centro de sincronización.",
+	},
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		{
+			one: "{count} archivo está fuera de tu bóveda, así que permanece en este dispositivo y ya no se sincroniza. Puedes restaurarlo en el Centro de sincronización.",
+			many: "{count} archivos están fuera de tu bóveda, así que permanecen en este dispositivo y ya no se sincronizan. Puedes restaurarlos en el Centro de sincronización.",
+			other: "{count} archivos están fuera de tu bóveda, así que permanecen en este dispositivo y ya no se sincronizan. Puedes restaurarlos en el Centro de sincronización.",
+		},
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		{
+			one: "Un archivo no se pudo colocar aquí: este dispositivo ya tiene un archivo con el mismo nombre (ignorando mayúsculas y minúsculas). Consulta el Centro de sincronización.",
+			many: "{count} archivos no se pudieron colocar aquí: este dispositivo ya tiene archivos con los mismos nombres, ignorando mayúsculas y minúsculas. Consulta el Centro de sincronización.",
+			other: "{count} archivos no se pudieron colocar aquí: este dispositivo ya tiene archivos con los mismos nombres (ignorando mayúsculas y minúsculas). Consulta el Centro de sincronización.",
+		},
 	"{count} files not included in your plan": {
 		one: "{count} archivo no incluido en tu plan",
 		many: "{count} archivos no incluidos en tu plan",
@@ -906,6 +927,8 @@ const es: Dict = {
 		other: "{label} ({count} en cola)",
 	},
 	"{n} of 5": "{n} de 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} está fuera de tu bóveda, por lo que permanece en este dispositivo y ya no se sincroniza. Puedes restaurarlo en el Centro de sincronización.",
 	"▶ Watch on YouTube": "▶ Ver en YouTube",
 	"⚙️ Advanced": "⚙️ Avanzado",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Detectado: {label} / ({formatted} archivos)",

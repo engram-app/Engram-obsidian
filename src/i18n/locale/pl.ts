@@ -248,6 +248,8 @@ const pl: Dict = {
 	"Engram URL": "Engram adres URL",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} jest dostępne. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram nie mógł sprawdzić, gdzie ten plik znajduje się na twoim dysku, więc nie mógł go przenieść ani usunąć.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
 			one: "Engram znalazł {count} plik, który został zaimportowany z zewnątrz do folderu {folders} przez błąd synchronizacji, teraz naprawiony.",
@@ -711,6 +713,8 @@ const pl: Dict = {
 		"To urządzenie blokuje dostęp do pamięci, której Engram potrzebuje do synchronizacji. Na iPhone i iPad, tryb Lockdown to robi: wyłącz go dla Obsidian, a następnie zrestartuj Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Sejf tego urządzenia jest pusty. Czy chcesz pobrać {what} z serwera?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Ten plik jest poza twoim sejfem, więc Engram go nie zmienił nazwy. Zmień nazwę na {path} samodzielnie, a zostanie ponownie zsynchronizowany.",
 	"This file type isn't accepted by this server.":
 		"Ten typ pliku nie jest akceptowany przez ten serwer.",
 	"This note could not be processed and was skipped.":
@@ -895,6 +899,26 @@ const pl: Dict = {
 		many: "{count} plików już zaktualizowanych",
 		other: "{count} plików już zsynchronizowanych",
 	},
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.": {
+		one: "{count} plik jest poza twoim sejfem, więc Engram nie zmienił jego nazwy. Zobacz Centrum synchronizacji.",
+		few: "{count} pliki są poza twoim sejfem, więc Engram nie zmienił ich nazwy. Zobacz Centrum synchronizacji.",
+		many: "{count} plików znajduje się poza twoim sejfem, więc Engram nie zmienił ich nazw. Zobacz Centrum synchronizacji.",
+		other: "{count} pliki są poza twoim sejfem, więc Engram nie zmienił ich nazwy. Zobacz Centrum synchronizacji.",
+	},
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		{
+			one: "{count} plik jest poza twoim sejfem, więc pozostaje na tym urządzeniu i nie jest już synchronizowany. Możesz go odzyskać w Centrum synchronizacji.",
+			few: "{count} pliki są poza twoim sejfem, więc pozostają na tym urządzeniu i nie są już synchronizowane. Możesz je odzyskać w Centrum synchronizacji.",
+			many: "{count} plików jest poza twoim sejfem, więc pozostają na tym urządzeniu i nie są już synchronizowane. Możesz je odzyskać w Centrum synchronizacji.",
+			other: "{count} pliki są poza twoim sejfem, więc pozostają na tym urządzeniu i nie są już synchronizowane. Możesz je odzyskać w Centrum synchronizacji.",
+		},
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		{
+			one: "Nie można umieścić tego pliku: urządzenie to już ma plik o tej samej nazwie (ignorując wielkość liter). Sprawdź Centrum synchronizacji.",
+			few: "{count} pliki nie mogły zostać umieszczone tutaj: to urządzenie już ma pliki o takich samych nazwach (z uwzględnieniem wielkości liter). Sprawdź Centrum synchronizacji.",
+			many: "{count} plików nie można było umieścić tutaj: to urządzenie już ma pliki o takich samych nazwach (różniące się tylko wielkością liter). Sprawdź Centrum synchronizacji.",
+			other: "{count} pliki nie mogły zostać umieszczone tutaj: to urządzenie już ma pliki o takich samych nazwach (z uwzględnieniem wielkości liter). Sprawdź Centrum synchronizacji.",
+		},
 	"{count} files not included in your plan": {
 		one: "{count} plik nie jest uwzględniony w twoim planie",
 		few: "{count} pliki nie wchodzą w zakres twojej subskrypcji",
@@ -959,6 +983,8 @@ const pl: Dict = {
 		other: "{label} ({count} w kolejce)",
 	},
 	"{n} of 5": "{n} z 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} znajduje się poza twoim sejfem, więc pozostaje na tym urządzeniu i nie jest już synchronizowany. Możesz go przywrócić w Centrum synchronizacji.",
 	"▶ Watch on YouTube": "▶ Obejrzyj na YouTube",
 	"⚙️ Advanced": "⚙️ Zaawansowane",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Wykryto: {label}/ ({formatted} plików)",
