@@ -540,6 +540,35 @@ for (const edited of [false, true]) {
 	});
 }
 
+test("a waiting note deleted while its file is being made does not come back", async () => {
+	const x = await stuckNote();
+	await x.d.connect(false);
+	x.server.create(`other${runs}`, "b.md", encodeUpdateFrame(genesisOf("# Other\n")));
+	await x.d.connect(true);
+	await tick(400);
+	await again(x.d);
+	const note = x.at("Notes/idea.md");
+	const { engine } = x.d;
+	const recheck = engine.recheckNameTaken;
+	engine.recheckNameTaken = async () => {}; // only the call below makes the file
+	x.d.rename("Notes/Idea.md", "Notes/First.md");
+	await tick(300);
+	const { projectedText } = engine.crdt;
+	engine.crdt.projectedText = async function (id: string) {
+		const text = await projectedText.call(this, id);
+		if (id === note.id && !note.deleted) {
+			x.server.remove(note, true);
+			await x.d.settled();
+		}
+		return text;
+	};
+	engine.recheckNameTaken = recheck;
+	await engine.recheckNameTaken();
+	expect(note.deleted).toBe(true);
+	expect(x.d.disk.has("Notes/idea.md")).toBe(false);
+	await x.d.end();
+});
+
 test("many names taken at once give one notice", async () => {
 	const x = await device({ "Notes/Idea.md": MINE });
 	__noticeCapture.notices.length = 0;

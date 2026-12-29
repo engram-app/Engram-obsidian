@@ -6552,8 +6552,17 @@ export class SyncEngine {
 		// that doesn't, and a missing method must read as "not synced" rather than
 		// throw.
 		if (typeof this.crdt.isSynced !== "function" || !this.crdt.isSynced(noteId)) return;
-		if (this.app.vault.getAbstractFileByPath(normalizePath(path))) return;
+		await this.makeFromDoc(path, noteId);
+	}
+
+	/** Make the note's missing file from its doc, which holds the server's state. Not
+	 *  when the note was deleted or moved, or the vault switched, during the read. */
+	private async makeFromDoc(path: string, noteId: string): Promise<void> {
+		if (!this.crdt || this.app.vault.getAbstractFileByPath(normalizePath(path))) return;
+		const switched = this.vaultFence();
+		const gone = this.goneSinceNow(noteId);
 		const text = await this.crdt.projectedText(noteId);
+		if (switched() || gone()) return;
 		const canonical = this.noteIdMap?.pathForId(noteId) ?? null;
 		if (canonical !== null && normalizePath(canonical) !== normalizePath(path)) {
 			rlog().info(
@@ -13567,13 +13576,7 @@ export class SyncEngine {
 		if (!(await this.crdt.applyRemoteUpdate(id, fromB64(state.b64), state.gen))) return;
 		if (switched()) return;
 		this.crdt.markSynced(id);
-		const normalized = normalizePath(path);
-		if (this.app.vault.getAbstractFileByPath(normalized)) return;
-		const text = await this.crdt.projectedText(id);
-		if (switched()) return;
-		const canonical = this.noteIdMap?.pathForId(id) ?? null;
-		if (canonical !== null && normalizePath(canonical) !== normalized) return;
-		await this.flushFromCrdt(path, text, undefined, id);
+		await this.makeFromDoc(path, id);
 	}
 
 	/** Server-side clearing event for `parkNameTaken`: re-send every parked
