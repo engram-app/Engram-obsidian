@@ -589,6 +589,91 @@ describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 			expect(h.server.created.size).toBe(5);
 		});
 
+		/** 5 waiting notes and a first count request that stays open until
+		 *  `answer`; later requests reply at once. */
+		const asking = async () => {
+			let answer: (v: unknown) => void = () => {};
+			let asks = 0;
+			const h = await capped(() =>
+				++asks > 1
+					? Promise.resolve(usage(0, 100))
+					: new Promise((r) => {
+							answer = r;
+						}),
+			);
+			h.gate.reset();
+			h.server.raiseCap(100);
+			return { ...h, answer: () => answer(usage(0, 100)) };
+		};
+		type Asking = Awaited<ReturnType<typeof asking>>;
+		const bulkPushes: [string, (h: Asking) => Promise<unknown>][] = [
+			["the sweep", (h) => h.engine.selfHealSweep()],
+			["the modified-files push", (h) => h.engine.pushModifiedFiles()],
+			["push all", (h) => h.engine.pushAll()],
+		];
+
+		for (const [name, start] of bulkPushes) {
+			test(`a vault switch while the count is asked stops ${name}`, async () => {
+				const h = await asking();
+				const run = start(h);
+				await new Promise((r) => setTimeout(r, 20));
+				h.engine.setSyncBlocked(true, "vault_switch");
+				await h.engine.resetForVaultChange();
+				h.answer();
+				await run;
+				expect(h.server.state.createCalls).toBe(0);
+			});
+
+			test(`sign-out while the count is asked stops ${name}`, async () => {
+				const h = await asking();
+				const run = start(h);
+				await new Promise((r) => setTimeout(r, 20));
+				h.engine.setSyncBlocked(true, "signed_out");
+				h.answer();
+				await run;
+				expect(h.server.state.createCalls).toBe(0);
+			});
+		}
+
+		test("a pull that starts while the count is asked stops the sweep", async () => {
+			const h = await asking();
+			const run = h.engine.selfHealSweep();
+			await new Promise((r) => setTimeout(r, 20));
+			(h.engine as unknown as { pulling: boolean }).pulling = true;
+			h.answer();
+			await run;
+			expect(h.server.state.createCalls).toBe(0);
+		});
+
+		// 200 is a reply without `usage` (`getBillingUsage` marks it so).
+		for (const status of [500, 403, 200]) {
+			test(`a count that keeps failing on the server (${status}) falls back to the clock`, async () => {
+				const h = await capped(async () => {
+					throw Object.assign(new Error("x"), { status });
+				});
+				await h.engine.pushModifiedFiles();
+				h.server.raiseCap(100);
+				h.clock.now += NOTES_CAP_HOLD_MS;
+				await h.engine.selfHealSweep();
+				expect(h.server.created.size).toBe(5);
+			});
+		}
+
+		for (const status of [401, 429]) {
+			test(`a count answered ${status} keeps a running hold`, async () => {
+				let failing = false;
+				const h = await capped(async () => {
+					if (failing) throw Object.assign(new Error("x"), { status });
+					return usage(2, 2);
+				});
+				await h.engine.pushModifiedFiles();
+				failing = true;
+				h.clock.now += DAY;
+				await h.engine.selfHealSweep();
+				expect(h.server.state.createCalls).toBe(0);
+			});
+		}
+
 		test("an answer from before a vault or account switch is ignored", async () => {
 			let answer: (v: unknown) => void = () => {};
 			const gate = new NotesCapGate(() => 0);

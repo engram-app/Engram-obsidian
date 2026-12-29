@@ -2679,6 +2679,15 @@ export class SyncEngine {
 		);
 	}
 
+	/** Ask about room. False when the vault or the sync gate changed while the
+	 *  server was asked: the caller's push must not go on. Call only when
+	 *  `notesRoomUnknown()`, so a push with nothing to ask never yields. */
+	private async askNotesRoom(): Promise<boolean> {
+		const switched = this.vaultFence();
+		await this.checkNotesRoom();
+		return !switched() && !this.syncBlocked;
+	}
+
 	/** Before a bulk push while new notes wait: learn whether they fit from the
 	 *  server's count, not by uploading one to see it refused. Must run before
 	 *  the file list is made: `pushCandidates` leaves out what the gate holds. */
@@ -2689,6 +2698,9 @@ export class SyncEngine {
 			} catch (e) {
 				if (isHttpStatus(e, 404)) return "unknown";
 				rlog().warn("push", `note count check failed: ${errMsg(e)}`);
+				// The server answered, but not with a count: the clock decides.
+				const status = statusOf(e);
+				if (status && status !== 401 && status !== 429) return "unknown";
 				throw e;
 			}
 		});
@@ -20269,7 +20281,9 @@ export class SyncEngine {
 		const idle = { ran: false, candidates: 0, pushed: 0, failed: 0 };
 		if (this.selfHealBlocked()) return idle;
 		await this.redeliverUnackedDocs();
-		if (this.notesRoomUnknown()) await this.checkNotesRoom();
+		// A pull may have started during the wait, too.
+		if (this.notesRoomUnknown() && (!(await this.askNotesRoom()) || this.selfHealBlocked()))
+			return idle;
 		const startedAt = this.time.now();
 		const candidates = this.pushCandidates(this.selfHealSince);
 		if (candidates.length === 0) {
@@ -20316,7 +20330,8 @@ export class SyncEngine {
 		const sinceMs = since ? new Date(since).getTime() : 0;
 		let pushed = 0;
 
-		if (this.notesRoomUnknown()) await this.checkNotesRoom();
+		if (this.notesRoomUnknown() && !(await this.askNotesRoom()))
+			return { pushed: 0, failed: 0 };
 		const toSync = this.pushCandidates(sinceMs);
 		devLog().log("push", `pushModifiedFiles: ${toSync.length} files modified since ${since}`);
 		// warn, not info: client `info` never reaches Loki. A bulk sweep firing
@@ -20715,8 +20730,9 @@ export class SyncEngine {
 		// warn, not info — see PushModified above (sweep entry is the loop tell).
 		rlog().warn("push", `PushAll started — ${total} files`);
 
+		// Before the progress UI starts, so stopping here leaves none behind.
+		if (this.notesRoomUnknown() && !(await this.askNotesRoom())) return 0;
 		this.emitPushing(0, total, 0);
-		if (this.notesRoomUnknown()) await this.checkNotesRoom();
 
 		// Only worth a round trip if this sweep actually carries attachments —
 		// a notes-only vault should not pay a whole-vault manifest fetch for a

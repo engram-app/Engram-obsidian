@@ -724,7 +724,10 @@ export class EngramApi {
 		const resp = await this.request("GET", "/billing/usage");
 		const body = resp.json as Partial<BillingUsage> | undefined;
 		if (!body || typeof body.usage !== "object" || body.usage === null) {
-			throw new Error("Malformed /billing/usage response: missing usage");
+			// `status`: the server did answer (`checkNotesRoom` reads it).
+			throw Object.assign(new Error("Malformed /billing/usage response: missing usage"), {
+				status: resp.status,
+			});
 		}
 		return { tier: String(body.tier ?? "free"), usage: body.usage };
 	}
