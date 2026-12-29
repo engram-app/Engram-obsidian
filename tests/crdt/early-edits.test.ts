@@ -215,6 +215,17 @@ test("a copy that failed takes their newer value, and never one in place of ours
 	expect([note, copy].join()).toContain("status: mine");
 });
 
+test("theirs ends as a line kept word for word: the copy keeps ours", () => {
+	const { doc, other, save, receive, texts } = apart([1, 2]);
+	save(doc, "count: 1", "title: mine");
+	save(other, "count: 1", "title: Foo");
+	other.getMap("frontmatter_raw").set("title", "title: Foo: Bar\n");
+	receive();
+	const { note, copy } = texts();
+	expect(note).toContain("title: Foo: Bar");
+	expect(copy).toContain("title: mine");
+});
+
 test("until the copy is written it is asked for again, whatever comes in", () => {
 	const { doc, other, early, save, receive, texts } = apart([2, 1]);
 	save(doc, "count: 1", "status: mine");

@@ -303,10 +303,11 @@ export class EarlyEdits {
 		if (edit.lost || clash || lost.size > 0 || (!edit.propertiesOnly && bodiesMixed())) {
 			edit.lost = lost;
 			// `mine` then has whatever lost: the note itself shows what won.
-			// Where it shows neither value, ours is the one that nobody took out.
+			// Where it does not show ours, the copy is the only place left for it.
 			const [ourSide, inNote] = [shownProperties(mine), shownProperties(now)];
 			for (const [key, value] of lost)
-				if (!ourSide.has(key) || inNote.has(key)) showProperty(mine, key, value);
+				if (!ourSide.has(key) || sameShown(inNote.get(key), ourSide.get(key)))
+					showProperty(mine, key, value);
 			return mine;
 		}
 		// More may come in another part: it is checked on top of this one.
