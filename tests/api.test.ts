@@ -908,6 +908,26 @@ describe("EngramApi", () => {
 			const api = new EngramApi("https://engram.example.com", "k");
 			await expect(api.getBillingUsage()).rejects.toMatchObject({ status: 200 });
 		});
+
+		// engram#3448: the full-account check needs the note count alone.
+		test("asks for the notes alone when told to, and for everything by default", async () => {
+			const notes = { used: 2, limit: 2 };
+			mockRequestUrl.mockResolvedValue({
+				status: 200,
+				json: { tier: "free", usage: { notes } },
+			} as any);
+			const api = new EngramApi("https://engram.example.com", "k");
+
+			await expect(api.getBillingUsage("notes")).resolves.toEqual({
+				tier: "free",
+				usage: { notes },
+			});
+			await api.getBillingUsage();
+
+			const urls = mockRequestUrl.mock.calls.map((c) => (c[0] as any).url as string);
+			expect(urls[0]).toEndWith("/billing/usage?fields=notes");
+			expect(urls[1]).toEndWith("/billing/usage");
+		});
 	});
 
 	describe("setLocale", () => {

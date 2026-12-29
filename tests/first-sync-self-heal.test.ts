@@ -552,6 +552,28 @@ describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 			expect(h.getBillingUsage).toHaveBeenCalledTimes(1);
 		});
 
+		test("the check asks for the note count alone", async () => {
+			const h = await capped(async () => usage(2, 2));
+			await h.engine.selfHealSweep();
+			expect(h.getBillingUsage).toHaveBeenCalledWith("notes");
+		});
+
+		// A server older than `?fields=notes` ignores it and sends everything.
+		test("an old server's full answer holds a full account too", async () => {
+			const h = await capped(async () => ({
+				tier: "free",
+				usage: {
+					notes: { used: 2, limit: 2 },
+					vaults: { used: 1, limit: 1 },
+					attachment_bytes: { used: 0, limit: 100 },
+					floor_notes: 0,
+				},
+			}));
+			await h.engine.pushModifiedFiles();
+			expect(h.server.state.createCalls).toBe(0);
+			expect(h.gate.isCapClosed()).toBe(true);
+		});
+
 		test("a restart while full sends nothing", async () => {
 			const h = await capped(async () => usage(2, 2));
 			await h.engine.pushModifiedFiles();
