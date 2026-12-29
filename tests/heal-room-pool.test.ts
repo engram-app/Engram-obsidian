@@ -167,6 +167,23 @@ function harness(
 	return { engine, rooms, time, settle, deliverTrailing };
 }
 
+/** The `heal_room_fallback` lines `engine` itself ships from here on. `rlog()`
+ *  is one per process, so an engine an earlier test file left behind can report
+ *  into the same window; only calls made inside this engine's flush count. */
+function fallbackReports(engine: SyncEngine) {
+	const anomaly = spyOn(rlog(), "anomaly");
+	const flush = engine.flushHealRoomCounts.bind(engine);
+	const calls: (typeof anomaly.mock.calls)[number][] = [];
+	engine.flushHealRoomCounts = () => {
+		const from = anomaly.mock.calls.length;
+		flush();
+		calls.push(...anomaly.mock.calls.slice(from).filter((c) => c[1] === "heal_room_fallback"));
+	};
+	const total = (key: string) =>
+		calls.reduce((n, c) => n + Number((c[2] as Record<string, number>)[key] ?? 0), 0);
+	return { calls, total, restore: () => anomaly.mockRestore() };
+}
+
 /** Most room starts in any 60 s window. */
 function maxPerMinute(startedAt: number[]): number {
 	let best = 0;
@@ -295,20 +312,18 @@ describe("idle heal rooms are pooled (Engram#2242)", () => {
 	});
 
 	test("the fallback reasons ship as counts-only anomalies, not a line per note", async () => {
-		const anomaly = spyOn(rlog(), "anomaly");
 		const { engine, rooms, settle } = harness();
+		const reports = fallbackReports(engine);
 		engine.setCrdtPorts({ docState: mock().mockRejectedValue(new Error("timeout")) });
 
 		for (let i = 0; i < 10; i++) await coldConverge(engine, i);
 		await settle(() => converged(engine) === 10 && rooms.open.size === 0);
 
-		const calls = anomaly.mock.calls.filter((c) => c[1] === "heal_room_fallback");
-		anomaly.mockRestore();
+		reports.restore();
+		const { calls, total } = reports;
 		// Counts-only, one line per pool drain, never one per note.
 		expect(calls.length).toBeGreaterThan(0);
 		expect(calls.length).toBeLessThan(10);
-		const total = (key: string) =>
-			calls.reduce((n, c) => n + Number((c[2] as Record<string, number>)[key] ?? 0), 0);
 		// Two timeouts, then the latch: the other eight never ask.
 		expect(total("doc_state_failed")).toBe(2);
 		expect(total("doc_state_latched")).toBe(8);
@@ -470,16 +485,24 @@ describe("idle heal rooms: the start budget and the lost-reply paths (Engram#224
 		expect((engine as any).idleHealRooms.active).toBe(0);
 	});
 
-	/** The `heal_room_fallback` counts shipped while `run` ran. */
+	/** The `heal_room_fallback` counts `engine` shipped while `run` ran. */
 	async function counted(engine: SyncEngine, run: () => Promise<unknown>) {
-		const anomaly = spyOn(rlog(), "anomaly");
+		const reports = fallbackReports(engine);
 		await run();
 		engine.flushHealRoomCounts();
-		const calls = anomaly.mock.calls.filter((c) => c[1] === "heal_room_fallback");
-		anomaly.mockRestore();
-		return (key: string) =>
-			calls.reduce((n, c) => n + Number((c[2] as Record<string, number>)[key] ?? 0), 0);
+		reports.restore();
+		return reports.total;
 	}
+
+	test("another engine's report in the same window is not counted", async () => {
+		const { engine } = harness();
+		const other = harness({ dropStep2: () => true }).engine;
+		const total = await counted(engine, async () => {
+			(other as any).socketConverge(path(0), id(0), "redeliver");
+			other.flushHealRoomCounts();
+		});
+		expect(total("redeliver")).toBe(0);
+	});
 
 	test("a cause asked while the room is held is counted as itself", async () => {
 		const { engine, rooms, time, settle } = harness({
@@ -508,8 +531,8 @@ describe("idle heal rooms: the start budget and the lost-reply paths (Engram#224
 	});
 
 	test("reason counts are rooms OPENED, not requests, and ship before the pool drains", async () => {
-		const anomaly = spyOn(rlog(), "anomaly");
 		const { engine, settle } = harness({ dropStep2: () => true });
+		const reports = fallbackReports(engine);
 		engine.setCrdtPorts({ docState: mock().mockRejectedValue(new Error("timeout")) });
 		for (let i = 0; i < 3; i++) await coldConverge(engine, i);
 		// Coalesced repeats of a waiting or open note are not new rooms.
@@ -517,10 +540,8 @@ describe("idle heal rooms: the start budget and the lost-reply paths (Engram#224
 		await settle(() => false, 1_000, 10);
 
 		engine.flushHealRoomCounts(); // what main.ts does when the app is hidden
-		const calls = anomaly.mock.calls.filter((c) => c[1] === "heal_room_fallback");
-		anomaly.mockRestore();
-		const total = (key: string) =>
-			calls.reduce((n, c) => n + Number((c[2] as Record<string, number>)[key] ?? 0), 0);
+		reports.restore();
+		const { total } = reports;
 		expect(total("doc_state_failed") + total("doc_state_latched")).toBeGreaterThanOrEqual(3);
 		expect(total("gap")).toBe(0);
 	});
