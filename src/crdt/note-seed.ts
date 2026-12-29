@@ -142,6 +142,9 @@ export function applyFrontmatterInto(
 		for (const k of Object.keys(current)) {
 			if (!(k in values) && shown.has(k)) map.delete(k);
 		}
+		// Not one still in the order: that line is all the doc has of it. As on the
+		// server and the web, or the old line hides a value set later.
+		for (const k of shown) if (!order.includes(k) && rawMap.has(k)) rawMap.delete(k);
 		// Guarded like the map upsert above, and for the same reason: a CRDT
 		// records ops, not intentions. An unconditional delete+insert of an
 		// IDENTICAL order list writes no visible change but still mints ops under
@@ -196,7 +199,9 @@ function applyReadableInto(
 			if (map.get(key) !== value) map.set(key, value);
 			if (raws.has(key)) raws.delete(key);
 		}
-		for (const key of edit.gone) if (shown.includes(key) && map.has(key)) map.delete(key);
+		for (const key of edit.gone)
+			for (const held of [map, raws])
+				if (shown.includes(key) && held.has(key)) held.delete(key);
 		for (let i = shown.length - 1; i >= 0; i--) if (edit.gone.has(shown[i]!)) arr.delete(i, 1);
 		const now = arr.toArray();
 		edit.place(shown).forEach((key, i) => {
