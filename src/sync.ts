@@ -2024,6 +2024,10 @@ export class SyncEngine {
 			if (this.isLocallyDeleted(note.id)) continue;
 			const localPath = this.noteIdMap.pathForId(note.id);
 			if (localPath === note.path) continue; // already correct — nothing to do
+			// Renamed here onto a name another note just left, and not confirmed yet:
+			// the list has that name as the other note's, so the rule below does not
+			// see the rename, and the user's file was renamed back (#900).
+			if (this.renamedHere(note.id, note.path) !== null) continue;
 			if (localPath !== null && !manifestPaths.has(localPath)) {
 				// The id maps to a path the server does NOT list. That's an
 				// in-flight rename (or a local-only note) whose new path this
@@ -9904,9 +9908,24 @@ export class SyncEngine {
 				this.renameSentFolderCreates(e.oldPath, e.folder.path);
 			}
 		}
-		for (const e of batch) {
-			if (!(e.file instanceof TFolder)) await this.handleRenameNow(e.file, e.oldPath);
-		}
+		await this.renameFiles(batch.filter((e) => !(e.file instanceof TFolder)));
+	}
+
+	/** Renames of single files, in event order. A note's id, base and row move with
+	 *  the call itself, before any push: a file whose rename waited for the push of
+	 *  another had no id at its new path, and a push of it made a second note, with
+	 *  the newest typing in it (#900). `pushSlots` bounds the pushes. An attachment
+	 *  sends its move first, unbounded, so those go one by one. */
+	private async renameFiles(renames: { file: TAbstractFile; oldPath: string }[]): Promise<void> {
+		const isAttachment = (e: { file: TAbstractFile }) => this.isBinaryPath(e.file.path);
+		const notes = renames
+			.filter((e) => !isAttachment(e))
+			.map((e) => this.handleRenameNow(e.file, e.oldPath));
+		const attachments = async () => {
+			for (const e of renames.filter(isAttachment))
+				await this.handleRenameNow(e.file, e.oldPath);
+		};
+		await Promise.all([...notes, attachments()]);
 	}
 
 	/** One `folder_op` for a local folder rename or move. False = not sent: the
@@ -10065,10 +10084,12 @@ export class SyncEngine {
 		}
 		const moved = this.descendantMoves(from, to);
 		this.rekeyMoved(moved.map(([o, n]): [string, string] => [n, o]));
-		for (const [o, n] of moved) {
-			const file = this.app.vault.getAbstractFileByPath(n);
-			if (file) await this.handleRenameNow(file, o);
-		}
+		await this.renameFiles(
+			moved.flatMap(([oldPath, n]) => {
+				const file = this.app.vault.getAbstractFileByPath(n);
+				return file ? [{ file, oldPath }] : [];
+			}),
+		);
 		this.onFolderOpLeft(to, false);
 	}
 
@@ -11055,7 +11076,42 @@ export class SyncEngine {
 			this.kickGateReplay();
 			return;
 		}
+		if (!(file instanceof TFile) || this.isBinaryFile(file))
+			return this.renameAndPush(file, oldPath, null);
+		// The server refuses a name until the note that has it is moved away, so this
+		// file is sent after the rename that freed its name (#900).
+		const from = normalizePath(oldPath);
+		const ahead = this.leaving.get(normalizePath(file.path)) ?? null;
+		if (ahead) this.waitsForName.set(file, ahead);
+		const run = this.renameAndPush(file, oldPath, ahead);
+		this.leaving.set(from, run);
+		try {
+			await run;
+		} finally {
+			if (this.leaving.get(from) === run) this.leaving.delete(from);
+			if (ahead && this.waitsForName.get(file) === ahead) this.waitsForName.delete(file);
+		}
+	}
+
+	/** Per path, the rename of the note that left it, until that is sent. */
+	private readonly leaving = this.track(["vault", "destroy"], new Map<string, Promise<void>>());
+	/** Files at such a path. Only their own rename sends them, once it is free. */
+	private readonly waitsForName = new WeakMap<TAbstractFile, Promise<void>>();
+
+	/** The bookkeeping of a rename at once, then its push, after `ahead`. */
+	private async renameAndPush(
+		file: TAbstractFile & { path: string },
+		oldPath: string,
+		ahead: Promise<void> | null,
+	): Promise<void> {
+		const switched = this.vaultFence();
 		const needsPush = await this.renameSyncedPath(oldPath, file.path);
+		if (ahead) {
+			await ahead.catch(() => {});
+			if (this.waitsForName.get(file) === ahead) this.waitsForName.delete(file);
+			if (switched()) return;
+		}
+		if (!(file instanceof TFile)) return;
 
 		// Push new path if it isn't ignored (and the server did not already move it)
 		if (needsPush && !this.holdsBackUpload(file)) {
@@ -11903,6 +11959,7 @@ export class SyncEngine {
 	): Promise<boolean> {
 		if (this.holdsBeside(file)) return false;
 		if (this.pushing.has(file.path)) return false;
+		if (this.waitsForName.has(file)) return false; // its rename sends it
 		// "Upload all" replaces the version its listing showed, not one written since.
 		const listedHash = force
 			? serverAttachmentHashes?.get(normalizePath(file.path))
