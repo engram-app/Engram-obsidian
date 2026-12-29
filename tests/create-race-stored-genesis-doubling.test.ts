@@ -24,7 +24,9 @@
  *
  * The server and the bystander hold the body once; this device holds it twice.
  */
+
 import { expect, mock, test } from "bun:test";
+import { times } from "./helpers/times";
 import "fake-indexeddb/auto";
 import * as decoding from "lib0/decoding";
 import { TFile } from "obsidian";
@@ -45,7 +47,6 @@ const API_BODY = `# Raced\n\n${MARKER}\n`;
 const PLUGIN_BODY = "# Raced\n\nplugin-content-f10a417a442a\n";
 
 const textOf = (doc: Y.Doc) => doc.getText("content").toString();
-const count = (s: string) => s.split(MARKER).length - 1;
 
 /** A `messageSync` update frame -> its raw Yjs update (inverse of encodeUpdateFrame). */
 function frameUpdate(b64: string): Uint8Array {
@@ -199,9 +200,12 @@ test("create race: a create racing a discovery write routes as server-known and 
 	await new Promise((r) => setTimeout(r, 20));
 
 	// The server never doubled: the race is local to this device.
-	expect(count(textOf(server))).toBe(1);
+	expect(times(textOf(server), MARKER)).toBe(1);
 	const local = textOf(await mgr.getDoc(SERVER_ID));
-	expect({ doc: count(local), disk: count(disk.get(PATH) ?? "") }).toEqual({ doc: 1, disk: 1 });
+	expect({ doc: times(local, MARKER), disk: times(disk.get(PATH) ?? "", MARKER) }).toEqual({
+		doc: 1,
+		disk: 1,
+	});
 	// The text the user's create wrote is kept in one copy (#813); nothing renamed.
 	const others = [...disk].filter(([p]) => p !== PATH);
 	expect(others.map(([, text]) => text)).toEqual([PLUGIN_BODY]);

@@ -15,7 +15,9 @@
  * them and the text appears twice; the union is flushed to disk, so the next
  * round doubles the doubled body.
  */
+
 import { expect, mock, test } from "bun:test";
+import { times } from "../helpers/times";
 import "fake-indexeddb/auto";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
@@ -31,7 +33,6 @@ const BODY = "# Title\n\nsome body text that must appear exactly once\n";
 const MARKER = "some body text that must appear exactly once";
 
 const textOf = (doc: Y.Doc) => doc.getText(CONTENT_KEY).toString();
-const count = (s: string) => s.split(MARKER).length - 1;
 
 function docWithHistory(content: string): Y.Doc {
 	const doc = new Y.Doc();
@@ -56,7 +57,7 @@ function genesisUpdateFor(content: string): Uint8Array {
 test("two independent lineages carrying the same text union to DOUBLED text", () => {
 	const local = docWithHistory(BODY);
 	Y.applyUpdate(local, genesisUpdateFor(BODY));
-	expect(count(textOf(local))).toBe(2);
+	expect(times(textOf(local), MARKER)).toBe(2);
 });
 
 test("the doubling compounds once the union is flushed back to disk", () => {
@@ -65,7 +66,7 @@ test("the doubling compounds once the union is flushed back to disk", () => {
 		Y.applyUpdate(doc, genesisUpdateFor(textOf(doc)));
 		doc = docWithHistory(textOf(doc)); // disk rewritten from the merged doc
 	}
-	expect(count(textOf(doc))).toBe(8); // 2^3 — extrapolates to the observed 2^7
+	expect(times(textOf(doc), MARKER)).toBe(8); // 2^3 — extrapolates to the observed 2^7
 });
 
 // --- The gate itself ---------------------------------------------------------
