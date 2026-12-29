@@ -42,6 +42,10 @@ function rebuildPrior(s: any, cache: Map<string, FileMeta>, id: string, now: str
 		.filter((path) => path !== now);
 }
 
+function uncache(cache: Map<string, FileMeta>, id: string | undefined): void {
+	for (const [path, meta] of [...cache]) if (meta.note_id === id) cache.delete(path);
+}
+
 test("looking up one id agrees with a whole-vault rebuild after any operations", () => {
 	const paths = ["a.md", "b.md", "c.md", "d/e.md", "d/f.md"];
 	const ids = ["1", "2", "3", "4"];
@@ -92,7 +96,15 @@ test("looking up one id agrees with a whole-vault rebuild after any operations",
 					cache.set(p, { note_id: id });
 				},
 				rename: () => s.rename(p, q),
-				delete: () => s.delete(p),
+				delete: () => {
+					// The note is gone, so is every path the cache had for it (#686).
+					const at = (s as any).resolvePath(p) as string;
+					const { overlay, map } = s as any;
+					const gone =
+						(overlay.get(at) ?? map.get(at))?.note_id ?? s.getMeta(at)?.note_id;
+					s.delete(p);
+					uncache(cache, gone);
+				},
 				forget: () => {
 					s.forget(p);
 					cache.delete(p);
@@ -100,8 +112,11 @@ test("looking up one id agrees with a whole-vault rebuild after any operations",
 				remoteDelete: () => {
 					const { overlay, pendingUpload } = s as any;
 					const mine = overlay.get(p)?.note_id;
+					const here = s.pathForId(id) === p;
 					s.forgetRemoteDelete(p, id);
-					if (!(mine && mine !== id && pendingUpload.has(mine))) cache.delete(p);
+					if (mine && mine !== id && pendingUpload.has(mine)) return;
+					if (here) uncache(cache, id);
+					cache.delete(p);
 				},
 				mint: () => void s.getOrMint(p),
 				hold: () => {
@@ -195,4 +210,56 @@ test("claims, renames and lookups never walk the vault once per note", () => {
 		expect(store.pathForId(`id-${i}`)).toBe(`new/${i}.md`);
 	}
 	expect(walks).toBeLessThanOrEqual(1); // the published index, built once
+});
+
+test("an old name is judged by a few file lookups, not by a walk", () => {
+	const store = new SyncStore(new Y.Doc().getMap<FileMeta>("m"));
+	const files = new Set<string>();
+	for (let i = 0; i < 500; i++) {
+		store.seed(`old/${i}.md`, { note_id: `id-${i}` });
+		files.add(`old/${i}.md`);
+	}
+	let asked = 0;
+	store.fileAt = (path) => {
+		asked++;
+		return files.has(path) ? 1 : 0;
+	};
+	expect(store.entries().length).toBe(500);
+	expect(asked).toBe(0); // no note moved: nothing to ask
+	for (let i = 0; i < 500; i++) store.set(`new/${i}.md`, { note_id: `id-${i}` });
+	store.commit();
+	asked = 0;
+	// The files have yet to follow: the old names still say whose they are.
+	for (let i = 0; i < 500; i++) expect(store.get(`old/${i}.md`)).toBe(`id-${i}`);
+	for (let i = 0; i < 500; i++) files.add(`new/${i}.md`);
+	for (let i = 0; i < 500; i++) expect(store.get(`old/${i}.md`)).toBeNull();
+	expect(store.entries().length).toBe(500);
+	expect(asked).toBeLessThanOrEqual(2500);
+});
+
+test("a chain of moves: a name is free only when the file there is its own", () => {
+	const store = new SyncStore(new Y.Doc().getMap<FileMeta>("m"));
+	const files = new Set(["a.md", "b.md"]);
+	store.fileAt = (path) => (files.has(path) ? 1 : 0);
+	store.seed("a.md", { note_id: "1" });
+	store.seed("b.md", { note_id: "2" });
+	store.set("c.md", { note_id: "2" });
+	store.set("b.md", { note_id: "1" });
+	store.commit();
+	expect(store.get("a.md")).toBe("1"); // the file at b.md is still note 2's
+	files.add("c.md");
+	files.delete("a.md");
+	expect(store.get("a.md")).toBeNull();
+});
+
+test("a remote delete drops the note's old names too", () => {
+	const store = new SyncStore(new Y.Doc().getMap<FileMeta>("m"));
+	const files = new Set(["c.md"]);
+	store.fileAt = (path) => (files.has(path) ? 2 : 0);
+	store.seed("a.md", { note_id: "1" });
+	store.set("c.md", { note_id: "1" });
+	store.commit();
+	store.forgetRemoteDelete("c.md", "1");
+	files.delete("c.md");
+	expect(store.get("a.md")).toBeNull();
 });

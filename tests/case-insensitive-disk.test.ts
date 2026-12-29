@@ -10,6 +10,7 @@ import { __noticeCapture } from "./__mocks__/obsidian";
 import { onCaseInsensitiveDisk } from "./helpers/case-insensitive-disk";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { genesisOf, tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
 
 const MINE = "# Idea\n\nThe text that was here first.\n";
 const TWIN = "# idea\n\nAnother note.\n";
@@ -457,13 +458,15 @@ test("many names taken at once give one notice", async () => {
 		x.server.create(`many${i}`, `notes/n${i}.md`, encodeUpdateFrame(genesisOf(`${TWIN}${i}`)));
 	await tick(400);
 	await again(x.d);
+	await waitFor(() => x.d.engine.issues.all().length === 40, "40 stuck notes", 10_000);
+	await waitFor(() => __noticeCapture.notices.length > 0, "the notice", 10_000);
+	// Past the notice's delay once more: a second one would show by now.
 	await tick(1_700);
-	expect(x.d.engine.issues.all()).toHaveLength(40);
 	expect(__noticeCapture.notices.map((n) => n.message)).toEqual([
 		expect.stringContaining("40 files"),
 	]);
 	await x.d.end();
-});
+}, 30_000);
 
 test("the folder of a stuck note is renamed, here or elsewhere: it stays one note", async () => {
 	for (const here of [true, false]) {

@@ -1455,6 +1455,11 @@ export class SyncEngine {
 		// the shared index is what the server derives rows from and what peers
 		// read their maps from (see SyncStore.holdsCommit).
 		map?.setCommitHold?.((p) => this.folderOps.touches(p));
+		map?.setFileCheck?.((p) => {
+			const at = normalizePath(p);
+			if (!this.app.vault.getFileByPath?.(at)) return 0;
+			return this.syncState.has(at) ? 2 : 1;
+		});
 		// Follow identity with the bytes. The store reports a claim MOVING; this
 		// engine owns the vault, so it performs the corresponding file move.
 		map?.setReplaceHandler?.((path, holder) => {
@@ -4786,6 +4791,26 @@ export class SyncEngine {
 	private isOldCopy(file: TFile, noteId: string): boolean {
 		const next = normalizePath(this.noteIdMap?.pathForId(noteId) ?? file.path);
 		return next !== normalizePath(file.path) && !!this.app.vault.getFileByPath(next);
+	}
+
+	/** The note each file was last refused for: one report, not one per save. */
+	private readonly oldCopyReported = new WeakMap<TFile, string>();
+
+	/** A file that is taken for a note's old copy stays on this device only. If it
+	 *  is a note of its own, that is the only sign of it (#686). The anomaly ships
+	 *  with diagnostics off too, but may name no file; the warning says which. */
+	private reportOldCopy(file: TFile, noteId: string): void {
+		if (this.oldCopyReported.get(file) === noteId) return;
+		this.oldCopyReported.set(file, noteId);
+		const at = this.noteIdMap?.pathForId(noteId) ?? file.path;
+		rlog().warn(
+			"push",
+			`Not pushed, the note has moved on: ${noteRef(file.path)} -> ${noteRef(at)} | id=${noteId}`,
+		);
+		rlog().anomaly("push", "old_copy_not_pushed", {
+			synced_here: this.syncState.has(normalizePath(file.path)),
+			map_agrees: this.noteIdMap?.get(at) === noteId,
+		});
 	}
 
 	/** THE question about a file that is not at its baseline: does the doc or a
@@ -10624,6 +10649,8 @@ export class SyncEngine {
 			// Ids decide when both are known: the SAME note at both names is
 			// not a clash with itself (it is deduped as a stuck move).
 			if (mine !== null && theirs !== null) return mine !== theirs;
+			// Nor is the file it left at the old name, which the map gives no id.
+			if (theirs !== null && ids?.priorPathsForId?.(theirs).includes(o)) return false;
 			return !!this.app.vault.getFileByPath?.(o) && !!this.app.vault.getAbstractFileByPath(n);
 		});
 		const free = moved.filter((p) => !clashes.includes(p));
@@ -12482,7 +12509,7 @@ export class SyncEngine {
 					if (!(this.crdt && this.hasServerNote(first))) return false;
 				}
 				if (noteId && this.isOldCopy(file, noteId)) {
-					rlog().info("push", `Not pushed, the note has moved on: ${noteRef(file.path)}`);
+					this.reportOldCopy(file, noteId);
 					return false;
 				}
 				if (!noteId && this.noteIdMap) {
