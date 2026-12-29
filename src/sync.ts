@@ -1337,17 +1337,7 @@ export class SyncEngine {
 			this.bindNoteIdMapHooks(this.noteIdMap);
 		}
 		if ("enrollment" in ports) this.crdtEnrollment = ports.enrollment ?? null;
-		if ("create" in ports) {
-			const create = ports.create ?? null;
-			this.crdtCreate = create
-				? async (...args) => {
-						this.replaceRun?.ownNote(args[0]);
-						const ack = await create(...args);
-						this.replaceRun?.ownNote(ack?.docId);
-						return ack;
-					}
-				: null;
-		}
+		if ("create" in ports) this.crdtCreate = ports.create ?? null;
 		if ("delete" in ports) this.crdtDelete = ports.delete ?? null;
 		if ("enqueue" in ports) {
 			const enqueue = ports.enqueue ?? null;
@@ -12461,6 +12451,7 @@ export class SyncEngine {
 						// Made way since: `pushedPath` is another note's name by now.
 						if (this.holdsBeside(file)) return false;
 						reachedServer = true;
+						this.replaceRun?.ownNote(noteId);
 						const {
 							docId: serverId,
 							seeded,
@@ -12472,6 +12463,7 @@ export class SyncEngine {
 									pushedPath,
 									encodeUpdateFrame(genesisUpdate),
 								);
+						this.replaceRun?.ownNote(serverId);
 						this.notesCapGate?.createAcked();
 						if (switched()) return false;
 						let effectiveId = noteId;
