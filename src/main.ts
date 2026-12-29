@@ -2946,7 +2946,8 @@ export default class EngramSyncPlugin extends Plugin {
 			if (this.crdtManager !== crdt) return;
 			// Resolve-or-mint the note_id up front — reconcileColdStart (Task 6)
 			// routes every CRDT call by id, not path.
-			const noteId = this.noteIdMap.getOrMint(file.path);
+			const noteId = this.syncEngine.startupNoteOf(file);
+			if (noteId === null) return;
 			// Cheap drift gate BEFORE opening any Y.Doc.
 			if (!this.syncEngine.needsColdReconcile(file.path, diskContent)) return;
 			// Never uploaded: the sweep creates it, like a fresh note.

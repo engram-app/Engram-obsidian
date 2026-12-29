@@ -631,7 +631,7 @@ export async function movingDevice(
 		},
 		startupCheck: async () => {
 			for (const [path, text] of [...disk]) {
-				const noteId = map.getOrMint(path);
+				const noteId = engine.startupNoteOf(file(path) as TFile) as string;
 				if (!engine.needsColdReconcile(path, text) || engine.awaitsUpload(path)) continue;
 				if (engine.isLoadUndecided(noteId)) await engine.settleUndecided(noteId);
 				else

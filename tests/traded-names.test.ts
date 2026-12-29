@@ -3,6 +3,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import * as Y from "yjs";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
 
 setDefaultTimeout(60_000);
 const A = "# A\n\nBook the train.\n";
@@ -141,6 +142,40 @@ for (const edited of [false, true])
 		for (const n of [a, c]) expect(d.disk.get(n.path)).toBe(server.text(n));
 		expect([...d.disk.keys()].filter((p: string) => p.includes("(moving"))).toEqual([]);
 		if (edited) expect([...d.disk.values()].join("")).toContain("MINE");
+	});
+
+/** The app is closed at that moment, and its records are saved. Nothing had tried to
+ *  send the file yet, so nobody sent it when it was home: only the start after that
+ *  one did (#925). `slow`: ms per disk call and message. */
+for (const slow of [1, 9])
+	test(`closed while a file has the name between two: its edit is sent at the next start (${slow} ms)`, async () => {
+		const server = makeServer(`closed${++nr}`, { "dir/a.md": A, "dir/c.md": C });
+		const first: any = await movingDevice(server, () => slow);
+		await tick(60 * slow);
+		const [a, c] = [...server.notes.values()] as any[];
+		const { vault } = first.app;
+		const { rename } = vault;
+		let between = "";
+		vault.rename = async (f: unknown, to: string) => {
+			if (between) return new Promise(() => undefined); // closed from here on
+			await rename(f, to);
+			if (to.includes("(moving ")) between = to;
+		};
+		trade(server, a, c);
+		void first.engine.reconcileNoteIdMapFromManifest();
+		await waitFor(() => between !== "", "a file has the name between two", 5000);
+		first.save(between, `${first.disk.get(between)}MINE\n`, false);
+		const d: any = await first.restart(false);
+		await d.startupCheck();
+		await d.connect(true);
+		await d.catchUp();
+		const sent = () => `${server.text(a)}${server.text(c)}`.includes("MINE");
+		await waitFor(sent, "the edit is sent", 5000).catch(() => {});
+		await tick(60 * slow);
+		await d.end();
+		ok(server, d, a, c, "MINE");
+		expect(sent()).toBe(true);
+		expect(d.disk.size).toBe(2);
 	});
 
 test("renamed again while its file is on the way: one move at a time, the edit stays", async () => {

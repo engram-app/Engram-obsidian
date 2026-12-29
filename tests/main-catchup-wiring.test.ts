@@ -279,6 +279,7 @@ describe("the startup check of files edited while the app was closed (#845)", ()
 		const mint = mock((p: string) => p);
 		fake.noteIdMap.getOrMint = mint;
 		Object.assign(fake.syncEngine, {
+			startupNoteOf: (f: TFile) => mint(f.path),
 			needsColdReconcile: () => true,
 			awaitsUpload: () => false,
 			isLoadUndecided: () => false,

@@ -4536,6 +4536,13 @@ export class SyncEngine {
 		return id && this.noteIdMap?.pathForId(id) !== file.path ? id : null;
 	}
 
+	/** The note the startup pass takes `file`'s edit into. By its path, a file with
+	 *  the name between two got a new id, and the edit went into a doc that no note
+	 *  has (#925). */
+	startupNoteOf(file: TFile): string | null {
+		return this.waitsBesideFor(file) ?? this.noteIdMap?.getOrMint(file.path) ?? null;
+	}
+
 	/** `makeWay` put this file beside for that note. */
 	private readonly putBeside = new WeakMap<TFile, string>();
 
@@ -4586,6 +4593,8 @@ export class SyncEngine {
 		const beside = () =>
 			(this.app.vault.getFiles?.() ?? []).filter((file) => SWAP_NAME.test(file.path));
 		if (beside().length === 0) return;
+		// Sent once home: an edit from before a restart has no push that waits (#925).
+		for (const file of beside()) this.holdsBeside(file);
 		await this.settleFilesNow();
 		for (const file of beside()) {
 			if (switched() || this.folderMoves > 0) return;
