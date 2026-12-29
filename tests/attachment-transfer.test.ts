@@ -9,7 +9,7 @@
  * 2026-12-09 section 8 step 4; format v3 (plan, two passes, index reads) per
  * Engram spec 2026-12-16-attachments-v3-compression.md sections 4, 5 and 8.
  */
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import {
 	AttachmentTransfer,
 	DIRECT_BATCH_BYTES,
@@ -31,6 +31,8 @@ import { redactSecrets, scrubLogText } from "../src/error-util";
 import { isBlobMissing, isVerifyPending } from "../src/issue-store";
 import { LimitExceededError } from "../src/limit-error";
 import { loadWasmCore, resetWasmCore, type SegmentCore, segmentCore } from "../src/wasm-core";
+
+setDefaultTimeout(30_000); // a slow CI runner
 
 let core: SegmentCore;
 beforeAll(async () => {

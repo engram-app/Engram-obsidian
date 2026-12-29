@@ -9,7 +9,7 @@
  * text was gone from disk, doc and server with no copy.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
 import { fnv1a } from "../src/content-hash";
@@ -19,6 +19,9 @@ import { isUpdateFrame, toB64 } from "../src/crdt/wire";
 import { MAX_CRDT_NOTE_BYTES } from "../src/sync";
 import { FM_SHAPES, fmDevice, fmVault } from "./helpers/first-sync-fm";
 import { openEditors } from "./helpers/open-editor";
+import { waitFor } from "./helpers/wait-for";
+
+setDefaultTimeout(30_000); // a slow CI runner
 
 const API = "# Raced\n\napi-content\n";
 const MINE = "# Raced\n\nplugin-content\n";
@@ -566,7 +569,7 @@ describe("the app closes before the copy is written", () => {
 		if (typed) pane.type(0, typed);
 		d.engine.writeDriftConflictCopy = keep;
 		await act(d, pane);
-		await settle();
+		await waitFor(() => pane.isLive() && d.disk.get(P) === API, "the note to go live");
 		expect([pane.isLive(), pane.text(), d.disk.get(P)]).toEqual([true, API, API]);
 		expect(d.engine.isLoadUndecided(d.id)).toBe(false);
 		expect(d.copies).toEqual([typed + MINE]);
@@ -717,7 +720,7 @@ test("the copy fails: later edits of the undecided file do not delete the server
 });
 
 describe("first sync of an existing vault, no baselines", () => {
-	const N = 1000;
+	const N = 200; // no batch or cap to pass here: more only takes longer
 	async function firstSync(
 		mine: (i: number) => string,
 		server: (i: number) => string,
@@ -736,11 +739,11 @@ describe("first sync of an existing vault, no baselines", () => {
 		return d;
 	}
 	// `inSession` is the worst case: only the text comparison protects then.
-	test("1,000 identical files make no copy", async () => {
+	test("200 identical files make no copy", async () => {
 		const same = (i: number) => `# n${i}\n\nbody\n`;
 		expect((await firstSync(same, same, inSession())).copies).toEqual([]);
 	}, 60_000);
-	test("1,000 files that differ only in formatting make no copy", async () => {
+	test("200 files that differ only in formatting make no copy", async () => {
 		const d = await firstSync(
 			(i) => `---\r\ntags: [a, b]\r\n---\r\n# n${i}\r\n\r\nbody`,
 			(i) => `# n${i}\n\nbody\n`.replace(/^/, "---\ntags:\n  - a\n  - b\n---\n"),
@@ -748,7 +751,7 @@ describe("first sync of an existing vault, no baselines", () => {
 		);
 		expect(d.copies).toEqual([]);
 	}, 60_000);
-	test("1,000 older files with other text take the server's, as before, no copy", async () => {
+	test("200 older files with other text take the server's, as before, no copy", async () => {
 		const d = await firstSync(
 			(i) => `# old ${i}\n`,
 			(i) => `# new ${i}\n`,

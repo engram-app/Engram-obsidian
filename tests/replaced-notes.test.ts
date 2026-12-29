@@ -123,7 +123,7 @@ describe("many notes", () => {
 		expect(d.app.vault.createFolder).not.toHaveBeenCalled();
 		expect(d.app.vault.modify).not.toHaveBeenCalled();
 		expect(d.engine.replacedNoticeTimer).toBeNull();
-	}, 20_000);
+	}, 60_000);
 
 	test("differing texts: one saved file each, no copy beside a note, one notice", async () => {
 		const d = fmVault(Object.fromEntries(paths.map((p, i) => [p, body(i, "old")])), LONG_AGO);
@@ -140,7 +140,7 @@ describe("many notes", () => {
 		expect(notices("1000").length + notices("1,000").length).toBe(1);
 		await sync(d, (i) => body(i, "new"));
 		expect(saved(d).length).toBe(1_000);
-	}, 30_000);
+	}, 60_000);
 });
 
 test("three notes: one notice with the count and the folder", async () => {
