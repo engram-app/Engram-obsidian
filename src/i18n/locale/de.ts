@@ -213,6 +213,8 @@ const de: Dict = {
 	"Engram URL": "Engram-URL",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} verfügbar. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram konnte nicht überprüfen, wo sich diese Datei auf deiner Festplatte befindet, daher wurde sie nicht verschoben oder gelöscht.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
 			one: "Engram hat {count} Datei gefunden, die aufgrund eines Synchronisierungsfehlers von außerhalb deines Vaults in den Ordner {folders} importiert wurde. Dieser Fehler wurde jetzt behoben.",
@@ -655,6 +657,8 @@ const de: Dict = {
 		"Dieses Gerät blockiert den Speicher, den Engram zum Synchronisieren benötigt. Bei iPhone und iPad bewirkt der Lockdown-Modus dies: Schalte ihn für Obsidian aus und starte Obsidian neu.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Der Vault dieses Geräts ist leer. Möchtest du {what} vom Server herunterladen?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Diese Datei liegt außerhalb deines Vaults, daher hat Engram sie nicht umbenannt. Benenne sie selbst in {path} um, dann wird sie wieder synchronisiert.",
 	"This file type isn't accepted by this server.":
 		"Dieser Dateityp wird von diesem Server nicht akzeptiert.",
 	"This note could not be processed and was skipped.":
@@ -798,6 +802,20 @@ const de: Dict = {
 		one: "{count} Datei ist bereits aktuell",
 		other: "{count} Dateien sind bereits aktuell",
 	},
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.": {
+		one: "Eine Datei liegt außerhalb deines Vaults, daher hat Engram sie nicht umbenannt. Sieh dir die Sync-Zentrale an.",
+		other: "{count} Dateien liegen außerhalb deines Vaults, daher hat Engram sie nicht umbenannt. Sieh dir die Sync-Zentrale an.",
+	},
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		{
+			one: "Eine Datei befindet sich außerhalb deines Vaults. Sie bleibt auf diesem Gerät und wird nicht mehr synchronisiert. Du kannst sie in der Sync-Zentrale wiederherstellen.",
+			other: "{count} Dateien liegen außerhalb deines Vaults. Sie bleiben auf diesem Gerät und werden nicht mehr synchronisiert. Du kannst sie in der Sync-Zentrale wiederherstellen.",
+		},
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		{
+			one: "Eine Datei konnte hier nicht gespeichert werden: Dieses Gerät hat bereits eine Datei mit demselben Namen (Groß-/Kleinschreibung außer Acht genommen). Siehe die Sync-Zentrale.",
+			other: "{count} Dateien konnten hier nicht gespeichert werden: Dieses Gerät hat bereits Dateien mit gleichen Namen (Groß-/Kleinschreibung außer Acht gelassen). Siehe die Sync-Zentrale.",
+		},
 	"{count} files not included in your plan": {
 		one: "{count} Datei nicht in deinem Plan enthalten",
 		other: "{count} Dateien nicht in deinem Plan enthalten",
@@ -833,6 +851,8 @@ const de: Dict = {
 		other: "{label} ({count} in der Warteschlange)",
 	},
 	"{n} of 5": "{n} von 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} liegt außerhalb deines Vaults, daher bleibt sie auf diesem Gerät und wird nicht mehr synchronisiert. Du kannst sie in der Sync-Zentrale wiederherstellen.",
 	"▶ Watch on YouTube": "▶ Auf YouTube ansehen",
 	"⚙️ Advanced": "⚙️ Erweitert",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Erkannt: {label} ({formatted} Dateien)",

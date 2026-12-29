@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.49.4](https://github.com/engram-app/Engram-obsidian/compare/1.49.3...1.49.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* finish a device link after Obsidian reloads ([#920](https://github.com/engram-app/Engram-obsidian/issues/920)) ([2696e4c](https://github.com/engram-app/Engram-obsidian/commit/2696e4cbf15f29beefb65a84727e8accb6627a88))
+* keep both values when two devices edit one property ([#932](https://github.com/engram-app/Engram-obsidian/issues/932)) ([4fb320f](https://github.com/engram-app/Engram-obsidian/commit/4fb320f1d43e920a96011ad737f81c7cd65016b5))
+* keep newer attachments and canvas cards ([#930](https://github.com/engram-app/Engram-obsidian/issues/930)) ([2050f84](https://github.com/engram-app/Engram-obsidian/commit/2050f847402b4e111d8b5c06776045c46298f817))
+* name the search limit, keep unanswered uploads ([#940](https://github.com/engram-app/Engram-obsidian/issues/940)) ([04767d7](https://github.com/engram-app/Engram-obsidian/commit/04767d732824b88e19888116095601b1efc74035))
+* pull all waits, and says when it stopped ([#934](https://github.com/engram-app/Engram-obsidian/issues/934)) ([c2c9b3c](https://github.com/engram-app/Engram-obsidian/commit/c2c9b3c3cc6721103e7437aead8a662706912c10))
+
 ## [1.49.3](https://github.com/engram-app/Engram-obsidian/compare/1.49.2...1.49.3) (2026-12-29)
 
 

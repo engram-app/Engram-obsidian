@@ -180,6 +180,8 @@ const ja: Dict = {
 	"Engram URL": "EngramのURL",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} が利用可能です。{link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram は、このファイルがディスクのどこにあるかを確認できませんでした。そのため、移動も削除も行いません。",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		"Engram が、同期の不具合により、お客様の保管庫外から {folders} フォルダにインポートされた {count} 個のファイルを検出しました。この不具合は修正済みです。",
 	"Engram is the backend that powers sync and semantic search.":
@@ -594,6 +596,8 @@ const ja: Dict = {
 		"このデバイスは、Engram が同期するために必要なストレージをブロックしています。iPhone および iPad の場合、ロックダウンモードが原因です。ロックダウンモードをオフにして、Obsidian を再起動してください。",
 	"This device's vault is empty. Download {what} from the server?":
 		"このデバイスの保管庫が空です。サーバーから {what} をダウンロードしますか？",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"このファイルは保管庫の外にあるため、Engram は名前を変更しませんでした。ご自身で {path} に変更し、再度同期してください。",
 	"This file type isn't accepted by this server.":
 		"このファイル形式はサーバーでサポートされていません。",
 	"This note could not be processed and was skipped.":
@@ -711,6 +715,12 @@ const ja: Dict = {
 		'{count}件失敗しました。詳細は "{command}" をご確認ください。',
 	"{count} files": "{count} 個のファイル",
 	"{count} files already up to date": "{count} 個のファイルはすでに最新です",
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.":
+		"{count} 個のファイルは保管庫の外にあるため、Engram はそれらをリネームしませんでした。同期センターをご確認ください。",
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		"{count}個のファイルは保管庫の外にあるため、このデバイスに残ります。同期は解除されます。同期センターで復元できます。",
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		"{count} 個のファイルはここに配置できません。このデバイスには、大文字と小文字の違いを除き、同じ名前のファイルが既に存在します。詳細については、同期センターをご確認ください。",
 	"{count} files not included in your plan": "{count} 個のファイルはプランに含まれていません",
 	"{count} files queued": "{count}つのファイルが処理待ちです",
 	"{count} ignored": "{count}件を除外中",
@@ -725,6 +735,8 @@ const ja: Dict = {
 	"{formatted} per day": "{formatted} /日",
 	"{label} ({count} queued)": "{label} ({count}件待ち)",
 	"{n} of 5": "5つ中{n}",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} は保管庫の外にあるため、このデバイスに残ります。同期は停止します。同期センターで復元できます。",
 	"▶ Watch on YouTube": "▶ YouTubeで見る",
 	"⚙️ Advanced": "⚙️ 詳細設定",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ 検出: {label} 個 ({formatted} ファイル)",

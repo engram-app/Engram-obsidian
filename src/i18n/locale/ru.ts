@@ -248,6 +248,8 @@ const ru: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} доступен. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram не смог проверить, где этот файл находится на вашем диске, поэтому он не переместил и не удалил его.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
 			one: "Engram обнаружил {count} файл, которые были импортированы извне вашего хранилища в папку {folders} из-за ошибки синхронизации, которая сейчас исправлена.",
@@ -713,6 +715,8 @@ const ru: Dict = {
 		"Это устройство блокирует хранилище, необходимое для синхронизации Engram. На iPhone и iPad режим Lockdown Mode выполняет эту функцию: отключите его для Obsidian, затем перезагрузите Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Хранилище на этом устройстве пустое. Загрузить {what} с сервера?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Этот файл находится вне вашего хранилища, поэтому Engram не переименовал его. Переименуйте его сами в {path}, и он снова синхронизируется.",
 	"This file type isn't accepted by this server.": "Этот тип файла не принимается этим сервером.",
 	"This note could not be processed and was skipped.":
 		"Эта заметка не может быть обработана и была пропущена.",
@@ -898,6 +902,26 @@ const ru: Dict = {
 		many: "{count} файлов уже обновлены",
 		other: "{count} файлов уже синхронизированы",
 	},
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.": {
+		one: "{count} файл находится за пределами вашего хранилища, поэтому Engram не переименовал их. Подробнее в Центре синхронизации.",
+		few: "{count} файла находятся за пределами вашего хранилища, поэтому Engram не переименовал их. Подробнее в Центре синхронизации.",
+		many: "{count} файлов находятся за пределами вашего хранилища, поэтому Engram не переименовал их. Подробнее в Центре синхронизации.",
+		other: "{count} файла находятся за пределами вашего хранилища, поэтому Engram не переименовал их. Подробнее в Центре синхронизации.",
+	},
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		{
+			one: "{count} файл находятся за пределами вашего хранилища, поэтому они остаются на этом устройстве и больше не синхронизируются. Вы можете восстановить их в Центре синхронизации.",
+			few: "{count} файла находятся за пределами вашего хранилища, поэтому они остаются на этом устройстве и больше не синхронизируются. Вы можете восстановить их в Центре синхронизации.",
+			many: "{count} файлов находятся за пределами вашего хранилища, поэтому они остаются на этом устройстве и больше не синхронизируются. Вы можете восстановить их в Центре синхронизации.",
+			other: "{count} файла находятся за пределами вашего хранилища, поэтому они остаются на этом устройстве и больше не синхронизируются. Вы можете восстановить их в Центре синхронизации.",
+		},
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		{
+			one: "{count} файл не удалось поместить сюда: на этом устройстве уже есть файлы с такими же именами (с учетом регистра). Подробнее в Центре синхронизации.",
+			few: "{count} файла не удалось поместить сюда: на этом устройстве уже есть файлы с такими же именами (с учетом регистра). Подробнее в Центре синхронизации.",
+			many: "{count} файлов не удалось поместить сюда: на этом устройстве уже есть файлы с такими же именами (с учетом регистра). Подробнее в Центре синхронизации.",
+			other: "{count} файла не удалось поместить сюда: на этом устройстве уже есть файлы с такими же именами (с учетом регистра). Подробнее в Центре синхронизации.",
+		},
 	"{count} files not included in your plan": {
 		one: "{count} файл не входят в ваш план",
 		few: "{count} файла не входят в ваш план",
@@ -962,6 +986,8 @@ const ru: Dict = {
 		other: "{label} ({count} в очереди)",
 	},
 	"{n} of 5": "{n} из 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} находится вне вашего хранилища, поэтому он остаётся на этом устройстве и больше не синхронизируется. Вы можете восстановить его в Центре синхронизации.",
 	"▶ Watch on YouTube": "▶ Смотреть на YouTube",
 	"⚙️ Advanced": "⚙️ Дополнительно",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Обнаружено: {label} / ({formatted} файлов)",
