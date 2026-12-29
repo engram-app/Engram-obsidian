@@ -78,6 +78,7 @@ const ru: Dict = {
 	"Check sync status": "Проверить статус синхронизации",
 	"Checking for changes.": "Проверка на наличие изменений.",
 	"Checking server…": "Проверка сервера…",
+	"Checking...": "Проверка...",
 	"Choose sync direction": "Выберите направление синхронизации",
 	Clear: "Очистить",
 	"Clear all": "Очистить всё",
@@ -109,6 +110,8 @@ const ru: Dict = {
 	"Could not load vaults: {error}": "Не удалось загрузить хранилища: {error}",
 	"Could not reach Engram — check connection":
 		"Не удалось связаться с Engram — проверьте соединение",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Не удалось связаться с Engram. Проверьте ваше соединение, затем проверьте снова.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Не удалось создать хранилище — имя может быть недействительным или уже используется.",
 	"Couldn't save a second copy": "Не удалось сохранить вторую копию",
@@ -281,6 +284,8 @@ const ru: Dict = {
 		"Engram: войдите снова на этом устройстве. Engram теперь хранит ваши данные для входа во внутренней защищённой памяти устройства, а не в настройках плагина.",
 	"Engram: sign-in failed ({error})": "Engram: ошибка при входе ({error})",
 	"Engram: signed out": "Engram: выход из системы",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: всё ещё проверяется ваша последняя авторизация. Попробуйте снова через несколько секунд.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: сервер всё ещё отклоняет запрос. Мы будем автоматически проверять снова.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -331,6 +336,8 @@ const ru: Dict = {
 		"Engram: ваш сеанс завершен — откройте настройки Engram, чтобы подключиться заново.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: адрес вашего сервера использует http://, поэтому ваш токен для входа передаётся по сети без шифрования. Измените его на https:// в настройках Engram.",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: ваш сервер или логин изменились, поэтому последний вход не был использован. Войдите снова, если это необходимо.",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: ваш сервер работает в версии {version}, что слишком старая версия для этого плагина, поэтому синхронизация не может быть установлена. Обновите сервер до версии {min} или новее.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
@@ -450,6 +457,8 @@ const ru: Dict = {
 		"Хранилище не выбрано. Выберите хранилище в настройках Engram.",
 	"No vaults found — first sync will create one":
 		"Хранилища не найдены — первая синхронизация создаст одно",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Ещё не подтверждено. Подтвердите ссылку в вашем браузере, затем проверьте снова.",
 	"Not configured": "Не настроено",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Пока не подключено. Нажмите, чтобы открыть настройки и связать это хранилище.",
@@ -667,6 +676,8 @@ const ru: Dict = {
 	"This cannot be undone.": "Это действие необратимо.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Этот код устарел до завершения процесса. Сгенерируйте новый код, чтобы повторить попытку.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"Это устройство блокирует хранилище, необходимое для синхронизации Engram. На iPhone и iPad режим Lockdown Mode выполняет эту функцию: отключите его для Obsidian, затем перезагрузите Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Хранилище на этом устройстве пустое. Загрузить {what} с сервера?",
 	"This file type isn't accepted by this server.": "Этот тип файла не принимается этим сервером.",

@@ -478,6 +478,15 @@ describe("EngramApi", () => {
 		});
 	});
 
+	test("getNote reads one note, with its path encoded", async () => {
+		const note = { content: "text", content_hash: "h", version: 3 };
+		mockRequestUrl.mockResolvedValueOnce({ status: 200, json: note } as any);
+		expect(await api.getNote("Boards/My Board.canvas")).toEqual(note);
+		const opts = mockRequestUrl.mock.calls[0][0] as any;
+		expect(opts.method).toBe("GET");
+		expect(opts.url).toEndWith("/notes/Boards/My%20Board.canvas");
+	});
+
 	describe("deleteNote", () => {
 		test("sends DELETE with encoded path", async () => {
 			mockRequestUrl.mockResolvedValueOnce({
@@ -890,6 +899,14 @@ describe("EngramApi", () => {
 			expect(opts.method).toBe("GET");
 			expect(opts.url).toBe(`${TEST_API_BASE}/me`);
 			expect(result).toEqual({ id: "user-1", email: "test@example.com" });
+		});
+	});
+
+	describe("getBillingUsage", () => {
+		test("a reply without usage carries its status: the server did answer", async () => {
+			mockRequestUrl.mockResolvedValue({ status: 200, json: {} });
+			const api = new EngramApi("https://engram.example.com", "k");
+			await expect(api.getBillingUsage()).rejects.toMatchObject({ status: 200 });
 		});
 	});
 

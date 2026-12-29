@@ -65,6 +65,7 @@ const zhTW: Dict = {
 	"Check sync status": "檢查同步狀態",
 	"Checking for changes.": "正在檢查變更。",
 	"Checking server…": "正在檢查伺服器…",
+	"Checking...": "正在檢查...",
 	"Choose sync direction": "選擇同步方向",
 	Clear: "清除",
 	"Clear all": "清除全部",
@@ -92,6 +93,8 @@ const zhTW: Dict = {
 		"無法建立儲存庫 — 請檢查您的連線並重試。",
 	"Could not load vaults: {error}": "無法載入知識庫：{error}",
 	"Could not reach Engram — check connection": "無法連線到 Engram，請檢查連線",
+	"Could not reach Engram. Check your connection, then check again.":
+		"無法連線到 Engram。請檢查您的連線，然後再次檢查。",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"無法建立儲存庫 — 名稱可能無效或已被使用。",
 	"Couldn't save a second copy": "無法儲存第二個副本",
@@ -198,6 +201,8 @@ const zhTW: Dict = {
 		"Engram: 請再次在本裝置上登入。Engram 現在會將您的登入資訊儲存在本裝置的安全儲存空間，而不是同步的插件設定中。",
 	"Engram: sign-in failed ({error})": "Engram：登入失敗 ({error})",
 	"Engram: signed out": "Engram：已登出",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: 仍在驗證您上次的登入狀態。請稍後幾秒鐘再次嘗試。",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: 仍然被伺服器拒絕。我們將自動持續檢查。",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -238,6 +243,8 @@ const zhTW: Dict = {
 		"Engram：您的登入已過期 — 請在 Engram 設定中重新連接。",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: 您的伺服器位址使用 http://，您的登入憑證將以未加密的方式在網路上傳輸。請在 Engram 的設定中將其變更為 https://。",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: 您的伺服器或登入資訊已變更，因此上次登入的資訊無效。如果仍需要，請重新登入。",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: 您的伺服器運行版本 {version}，該版本過於舊，此插件無法連接。請將伺服器更新至 {min} 或更新版本。",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
@@ -337,6 +344,8 @@ const zhTW: Dict = {
 	"No vault is selected. Pick a vault in Engram settings.":
 		"尚未選擇儲存庫。在 Engram 設定中選擇一個儲存庫。",
 	"No vaults found — first sync will create one": "未找到任何知識庫 — 首次同步會建立一個",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"尚未通過驗證。請在瀏覽器中批准連結，然後再次檢查。",
 	"Not configured": "未配置",
 	"Not connected yet. Click to open settings and link this vault.":
 		"尚未連接。點擊以開啟設定並連結此儲存庫。",
@@ -534,6 +543,8 @@ const zhTW: Dict = {
 	"This cannot be undone.": "此動作無法撤銷。",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"此驗證碼已過期。請重新生成驗證碼後再試。",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"此設備阻止了 Engram 同步所需的儲存空間。在 iPhone 和 iPad 上，安全鎖定模式會執行此操作：關閉安全鎖定模式，然後重新啟動 Obsidian。",
 	"This device's vault is empty. Download {what} from the server?":
 		"此裝置的儲存庫是空的。要從伺服器下載 {what} 嗎？",
 	"This file type isn't accepted by this server.": "此檔案類型本伺服器不支援。",

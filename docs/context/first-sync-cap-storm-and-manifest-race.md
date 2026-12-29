@@ -22,8 +22,8 @@ A Free user (notes_cap 10,000) first-synced a 10k+ note vault from Obsidian desk
   - Closes on a `LIMIT_REASONS` reject.
   - Blocks only ROW-ADDING creates: `SyncEngine.capBlocksCreate` = gate closed AND path has no `syncState` row.
   - Queued creates return `SendResult "held"`: not charged an attempt, `enqueuedAt` refreshed, retried after maxBackoff.
-  - Reopens on a delete ack or after `NOTES_CAP_HOLD_MS` (10 min). `reset()` on tier change in `applyPlanState`, which also re-runs `selfHealSweep`.
-  - Notice (toast + warn log) fires once per reset, because the 5 min self-heal probes forever while over the cap.
+  - Reopens on a delete ack, or when `GET /billing/usage` says there is room (`checkNotesRoom`, at most once per `NOTES_CAP_HOLD_MS`, 10 min). The clock alone reopens it only for a server without that endpoint. It must run before `pushCandidates`, which leaves out held files: asked after, a full gate never reopens. An answer without a count (404, 500) falls back to the clock; an unreachable server does not. Untracked notes whose path the server already has are not held (`adoptable`): their create adopts the row and is accepted at the cap. `reset()` on tier change in `applyPlanState`, which also re-runs `selfHealSweep`.
+  - Notice (toast + warn log) fires once per reset, because the self-heal sweep keeps checking while over the cap.
 
 ## Bug 2: manifest delete race (data loss)
 - `reconcileFromManifest`'s delete pass trashed any tracked file absent from the manifest.
@@ -36,7 +36,7 @@ A Free user (notes_cap 10,000) first-synced a 10k+ note vault from Obsidian desk
 - Do NOT gate every `crdt_create` on the cap. A tracked file reaching `crdt_create` is a rename/relocation, which the server never cap-checks (`genesis_relocate_live`). Blocking it drops the rename forever.
 - Any new `syncState` mutator MUST bump `rowWriteSeq`, or the manifest race comes back for that write path.
 - "held" is not "failed": a held op must not consume `MAX_ATTEMPTS`, or the queue TTL/attempt limit silently drops the user's notes.
-- The cap notice must stay once-per-reset; self-heal keeps probing every 5 min while over the cap.
+- The cap notice must stay once-per-reset; self-heal keeps checking while over the cap.
 
 ## Correction: the CPU spike was NOT mainly refused creates
 - Pyroscope (web): `CrdtChannel.handle_in` ~0.3% of self-CPU. `VaultTreeController` 13.6% (280 `/api/vault/tree` calls, p50 95 ms decrypting 10k paths). Prometheus exporter `format_name` regex ~11% (standing cost). Logger stdout ~5%.

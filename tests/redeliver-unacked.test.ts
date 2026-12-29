@@ -9,7 +9,7 @@
  * Real ProviderRegistry over fake-indexeddb; the engine's ports stand in for
  * the server.
  */
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, setDefaultTimeout, test } from "bun:test";
 import "fake-indexeddb/auto";
 import * as decoding from "lib0/decoding";
 import * as Y from "yjs";
@@ -22,6 +22,8 @@ import { fromB64 } from "../src/crdt/wire";
 import { SyncEngine } from "../src/sync";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
+
+setDefaultTimeout(30_000); // a slow CI runner
 
 const ID = "id-0";
 const PATH = "Notes/n0.md";

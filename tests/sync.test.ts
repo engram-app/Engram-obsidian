@@ -1952,6 +1952,9 @@ describe("SyncEngine offline queue integration", () => {
 			"image/png",
 			100,
 			bytes,
+			undefined,
+			// No version of it seen here, so none is named.
+			undefined,
 		);
 		// Lazy base64: same body the JSON path always sent.
 		expect((mockApi.pushAttachment as jest.Mock).mock.calls[0][1]()).toBe("BwgJ");
@@ -2017,6 +2020,8 @@ describe("SyncEngine offline queue integration", () => {
 			"AQID",
 			"image/png",
 			100,
+			undefined,
+			undefined,
 			undefined,
 		);
 		expect((mockApi.deleteAttachment as jest.Mock).mock.calls.map((c) => c[0])).toContain(
@@ -2087,6 +2092,7 @@ describe("SyncEngine binary push", () => {
 			mockBuffer,
 			// Any route: a plain push may go direct to storage.
 			"any",
+			undefined,
 		);
 		expect((mockApi.pushAttachment as jest.Mock).mock.calls[0][1]()).toBe("AQID");
 		// Should NOT call pushNote for binary
@@ -5258,8 +5264,11 @@ describe("SyncEngine.applyPlanState / resyncSkippedAttachments", () => {
 		// free → pro: text-only true→false = capability gain → resync fires.
 		engine.applyPlanState(proPlan);
 		await engine.resyncSkippedAttachments();
+		// The plan change started its own resync; this call finds that push running
+		// and does not wait for it.
+		await new Promise((r) => setTimeout(r, 0));
 
-		expect(mockApi.pushAttachment).toHaveBeenCalled();
+		expect(mockApi.pushAttachment).toHaveBeenCalledTimes(1);
 		expect(engine.issues.get("a.png")).toBeUndefined();
 	});
 

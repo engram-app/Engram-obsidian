@@ -454,6 +454,8 @@ export class NoteChannel {
 				attachmentBatchDeleteOrigin: boolean;
 				/** The server answers `POST /attachments/hash-match`. */
 				attachmentHashMatch: boolean;
+				/** The server compares an attachment upload's `base_hash`. */
+				attachmentBaseHash: boolean;
 				/** Engram#2523 S4: the server takes `folder_op`. */
 				folderOps: boolean;
 				/** Engram#2896: attachments go straight to storage, client-sealed. */
@@ -1646,6 +1648,7 @@ export class NoteChannel {
 									raw_attachment_download?: unknown;
 									attachment_batch_delete_origin?: unknown;
 									attachment_hash_match?: unknown;
+									attachment_base_hash?: unknown;
 									folder_ops?: unknown;
 									direct_attachments?: unknown;
 									attachment_formats?: unknown;
@@ -1660,6 +1663,7 @@ export class NoteChannel {
 						attachmentBatchDeleteOrigin:
 							response?.features?.attachment_batch_delete_origin === true,
 						attachmentHashMatch: response?.features?.attachment_hash_match === true,
+						attachmentBaseHash: response?.features?.attachment_base_hash === true,
 						folderOps: response?.features?.folder_ops === true,
 						directAttachments: response?.features?.direct_attachments === true,
 						attachmentFormats: response?.features?.attachment_formats,

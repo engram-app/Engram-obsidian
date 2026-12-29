@@ -16,10 +16,10 @@
  * The editor is a real CM6 EditorState behind the stand-in the crlf tests use.
  */
 import { afterEach, expect, test } from "bun:test";
-import { EditorState, type TransactionSpec } from "@codemirror/state";
 import * as Y from "yjs";
-import { LiveBindingValue, setLiveBindingCoordinator } from "../src/crdt/live/live-binding";
+import { setLiveBindingCoordinator } from "../src/crdt/live/live-binding";
 import { seedContentInto } from "../src/crdt/note-seed";
+import { stateEditor, useCoordinator } from "./helpers/state-editor";
 
 const PATH = "Notes/Props.md";
 const BODY = "- item one\n- item two\n";
@@ -31,56 +31,16 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
  *  Obsidian has not loaded the note). */
 function open(text: Y.Text, data: string | null, held = "") {
 	let current = text;
-	setLiveBindingCoordinator({
+	useCoordinator(null, {
 		resolveId: () => ids.get(current) ?? "id",
 		residentText: () => ({ text: current, ready: Promise.resolve() }),
-		enroll: () => {},
-		onBind: () => {},
-		onRelease: () => {},
-		awaitsServer: () => false,
-		onLoadGateOpen: () => () => {},
-		loadMergeBase: async () => null,
-		keepConflictCopy: async () => true,
 	});
-	let binding: LiveBindingValue | null = null;
-	const ed: any = { composing: false };
-	const info: any = { file: { path: PATH }, editor: { cm: ed }, data };
-	let state = EditorState.create({ doc: held });
-	Object.defineProperty(ed, "state", {
-		get: () =>
-			new Proxy(state, {
-				get: (t, k) => (k === "field" ? () => info : Reflect.get(t, k, t)),
-			}),
-	});
-	let updating = false;
-	ed.dispatch = (spec: TransactionSpec) => {
-		// CM6 throws here too: an update handler must not dispatch.
-		if (updating) throw new Error("dispatch during an update");
-		const tr = state.update(spec);
-		const startState = state;
-		state = tr.state;
-		updating = true;
-		try {
-			binding?.update({
-				view: ed,
-				docChanged: tr.docChanged,
-				transactions: [tr],
-				state,
-				startState,
-			} as any);
-		} finally {
-			updating = false;
-		}
-	};
-	binding = new LiveBindingValue(ed);
+	const ed = stateEditor({ path: PATH, doc: held, data });
+	const { info, load, shown } = ed;
 	return {
-		binding,
-		shown: () => state.doc.toString(),
-		/** Obsidian's file load: programmatic, not a user event. */
-		load: (t: string) => {
-			info.data = t;
-			ed.dispatch({ changes: { from: 0, to: state.doc.length, insert: t } });
-		},
+		binding: ed.start(),
+		shown,
+		load,
 		/** Obsidian sets the new file first; the text stays the old note's. */
 		switchTo: (path: string, next: Y.Text, seen = true) => {
 			current = next;
@@ -92,14 +52,12 @@ function open(text: Y.Text, data: string | null, held = "") {
 			info.file.path = path;
 			ed.dispatch({});
 		},
-		clear: () =>
-			ed.dispatch({ changes: { from: 0, to: state.doc.length }, userEvent: "delete" }),
+		clear: () => ed.dispatch({ changes: { from: 0, to: shown().length }, userEvent: "delete" }),
 		undo: () => ed.dispatch({ changes: { from: 0, to: 1 }, userEvent: "undo" }),
 		adoptId: (next: Y.Text) => {
 			current = next;
 		},
-		type: (t: string) =>
-			ed.dispatch({ changes: { from: state.doc.length, insert: t }, userEvent: "input" }),
+		type: (t: string) => ed.type(shown().length, t),
 	};
 }
 

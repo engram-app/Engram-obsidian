@@ -6,6 +6,7 @@ export type PreviewFailReason =
 	| "join_rejected" // the crdt: topic join was refused (plan, old plugin, backend)
 	| "no_vault" // no vault selected, so there is no room to join
 	| "identity_mismatch" // the socket belongs to a different vault than the settings
+	| "no_local_store" // the device blocks IndexedDB (iOS Lockdown Mode), so notes cannot sync
 	| "timeout"; // the live socket never became enumerable within the wait budget
 
 export class PreviewUnavailableError extends Error {

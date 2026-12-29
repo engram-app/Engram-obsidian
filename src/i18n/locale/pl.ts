@@ -78,6 +78,7 @@ const pl: Dict = {
 	"Check sync status": "Sprawdź status synchronizacji",
 	"Checking for changes.": "Sprawdzam zmiany.",
 	"Checking server…": "Sprawdzanie serwera…",
+	"Checking...": "Sprawdzam...",
 	"Choose sync direction": "Wybierz kierunek synchronizacji",
 	Clear: "Wyczyść",
 	"Clear all": "Wyczyść wszystko",
@@ -108,6 +109,8 @@ const pl: Dict = {
 		"Nie udało się utworzyć sejfu — sprawdź połączenie i spróbuj ponownie.",
 	"Could not load vaults: {error}": "Nie udało się załadować sejfów: {error}",
 	"Could not reach Engram — check connection": "Nie można połączyć z Engram — sprawdź połączenie",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Nie można połączyć z Engram. Sprawdź połączenie, a następnie sprawdź ponownie.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Nie można utworzyć sejfu – nazwa może być nieprawidłowa lub już w użyciu.",
 	"Couldn't save a second copy": "Nie można zapisać drugiej kopii",
@@ -281,6 +284,8 @@ const pl: Dict = {
 		"Engram: zaloguj się ponownie na tym urządzeniu. Engram teraz przechowuje Twoje dane logowania w bezpiecznym miejscu na tym urządzeniu, zamiast w ustawieniach wtyczki.",
 	"Engram: sign-in failed ({error})": "Engram: logowanie nie powiodło się ({error})",
 	"Engram: signed out": "Engram: wylogowano",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: wciąż sprawdzam twoje ostatnie logowanie. Spróbuj ponownie za kilka sekund.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: nadal odrzucane przez serwer. Będziemy automatycznie sprawdzać.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -331,6 +336,8 @@ const pl: Dict = {
 		"Engram: Twoje logowanie wygasło — otwórz ustawienia Engram, aby ponownie się połączyć.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: adres Twojego serwera używa http://, więc Twój token logowania jest przesyłany bez szyfrowania przez internet. Zmień to na https:// w ustawieniach Engram.",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: Twój serwer lub logowanie uległy zmianie, więc ostatnie logowanie nie zostało użyte. Zaloguj się ponownie, jeśli to konieczne.",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: Twój serwer działa w wersji {version}, która jest zbyt stara dla tego wtyczki, więc synchronizacja nie może się połączyć. Zaktualizuj serwer do wersji {min} lub nowszej.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
@@ -449,6 +456,8 @@ const pl: Dict = {
 		"Nie wybrano żadnego sejfu. Wybierz sejf w ustawieniach Engram.",
 	"No vaults found — first sync will create one":
 		"Nie znaleziono żadnych sejfów — pierwsza synchronizacja utworzy jeden",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Jeszcze nie zatwierdzono. Zatwierdź link w przeglądarce, a następnie sprawdź ponownie.",
 	"Not configured": "Nie skonfigurowano",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Nie połączono jeszcze. Kliknij, aby otworzyć ustawienia i połączyć ten sejf.",
@@ -665,6 +674,8 @@ const pl: Dict = {
 	"This cannot be undone.": "Nie można tego cofnąć.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Ten kod wygasł zanim link został ukończony. Wygeneruj nowy kod i spróbuj ponownie.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"To urządzenie blokuje dostęp do pamięci, której Engram potrzebuje do synchronizacji. Na iPhone i iPad, tryb Lockdown to robi: wyłącz go dla Obsidian, a następnie zrestartuj Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Sejf tego urządzenia jest pusty. Czy chcesz pobrać {what} z serwera?",
 	"This file type isn't accepted by this server.":

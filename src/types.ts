@@ -206,6 +206,13 @@ export interface NoteChange {
 	note_id?: string;
 }
 
+/** `GET /notes/<path>`: the fields the plugin reads. */
+export interface NoteDetail {
+	content?: string;
+	content_hash?: string;
+	version?: number;
+}
+
 /** A note row on the op-log feed (`crdt_catchup_since`, folded by
  *  `enumerateServerState` / replayed by `applySyncChange`). `content` is absent
  *  on meta-only rows; `content_hash` is the server's opaque hash. `seq` is the
@@ -325,6 +332,9 @@ export interface QueueEntry {
 	/** The queued push was FORCED (push-all reconcile, blob-heal re-upload): a
 	 *  repair that must reach the server even when disk equals the synced hash. */
 	forced?: boolean;
+	/** An "upload all" attachment: the server's hash its listing showed, which is
+	 *  the version the user chose to replace. */
+	listedHash?: string;
 	/** Generation id assigned by OfflineQueue; copies of the same queued change
 	 *  (backoff re-enqueue) keep it, a new edit gets a fresh one. */
 	qid?: number;
@@ -492,6 +502,9 @@ export interface FileSyncState {
 	/** Last server content_hash seen for this path (opaque HMAC, from push
 	 *  responses / changes pages / broadcasts). Never computed locally. */
 	serverHash?: string;
+	/** An attachment's uploads that got no answer (`hash` form): the server may
+	 *  hold any of them. Gone with the next recorded `hash`. */
+	sentHashes?: number[];
 	/** Heal pushes this device made for `rowHash` after a 410 blob_missing,
 	 *  and whether the outcome is final (healed, or refused for good). Bounds
 	 *  re-uploads of a lost blob per row hash; see SyncEngine.handleBlobMissing. */

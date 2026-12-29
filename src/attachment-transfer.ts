@@ -336,6 +336,8 @@ export class AttachmentTransfer {
 		bytes: ArrayBuffer,
 		mimeType: string,
 		mtime: number,
+		/** The version this upload replaces (`EngramApi.pushAttachment`). */
+		baseHash?: string,
 	): Promise<AttachmentResponse | null> {
 		let core: SegmentCore;
 		try {
@@ -343,7 +345,7 @@ export class AttachmentTransfer {
 		} catch {
 			throw new DirectFallback("no_wasm_core");
 		}
-		const file = { path, bytes, mimeType, mtime };
+		const file = { path, bytes, mimeType, mtime, baseHash };
 		if (writeFormat(this.formats) === 3) {
 			const v3 = await this.uploadV3(core, file);
 			if (v3 !== SEAL_V2) return v3;
@@ -377,9 +379,15 @@ export class AttachmentTransfer {
 		if (verdict.kind === "completed")
 			return { attachment: item.attachment } as AttachmentResponse;
 		if (verdict.kind === "put")
-			return this.transfer(uploadId, sealer, { parts: first, urls: item.urls }, () => digest);
+			return this.transfer(
+				uploadId,
+				sealer,
+				{ parts: first, urls: item.urls },
+				() => digest,
+				file.baseHash,
+			);
 		if (verdict.kind === "assembled")
-			return this.transfer(uploadId, sealer, "assembled", () => digest);
+			return this.transfer(uploadId, sealer, "assembled", () => digest, file.baseHash);
 		throw itemError(item);
 	}
 
@@ -447,9 +455,9 @@ export class AttachmentTransfer {
 		if (verdict.kind === "assembled") {
 			// Storage holds every part already: only the digest is missing.
 			const digest = b64(await plaintextDigest(core, blobOf(file.bytes)));
-			return this.transfer(uploadId, sealer, "assembled", () => digest);
+			return this.transfer(uploadId, sealer, "assembled", () => digest, file.baseHash);
 		}
-		return this.transfer(uploadId, sealer, null, () => sealer.digest());
+		return this.transfer(uploadId, sealer, null, () => sealer.digest(), file.baseHash);
 	}
 
 	/** A start answer's item, or the error that ends the file. A start lost
@@ -477,6 +485,7 @@ export class AttachmentTransfer {
 		sealer: Sealer,
 		first: { parts: SealedPart[]; urls: unknown } | null | "assembled",
 		digest: () => string,
+		baseHash: string | undefined,
 	): Promise<AttachmentResponse | null> {
 		try {
 			// part-urls presigns one batch at a time, so at most one batch is
@@ -500,7 +509,7 @@ export class AttachmentTransfer {
 				: new DirectFallback("transfer");
 		}
 		try {
-			return await this.complete(uploadId, digest(), sealer);
+			return await this.complete(uploadId, digest(), sealer, baseHash);
 		} catch (e) {
 			await this.abort(uploadId);
 			throw e;
@@ -581,13 +590,16 @@ export class AttachmentTransfer {
 		uploadId: string,
 		digest: string,
 		sealer: Sealer,
+		baseHash: string | undefined,
 	): Promise<AttachmentResponse | null> {
 		let resealed = false;
 		for (let attempt = 1; ; attempt++) {
 			let resp: RequestUrlResponse;
 			try {
 				resp = await this.sendComplete("/attachment-uploads/complete", {
-					uploads: [{ upload_id: uploadId, plaintext_digest: digest }],
+					uploads: [
+						{ upload_id: uploadId, plaintext_digest: digest, ...baseField(baseHash) },
+					],
 				});
 			} catch (e) {
 				if (!fallbackWorthy(e)) throw e;
@@ -671,6 +683,8 @@ export class AttachmentTransfer {
 		bytes: ArrayBuffer,
 		mimeType: string,
 		mtime: number,
+		/** As for `upload`. */
+		baseHash?: string,
 	): Promise<AttachmentResponse | null> {
 		const startResp = await this.send("POST", "/attachment-uploads", {
 			path,
@@ -696,8 +710,11 @@ export class AttachmentTransfer {
 		// The core's superseded rule, shared with the direct route.
 		const complete = async (): Promise<AttachmentResponse | null> => {
 			try {
-				return (await this.sendComplete(`/attachment-uploads/${id}/complete`))
-					.json as AttachmentResponse;
+				const resp = await this.sendComplete(
+					`/attachment-uploads/${id}/complete`,
+					baseHash ? baseField(baseHash) : undefined,
+				);
+				return resp.json as AttachmentResponse;
 			} catch (e) {
 				if (superseded(failureOf(e))) return null;
 				throw e;
@@ -861,7 +878,12 @@ interface UploadFile {
 	bytes: ArrayBuffer;
 	mimeType: string;
 	mtime: number;
+	baseHash?: string;
 }
+
+/** `base_hash` where an upload carries it; no field when there is none to send. */
+export const baseField = (baseHash: string | undefined): { base_hash?: string } =>
+	baseHash ? { base_hash: baseHash } : {};
 
 /** The start fields every format sends. */
 const startFields = (file: UploadFile, uploadId: string, raw: Bytes): Item => ({

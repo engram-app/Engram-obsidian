@@ -305,6 +305,23 @@ describe("applyApiUrlChange", () => {
 		expect(target.discardVaultScopedState).toHaveBeenCalledWith(null);
 	});
 
+	test("different origin: the old URL is gone before anything is awaited", async () => {
+		// Device-link tokens are accepted when the URL is still the one they came
+		// from and nobody is signed in. Cleared auth next to the old URL would let
+		// them in here, and the new server would be sent the old one's token.
+		const target = makeTarget({ apiUrl: "https://engram.ras.band" });
+		let urlDuringReset = "";
+		target.discardVaultScopedState = mock(async () => {
+			urlDuringReset = target.settings.apiUrl;
+		});
+		await applyApiUrlChange(
+			target,
+			"https://engram.ax",
+			mock(async () => {}),
+		);
+		expect(urlDuringReset).toBe("https://engram.ax");
+	});
+
 	test("same origin: leaves the vault-scoped state alone", async () => {
 		// Not a vault change — wiping the map here would cost a full re-reconcile
 		// on every trailing-slash edit.
