@@ -8,75 +8,24 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as Y from "yjs";
 import { useCanonicalEmitter } from "../src/crdt/frontmatter-codec";
 import { loadWasmCore, resetWasmCore } from "../src/wasm-core";
-import { openEditors } from "./helpers/open-editor";
+import { drop, online, openNote, set, syncedNote } from "./helpers/open-note";
 import { device, PATH, tick } from "./helpers/room-device";
 
-type Change = (fm: Y.Map<string>, order: Y.Array<string>) => void;
 const note = (...p: string[]) => `---\n${p.join("\n")}\n---\nbody\n`;
 const props = (d: any) => d.server.getMap("frontmatter").toJSON();
 const order = (d: any) => d.server.getArray("frontmatter_order").toArray();
 const texts = (d: any) => [...d.disk.values()].join("");
 const copies = (d: any) => [...d.disk.keys()].filter((p: string) => p !== PATH);
 
-async function online(d: any) {
-	d.connect(true);
-	d.reg.enroll(d.id, "test");
-	await tick(200);
-}
-
 /** A synced note after a restart, so its merge base is known. */
-async function synced(...lines: string[]) {
-	const d: any = await device(note(...lines));
-	await online(d);
-	await d.save(PATH, note(...lines, "n: 1"));
-	await tick(150);
-	await d.restart();
-	await online(d);
-	const arrives = async (change: Change) => {
-		d.server.transact(() =>
-			change(d.server.getMap("frontmatter"), d.server.getArray("frontmatter_order")),
-		);
-		await d.reg.applyRemoteUpdate(d.id, Y.encodeStateAsUpdate(d.server)).catch(() => {});
-		await tick(200);
-	};
-	return { d, arrives };
-}
+const synced = (...lines: string[]) => syncedNote(note(...lines), note(...lines, "n: 1"));
 
 /** The same, open in an editor. */
 async function opened(...lines: string[]) {
-	const { d, arrives } = await synced(...lines);
-	const { open, end } = openEditors(d);
-	const pane = open(PATH);
-	await tick(60);
-	const swap = (old: string, text: string) => {
-		const at = pane.text().indexOf(old);
-		expect(at).toBeGreaterThanOrEqual(0);
-		pane.type(at, text, at + old.length);
-	};
-	const save = async () => {
-		pane.save();
-		await tick(150);
-	};
-	const close = async () => {
-		pane.close();
-		await tick(150);
-		end();
-	};
-	return { d, pane, arrives, swap, save, close, top: (text: string) => pane.type(4, text) };
+	const n = await synced(...lines);
+	const editor = await openNote(n.d);
+	return { ...n, ...editor, top: (text: string) => editor.pane.type(4, text) };
 }
-
-const set =
-	(key: string, value: string): Change =>
-	(fm, names) => {
-		if (!fm.has(key)) names.push([key]);
-		fm.set(key, value);
-	};
-const drop =
-	(key: string): Change =>
-	(fm, names) => {
-		fm.delete(key);
-		names.delete(names.toArray().indexOf(key), 1);
-	};
 
 afterEach(() => resetWasmCore());
 
@@ -205,17 +154,11 @@ describe.each(["the wasm core", "the yaml fallback"])("properties written by %s"
 		await n.close();
 		await n.d.restart();
 		await online(n.d);
-		const { open, end } = openEditors(n.d);
-		const pane = open(PATH);
-		await tick(60);
-		const at = pane.text().indexOf("Foo: Bar");
-		expect(at).toBeGreaterThan(0);
-		pane.type(at, '"Foo: Bar"', at + 8);
-		pane.save();
-		await tick(150);
+		const again = await openNote(n.d);
+		again.swap("Foo: Bar", '"Foo: Bar"');
+		await again.save();
 		expect(props(n.d)).toMatchObject({ title: '"Foo: Bar"', status: '"c"' });
-		pane.close();
-		end();
+		await again.close();
 	});
 
 	test("a property broken while another device changes it: no undo, and a real edit syncs", async () => {
@@ -259,16 +202,12 @@ describe.each(["the wasm core", "the yaml fallback"])("properties written by %s"
 test("no merge base yet: a change from another device is not undone", async () => {
 	const d: any = await device(note("status: a", "tags: [x]"));
 	await online(d);
-	const { open, end } = openEditors(d);
-	const pane = open(PATH);
-	await tick(60);
+	const { pane, save, close } = await openNote(d);
 	pane.type(4, "due\n");
 	d.server.getMap("frontmatter").set("status", '"c"');
 	await d.reg.applyRemoteUpdate(d.id, Y.encodeStateAsUpdate(d.server)).catch(() => {});
 	await tick(200);
-	pane.save();
-	await tick(150);
+	await save();
 	expect(props(d).status).toBe('"c"');
-	pane.close();
-	end();
+	await close();
 });

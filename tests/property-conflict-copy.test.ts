@@ -4,11 +4,10 @@
  * Changes that do not conflict make no copy.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import * as Y from "yjs";
 import { useCanonicalEmitter } from "../src/crdt/frontmatter-codec";
 import { loadWasmCore, resetWasmCore } from "../src/wasm-core";
-import { openEditors } from "./helpers/open-editor";
-import { device, PATH, tick } from "./helpers/room-device";
+import { drop, online, openNote, set, syncedNote } from "./helpers/open-note";
+import { PATH, tick } from "./helpers/room-device";
 
 const note = (status: string, n = 2, body = "one two\n") =>
 	`---\nstatus: ${status}\ncount: ${n}\n---\n${body}`;
@@ -16,57 +15,18 @@ const statusOf = (text: string) => /^status: (.+)$/m.exec(text)?.[1] ?? "none";
 const copies = (d: any): string[] => [...d.disk].filter(([p]) => p !== PATH).map(([, t]) => t);
 const shown = (d: any) => ({ note: statusOf(d.disk.get(PATH)), copies: copies(d).map(statusOf) });
 
-async function online(d: any) {
-	d.connect(true);
-	d.reg.enroll(d.id, "test");
-	await tick(100);
-}
-
 /** A synced note after a restart, all news known. Yjs keeps the value of the higher
  *  client id, so `winner` decides which one stays. */
 async function synced(winner: "mine" | "theirs") {
-	const d: any = await device(note("a", 1));
-	d.server.clientID = winner === "mine" ? 1 : 2 ** 32 - 1;
-	await online(d);
-	await d.save(PATH, note("a"));
-	await tick(60);
-	await d.restart();
-	await online(d);
-	d.reg.markCaughtUp(() => false);
-	const arrives = async () => {
-		await d.reg.applyRemoteUpdate(d.id, Y.encodeStateAsUpdate(d.server)).catch(() => {});
-		await tick(150);
-	};
-	const set = (key: string, value: string) => d.server.getMap("frontmatter").set(key, value);
-	const drop = (key: string) =>
-		d.server.transact(() => {
-			d.server.getMap("frontmatter").delete(key);
-			const order = d.server.getArray("frontmatter_order");
-			order.delete(order.toArray().indexOf(key), 1);
-		});
-	return { d, arrives, set, drop };
+	const n = await syncedNote(note("a", 1), note("a"), winner === "mine" ? 1 : 2 ** 32 - 1);
+	n.d.reg.markCaughtUp(() => false);
+	return n;
 }
 
 /** The same, open in an editor. */
 async function opened(winner: "mine" | "theirs") {
 	const n = await synced(winner);
-	const { open, end } = openEditors(n.d);
-	const pane = open(PATH);
-	await tick(60);
-	const swap = (old: string, text: string) => {
-		const at = pane.text().indexOf(old);
-		expect(at).toBeGreaterThanOrEqual(0);
-		pane.type(at, text, at + old.length);
-	};
-	const save = async () => {
-		pane.save();
-		await tick(80);
-	};
-	const close = () => {
-		pane.close();
-		end();
-	};
-	return { ...n, pane, swap, save, close };
+	return { ...n, ...(await openNote(n.d)) };
 }
 
 afterEach(() => resetWasmCore());
@@ -82,11 +42,11 @@ describe.each(["the wasm core", "the yaml fallback"])("written by %s", (writer) 
 
 		test("closed, set while offline", async () => {
 			await start();
-			const { d, set } = await synced(winner);
+			const { d, remote } = await synced(winner);
 			d.connect(false);
 			await d.save(PATH, note("mine"));
 			await tick(40);
-			set("status", '"theirs"');
+			remote(set("status", '"theirs"'));
 			await online(d);
 			await tick(100);
 			expect(shown(d)).toEqual(both);
@@ -94,8 +54,8 @@ describe.each(["the wasm core", "the yaml fallback"])("written by %s", (writer) 
 
 		test("closed, set as the other value comes in", async () => {
 			await start();
-			const { d, arrives, set } = await synced(winner);
-			set("status", '"theirs"');
+			const { d, arrives, remote } = await synced(winner);
+			remote(set("status", '"theirs"'));
 			d.disk.set(PATH, note("mine"));
 			await arrives();
 			await tick(100);
@@ -108,11 +68,11 @@ describe.each(["the wasm core", "the yaml fallback"])("written by %s", (writer) 
 			n.d.connect(false);
 			n.swap("status: a", "status: mine");
 			await n.save();
-			n.set("status", '"theirs"');
+			n.remote(set("status", '"theirs"'));
 			await online(n.d);
 			await tick(100);
 			expect(shown(n.d)).toEqual(both);
-			n.close();
+			await n.close();
 		});
 
 		test("open, set while offline, then a restart; typing in the body is no conflict", async () => {
@@ -123,10 +83,10 @@ describe.each(["the wasm core", "the yaml fallback"])("written by %s", (writer) 
 			await n.save();
 			n.swap("two", "TWO");
 			await n.save();
-			n.close();
+			await n.close();
 			await tick(60);
 			await n.d.restart();
-			n.set("status", '"theirs"');
+			n.remote(set("status", '"theirs"'));
 			await online(n.d);
 			await tick(100);
 			expect(shown(n.d)).toEqual(both);
@@ -138,10 +98,10 @@ describe.each(["the wasm core", "the yaml fallback"])("written by %s", (writer) 
 		await start();
 		const n = await opened("theirs");
 		n.swap("status: a", "status: mine");
-		n.set("status", '"theirs"');
+		n.remote(set("status", '"theirs"'));
 		await n.arrives();
 		if (how === "saved") await n.save();
-		n.close();
+		await n.close();
 		await tick(100);
 		expect(shown(n.d)).toEqual({ note: "mine", copies: ["theirs"] });
 	});
@@ -149,11 +109,11 @@ describe.each(["the wasm core", "the yaml fallback"])("written by %s", (writer) 
 	test("deleted here, set there: the value is in the note or the copy", async () => {
 		await start();
 		for (const winner of ["mine", "theirs"] as const) {
-			const { d, set } = await synced(winner);
+			const { d, remote } = await synced(winner);
 			d.connect(false);
 			await d.save(PATH, "---\ncount: 2\n---\none two\n");
 			await tick(40);
-			set("status", '"theirs"');
+			remote(set("status", '"theirs"'));
 			await online(d);
 			await tick(100);
 			expect([shown(d).note, ...shown(d).copies]).toContain("theirs");
@@ -163,11 +123,11 @@ describe.each(["the wasm core", "the yaml fallback"])("written by %s", (writer) 
 	test("set here, deleted there: the value is in the note or the copy", async () => {
 		await start();
 		for (const winner of ["mine", "theirs"] as const) {
-			const { d, drop } = await synced(winner);
+			const { d, remote } = await synced(winner);
 			d.connect(false);
 			await d.save(PATH, note("mine"));
 			await tick(40);
-			drop("status");
+			remote(drop("status"));
 			await online(d);
 			await tick(100);
 			expect([shown(d).note, ...shown(d).copies]).toContain("mine");
@@ -181,47 +141,47 @@ describe.each(["the wasm core", "the yaml fallback"])("written by %s", (writer) 
 			n.d.connect(false);
 			n.swap("status: a", "status: mine");
 			await n.save();
-			n.set("count", "7");
+			n.remote(set("count", "7"));
 			await online(n.d);
 			await tick(100);
 			expect(n.d.disk.get(PATH)).toBe(note("mine", 7));
 			n.swap("status: mine", "status: b");
-			n.set("count", "8");
+			n.remote(set("count", "8"));
 			await n.arrives();
 			await n.save();
 			await tick(100);
 			expect(n.d.disk.get(PATH)).toBe(note("b", 8));
 			expect(copies(n.d)).toEqual([]);
-			n.close();
+			await n.close();
 		});
 
 		test("both set the same value", async () => {
 			await start();
 			const n = await opened("theirs");
 			n.swap("status: a", "status: same");
-			n.set("status", '"same"');
+			n.remote(set("status", '"same"'));
 			await n.arrives();
 			await n.save();
 			n.d.connect(false);
 			n.swap("status: same", "status: again");
 			await n.save();
-			n.set("status", '"again"');
+			n.remote(set("status", '"again"'));
 			await online(n.d);
 			await tick(100);
 			expect(shown(n.d)).toEqual({ note: "again", copies: [] });
-			n.close();
+			await n.close();
 		});
 
 		test("theirs was shown before it was changed here", async () => {
 			await start();
 			const n = await opened("theirs");
-			n.set("status", '"theirs"');
+			n.remote(set("status", '"theirs"'));
 			await n.arrives();
 			n.swap("status: theirs", "status: mine");
 			await n.save();
 			await tick(100);
 			expect(shown(n.d)).toEqual({ note: "mine", copies: [] });
-			n.close();
+			await n.close();
 		});
 	});
 });
