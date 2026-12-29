@@ -16,7 +16,7 @@ import { fromB64, toB64 } from "../../src/crdt/wire";
 import { createCrdtWiring } from "../../src/crdt/wiring";
 import { makeCrdtOpSend } from "../../src/crdt-op-dispatch";
 import { CrdtOpQueue } from "../../src/crdt-op-queue";
-import { parentFolder } from "../../src/folder-ops";
+import { type FolderOp, type FolderOpResult, parentFolder } from "../../src/folder-ops";
 import { fnv1a, reconcileColdStart, SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
 import { genesisOf, roomReplies, tick } from "./room-device";
@@ -92,6 +92,28 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 		listener?.event({ ...at(n), event_type: "upsert", content_hash: hash(n), device_id });
 		listener?.event({ ...at(n), event_type: "delete", path: from, seq: n.seq, device_id });
 	};
+	/** A folder and all in it. The device that did it hears of its notes only. */
+	const moveRow = (
+		row: Folder,
+		parent_id: string | null,
+		name: string,
+		live: boolean,
+		device_id?: string,
+	) => {
+		const from = pathOf(row.id);
+		Object.assign(row, { parent_id, name });
+		const to = pathOf(row.id);
+		const s = ++seq;
+		if (live && !device_id) listener?.folder({ ...row, seq: s });
+		if (from === to) return;
+		for (const n of notes.values()) {
+			if (!n.path.startsWith(`${from}/`)) continue;
+			const old = n.path;
+			n.path = to + old.slice(from.length);
+			n.seq = s;
+			if (live && !n.deleted) announceMove(n, old, device_id);
+		}
+	};
 	return {
 		notes,
 		text,
@@ -139,18 +161,26 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 				[...notes.values()].some((n) => !n.deleted && parentFolder(n.path) === to);
 			if (`${to}/`.startsWith(`${from}/`) || (taken && used)) return false;
 			if (taken) folders.delete(taken.id);
-			row.parent_id = folderAt(parentFolder(to))?.id ?? null;
-			row.name = to.slice(to.lastIndexOf("/") + 1);
-			const s = ++seq;
-			if (live) listener?.folder({ ...row, seq: s });
-			for (const n of notes.values()) {
-				if (!n.path.startsWith(`${from}/`)) continue;
-				const old = n.path;
-				n.path = to + old.slice(from.length);
-				n.seq = s;
-				if (live && !n.deleted) announceMove(n, old);
-			}
+			const parent = folderAt(parentFolder(to))?.id ?? null;
+			moveRow(row, parent, to.slice(to.lastIndexOf("/") + 1), live);
 			return true;
+		},
+		/** Set before the device starts: does it answer the device's own folder moves?
+		 *  Else such a move stays queued. */
+		answersFolderOps: false,
+		/** The device's own folder move, refused as the backend refuses it. */
+		folderOp: (op: FolderOp): FolderOpResult => {
+			const row = folders.get(op.folder_id);
+			if (!row || (op.parent_id !== null && !folders.has(op.parent_id)))
+				return { kind: "refused", reason: "not_found" };
+			for (let at = op.parent_id; at; at = folders.get(at)?.parent_id ?? null)
+				if (at === row.id) return { kind: "refused", reason: "cycle" };
+			const twin = [...folders.values()].some(
+				(f) => f !== row && f.parent_id === op.parent_id && f.name === op.name,
+			);
+			if (twin) return { kind: "refused", reason: "conflict" };
+			moveRow(row, op.parent_id, op.name, true, "me");
+			return { kind: "ok", seq };
 		},
 		remove: (n: Note, live: boolean, device_id?: string) => {
 			n.deleted = true;
@@ -493,9 +523,15 @@ export async function movingDevice(
 	engine.setLiveBoundCheck((p: string) => live.isBound(p));
 	engine.setCrdtLiveCheck(() => net.up);
 	engine.setCrdtHasPendingOp((id) => ops.hasPending(id, "create", null));
+	const folderOp = async (op: FolderOp): Promise<FolderOpResult> => {
+		if (!net.up || !alive) return { kind: "held" };
+		await tick(delay("event"));
+		return net.up && alive ? server.folderOp(op) : { kind: "held" };
+	};
 	engine.setCrdtPorts({
 		create,
 		delete: remove,
+		...(server.answersFolderOps && { folderOp }),
 		enqueue: (op: any) =>
 			void ops.enqueue({ kind: op.kind, docId: op.docId, payload: { path: op.path } }),
 		catchupSince: async (since: number, limit = 100) => {
