@@ -4172,7 +4172,10 @@ export class SyncEngine {
 			// Disk already holds this content, but the baseline may still be
 			// missing (an earlier flush created the file before this fix). Record
 			// it so a later server tombstone isn't misread as a resurrection.
-			if (tried.id) this.followingFiles.own(tried.id, file);
+			if (tried.id) {
+				this.waiterLostFile(normalized, tried.id);
+				this.followingFiles.own(tried.id, file);
+			}
 			this.recordCrdtBaseline(this.rowPathOf(file, loadId), content, { settles: true });
 			// A write still in flight here may land before or after this read:
 			// it must check disk before it records.
@@ -10938,6 +10941,21 @@ export class SyncEngine {
 		this.dropPath(path);
 		this.clearNameTaken(path);
 		if (this.app.vault.getFileByPath(from) === file) this.clearStuckIssue(from);
+		this.persistGateJournalSoon();
+	}
+
+	/** The file at `path` holds the note `id` now (null: an attachment), so the one
+	 *  that waited in it has no file here. Its `name_taken` issue stays, and
+	 *  `recheckNameTaken` makes its file once the name is free. */
+	private waiterLostFile(path: string, id: string | null): void {
+		const from = normalizePath(path);
+		const rec = this.stuckMoves.get(from);
+		if (!rec?.twin || (id !== null && rec.id === id)) return;
+		this.stuckMoves.delete(from);
+		if (rec.id) this.followingFiles.delete(rec.id);
+		const file = this.app.vault.getFileByPath(from);
+		if (id !== null && file) this.followingFiles.own(id, file);
+		this.clearStuckIssue(from);
 		this.persistGateJournalSoon();
 	}
 
@@ -18832,6 +18850,7 @@ export class SyncEngine {
 								"pull",
 								`CRDT catch-up: no-CAS-base quiet record (disk==row) ${noteRef(change.path)}`,
 							);
+							this.waiterLostFile(normalized, noteId);
 							this.patchSyncedRow(normalized, {
 								hash: fnv1a(content),
 								version: change.version,
@@ -19325,6 +19344,7 @@ export class SyncEngine {
 		// a blob_missing issue is stale now, and not before: a failed write must
 		// leave it visible.
 		const settle = () => {
+			this.waiterLostFile(normalized, null);
 			this.patchSyncedRow(normalized, rowPatch);
 			this.dropListedHash(normalized, serverHash);
 			this.forgetPull(normalized);
@@ -19979,6 +19999,7 @@ export class SyncEngine {
 		}
 		const text = await this.textForWrite(content, latest, mark);
 		const wrote = await this.replaceIfStill(file, still, text);
+		if (wrote && tried?.id) this.waiterLostFile(normalized, tried.id);
 		return wrote ? { disk: text, synced: text } : undefined;
 	}
 

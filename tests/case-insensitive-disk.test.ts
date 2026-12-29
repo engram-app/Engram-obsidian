@@ -286,6 +286,66 @@ test("a stuck note gets the server's text and loses its issue once the name is f
 });
 
 /** Quit and start again, on the same kind of disk from the first moment. */
+describe("another note or attachment took the file of a waiting one", () => {
+	const oldPathTaken = async (text: string) => {
+		const x = await stuckNote();
+		await x.d.connect(false);
+		x.server.create(`other${runs}`, "b.md", encodeUpdateFrame(genesisOf(text)));
+		await x.d.connect(true);
+		await tick(400);
+		await again(x.d);
+		expect(x.d.disk.get("b.md")).toBe(text);
+		return x;
+	};
+
+	for (const [name, text] of [
+		["other text", "# Other\n"],
+		["the same text", TWIN],
+	]) {
+		test(`the waiting note is deleted elsewhere: the file stays (${name})`, async () => {
+			const x = await oldPathTaken(text);
+			x.server.remove(x.at("Notes/idea.md"), true);
+			await tick(400);
+			await again(x.d);
+			expect(x.d.disk.get("b.md")).toBe(text);
+			await x.d.end();
+		});
+
+		test(`an edit of the file goes to the note that has it now (${name})`, async () => {
+			const x = await oldPathTaken(text);
+			x.d.save("b.md", `${text}typed\n`);
+			await tick(400);
+			await again(x.d);
+			expect(x.at("b.md").id).toBe(`other${runs}`);
+			expect(x.server.text(x.at("b.md"))).toBe(`${text}typed\n`);
+			expect(x.server.text(x.at("Notes/idea.md"))).toBe(TWIN);
+			await x.d.end();
+		});
+
+		test(`the user renames the file: the note that has it now is renamed (${name})`, async () => {
+			const x = await oldPathTaken(text);
+			x.d.rename("b.md", "c.md");
+			await tick(400);
+			await again(x.d);
+			expect(x.d.map.pathForId(`other${runs}`)).toBe("c.md");
+			expect(x.d.map.pathForId(x.at("Notes/idea.md").id)).toBe("Notes/idea.md");
+			await x.d.end();
+		});
+	}
+
+	test("a waiting attachment is deleted elsewhere: the file stays", async () => {
+		const x = withAttachments(["Pics/A.png", "Old/a.png"]);
+		x.engine.app.vault.modifyBinary = async () => {}; // the mock has none
+		x.engine.syncState.set("Pics/a.png", { hash: fnv1aBase64(x.bytes), serverHash: "h" });
+		await x.engine.renameFollowingIdentity("Old/a.png", "Pics/a.png");
+		await x.inbound("Old/a.png"); // another attachment got that path
+		expect(x.engine.syncState.has("Old/a.png")).toBe(true);
+		await x.inbound("Pics/a.png", true);
+		expect(x.trashed).toEqual([]);
+		x.engine.destroy();
+	});
+});
+
 const restarted = async (x: Awaited<ReturnType<typeof device>>, whileOff = () => {}) => {
 	const next: any = await x.d.restart(false, (d: any) => {
 		onCaseInsensitiveDisk(d);
