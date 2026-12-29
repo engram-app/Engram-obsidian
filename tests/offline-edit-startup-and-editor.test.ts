@@ -11,10 +11,11 @@ import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick } from "./helpers/room-device";
 import { waitFor } from "./helpers/wait-for";
 
-/** `a` is offline and its file has `mine`; `b` sent `theirs`. */
-async function two(base: string, mine: string, theirs: string) {
+/** `a` is offline and its file has `mine`; `b` sent `theirs`, after `before(b)`. */
+async function two(base: string, mine: string, theirs: string, before?: (b: any) => Promise<void>) {
 	const a = await device(base);
 	const b = await device(base, { peer: a });
+	await before?.(b);
 	a.connect(false);
 	b.connect(true);
 	a.disk.set(PATH, mine);
@@ -543,15 +544,19 @@ test("a doc that is being loaded is not freed under whoever asked for it", async
 	expect(await text).toBe(L);
 });
 
-test("both sides set one property: one copy, with the value the note lacks", async () => {
+test.each(["mine", "theirs"])("both sides set one property, %s wins: one copy", async (winner) => {
 	const fm = (due: string) => `---\ndue: ${due}\n---\n${L}`;
-	const t = await two(fm("1"), fm("2"), fm("3"));
+	const t = await two(fm("1"), fm("2"), fm("3"), async (d) => {
+		// Yjs keeps the value of the higher client id.
+		(await d.reg.getDoc(d.id)).clientID = winner === "mine" ? 1 : 2 ** 32 - 1;
+	});
+	(await t.a.reg.getDoc(t.a.id)).clientID = 1000;
 	await t.startup();
 	await t.update();
 	await t.meet();
-	const note = t.a.disk.get(PATH) as string;
-	expect([fm("2"), fm("3")]).toContain(note);
-	expect(t.copies()).toEqual([note === fm("2") ? fm("3") : fm("2")]);
+	const [won, lost] = winner === "mine" ? [fm("2"), fm("3")] : [fm("3"), fm("2")];
+	expect(t.a.disk.get(PATH)).toBe(won);
+	expect(t.copies()).toEqual([lost]);
 });
 
 /** `merge3` is clean here, but has "p1" twice: both sides moved it. */
