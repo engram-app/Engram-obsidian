@@ -45,6 +45,7 @@ import { makeCrdtOpSend, NotesCapGate, planLimitOf } from "./crdt-op-dispatch";
 import { type CrdtOp, CrdtOpQueue, makeDropReporter } from "./crdt-op-queue";
 import { createDebugApi, installDebugApi, uninstallDebugApi } from "./debug-api";
 import { destroyDevLog, devLog, initDevLog } from "./dev-log";
+import { DeviceFlowModal } from "./device-flow-modal";
 import { clientContext } from "./device-name";
 import { isMarkdownPath } from "./file-kind";
 import { fileTimes, liveEditTimes } from "./file-times";
@@ -70,14 +71,23 @@ import { registerDiagnostics } from "./diagnostics";
 import { errMsg, isHttpStatus } from "./error-util";
 import { ExplicitFolders } from "./explicit-folders";
 import { currentLocale, obsidianLocale, t, tInto } from "./i18n";
+import { userErrorMessage } from "./i18n/user-error";
 import { type LegalNotice, noticeKey, noticesToShow, noticeText } from "./legal-notices";
 import { isPlanJoinReason } from "./limit-copy";
 import { LimitExceededError } from "./limit-error";
 import { notifyLimitExceeded } from "./limit-toast";
 import { announceOutsideVaultImports, outsideImportsNoticeFragment } from "./outside-vault-imports";
+import {
+	clearPendingLink,
+	type DeviceFlowResult,
+	exchangeDeviceCode,
+	loadPendingLink,
+	type PendingLink,
+} from "./pending-link";
 import { parsePlanState } from "./plan-state";
 import { atomicWriteJson, resilientReadJson } from "./plugin-data-io";
 import { setPluginVersion } from "./plugin-version";
+import { PreviewUnavailableError } from "./preview-error";
 import type { PullRetry } from "./pull-retry";
 import { destroyRemoteLog, initRemoteLog, LOG_LIMIT_STORE_KEY, rlog } from "./remote-log";
 import { SearchModal } from "./search-modal";
@@ -1177,6 +1187,7 @@ export default class EngramSyncPlugin extends Plugin {
 			} else if (activeDocument.visibilityState === "visible") {
 				this.noteStream?.onResume();
 				this.maybeRepromptSetupOnResume(Date.now());
+				void this.resumeDeviceLink("foreground");
 			}
 		});
 
@@ -1387,108 +1398,222 @@ export default class EngramSyncPlugin extends Plugin {
 			window.setInterval(() => void this.showLegalNotices(), 24 * 60 * 60 * 1000),
 		);
 
-		this.app.workspace.onLayoutReady(async () => {
-			devLog().log("lifecycle", "layout ready — starting initial sync");
-			rlog().info("lifecycle", "Layout ready — starting initial sync");
+		this.app.workspace.onLayoutReady(() => this.onLayoutReady());
+	}
 
-			// Register create handler here — vault.on('create') fires for every
-			// existing file during vault load, so we wait until layout is ready
-			// to avoid processing thousands of no-op events on startup.
-			this.registerEvent(
-				this.app.vault.on("create", (file) => {
-					if (file instanceof TFolder) {
-						void this.syncEngine.handleFolderCreate(file);
-					} else {
-						this.syncEngine.handleModify(file);
-					}
-				}),
-			);
+	private async onLayoutReady(): Promise<void> {
+		devLog().log("lifecycle", "layout ready — starting initial sync");
+		rlog().info("lifecycle", "Layout ready — starting initial sync");
 
-			await this.baseStore?.load();
-			await this.explicitFolders?.load();
-
-			let registered = false;
-			let gateOpen = false;
-			if (this.hasAuthConfigured()) {
-				try {
-					registered = await this.registerVault();
-					if (registered) {
-						gateOpen = await this.applySyncGate();
-					} else {
-						rlog().info("lifecycle", "Vault not registered — skipping initial sync");
-					}
-				} catch (e) {
-					// biome-ignore lint/suspicious/noConsole: error boundary
-					console.error("Engram Sync: startup setup failed", e);
-					rlog().error("lifecycle", `Startup setup failed: ${errMsg(e)}`);
+		// Register create handler here — vault.on('create') fires for every
+		// existing file during vault load, so we wait until layout is ready
+		// to avoid processing thousands of no-op events on startup.
+		this.registerEvent(
+			this.app.vault.on("create", (file) => {
+				if (file instanceof TFolder) {
+					void this.syncEngine.handleFolderCreate(file);
+				} else {
+					this.syncEngine.handleModify(file);
 				}
+			}),
+		);
+
+		await this.baseStore?.load();
+		await this.explicitFolders?.load();
+
+		let registered = false;
+		let gateOpen = false;
+		if (this.hasAuthConfigured()) {
+			try {
+				registered = await this.registerVault();
+				if (registered) {
+					gateOpen = await this.applySyncGate();
+				} else {
+					rlog().info("lifecycle", "Vault not registered — skipping initial sync");
+				}
+			} catch (e) {
+				// biome-ignore lint/suspicious/noConsole: error boundary
+				console.error("Engram Sync: startup setup failed", e);
+				rlog().error("lifecycle", `Startup setup failed: ${errMsg(e)}`);
 			}
+		}
 
-			// Engine setup is complete: baseStore loaded, vault registered (or
-			// skipped), sync gate evaluated, listeners armed. Flip readiness
-			// now so handlers can respond to vault events. The sync gate
-			// (`syncBlocked`) independently controls whether handlers push;
-			// readiness must not depend on a user-driven modal choice.
-			// A closed gate silences every push and pull path in the engine, and
-			// until now said so only through a status-bar label. On 2026-08-29 a
-			// device was repointed at another backend + vault, the fingerprint
-			// changed, the gate shut, and it read as a dead sync engine for
-			// hours. Speak up at the moment the user's edit meets the gate.
-			this.syncEngine.onSyncBlockedEdit = () => this.notifySyncGateClosed();
+		// Engine setup is complete: baseStore loaded, vault registered (or
+		// skipped), sync gate evaluated, listeners armed. Flip readiness
+		// now so handlers can respond to vault events. The sync gate
+		// (`syncBlocked`) independently controls whether handlers push;
+		// readiness must not depend on a user-driven modal choice.
+		// A closed gate silences every push and pull path in the engine, and
+		// until now said so only through a status-bar label. On 2026-08-29 a
+		// device was repointed at another backend + vault, the fingerprint
+		// changed, the gate shut, and it read as a dead sync engine for
+		// hours. Speak up at the moment the user's edit meets the gate.
+		this.syncEngine.onSyncBlockedEdit = () => this.notifySyncGateClosed();
 
-			this.syncEngine.setReady();
+		this.syncEngine.setReady();
 
-			if (!registered) return;
+		if (!registered) {
+			// No-op unless signed out with a link left over from before a reload.
+			await this.resumeDeviceLink("reload");
+			return;
+		}
 
-			// The cold-start loop below resolve-or-mints a note_id for EVERY
-			// markdown file. With a stale/empty map that mass-mints wrong ids —
-			// the highest-volume offender in the 2026-07-07 cross-file-overwrite
-			// incident class. Reconcile from the server manifest FIRST so
-			// existing notes resolve to their real server ids; a failed fetch
-			// (offline startup) degrades to the old behavior instead of blocking.
-			// Also warms the manifest snapshot the destructive-op guard uses.
-			if (gateOpen) await this.reconcileThenReplayGateJournal();
+		// The cold-start loop below resolve-or-mints a note_id for EVERY
+		// markdown file. With a stale/empty map that mass-mints wrong ids —
+		// the highest-volume offender in the 2026-07-07 cross-file-overwrite
+		// incident class. Reconcile from the server manifest FIRST so
+		// existing notes resolve to their real server ids; a failed fetch
+		// (offline startup) degrades to the old behavior instead of blocking.
+		// Also warms the manifest snapshot the destructive-op guard uses.
+		if (gateOpen) await this.reconcileThenReplayGateJournal();
 
-			if (gateOpen) void this.reconcileColdNotes();
+		if (gateOpen) void this.reconcileColdNotes();
 
-			if (gateOpen) {
-				// User has already accepted a direction for this fingerprint —
-				// run an incremental sync without showing the modal.
-				try {
-					// Plan B1 Task 6: catch-up runs over the socket (already-known
-					// notes' diverged heads), not a REST pull. The genesis path
-					// (pushFile's crdt_create branch, wired above) still creates a
-					// brand-new/never-synced note's server row on push, so
-					// pushModifiedFiles below still needs to run to actually push
-					// those local-only notes and any other local edits.
-					//
-					// Only run catch-up once the crdt: topic is joined: its
-					// sendRequest is refused pre-join (the deaf-note race), and if the
-					// join has not landed yet onCrdtTopicJoined (channel.onCrdtJoined)
-					// runs the catch-up when it fires, so skipping here is safe.
-					if (this.noteStream?.isCrdtConnected()) {
-						await this.syncEngine.catchupViaSeqReplay();
-					}
-					// ponytail: not sequenced after the crdtOpQueue flush (that flush is
-					// driven by the independent onCrdtJoined event; coordinating the two
-					// async flows is racy and not worth it). Not a stranding hazard: an
-					// offline-created note here routes through pushFile's genesis branch,
-					// which itself enqueues a durable crdt_create when the topic is not yet
-					// joined (sync.ts:2546). The queue is the safety net either way.
-					const res = await this.syncEngine.pushModifiedFiles();
-					// joined = this call rode another surface's run (e.g. the modal
-					// sync); that surface reports the same numbers — don't double up.
-					if (res.pushed > 0 && !res.joined) {
-						new Notice(t("Engram Sync: pushed {pushed}", { pushed: res.pushed }));
-					}
-				} catch (e) {
-					this.handleSyncError("Startup sync", e);
+		if (gateOpen) {
+			// User has already accepted a direction for this fingerprint —
+			// run an incremental sync without showing the modal.
+			try {
+				// Plan B1 Task 6: catch-up runs over the socket (already-known
+				// notes' diverged heads), not a REST pull. The genesis path
+				// (pushFile's crdt_create branch, wired above) still creates a
+				// brand-new/never-synced note's server row on push, so
+				// pushModifiedFiles below still needs to run to actually push
+				// those local-only notes and any other local edits.
+				//
+				// Only run catch-up once the crdt: topic is joined: its
+				// sendRequest is refused pre-join (the deaf-note race), and if the
+				// join has not landed yet onCrdtTopicJoined (channel.onCrdtJoined)
+				// runs the catch-up when it fires, so skipping here is safe.
+				if (this.noteStream?.isCrdtConnected()) {
+					await this.syncEngine.catchupViaSeqReplay();
 				}
+				// ponytail: not sequenced after the crdtOpQueue flush (that flush is
+				// driven by the independent onCrdtJoined event; coordinating the two
+				// async flows is racy and not worth it). Not a stranding hazard: an
+				// offline-created note here routes through pushFile's genesis branch,
+				// which itself enqueues a durable crdt_create when the topic is not yet
+				// joined (sync.ts:2546). The queue is the safety net either way.
+				const res = await this.syncEngine.pushModifiedFiles();
+				// joined = this call rode another surface's run (e.g. the modal
+				// sync); that surface reports the same numbers — don't double up.
+				if (res.pushed > 0 && !res.joined) {
+					new Notice(t("Engram Sync: pushed {pushed}", { pushed: res.pushed }));
+				}
+			} catch (e) {
+				this.handleSyncError("Startup sync", e);
+			}
+		} else {
+			// Gate closed — show the preview modal so user picks a direction.
+			await this.doSyncWithFirstSyncCheck();
+		}
+	}
+
+	/** True while a link attempt owns the pending code (modal or resume check),
+	 *  so two of them never spend the single-use code. */
+	private linking = false;
+	/** The link screen while it is open, so an unload can close it. */
+	private linkScreen: DeviceFlowModal | null = null;
+
+	/** Sign in: run the link screen, then save the login and offer first sync.
+	 *  Reports its own failure, so a button handler cannot swallow one. */
+	async linkDevice(resume?: PendingLink): Promise<void> {
+		if (this.linking) {
+			// A request from a closed link screen can take seconds to finish.
+			new Notice(t("Engram: still checking your last sign-in. Try again in a few seconds."));
+			return;
+		}
+		this.linking = true;
+		try {
+			const screen = new DeviceFlowModal(this.app, this, resume);
+			this.linkScreen = screen;
+			const result = await screen.waitForResult();
+			if (result) await this.completeDeviceLink(result, screen.apiUrl);
+		} catch (e) {
+			this.notifySignInFailed(e);
+		} finally {
+			this.linkScreen = null;
+			this.linking = false;
+		}
+	}
+
+	/** False once the user moved on during a link: another server, another
+	 *  login or API key, or this plugin instance is gone. */
+	private stillWantsLink(apiUrl: string): boolean {
+		return (
+			!this.unloaded &&
+			!this.hasAuthConfigured() &&
+			EngramApi.normalizeBaseUrl(this.settings.apiUrl) === apiUrl
+		);
+	}
+
+	/** Save the tokens that `apiUrl` answered with. They can arrive seconds after
+	 *  the link screen closed, so they are dropped when no longer wanted: saved
+	 *  next to another server's URL, the next refresh would send them there.
+	 *  True when they were saved. */
+	private async completeDeviceLink(result: DeviceFlowResult, apiUrl: string): Promise<boolean> {
+		if (!this.stillWantsLink(apiUrl)) {
+			devLog().log("device-flow", "tokens dropped: sign-in state changed meanwhile");
+			if (!this.unloaded) {
+				new Notice(
+					t(
+						"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.",
+					),
+				);
+			}
+			return false;
+		}
+		await this.saveOAuthTokens(result.refresh_token, result.vault_id, result.user_email);
+		this.settingTab?.rerender();
+		// Go straight into the first-sync preview. Linking connects the
+		// account but syncs nothing, and the preview is where that gets said
+		// AND acted on — so it replaces the old "you're linked, now click
+		// here" screen rather than sitting behind it. Tokens are persisted
+		// above, so the sync can authenticate.
+		void this.doSyncWithFirstSyncCheck();
+		return true;
+	}
+
+	/** Collect a link whose screen is gone: Obsidian was reloaded or discarded
+	 *  while the user was in the browser, or they closed the screen on return.
+	 *  After a reload a link that is not collected yet gets its screen back. */
+	private async resumeDeviceLink(from: "reload" | "foreground"): Promise<void> {
+		if (this.unloaded || this.linking) return;
+		if (this.hasAuthConfigured()) {
+			clearPendingLink(this.app);
+			return;
+		}
+		const apiUrl = EngramApi.normalizeBaseUrl(this.settings.apiUrl);
+		const pending = loadPendingLink(this.app, apiUrl);
+		if (!pending) return;
+		let reopen = false;
+		this.linking = true;
+		try {
+			const outcome = await exchangeDeviceCode(apiUrl, pending.device_code);
+			// The next instance owns the stored link now.
+			if (this.unloaded) return;
+			devLog().log("device-flow", `resume after ${from}: ${outcome.status}`);
+			if (outcome.status === "linked") {
+				clearPendingLink(this.app);
+				if (!(await this.completeDeviceLink(outcome.result, apiUrl))) return;
+				// The only trace that this path is what links people (#682).
+				const age_s = Math.round((Date.now() - pending.started_at) / 1000);
+				rlog().anomaly("auth", "device_link_resumed", { age_s }, from);
+			} else if (outcome.status === "expired") {
+				clearPendingLink(this.app);
 			} else {
-				// Gate closed — show the preview modal so user picks a direction.
-				await this.doSyncWithFirstSyncCheck();
+				reopen = from === "reload" && this.stillWantsLink(apiUrl);
 			}
-		});
+		} catch (e) {
+			this.notifySignInFailed(e);
+		} finally {
+			this.linking = false;
+		}
+		if (reopen) await this.linkDevice(pending);
+	}
+
+	private notifySignInFailed(e: unknown): void {
+		devLog().log("error", `sign-in failed: ${errMsg(e)}`);
+		new Notice(t("Engram: sign-in failed ({error})", { error: userErrorMessage(e) }));
 	}
 
 	/** Shared error boundary for user-initiated sync entry points (palette
@@ -1604,6 +1729,9 @@ export default class EngramSyncPlugin extends Plugin {
 		// over the NEW instance's data.json and fork the rotating token chain
 		// (two live refreshers → server reuse detection revokes the family).
 		this.unloaded = true;
+		// A Modal is not a child of the plugin: left open it would keep spending
+		// the device code that the next instance waits on.
+		this.linkScreen?.close();
 		// A connect still waiting (getMe, the wasm core) must not open a socket
 		// for an instance that is gone.
 		this.channelEpoch++;
@@ -1900,6 +2028,9 @@ export default class EngramSyncPlugin extends Plugin {
 			)
 		)
 			clearUpgradeRefusal();
+		// Signed in by any route: an older device link must not sign this vault in
+		// again after the user clears the login.
+		if (this.hasAuthConfigured()) clearPendingLink(this.app);
 		reconcileDiagnosticsWindow(this.settings, Date.now());
 		this.api.updateConfig(this.settings.apiUrl, this.settings.apiKey);
 		this.api.setVaultId(this.settings.vaultId);
@@ -2988,6 +3119,16 @@ export default class EngramSyncPlugin extends Plugin {
 		await this.syncEngine.runSelfHealSweep("join");
 	}
 
+	private missingStorageShown = false;
+
+	private stopForMissingStorage(): void {
+		this.syncEngine.setLocalStoreMissing();
+		if (this.missingStorageShown) return;
+		this.missingStorageShown = true;
+		rlog().anomaly("crdt", "indexeddb_missing");
+		new Notice(planLoadErrorMessage(true, new PreviewUnavailableError("no_local_store")), 0);
+	}
+
 	/** Attempt to connect the WebSocket channel with retry on getMe() failure. */
 	private connectChannel(attempt = 0, epoch = this.channelEpoch): void {
 		rlog().info(
@@ -2995,9 +3136,13 @@ export default class EngramSyncPlugin extends Plugin {
 			`connectChannel(attempt=${attempt}) — apiKeyLen=${this.settings.apiKey?.length ?? 0} refreshTokenLen=${this.settings.refreshToken?.length ?? 0} hasAuthProvider=${this.authProvider !== null} authProviderType=${this.authProvider?.constructor.name ?? "none"} vaultId=${this.settings.vaultId ?? "null"}`,
 		);
 
+		// Names the step that failed: everything below lands in one catch, and
+		// blaming getMe() for a missing `indexedDB` hid the cause of #799.
+		let step = "getMe()";
 		this.api
 			.getMe()
 			.then(async (user) => {
+				step = "channel setup";
 				// A newer setupNoteStream() superseded this connect while getMe()
 				// was in flight — abort so we don't create an orphan channel.
 				if (epoch !== this.channelEpoch) {
@@ -3257,6 +3402,13 @@ export default class EngramSyncPlugin extends Plugin {
 				// and unwired while the server refuses the topic (`setCrdtRefused`).
 				if (this.settings.vaultId) {
 					const dbPrefix = this.settings.vaultId;
+					// The note docs live in IndexedDB. iOS Lockdown Mode removes the
+					// global from every web view, and no retry in this session brings
+					// it back: say so instead of looping (#799).
+					if (typeof indexedDB === "undefined") {
+						this.stopForMissingStorage();
+						return;
+					}
 					// One-time schema upgrade: wipe v1 CRDT stores if needed.
 					if (typeof indexedDB.databases === "function") {
 						await ensureDocSchema(dbPrefix, window.localStorage, {
@@ -3623,8 +3775,8 @@ export default class EngramSyncPlugin extends Plugin {
 			})
 			.catch((e) => {
 				// biome-ignore lint/suspicious/noConsole: error boundary
-				console.error("Engram Sync: failed to fetch user id for channel", e);
-				rlog().error("channel", `getMe() failed (attempt ${attempt + 1}): ${errMsg(e)}`);
+				console.error(`Engram Sync: ${step} failed for channel`, e);
+				rlog().error("channel", `${step} failed (attempt ${attempt + 1}): ${errMsg(e)}`);
 
 				// Retry forever (capped exponential backoff) — a finite attempt cap
 				// left live sync permanently dead after a >30s backend outage, with

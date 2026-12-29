@@ -197,6 +197,10 @@ export function planLoadErrorMessage(hasAuth: boolean, e?: unknown): string {
 				return t("No vault is selected. Pick a vault in Engram settings.");
 			case "identity_mismatch":
 				return t("The vault changed while loading. Close this and try again.");
+			case "no_local_store":
+				return t(
+					"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.",
+				);
 			case "timeout":
 				return t("Live sync did not connect in time. Try again in a moment.");
 		}

@@ -3267,6 +3267,14 @@ export class SyncEngine {
 		this.crdtJoinRejected = reason;
 	}
 
+	/** This device has no IndexedDB. Fixed for the session: a web view gains or
+	 *  loses it only when it is created. */
+	setLocalStoreMissing(): void {
+		this.localStoreMissing = true;
+	}
+
+	private localStoreMissing = false;
+
 	setCrdtLiveCheck(fn: (() => boolean) | null): void {
 		this.setCrdtPorts({ live: fn });
 	}
@@ -13804,6 +13812,7 @@ export class SyncEngine {
 		// Fail fast on states no waiting can fix.
 		const hardBlock = () => {
 			if (!this.settings.vaultId) throw new PreviewUnavailableError("no_vault");
+			if (this.localStoreMissing) throw new PreviewUnavailableError("no_local_store");
 			if (this.crdtJoinRejected !== null)
 				throw new PreviewUnavailableError("join_rejected", this.crdtJoinRejected);
 		};

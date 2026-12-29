@@ -71,6 +71,7 @@ const ko: Dict = {
 	"Check sync status": "동기화 상태 확인",
 	"Checking for changes.": "변경 사항을 확인 중입니다.",
 	"Checking server…": "서버 확인 중…",
+	"Checking...": "확인 중입니다...",
 	"Choose sync direction": "동기화 방향 선택",
 	Clear: "지우기",
 	"Clear all": "모두 지우기",
@@ -99,6 +100,8 @@ const ko: Dict = {
 		"보관함 생성에 실패했습니다. 연결 상태를 확인하고 다시 시도하세요.",
 	"Could not load vaults: {error}": "보관함 로드 실패: {error}",
 	"Could not reach Engram — check connection": "Engram 연결 오류 - 연결 상태를 확인하세요",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Engram에 연결할 수 없습니다. 연결 상태를 확인한 후 다시 시도해주세요.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"보관함 생성에 실패했습니다. 이름이 유효하지 않거나 이미 사용 중일 수 있습니다.",
 	"Couldn't save a second copy": "두 번째 복사본을 저장할 수 없습니다",
@@ -213,6 +216,8 @@ const ko: Dict = {
 		"Engram: 이 기기에서 다시 로그인하세요. Engram은 이제 동기화된 플러그인 설정 대신, 이 기기의 안전한 저장소에 로그인 정보를 보관합니다.",
 	"Engram: sign-in failed ({error})": "Engram: 로그인 실패 ({error})",
 	"Engram: signed out": "Engram: 로그아웃됨",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: 마지막 로그인 정보를 확인 중입니다. 잠시 후 다시 시도해주세요.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: 서버에서 여전히 거부되었습니다. 자동으로 계속 확인하겠습니다.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -253,6 +258,8 @@ const ko: Dict = {
 		"Engram: 로그인 만료되었습니다. 다시 연결하려면 Engram 설정으로 이동하세요.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: 서버 주소가 http://를 사용하는 경우, 인증 토큰이 암호화되지 않은 상태로 인터넷을 통해 전송됩니다. Engram 설정에서 https://로 변경하세요.",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: 서버 또는 로그인 정보가 변경되어, 마지막 로그인 정보가 사용되지 않았습니다. 필요한 경우 다시 로그인하세요.",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: 서버가 버전 {version}을 실행 중인데, 이 플러그인은 이보다 최신 버전이 필요합니다. 서버를 {min} 이상으로 업데이트하세요.",
 	"Engram: {count} attachments skipped. See Sync Center for why.":
@@ -355,6 +362,8 @@ const ko: Dict = {
 		"보관함이 선택되지 않았습니다. Engram 설정에서 보관함을 선택하세요.",
 	"No vaults found — first sync will create one":
 		"보관함이 없습니다 — 첫 동기화 시 하나가 생성됩니다",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"아직 승인되지 않았습니다. 브라우저에서 링크를 승인한 후 다시 확인해주세요.",
 	"Not configured": "설정되지 않음",
 	"Not connected yet. Click to open settings and link this vault.":
 		"아직 연결되지 않았습니다. 설정을 클릭하여 연결하고 이 보관함을 링크하세요.",
@@ -560,6 +569,8 @@ const ko: Dict = {
 	"This cannot be undone.": "이 작업은 되돌릴 수 없습니다.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"이 코드는 링크 완료 전에 만료되었습니다. 다시 시도하려면 새 코드를 생성하세요.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"이 장치는 Engram의 동기화에 필요한 저장 공간을 차단합니다. iPhone 및 iPad의 경우, Lockdown Mode가 이 기능을 수행합니다. Lockdown Mode를 끄고 Obsidian을 재시동하세요.",
 	"This device's vault is empty. Download {what} from the server?":
 		"이 기기의 보관함이 비어 있습니다. 서버에서 {what}을 다운로드하시겠습니까?",
 	"This file type isn't accepted by this server.": "이 파일 형식은 서버에서 지원하지 않습니다.",

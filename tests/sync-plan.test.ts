@@ -286,6 +286,18 @@ describe("SyncEngine.enumerateServerState", () => {
 		expect(Date.now() - t0).toBeLessThan(500);
 	});
 
+	test("fails fast with no_local_store on a device without IndexedDB (#799)", async () => {
+		const engine = createEngine();
+		(engine as any).enumerateWaitMs = 5000;
+		engine.setCrdtLiveCheck(() => false);
+		engine.setLocalStoreMissing();
+		const t0 = Date.now();
+		await expect((engine as any).enumerateServerState()).rejects.toMatchObject({
+			reason: "no_local_store",
+		});
+		expect(Date.now() - t0).toBeLessThan(500);
+	});
+
 	test("a join rejection that arrives mid-wait aborts the wait", async () => {
 		const engine = createEngine();
 		(engine as any).enumerateWaitMs = 5000;

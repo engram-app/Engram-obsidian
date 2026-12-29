@@ -37,6 +37,7 @@ import { emitFrontmatter } from "../src/crdt/frontmatter-codec";
 import { LiveBindingValue } from "../src/crdt/live/live-binding";
 import { ProviderRegistry } from "../src/crdt/provider-registry";
 import EngramSyncPlugin from "../src/main";
+import * as remoteLog from "../src/remote-log";
 import { loadWasmCore, wasmCore, whenWasmCore } from "../src/wasm-core";
 import { slowWasm } from "./helpers/slow-wasm";
 
@@ -183,6 +184,42 @@ function runConnectChannel(fakeThis: unknown): void {
 		}
 	).connectChannel.call(fakeThis as never, 0, 0);
 }
+
+describe("a device without IndexedDB (#799)", () => {
+	// iOS Lockdown Mode removes the global. The ReferenceError used to be logged
+	// as "getMe() failed" and retried for as long as the app ran.
+	test("is reported once as blocked storage, not retried as a failed getMe()", async () => {
+		const fake = makeFakeThis(
+			() => Promise.resolve(),
+			() => Promise.resolve(0),
+		) as any;
+		let missing = 0;
+		fake.syncEngine.setLocalStoreMissing = () => {
+			missing += 1;
+		};
+		const logged = { error: [] as unknown[][], anomaly: [] as unknown[][] };
+		const log = spyOn(remoteLog, "rlog").mockReturnValue({
+			info: () => {},
+			warn: () => {},
+			error: (...a: unknown[]) => logged.error.push(a),
+			anomaly: (...a: unknown[]) => logged.anomaly.push(a),
+		} as any);
+		delete gIdb.indexedDB;
+		try {
+			runConnectChannel(fake);
+			await flushMicrotasks();
+			await flushMicrotasks();
+			runConnectChannel(fake);
+			await flushMicrotasks();
+			await flushMicrotasks();
+		} finally {
+			log.mockRestore();
+		}
+		expect(logged.error).toEqual([]);
+		expect(missing).toBe(2);
+		expect(logged.anomaly).toEqual([["crdt", "indexeddb_missing"]]);
+	});
+});
 
 describe("the engine's document manager", () => {
 	// Without one the engine cannot see an edit that is only in a note's file, and

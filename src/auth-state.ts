@@ -320,7 +320,9 @@ export async function applyApiUrlChange(
 		target.resetAuthProvider();
 		// Mutate in place — withClearedAuth is the single source of truth for
 		// which fields are backend-scoped, so any future addition stays one-place.
-		Object.assign(target.settings, withClearedAuth(target.settings));
+		// The URL in the same step: signed out next to the OLD address, late
+		// device-link tokens would pass as still wanted during the await below.
+		Object.assign(target.settings, withClearedAuth(target.settings), { apiUrl: newUrl });
 		// `withClearedAuth` just nulled `vaultId`. Awaited before the save below
 		// so the persisted data.json reflects the wiped map rather than the old
 		// backend's.
