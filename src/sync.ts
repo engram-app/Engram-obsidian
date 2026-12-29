@@ -4612,6 +4612,7 @@ export class SyncEngine {
 	/** The note whose file is in the way at `path`, when that note's own path is
 	 *  another one by now. */
 	private passingNoteAt(path: string, id: string): string | null {
+		if (this.followingFiles.size === 0) return null;
 		const file = this.app.vault.getFileByPath?.(path);
 		const owner = file ? this.followingFiles.noteOf(file) : null;
 		const next = owner && owner !== id ? this.noteIdMap?.pathForId(owner) : null;
@@ -17406,8 +17407,23 @@ export class SyncEngine {
 		// registry doubles in tests lack them.
 		// A delete op for an id already tombstoned (its file is gone, so
 		// applyChange's teardown will not run) still teaches the real delete seq.
-		if (op.kind === "delete" && !(await this.moveEnded(op.path, op.id))) return false;
-		if (op.kind === "delete" && op.seq !== undefined) this.crdt?.raiseFence?.(op.id, op.seq);
+		if (op.kind === "delete") {
+			if (!(await this.moveEnded(op.path, op.id))) return false;
+			if (op.seq !== undefined && op.seq < (this.feedSeq.get(op.id) ?? 0)) {
+				rlog().info("crdt", `op skip (delete older than the note's row): ${op.id}`);
+				return false;
+			}
+			if (op.seq !== undefined) this.crdt?.raiseFence?.(op.id, op.seq);
+			const at = this.pathToDelete(op.id, op.path);
+			if (at === null) {
+				rlog().info("crdt", `op skip (delete at another note's path): ${op.id}`);
+				return false;
+			}
+			if (at !== op.path) {
+				op = { ...op, path: at };
+				if (!(await this.moveEnded(at, op.id))) return false;
+			}
+		}
 		const deletedAt = op.kind === "upsert" ? this.crdt?.deletedAtSeq?.(op.id) : undefined;
 		if (deletedAt !== undefined) {
 			// Our own delete still waits in the CRDT op queue (offline, or the
@@ -17508,7 +17524,12 @@ export class SyncEngine {
 		const applied = await this.applyChange(nc);
 		// Retire the id now that applyChange has consumed the mapping (see the
 		// deferral note above). Idempotent with applyChange's own md teardown.
-		if (op.kind === "delete") this.noteIdMap?.forgetRemoteDelete(op.path, op.id ?? null);
+		if (op.kind === "delete") {
+			this.noteIdMap?.forgetRemoteDelete(op.path, op.id ?? null);
+			// Its file was still on the way to the path the map has.
+			const mapped = op.id ? this.noteIdMap?.pathForId(op.id) : null;
+			if (mapped) this.noteIdMap?.forgetRemoteDelete(mapped, op.id);
+		}
 		if (deletedAt !== undefined) {
 			const normalized = normalizePath(op.path);
 			if (!applied && !this.isCanvasPath(normalized)) {
@@ -17520,6 +17541,16 @@ export class SyncEngine {
 			}
 		}
 		return applied;
+	}
+
+	/** Where the file of deleted note `id` is: a delete row names the server's path,
+	 *  and the note can be elsewhere here. Null when the file at `path` is another
+	 *  note's (#630). */
+	private pathToDelete(id: string | null | undefined, path: string): string | null {
+		if (!id) return path;
+		const own = this.fileOnItsWay(id)?.path ?? this.rowPathOfId(id);
+		const at = normalizePath(own ?? path);
+		return this.heldByAnother(at, id) || this.passingNoteAt(at, id) ? null : at;
 	}
 
 	/** Report what one manifest delete pass trashed (`ids`: the note id, null for
@@ -17851,7 +17882,10 @@ export class SyncEngine {
 			// or for a purely-local file no device ever synced. applySyncChange
 			// defers its tombstone map-clear until AFTER this call so the id is
 			// still resolvable here.
-			const crdtNoteId = this.noteIdMap?.get(normalized) ?? null;
+			// While its file is still on the way, the map has the note at the next path.
+			const named = change.note_id && this.noteIdMap?.pathForId(change.note_id);
+			const crdtNoteId =
+				this.noteIdMap?.get(normalized) ?? (named ? (change.note_id ?? null) : null);
 			const deleteSeq = change.seq ?? this.syncState.get(normalized)?.seq;
 			const crdtManaged = !!this.crdt && crdtNoteId !== null;
 
