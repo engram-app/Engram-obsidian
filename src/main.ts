@@ -72,6 +72,7 @@ import { errMsg, isHttpStatus } from "./error-util";
 import { ExplicitFolders } from "./explicit-folders";
 import { currentLocale, obsidianLocale, t, tInto } from "./i18n";
 import { userErrorMessage } from "./i18n/user-error";
+import type { SavedIgnore } from "./ignored-files";
 import { type LegalNotice, noticeKey, noticesToShow, noticeText } from "./legal-notices";
 import { isPlanJoinReason } from "./limit-copy";
 import { LimitExceededError } from "./limit-error";
@@ -186,7 +187,7 @@ interface PluginData {
 	/** Attachment downloads `catchupSeq` has moved past, tried again. */
 	pullRetries?: PullRetry[];
 	/** User-explicit per-file ignores (Sync Center "Ignore" button). */
-	ignoredFiles?: string[];
+	ignoredFiles?: SavedIgnore[];
 	/** Hash fingerprint of (apiKey/refreshToken + vaultId) that the user
 	 *  has confirmed via SyncPreviewModal. When `null` or out-of-date,
 	 *  the plugin closes the sync gate and shows the modal. */

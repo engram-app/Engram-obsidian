@@ -23,6 +23,7 @@ interface FakeEl {
 	children: FakeEl[];
 	/** The element this node was actually appended to. See `factory` below. */
 	owner?: FakeEl;
+	click?: () => void;
 }
 
 function makeFakeEl(tag: string, opts?: { cls?: string; text?: string }): FakeEl {
@@ -61,8 +62,8 @@ function makeFakeEl(tag: string, opts?: { cls?: string; text?: string }): FakeEl
 			target.cls = target.cls ? `${target.cls} ${c}` : c;
 			return target;
 		},
-		addEventListener: () => {
-			/* noop in tests */
+		addEventListener: (event: string, run: () => void) => {
+			if (event === "click") target.click = run;
 		},
 		empty: () => {
 			target.children.length = 0;
@@ -793,4 +794,18 @@ describe("renderSyncCenter — update required banner", () => {
 
 		expect(findByCls(parent, "engram-update-required-banner")).toBeNull();
 	});
+});
+
+test("Restore gives the file back to the engine, then saves", async () => {
+	const calls: string[] = [];
+	const plugin = makeMockPlugin([]) as any;
+	plugin.syncEngine.ignoredFiles = { all: () => ["linked/a.md"], size: () => 1 };
+	plugin.syncEngine.syncAgain = async (path: string) => void calls.push(path);
+	plugin.persistEngineState = async () => void calls.push("saved");
+	const parent = makeFakeEl("div");
+	renderSyncCenter(parent as unknown as HTMLElement, plugin, () => calls.push("drawn"));
+	const restore = findAllByCls(parent, "mod-cta").find((b) => b.text === "Restore");
+	restore?.click?.();
+	await new Promise((r) => setTimeout(r, 0));
+	expect(calls).toEqual(["linked/a.md", "saved", "drawn"]);
 });
