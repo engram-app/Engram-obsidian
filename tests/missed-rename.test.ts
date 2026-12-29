@@ -191,3 +191,95 @@ test("a missed rename to a name a file here has loses neither text", async () =>
 	expect(d.disk.get("dir/b.md")).toBe(TEXT);
 	await d.end();
 });
+
+test("a rename that still waits in the gate journal is not undone", async () => {
+	const { server, d, note, paths, missRows } = await setup({ "dir/a.md": TEXT });
+	server.renameNote(note, "dir/server.md", false);
+	missRows();
+	d.engine.ready = false; // the user renames before setReady
+	d.rename("dir/a.md", "dir/mine.md");
+	await tick(20);
+	d.engine.ready = true;
+
+	// The order of main.ts reconcileThenReplayGateJournal.
+	await d.engine.reconcileNoteIdMapFromManifest();
+	await d.engine.replayGateJournal();
+	await d.catchUp();
+	await d.settled();
+
+	expect(paths()).toEqual(["dir/mine.md"]);
+	expect(server.notes.size).toBe(1);
+	expect(note.path).toBe("dir/mine.md");
+	await d.end();
+});
+
+test("a list read before our rename landed does not undo it", async () => {
+	const { server, d, note, paths } = await setup({ "dir/a.md": TEXT });
+	const list = server.manifest();
+	const now = d.engine.api.getManifest;
+	d.rename("dir/a.md", "dir/mine.md");
+	await waitFor(() => d.engine.syncState.get("dir/mine.md")?.relocating, "the rename recorded");
+	d.engine.api.getManifest = async () => {
+		d.engine.api.getManifest = now;
+		await waitFor(() => note.path === "dir/mine.md", "the rename on the server");
+		await d.settled();
+		await tick(30);
+		await d.engine.catchupViaSeqReplay(); // its row ends the rename mark
+		await d.settled();
+		return list;
+	};
+
+	await d.engine.reconcileNoteIdMapFromManifest();
+	await tick(50);
+
+	expect(paths()).toEqual(["dir/mine.md"]);
+	expect(d.map.pathForId(note.id)).toBe("dir/mine.md");
+	await d.end();
+});
+
+test("a folder moved here, still queued after a restart, is not undone", async () => {
+	const { server, d, note } = await setup({ "dir/a.md": TEXT, "dir/k.md": TEXT });
+	await d.connect(false);
+	d.rename("dir", "mine");
+	await tick(30);
+	const ops = structuredClone(d.engine.exportFolderOps());
+	const next = await d.restart(false, ({ engine }) => engine.restoreFolderOps(ops));
+	next.engine.pendingLocalMoves.clear();
+	next.net.up = true;
+
+	await next.engine.reconcileNoteIdMapFromManifest();
+	await tick(30);
+
+	expect([...next.disk.keys()].sort()).toEqual(["mine/a.md", "mine/k.md"]);
+	expect(next.map.pathForId(note.id)).toBe("mine/a.md");
+	expect(server.notes.size).toBe(2);
+	await next.end();
+});
+
+test("an unsent rename in a folder another device moved outlives a restart", async () => {
+	// The push of the rename never gets past its read in the first session.
+	let slow = false;
+	const { server, d, note, paths } = await setup({ "dir/a.md": TEXT }, (what) =>
+		what === "read" && slow ? 2000 : 1,
+	);
+	slow = true;
+	d.rename("dir/a.md", "dir/mine.md");
+	await waitFor(() => d.engine.syncState.get("dir/mine.md")?.relocating, "the rename recorded");
+	server.renameFolder("dir", "moved", true);
+	await waitFor(() => paths().join() === "moved/mine.md", "the file in the moved folder");
+	expect(note.path).toBe("moved/a.md");
+
+	slow = false;
+	const next = await d.restart(true);
+	// The echo of our rename (no seq), then a row read before the server had it.
+	expect(next.engine.isStalePathClaim(note.id, "moved/mine.md")).toBe(false);
+	expect(next.engine.isStalePathClaim(note.id, "moved/a.md", note.seq)).toBe(true);
+
+	await next.connect(true);
+	await waitFor(() => note.path === "moved/mine.md", "the new name on the server");
+	await next.settled();
+
+	expect([...next.disk.keys()]).toEqual(["moved/mine.md"]);
+	expect(server.notes.size).toBe(1);
+	await next.end();
+});

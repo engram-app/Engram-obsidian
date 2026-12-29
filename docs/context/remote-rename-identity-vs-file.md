@@ -117,7 +117,8 @@ path" as a rename of ours on its way, every time. Three rules now:
 
 - `missedRename` (`reconcileNoteIdMapFromManifest`): the server's name wins when
   its row is at or below the feed cursor and no rename made here is unsent
-  (`relocating`, a queued op, the fence). Not for a name a file here has: the id
+  (`relocating`, a queued op, the fence, or an event in the gate journal, which
+  the check runs before) and our row is no newer than the list request. Not for a name a file here has: the id
   would go to that file and its text into the note. Not for a name
   `inboundFileProblem` refuses: later edits of the note were never sent.
 - A folder move by another device keeps `relocating` on the rows in it

@@ -2050,6 +2050,7 @@ export class SyncEngine {
 			return true;
 		};
 		const before = map.toJSON();
+		const rowSeq = this.rowWriteSeq;
 		const manifest = await this.api.getManifest(undefined, vault ?? undefined);
 		if (!manifest) return 0; // pre-B1 backend: no manifest endpoint, nothing to reconcile
 		if (foreign()) return 0;
@@ -2086,7 +2087,8 @@ export class SyncEngine {
 			if (
 				localPath !== null &&
 				!manifestPaths.has(localPath) &&
-				(before[localPath] !== note.id || !this.missedRename(note.id, note, localPath))
+				(before[localPath] !== note.id ||
+					!this.missedRename(note.id, note, localPath, rowSeq))
 			) {
 				// The id maps to a path the server does NOT list. That's an
 				// in-flight rename (or a local-only note) whose new path this
@@ -2120,11 +2122,15 @@ export class SyncEngine {
 	 *  or passed for older than a rename made here (#911). Only when that row does not come
 	 *  again: the next catch-up brings a newer one, with the text that belongs to it. And
 	 *  not while a rename made here still has to reach the server. */
-	private missedRename(id: string, note: ManifestEntry, path: string): boolean {
+	private missedRename(id: string, note: ManifestEntry, path: string, rowSeq: number): boolean {
 		const row = this.syncState.get(normalizePath(path));
 		return (
 			!!row &&
 			!row.relocating &&
+			// A rename made while the gate is closed is only in its journal.
+			!this.gateHolds() &&
+			// Written since the list was asked for: the list can be older than a rename here.
+			(this.rowWrittenAt.get(normalizePath(path)) ?? 0) <= rowSeq &&
 			(note.seq ?? Infinity) <= this.catchupSeq &&
 			!this.queue.get(path, this.settings.vaultId ?? undefined) &&
 			!this.moveStillQueued(id, normalizePath(path)) &&
