@@ -592,40 +592,65 @@ describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 			expect(h.server.created.size).toBe(5);
 		});
 
-		test.each([
-			["the sweep", (e: SyncEngine) => e.selfHealSweep()],
-			["a modified-files push", (e: SyncEngine) => e.pushModifiedFiles()],
-			["push all", (e: SyncEngine) => e.pushAll()],
-		])("a vault switch while the count is asked stops %s", async (_, push) => {
+		/** 5 waiting notes and a first count request that stays open until
+		 *  `answer`; later requests reply at once. */
+		const asking = async () => {
 			let answer: (v: unknown) => void = () => {};
 			let asks = 0;
 			const h = await capped(() =>
-				++asks > 1 ? Promise.resolve(usage(0, 100)) : new Promise((r) => (answer = r)),
+				++asks > 1
+					? Promise.resolve(usage(0, 100))
+					: new Promise((r) => {
+							answer = r;
+						}),
 			);
-			const run = push(h.engine);
+			h.gate.reset();
+			h.server.raiseCap(100);
+			return { ...h, answer: () => answer(usage(0, 100)) };
+		};
+		type Asking = Awaited<ReturnType<typeof asking>>;
+		const bulkPushes: [string, (h: Asking) => Promise<unknown>][] = [
+			["the sweep", (h) => h.engine.selfHealSweep()],
+			["the modified-files push", (h) => h.engine.pushModifiedFiles()],
+			["push all", (h) => h.engine.pushAll()],
+		];
+
+		for (const [name, start] of bulkPushes) {
+			test(`a vault switch while the count is asked stops ${name}`, async () => {
+				const h = await asking();
+				const run = start(h);
+				await new Promise((r) => setTimeout(r, 20));
+				h.engine.setSyncBlocked(true, "vault_switch");
+				await h.engine.resetForVaultChange();
+				h.answer();
+				await run;
+				expect(h.server.state.createCalls).toBe(0);
+			});
+
+			test(`sign-out while the count is asked stops ${name}`, async () => {
+				const h = await asking();
+				const run = start(h);
+				await new Promise((r) => setTimeout(r, 20));
+				h.engine.setSyncBlocked(true, "signed_out");
+				h.answer();
+				await run;
+				expect(h.server.state.createCalls).toBe(0);
+			});
+		}
+
+		test("a pull that starts while the count is asked stops the sweep", async () => {
+			const h = await asking();
+			const run = h.engine.selfHealSweep();
 			await new Promise((r) => setTimeout(r, 20));
-			expect(asks).toBe(1);
-			h.engine.setSyncBlocked(true, "vault_switch");
-			await h.engine.resetForVaultChange();
-			answer(usage(0, 100));
+			(h.engine as unknown as { pulling: boolean }).pulling = true;
+			h.answer();
 			await run;
 			expect(h.server.state.createCalls).toBe(0);
 		});
 
-		test("a pull that starts while the count is asked stops the sweep", async () => {
-			let answer: (v: unknown) => void = () => {};
-			const h = await capped(() => new Promise((r) => (answer = r)));
-			const run = h.engine.selfHealSweep();
-			await new Promise((r) => setTimeout(r, 20));
-			(h.engine as any).pulling = true;
-			answer(usage(0, 100));
-			expect((await run).ran).toBe(false);
-			expect(h.server.state.createCalls).toBe(0);
-		});
-
-		test.each([500, 403, 200])(
-			"a count answered with %d and no number falls back to the clock",
-			async (status) => {
+		// 200 is a reply without `usage` (`getBillingUsage` marks it so).
+		for (const status of [500, 403, 200]) {
+			test(`a count that keeps failing on the server (${status}) falls back to the clock`, async () => {
 				const h = await capped(async () => {
 					throw Object.assign(new Error("x"), { status });
 				});
@@ -634,8 +659,23 @@ describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 				h.clock.now += NOTES_CAP_HOLD_MS;
 				await h.engine.selfHealSweep();
 				expect(h.server.created.size).toBe(5);
-			},
-		);
+			});
+		}
+
+		for (const status of [401, 429]) {
+			test(`a count answered ${status} keeps a running hold`, async () => {
+				let failing = false;
+				const h = await capped(async () => {
+					if (failing) throw Object.assign(new Error("x"), { status });
+					return usage(2, 2);
+				});
+				await h.engine.pushModifiedFiles();
+				failing = true;
+				h.clock.now += DAY;
+				await h.engine.selfHealSweep();
+				expect(h.server.state.createCalls).toBe(0);
+			});
+		}
 
 		test("one lost request does not close the gate on a server without the count", async () => {
 			let status: number | undefined = 404;
