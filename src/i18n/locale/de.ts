@@ -265,6 +265,11 @@ const de: Dict = {
 		"Engram: Der Server akzeptiert dieses Gerät wieder. Die Synchronisierung wird fortgesetzt.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: Der Server hat für ein anderes Konto geantwortet, daher ist die Synchronisierung pausiert. Deine Anmeldung wurde beibehalten. Um das zu beheben, melde dich in den Engram-Einstellungen ab und wieder an.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		{
+			one: 'Engram: Der Server hatte eine andere Version von {count} Datei. Deine Version ist in "{folder}".',
+			other: 'Engram: Der Server hatte eine andere Version von {count} Dateien. Deine Versionen sind in "{folder}".',
+		},
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		{
 			one: 'Engram: Der Server hatte eine andere Version von {count} Notiz. Deine Version ist in "{folder}".',
@@ -581,6 +586,8 @@ const de: Dict = {
 		"Der Engram-Server akzeptiert diese Plugin-Version nicht, daher werden keine Notizen gesendet oder empfangen. Änderungen, die du hier vornimmst, bleiben lokal, bis du aktualisierst.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Der Engram-Server akzeptiert diese Plugin-Version nicht mehr. {versions} Änderungen, die du auf diesem Gerät vornimmst, bleiben hier, bis du aktualisierst.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Der Download ist fehlgeschlagen. Änderungen an dieser Datei bleiben auf diesem Gerät, bis es funktioniert.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Die Datei ist größer als die Server-Größenbeschränkung. Komprimiere oder teile sie, dann wird sie synchronisiert.",
 	"The file is too large for the server.": "Die Datei ist zu groß für den Server.",

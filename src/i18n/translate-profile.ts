@@ -156,6 +156,8 @@ const DESCRIPTIONS: Record<string, string> = {
 		"Sync Center badge: how many files exist locally but not on the server.",
 	"Temporary errors. These clear themselves once the server recovers.":
 		"Recovers means the server starts working normally again.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Shown under one file in a list of sync errors. 'It' is the download, which is retried. The user's edits to the file are not sent to the server until then.",
 	"Engram: recovered plugin settings from a backup after a corrupted save.":
 		"The settings file broke while saving, and the plugin restored it from a backup copy.",
 	// zh and zh-TW put "Engram" where the number goes ("发现 Engram 个文件"), tr read

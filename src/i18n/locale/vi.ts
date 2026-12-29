@@ -231,6 +231,8 @@ const vi: Dict = {
 		"Engram: máy chủ chấp nhận thiết bị này. Quá trình đồng bộ hóa đang được tiếp tục.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: máy chủ đã trả lời cho một tài khoản khác, nên đồng bộ hóa đang tạm dừng. Thông tin đăng nhập của bạn được giữ nguyên. Để khắc phục, hãy đăng xuất rồi đăng nhập lại trong phần cài đặt Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: máy chủ có phiên bản khác của các tệp {count}. Phiên bản của bạn nằm trong "{folder}".',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: máy chủ có phiên bản {count} ghi chú khác. Phiên bản của bạn nằm trong "{folder}".',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
@@ -534,6 +536,8 @@ const vi: Dict = {
 		"Máy chủ Engram không còn hỗ trợ phiên bản plugin này, vì vậy ghi chú không được gửi hoặc nhận. Các thay đổi bạn thực hiện trên thiết bị này sẽ vẫn ở đây cho đến khi bạn cập nhật.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Máy chủ Engram không còn hỗ trợ phiên bản plugin này. {versions} Các thay đổi thực hiện trên thiết bị này sẽ vẫn ở đây cho đến khi bạn cập nhật.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Tải xuống không thành công. Các chỉnh sửa của bạn cho tệp này sẽ chỉ được lưu trên thiết bị này cho đến khi quá trình tải xuống thành công.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Tệp vượt quá giới hạn kích thước của máy chủ. Nén hoặc chia nhỏ nó, sau đó nó sẽ được đồng bộ hóa.",
 	"The file is too large for the server.": "Tệp quá lớn đối với máy chủ.",
