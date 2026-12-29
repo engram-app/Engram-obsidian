@@ -395,6 +395,9 @@ export class SyncStore {
 		for (let step = 0; step < 8; step++) {
 			const at = this.pathForId(id);
 			if (at === null || at === from || !this.fileAt?.(at)) return false;
+			// The file at the old path still has the note's sync record: it has not
+			// followed, whatever file is at the new one.
+			if (step === 0 && this.fileAt(from) === 2) return false;
 			const before = this.cache.get(at)?.note_id;
 			if (!before || before === id) return true;
 			id = before;

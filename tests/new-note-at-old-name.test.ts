@@ -1,6 +1,7 @@
 /** After a restart a note leaves its name, and a new note is made there. The new
  *  one is a note of its own, on the server too, and the first keeps its text (#686). */
 import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import * as Y from "yjs";
 import { STANDARD_INVARIANTS } from "../src/crdt/invariants";
 import { destroyRemoteLog, initRemoteLog } from "../src/remote-log";
 import { makeServer, movingDevice, type Server } from "./helpers/moving-device";
@@ -242,4 +243,31 @@ test("a file refused as an old copy is reported once, also with diagnostics off"
 		warn.mockRestore();
 		await destroyRemoteLog();
 	}
+});
+
+test("another device renames a note onto a name a new file here has: the old file is no new note", async () => {
+	const { server, d, a } = await start();
+	await d.app.vault.create("dir/c.md", NEW); // not sent yet
+	// The shared index names the new path first, then the rename is announced.
+	const doc = d.map.store.doc as Y.Doc;
+	const peer = new Y.Doc();
+	const [name] = [...doc.share.keys()] as [string];
+	const claims = peer.getMap(name);
+	Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+	peer.transact(() => {
+		claims.set("dir/c.md", { note_id: a.id });
+		claims.delete("dir/a.md");
+	});
+	Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer), "peer");
+	server.renameNote(a, "dir/c.md", true);
+	d.save("dir/a.md", `${A}\nMine.\n`);
+	await tick(60);
+	await settle(d);
+	const texts = live(server);
+	const kept = [...Object.values(texts), ...d.disk.values()].join(); // a copy can still wait to be sent
+	await d.end();
+	expect(Object.keys(texts)).not.toContain("dir/a.md"); // the name the note left
+	expect(texts["dir/c.md"]).toBe(A);
+	expect(kept).toContain("Mine.");
+	expect(kept).toContain("Buy a map.");
 });

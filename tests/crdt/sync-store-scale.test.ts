@@ -234,7 +234,7 @@ test("an old name is judged by a few file lookups, not by a walk", () => {
 	for (let i = 0; i < 500; i++) files.add(`new/${i}.md`);
 	for (let i = 0; i < 500; i++) expect(store.get(`old/${i}.md`)).toBeNull();
 	expect(store.entries().length).toBe(500);
-	expect(asked).toBeLessThanOrEqual(1500);
+	expect(asked).toBeLessThanOrEqual(2500);
 });
 
 test("a chain of moves: a name is free only when the file there is its own", () => {
@@ -249,5 +249,17 @@ test("a chain of moves: a name is free only when the file there is its own", () 
 	expect(store.get("a.md")).toBe("1"); // the file at b.md is still note 2's
 	files.add("c.md");
 	files.delete("a.md");
+	expect(store.get("a.md")).toBeNull();
+});
+
+test("a remote delete drops the note's old names too", () => {
+	const store = new SyncStore(new Y.Doc().getMap<FileMeta>("m"));
+	const files = new Set(["c.md"]);
+	store.fileAt = (path) => (files.has(path) ? 2 : 0);
+	store.seed("a.md", { note_id: "1" });
+	store.set("c.md", { note_id: "1" });
+	store.commit();
+	store.forgetRemoteDelete("c.md", "1");
+	files.delete("c.md");
 	expect(store.get("a.md")).toBeNull();
 });
