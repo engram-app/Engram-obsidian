@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { arrayBufferToBase64 } from "../src/api";
-import { fnv1a, fnv1aBase64 } from "../src/content-hash";
+import { buffersEqual, fnv1a, fnv1aBase64 } from "../src/content-hash";
 
 // fnv1aBase64 is the attachment sync hash computed straight from bytes. It
 // must equal fnv1a over the base64 string the push side hashes, or every
@@ -30,5 +30,15 @@ describe("fnv1aBase64", () => {
 	test("hashes the buffer's full view, not a stale subarray", () => {
 		const big = new Uint8Array([9, 9, 1, 2, 3]);
 		same(big.slice(2));
+	});
+});
+
+describe("buffersEqual", () => {
+	const buf = (...bytes: number[]) => new Uint8Array(bytes).buffer;
+
+	test("the same bytes are equal; other content or another length is not", () => {
+		expect(buffersEqual(buf(1, 2, 3), buf(1, 2, 3))).toBe(true);
+		expect(buffersEqual(buf(1, 2, 3), buf(1, 2, 4))).toBe(false);
+		expect(buffersEqual(buf(1, 2), buf(1, 2, 3))).toBe(false);
 	});
 });

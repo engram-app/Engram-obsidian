@@ -230,6 +230,8 @@ const ko: Dict = {
 		"Engram: 서버가 이 장치를 다시 허용합니다. 동기화가 재개됩니다.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: 서버가 다른 계정으로 응답하여 동기화가 일시 중지되었습니다. 로그인 정보는 그대로 유지됩니다. 해결하려면 Engram 설정에서 로그아웃한 후 다시 로그인하세요.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: 서버에 {count} 파일의 다른 버전이 있습니다. 고객님의 버전은 "{folder}"에 있습니다.',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: 서버에 {count} 노트의 다른 버전이 있습니다. 고객님의 버전은 "{folder}"에 있습니다.',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
@@ -527,6 +529,8 @@ const ko: Dict = {
 		"Engram 서버는 더 이상 이 플러그인 버전을 지원하지 않습니다. 따라서 노트가 전송되거나 수신되지 않습니다. 이 장치에서 변경한 내용은 업데이트할 때까지 여기에 보관됩니다.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Engram 서버는 더 이상 이 플러그인 버전을 지원하지 않습니다. {versions} 이 장치에서 변경한 내용은 업데이트할 때까지 여기에서 유지됩니다.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"다운로드에 실패했습니다. 이 파일의 수정 사항은 문제가 해결될 때까지 이 장치에만 저장됩니다.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"파일 크기가 서버 제한을 초과합니다. 압축하거나 분할한 후 동기화됩니다.",
 	"The file is too large for the server.": "파일 크기가 서버 용량을 초과합니다.",

@@ -23,7 +23,7 @@ import { plaintextDigestHex } from "./attachment-transfer";
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
-import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
+import { buffersEqual, fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { sameCanvas } from "./crdt/canvas-codec";
 import { isDestroyedError } from "./crdt/destroyed-error";
 import { DISK_LIMIT_MS } from "./crdt/disk-limit";
@@ -152,6 +152,7 @@ import {
 import { attachmentCapabilityGained, type PlanState, samePlanState } from "./plan-state";
 import { formatBytes } from "./plan-usage";
 import { PreviewUnavailableError } from "./preview-error";
+import { PullRetries, type PullRetry } from "./pull-retry";
 import { rlog } from "./remote-log";
 import { ReplacedNotes } from "./replaced-notes";
 import { Semaphore } from "./semaphore";
@@ -645,6 +646,10 @@ const PUSH_BATCH_SIZE = 10;
  *  while the drain moves on to the entries behind it. */
 export const OFFLINE_RETRY_BASE_MS = 5_000;
 export const OFFLINE_RETRY_MAX_MS = 5 * 60_000;
+/** Between tries of an owed download that is listed as failed. */
+const PULL_RETRY_SLOW_MS = 60 * 60_000;
+/** Until an owed download that may not run now is looked at again. No request. */
+const PULL_RETRY_HELD_MS = 60_000;
 /** Hard bound on re-snapshotting passes in one drain, so an unforeseen dequeue
  *  miss can never become a tight POST loop. */
 export const MAX_DRAIN_PASSES = 20;
@@ -1074,6 +1079,13 @@ export class SyncEngine {
 	/** Fires the drain when the earliest backed-off queue entry comes due.
 	 *  Without it a backoff only ended when something unrelated flushed. */
 	private queueRetryTimer: number | null = null;
+	/** Attachment downloads a catch-up could not finish. Not swept on destroy: it is
+	 *  saved with the cursor, which has moved past their rows. */
+	readonly pullRetries = this.track(["vault"], new PullRetries());
+	private pullRetryTimer: number | null = null;
+	private pullRetryRun: Promise<void> | null = null;
+	/** Unloaded: a download still running must not arm the next one. */
+	private destroyed = false;
 	private ready = false;
 	/** Callers of whenReady() parked until setReady. */
 	private readyWaiters: Array<() => void> = [];
@@ -4982,6 +4994,7 @@ export class SyncEngine {
 	 *  create whose content happens to hash the same (rename a note away, then
 	 *  make a new one at the old path). */
 	private renamePath(from: string, to: string, origin: "local" | "remote"): void {
+		this.movePull(from, to);
 		const file = origin === "remote" ? this.app.vault.getFileByPath(from) : null;
 		const noteId = file && this.noteIdMap?.get(to);
 		if (file && noteId) this.followFile(noteId, file);
@@ -5591,12 +5604,47 @@ export class SyncEngine {
 			);
 			return false;
 		}
+		this.armReplacedNotice();
+		return true;
+	}
+
+	/** Save an attachment's bytes there when they are the only ones left: no sync
+	 *  has recorded them (a file from before the first sync, or an unsent edit).
+	 *  Again if the file changes meanwhile. Throws when that cannot be done: the
+	 *  file must then stay. */
+	private async saveReplacedAttachment(
+		normalized: string,
+		file: TFile,
+		incoming: ArrayBuffer,
+	): Promise<void> {
+		const synced = this.syncState.get(normalized)?.hash;
+		for (let round = 0; round < HELD_TEXT_ROUNDS; round++) {
+			const bytes = await this.app.vault.readBinary(file);
+			if (bytes.byteLength === 0 || buffersEqual(bytes, incoming)) return;
+			if (synced === fnv1aBase64(bytes)) return;
+			await this.replaced.save(normalized, bytes);
+			this.armReplacedNotice();
+			if (buffersEqual(await this.app.vault.readBinary(file), bytes)) return;
+		}
+		throw new Error(`Attachment keeps changing, left alone: ${noteRef(normalized)}`);
+	}
+
+	/** Before a file another device deleted goes: bytes no sync has recorded are
+	 *  the only ones left. A note's text has its own check (`keepUnconfirmedText`).
+	 *  Throws when they cannot be saved: the file must then stay. */
+	private async saveUnsentBytes(file: TAbstractFile): Promise<void> {
+		if (!(file instanceof TFile) || !this.isBinaryPath(file.path)) return;
+		const normalized = normalizePath(file.path);
+		this.supersedePull(normalized);
+		await this.saveReplacedAttachment(normalized, file, new ArrayBuffer(0));
+	}
+
+	private armReplacedNotice(): void {
 		if (this.replacedNoticeTimer !== null) this.time.clearTimeout(this.replacedNoticeTimer);
 		this.replacedNoticeTimer = this.time.setTimeout(
 			() => this.flushReplacedNotice(),
 			REPLACED_NOTICE_DEBOUNCE_MS,
 		);
-		return true;
 	}
 
 	private replacedNoticeTimer: number | null = null;
@@ -5611,14 +5659,19 @@ export class SyncEngine {
 			);
 			return;
 		}
-		const { count, folder } = this.replaced.take();
+		const { count, attachments, folder } = this.replaced.take();
 		if (count === 0) return;
-		rlog().info("conflict", `Older texts replaced by the server's and saved: ${count}`);
+		rlog().info("conflict", `Older files replaced by the server's and saved: ${count}`);
 		new Notice(
-			t(
-				'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".',
-				{ count, folder },
-			),
+			attachments
+				? t(
+						'Engram: the server had a different version of {count} files. Your versions are in "{folder}".',
+						{ count, folder },
+					)
+				: t(
+						'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".',
+						{ count, folder },
+					),
 			REPLACED_NOTICE_DURATION_MS,
 		);
 	}
@@ -8916,16 +8969,21 @@ export class SyncEngine {
 		},
 	): Promise<void> {
 		const normalized = normalizePath(file.path);
+		const switched = this.vaultFence();
+		await this.saveUnsentBytes(file);
+		if (switched()) return;
 		this.noteServerTombstone(normalized, opts?.seq);
 		if (opts?.kept && file instanceof TFile) {
-			const { text, copyAt, switched, asks } = opts.kept;
-			await this.trashKeeping(file, text, copyAt, switched, asks);
-			if (switched()) return;
+			const { text, copyAt, asks } = opts.kept;
+			await this.trashKeeping(file, text, copyAt, opts.kept.switched, asks);
+			if (opts.kept.switched()) return;
 		} else {
 			await this.trashRemotelyDeleted(file);
 			await this.removeEmptyFolders(normalized);
 		}
 		this.dropPath(normalized, opts);
+		this.forgetPull(normalized);
+		this.replaced.done(normalized);
 		this.heldCopies.delete(normalized); // a note made here again is another note
 	}
 
@@ -9574,6 +9632,9 @@ export class SyncEngine {
 			return;
 		}
 
+		// The user deleted what the owed download would bring back.
+		if (isBinary) this.forgetPull(path);
+
 		// Tombstone the id BEFORE clearing the mapping and issuing the delete, so
 		// a racing catch-up head map or late fan-out cannot resurrect it.
 		if (crdtNoteId) this.markRecentlyDeleted(crdtNoteId, path);
@@ -9779,6 +9840,7 @@ export class SyncEngine {
 			if (f instanceof TFolder) walk(f);
 		}
 		for (const p of this.syncState.keys()) add(p);
+		for (const p of this.pullRetries.paths()) add(p); // may have neither
 		// The id map also remembers paths its notes have LEFT (the data.json cache,
 		// kept so a file that has not followed yet can be found). Such a file is on
 		// disk and was added above. With nothing on disk only the note's current
@@ -10727,13 +10789,10 @@ export class SyncEngine {
 		if (rec.restored && fnv1aBase64(bytes) !== rec.hash) return done(); // replaced while off
 		rec.restored = false;
 		const at = this.app.vault.getAbstractFileByPath(to);
-		if (
-			at instanceof TFile &&
-			this.arrayBuffersEqual(await this.app.vault.readBinary(at), bytes)
-		) {
+		if (at instanceof TFile && buffersEqual(await this.app.vault.readBinary(at), bytes)) {
 			// Re-read right before the trash: bytes written into the old file
 			// meanwhile are not the target's, and fall through to a copy.
-			if (this.arrayBuffersEqual(await this.app.vault.readBinary(file), bytes)) {
+			if (buffersEqual(await this.app.vault.readBinary(file), bytes)) {
 				if (left()) return done();
 				await this.trashRemotelyDeleted(file);
 				await this.removeEmptyFolders(from);
@@ -10988,6 +11047,12 @@ export class SyncEngine {
 			const moved = await this.moveAttachmentRow(oldPath, newPath);
 			if (moved === "moved") return false;
 			oldLegGone = moved === "gone";
+			// The server has a version there this device never got: a delete would
+			// lose it. It comes down at the old path, as a file of its own.
+			if (moved === "failed" && this.pullOwed(oldPath)) {
+				oldLegGone = true;
+				this.dropPath(from, { dropBase: false });
+			}
 		}
 		// On disk before the old path goes: closed between the two, the next
 		// session would skip the file here and the server would have no copy.
@@ -11716,6 +11781,10 @@ export class SyncEngine {
 		// A file a folder move left behind is the old copy of a note whose id
 		// lives elsewhere: pushing it would create a second note.
 		if (this.stuckMoves.has(normalizePath(file.path))) return false;
+		if (!force && this.isBinaryFile(file) && this.pullOwed(file.path)) {
+			devLog().log("push", `hold (download owed): ${file.path}`);
+			return false;
+		}
 
 		// Persistence shortcut: if this attachment was already parked under an
 		// informational plan-skip (Free-tier 402 attachments-disabled, or a
@@ -11952,6 +12021,7 @@ export class SyncEngine {
 				// MERGE: a bare `set` here dropped the serverHash this path needs
 				// on the NEXT forced push, which is what kept force permanently
 				// unable to prove convergence.
+				this.forgetPull(np);
 				this.patchSyncedRow(np, {
 					hash,
 					...(attResp?.attachment?.content_hash
@@ -14311,6 +14381,8 @@ export class SyncEngine {
 								c.type === "attachment" && !c.deleted && identical.has(c.path)
 									? false
 									: await this.applySyncChange(c);
+							if (c.type === "attachment" && identical.has(c.path))
+								this.forgetPull(c.path);
 							applied += 1;
 							// FILE units for the progress UI: tombstones, folder-marker rows,
 							// and no-op re-applies (rows the vault already matched — applyOp
@@ -14353,8 +14425,11 @@ export class SyncEngine {
 							}
 						} catch (e) {
 							// One bad op (e.g. illegal filename) must not wedge the feed — log
-							// and skip, same isolation as pullViaCursor.
+							// and skip, same isolation as pullViaCursor. An attachment is
+							// tried again (#624): noted here, so `onPage` saves it with the
+							// cursor that moves past this row.
 							failed += 1;
+							if (c.type === "attachment" && !c.deleted) this.notePullFailure(c, e);
 							rlog().error(
 								"crdt",
 								`seq-replay: skipped ${noteRef(c.path)} — ${errMsg(e, c.path)}`,
@@ -14422,7 +14497,12 @@ export class SyncEngine {
 			// walk never reached.
 			return { applied, files, failed, deletes, complete: false, fromGenesis: startedAtZero };
 		}
-		if (!enumerateOnly) await this.drainPendingBlobHeals();
+		if (!enumerateOnly) {
+			await this.drainPendingBlobHeals();
+			// Not awaited: these downloads can take minutes, and the feed and the
+			// upload queue wait for this catch-up.
+			this.startPullRetries();
+		}
 		return { applied, files, failed, deletes, complete: true, fromGenesis: startedAtZero };
 	}
 
@@ -17355,8 +17435,12 @@ export class SyncEngine {
 					);
 					if (switched()) return;
 					if (kept === false) continue;
+					await this.saveUnsentBytes(file);
+					if (switched()) return;
 					await this.trashRemotelyDeleted(file);
 					this.dropPath(np);
+					this.forgetPull(np);
+					this.replaced.done(np);
 					trashed.push(id ?? null);
 				} catch (e) {
 					rlog().error(
@@ -18520,6 +18604,9 @@ export class SyncEngine {
 		contentBytes?: ArrayBuffer,
 		/** The feed row's seq, for a tombstone (`serverTombstones`). */
 		seq?: number,
+		/** Only from a retry (`retryPull`): false once something newer took over
+		 *  this path, and then nothing is written. */
+		wanted?: () => boolean,
 	): Promise<boolean> {
 		if (this.shouldIgnore(change.path)) return false;
 		if (this.refusesInboundFile(change.path, inboundAttachmentProblem)) return false;
@@ -18532,7 +18619,8 @@ export class SyncEngine {
 
 		if (change.deleted) {
 			const existing = this.app.vault.getFileByPath(normalized);
-			if (existing) {
+			if (!existing) this.forgetPull(normalized);
+			else {
 				await this.applyRemoteRemoval(existing, { dropBase: false, seq });
 				rlog().info("pull", `Attachment deleted: ${noteRef(change.path)}`);
 				return true;
@@ -18540,20 +18628,23 @@ export class SyncEngine {
 			return false;
 		}
 
+		// A download is seconds long. Landed after a switch, its row would tell the
+		// new vault this file is synced, and that vault's next reconcile trashes it
+		// as server-deleted.
+		const switched = this.vaultFence();
+		const stale = () => switched() || wanted?.() === false;
+		if (!wanted) this.supersedePull(normalized);
 		// Fetch content if not provided
 		let serverHash = change.content_hash;
 		let resolvedBase64 = contentBase64;
 		let resolvedBytes = contentBytes;
 		if (resolvedBase64 === undefined && resolvedBytes === undefined) {
-			// A download is seconds long. Landed after a switch, its row would
-			// tell the new vault this file is synced, and that vault's next
-			// reconcile trashes it as server-deleted.
-			const switched = this.vaultFence();
 			let fetched: AttachmentDetail;
 			try {
 				fetched = await this.api.getAttachment(change.path);
 			} catch (e) {
-				if (switched()) return false;
+				if (stale()) return false;
+				if (wanted && isVerifyPending(e)) throw e; // the retry waits and counts
 				if (isVerifyPending(e)) {
 					// Not a failure: the server is still verifying a fresh upload. The
 					// cursor has moved past this row (or will), so rewind it to just
@@ -18572,9 +18663,10 @@ export class SyncEngine {
 				}
 				if (!isBlobMissing(e)) throw e;
 				await this.handleBlobMissing(normalized, change.content_hash, e);
+				if (!stale()) this.releasePull(normalized);
 				return false;
 			}
-			if (switched()) return false;
+			if (stale()) return false;
 			resolvedBase64 = fetched.content_base64;
 			resolvedBytes = fetched.bytes;
 			// Prefer the value that came WITH the bytes we are about to write:
@@ -18608,6 +18700,7 @@ export class SyncEngine {
 		// leave it visible.
 		const settle = () => {
 			this.patchSyncedRow(normalized, rowPatch);
+			this.forgetPull(normalized);
 			if (this.issues.get(normalized)?.category === "blob_missing")
 				this.issues.clear(normalized);
 		};
@@ -18616,7 +18709,7 @@ export class SyncEngine {
 			// Skip if content is identical — prevents modify event and push-back loop
 			if (existing.stat.size === buffer.byteLength) {
 				const localBuffer = await this.app.vault.readBinary(existing);
-				if (this.arrayBuffersEqual(localBuffer, buffer)) {
+				if (buffersEqual(localBuffer, buffer)) {
 					settle();
 					rlog().info(
 						"pull",
@@ -18625,8 +18718,11 @@ export class SyncEngine {
 					return false;
 				}
 			}
+			await this.saveReplacedAttachment(normalized, existing, buffer);
+			if (stale()) return false;
 			this.markRecentlyFlushed(normalized);
 			await this.app.vault.modifyBinary(existing, buffer);
+			this.replaced.done(normalized);
 			settle();
 			rlog().info(
 				"pull",
@@ -18736,12 +18832,8 @@ export class SyncEngine {
 		// A standing refusal (park, plan limit, auth) stays the visible reason:
 		// replacing a park with blob_missing would un-park the file and let the
 		// next sweep re-send it just to be refused again.
-		const standing = this.issues.get(normalized);
-		if (
-			standing &&
-			standing.category !== "blob_missing" &&
-			issueDisposition(standing.category) !== "transient"
-		) {
+		const standing = this.standingRefusal(normalized);
+		if (standing) {
 			rlog().warn(
 				"pull",
 				`Attachment blob missing on server: ${noteRef(normalized)} | local=${local} | kept=${standing.category}`,
@@ -18764,6 +18856,271 @@ export class SyncEngine {
 		rlog().warn(
 			"pull",
 			`Attachment blob missing on server: ${noteRef(normalized)} | local=${local}`,
+		);
+	}
+
+	/** The issue that says why this file cannot sync until someone acts, which a
+	 *  failed download must not replace. */
+	private standingRefusal(path: string): SyncIssue | undefined {
+		const issue = this.issues.get(path);
+		return issue &&
+			issue.category !== "blob_missing" &&
+			issueDisposition(issue.category) !== "transient"
+			? issue
+			: undefined;
+	}
+
+	/** The download is no longer owed: it landed, or there is nothing to get. An
+	 *  upload that waited behind it in the queue can go. */
+	private forgetPull(path: string): void {
+		const at = normalizePath(path);
+		const entry = this.pullRetries.get(at);
+		if (!entry) return;
+		this.pullRetries.delete(at);
+		if (entry.listedAs && this.issues.get(at)?.category === entry.listedAs)
+			this.issues.clear(at);
+		if (this.queue.get(at, this.settings.vaultId ?? undefined))
+			void this.flushQueue().catch((e: unknown) => {
+				rlog().warn("queue", `Flush after a download failed: ${errMsg(e)}`);
+			});
+	}
+
+	/** The wait ended without a download: there is no version left to protect, so
+	 *  an edit held for it is sent. `pushFile` skips a file with no edit. */
+	private releasePull(path: string): void {
+		if (!this.pullOwed(path)) return;
+		this.forgetPull(path);
+		if (this.queue.get(path, this.settings.vaultId ?? undefined)) return;
+		const file = this.app.vault.getFileByPath(path);
+		if (!file) return;
+		void this.pushFile(file).catch((e: unknown) => {
+			rlog().warn("push", `Held edit not sent: ${noteRef(path)} | ${errMsg(e, path)}`);
+		});
+	}
+
+	/** Something newer than a running retry handles this path now: the retry sees
+	 *  another entry than its own and writes nothing. The path stays owed. */
+	private supersedePull(path: string): void {
+		const entry = this.pullRetries.get(path);
+		if (entry) this.pullRetries.put({ ...entry });
+	}
+
+	/** The file moved, here and on the server: so does its owed download. */
+	private movePull(from: string, to: string): void {
+		const entry = this.pullRetries.get(from);
+		if (!entry) return;
+		this.pullRetries.delete(from);
+		if (!this.pullOwed(to)) this.pullRetries.put({ ...entry, path: to });
+		const issue = this.issues.get(from);
+		if (!entry.listedAs || issue?.category !== entry.listedAs) return;
+		this.issues.clear(from);
+		if (!this.issues.get(to)) this.issues.record({ ...issue, path: to });
+	}
+
+	/** While a download is owed, this device has not seen the server's version:
+	 *  sending the local file would replace it unread. The Sync Center says so. */
+	pullOwed(path: string): boolean {
+		return this.pullRetries.get(normalizePath(path)) !== undefined;
+	}
+
+	/** A queued upload that waits for its file's owed download (`pullOwed`). */
+	private waitsForPull(e: QueueEntry): boolean {
+		return (
+			e.kind === "attachment" && e.action === "upsert" && !e.forced && this.pullOwed(e.path)
+		);
+	}
+
+	/** A catch-up row whose attachment did not land: owed from now on. */
+	private notePullFailure(c: SyncChange, e: unknown): void {
+		if (isAlreadyGone(e)) return; // its tombstone follows
+		const failure = categorizeError(e);
+		if (failure.rateLimited) this.pausePulls(failure.retryAfterMs);
+		// Where the file lives here: a pending folder op may have moved it.
+		const path = this.inboundLandingPath(c.path);
+		this.pullRetries.put({
+			path,
+			...(c.content_hash ? { contentHash: c.content_hash } : {}),
+			attempts: failure.rateLimited ? 0 : 1,
+			nextAttemptAt: this.time.now() + OFFLINE_RETRY_BASE_MS,
+			// A failure listed before stays ours to clear.
+			listedAs: this.pullRetries.get(path)?.listedAs,
+		});
+	}
+
+	/** A rate limit is the account's, not one file's: every download waits. */
+	private pausePulls(askedMs: number | undefined): void {
+		this.pullRetries.pause(this.time.now(), (streak) =>
+			Math.max(rateLimitWaitMs(askedMs, streak), OFFLINE_RETRY_BASE_MS),
+		);
+	}
+
+	/** Try the owed downloads that are due, one after the other. Each has its own
+	 *  wait, so a file that always fails holds up nothing. */
+	drainPullRetries(): Promise<void> {
+		this.pullRetryRun ??= this.runPullRetries().finally(() => {
+			this.pullRetryRun = null;
+			this.schedulePullRetry();
+		});
+		return this.pullRetryRun;
+	}
+
+	/** `drainPullRetries` in the background: after every replay, and by timer. */
+	private startPullRetries(): void {
+		void this.drainPullRetries().catch((e: unknown) => {
+			rlog().warn("pull", `Attachment retries failed: ${errMsg(e)}`);
+		});
+	}
+
+	private pullRetriesHeld(): boolean {
+		return (
+			this.destroyed || this.offline || this.syncBlocked || !this.ready || isUpgradeRequired()
+		);
+	}
+
+	private async runPullRetries(): Promise<void> {
+		const switched = this.vaultFence();
+		const due = this.pullRetries.due(this.time.now());
+		let tried = false;
+		for (const entry of due) {
+			if (switched() || this.pullRetriesHeld()) break;
+			if (this.pullRetries.paused(this.time.now())) break;
+			if (this.pullRetries.get(entry.path) !== entry) continue; // settled meanwhile
+			// Not now, but still owed: an ignored file can be restored, and until a
+			// pending folder op is sent the server has the file at its old path.
+			if (this.shouldIgnore(entry.path) || this.folderOps.touches(entry.path)) {
+				this.pullRetries.put({
+					...entry,
+					nextAttemptAt: this.time.now() + PULL_RETRY_HELD_MS,
+				});
+				continue;
+			}
+			tried = true;
+			if (!(await this.retryPull(entry, switched))) break;
+		}
+		if (tried && !switched()) await this.saveData({});
+	}
+
+	/** False ends the pass: the next file would meet the same refusal. */
+	private async retryPull(entry: PullRetry, switched: () => boolean): Promise<boolean> {
+		const { path, contentHash } = entry;
+		if (
+			this.refusesInboundFile(path, inboundAttachmentProblem) ||
+			this.queue.hasPendingEvidencedDelete(path, this.settings.vaultId ?? undefined)
+		) {
+			this.forgetPull(path);
+			return true;
+		}
+		// A feed row, a delete or a forced send may settle the path meanwhile.
+		const owed = () => this.pullRetries.get(path) === entry;
+		const wait = (ms: number, over: Partial<PullRetry> = {}) =>
+			this.pullRetries.put({ ...entry, ...over, nextAttemptAt: this.time.now() + ms });
+		try {
+			// By path: the server answers with its current version.
+			await this.applyAttachmentChange(
+				{
+					path,
+					mime_type: "",
+					size_bytes: 0,
+					mtime: 0,
+					updated_at: "",
+					deleted: false,
+					...(contentHash ? { content_hash: contentHash } : {}),
+				},
+				undefined,
+				undefined,
+				undefined,
+				owed,
+			);
+			if (!switched()) this.pullRetries.answered();
+			return true;
+		} catch (e) {
+			if (switched()) return false;
+			const failure = categorizeError(e);
+			// One file's state, although the server names a Retry-After with it.
+			if (failure.rateLimited && !isVerifyPending(e)) {
+				this.pausePulls(failure.retryAfterMs);
+				return false;
+			}
+			// Settled by another path while this one failed.
+			if (!owed()) return true;
+			if (isAlreadyGone(e)) {
+				this.releasePull(path);
+				return true;
+			}
+			rlog().warn("pull", `Attachment retry failed: ${noteRef(path)} | ${errMsg(e, path)}`);
+			if (isVaultNotFound(e) || (isHttpStatus(e, 426) && isUpgradeRequired())) {
+				this.reportVaultNotFound(e);
+				this.pullRetries.pause(this.time.now(), () => OFFLINE_RETRY_MAX_MS);
+				return false;
+			}
+			// No status is a lost connection or a failed write on this device. Only
+			// the second is this file's own.
+			if (failure.category === "network" && !(await this.serverAnswers())) {
+				if (switched()) return false;
+				if (owed()) wait(OFFLINE_RETRY_BASE_MS);
+				this.goOffline();
+				return false;
+			}
+			if (switched()) return false;
+			if (!owed()) return true;
+			const attempts = entry.attempts + 1;
+			if (shouldRetryAfterFailure(failure, attempts))
+				wait(
+					isVerifyPending(e)
+						? OFFLINE_RETRY_MAX_MS
+						: expBackoff(OFFLINE_RETRY_BASE_MS, attempts - 1, OFFLINE_RETRY_MAX_MS),
+					{ attempts },
+				);
+			else this.listPull({ ...entry, attempts }, failure);
+			return true;
+		}
+	}
+
+	private async serverAnswers(): Promise<boolean> {
+		try {
+			return await this.api.health();
+		} catch {
+			return false;
+		}
+	}
+
+	/** Enough quick tries: say so in the Sync Center, and go on slowly. Never stop:
+	 *  an edit of this file is held as long as the download is owed. */
+	private listPull(entry: PullRetry, failure: ReturnType<typeof categorizeError>): void {
+		const { path, attempts } = entry;
+		const kept = this.standingRefusal(path);
+		const listed = kept && kept.category !== entry.listedAs ? undefined : failure.category;
+		this.pullRetries.put({
+			...entry,
+			nextAttemptAt: this.time.now() + PULL_RETRY_SLOW_MS,
+			listedAs: listed,
+		});
+		if (!listed) return;
+		const now = Date.now();
+		this.issues.record({
+			path,
+			kind: "attachment",
+			category: failure.category,
+			status: failure.status,
+			message: failure.message,
+			firstFailedAt: now,
+			lastFailedAt: now,
+			attempts,
+		});
+	}
+
+	private schedulePullRetry(): void {
+		if (this.pullRetryTimer !== null) this.time.clearTimeout(this.pullRetryTimer);
+		this.pullRetryTimer = null;
+		const due = this.pullRetries.nextDue();
+		// Held: the replay that follows a reconnect or an opened gate drains it.
+		if (due === undefined || this.pullRetriesHeld()) return;
+		this.pullRetryTimer = this.time.setTimeout(
+			() => {
+				this.pullRetryTimer = null;
+				this.startPullRetries();
+			},
+			Math.max(due - this.time.now(), OFFLINE_RETRY_BASE_MS),
 		);
 	}
 
@@ -21353,6 +21710,7 @@ export class SyncEngine {
 	async retryFailedNow(): Promise<number> {
 		for (const issue of this.issues.all()) {
 			if (issueDisposition(issue.category, issue.parseReason) !== "transient") continue;
+			if (this.pullOwed(issue.path)) continue; // a download, not an upload
 			const file = this.app.vault.getFileByPath(normalizePath(issue.path));
 			if (!file) {
 				// File no longer exists locally — the failure is moot.
@@ -21368,7 +21726,12 @@ export class SyncEngine {
 				vaultId: this.settings.vaultId ?? undefined,
 			});
 		}
-		return this.flushQueue();
+		// Uploads first: the downloads can take minutes.
+		const sent = await this.flushQueue();
+		await this.pullRetryRun; // a running pass has its list already
+		this.pullRetries.wakeAll();
+		await this.drainPullRetries();
+		return sent;
 	}
 
 	/** Single-flight wrapper around the queue drain. `goOnline()` fires a flush
@@ -21452,6 +21815,7 @@ export class SyncEngine {
 			// A held other-vault delete is not due here; arming for it would spin.
 			const owner = this.entryVaultId(e);
 			if (owner && active && owner !== active) continue;
+			if (this.waitsForPull(e)) continue; // `forgetPull` flushes it
 			if (e.nextAttemptAt !== undefined && e.nextAttemptAt < due) due = e.nextAttemptAt;
 		}
 		if (due === Number.POSITIVE_INFINITY) return;
@@ -21751,6 +22115,7 @@ export class SyncEngine {
 						}
 					}
 				} else if (entry.kind === "attachment") {
+					if (this.waitsForPull(entry)) continue;
 					// Legacy entries may have content inline (kept as-is, JSON only);
 					// new entries are content-free and re-read the bytes from disk.
 					let content: string | (() => string) | undefined = entry.contentBase64;
@@ -21825,6 +22190,7 @@ export class SyncEngine {
 						// stamp; a bare `set` also wiped any serverHash already
 						// recorded for the path, which is the one fact a later force
 						// push needs).
+						this.forgetPull(queuedNp);
 						this.patchSyncedRow(queuedNp, {
 							hash: queuedHash,
 							...(attResp?.attachment?.content_hash
@@ -22099,17 +22465,6 @@ export class SyncEngine {
 		return flushed;
 	}
 
-	/** Fast byte-level comparison of two ArrayBuffers. */
-	private arrayBuffersEqual(a: ArrayBuffer, b: ArrayBuffer): boolean {
-		if (a.byteLength !== b.byteLength) return false;
-		const va = new Uint8Array(a);
-		const vb = new Uint8Array(b);
-		for (let i = 0; i < va.length; i++) {
-			if (va[i] !== vb[i]) return false;
-		}
-		return true;
-	}
-
 	/** Plugin unload: attachment deletes not yet acknowledged (in the batch
 	 *  window, queued behind a chunk, or in flight) may never be. Move them into the durable queue and write it now, so a
 	 *  quit right after a delete replays it on the next start instead of
@@ -22134,6 +22489,7 @@ export class SyncEngine {
 
 	/** Cancel all pending debounce, cooldown, and health check timers. */
 	destroy(): void {
+		this.destroyed = true;
 		this.flushHealRoomCounts();
 		// Every tracked collection registered for "destroy", timers cancelled by
 		// the dispose hooks at their declarations. `syncState` is registered for
@@ -22165,6 +22521,8 @@ export class SyncEngine {
 		this.stopHealthCheck();
 		if (this.queueRetryTimer !== null) this.time.clearTimeout(this.queueRetryTimer);
 		this.queueRetryTimer = null;
+		if (this.pullRetryTimer !== null) this.time.clearTimeout(this.pullRetryTimer);
+		this.pullRetryTimer = null;
 		this.clearRedeliverRetry();
 		this.queue.destroy();
 	}

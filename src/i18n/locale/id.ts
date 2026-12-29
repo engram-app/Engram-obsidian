@@ -237,6 +237,8 @@ const id: Dict = {
 		"Engram: server menerima perangkat ini lagi. Sinkronisasi sedang dilanjutkan.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: server menjawab untuk akun lain, jadi sinkronisasi dijeda. Login Anda tetap disimpan. Untuk memperbaikinya, keluar lalu masuk lagi di pengaturan Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: server memiliki versi berbeda dari file {count}. Versi Anda ada di "{folder}".',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: server memiliki versi {count} catatan yang berbeda. Versi Anda ada di "{folder}".',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
@@ -540,6 +542,8 @@ const id: Dict = {
 		"Server Engram tidak lagi menerima versi plugin ini, sehingga catatan tidak dikirim atau diterima. Perubahan yang dibuat di perangkat ini akan tetap di sini sampai Anda memperbarui.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Server Engram tidak lagi menerima versi plugin ini. {versions} Perubahan yang dibuat di perangkat ini akan tetap di sini sampai Anda memperbarui.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Unduhan gagal. Perubahan pada berkas ini tetap di perangkat Anda sampai berhasil.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Ukuran berkas melebihi batas server. Kompres atau bagi berkas tersebut, lalu lakukan sinkronisasi.",
 	"The file is too large for the server.": "File terlalu besar untuk server.",

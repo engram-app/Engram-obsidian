@@ -15,6 +15,7 @@ import { afterEach, expect, mock, test } from "bun:test";
 import "fake-indexeddb/auto";
 import { TFile, TFolder } from "obsidian";
 import type { EngramApi } from "../src/api";
+import { fnv1aBase64 } from "../src/content-hash";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
@@ -30,6 +31,8 @@ const OLD = "R/Top/MidX";
 const NEW = "R/Top/MidY";
 const PIC = "Deep/pic.png";
 const PIC_BYTES = "\x89PNG-bytes";
+/** The synced file is unedited. Any other hash would mean an unsent edit. */
+const PIC_HASH = fnv1aBase64(new TextEncoder().encode(PIC_BYTES).buffer as ArrayBuffer);
 
 /** How the fake Obsidian trash behaves: `ok` removes; `systemFails` is
  *  Obsidian 1.15 with the system trash refusing (resolves false, file kept;
@@ -172,7 +175,11 @@ async function setup(trash: TrashMode = "ok") {
 	ids.set(`${OLD}/Deep/Deeper/c.md`, "nc");
 	ids.flushNow();
 	engine.setCrdtPorts({ noteIdMap: ids });
-	(engine as any).syncState.set(`${OLD}/${PIC}`, { hash: 1, serverHash: "H-pic", seq: 93 });
+	(engine as any).syncState.set(`${OLD}/${PIC}`, {
+		hash: PIC_HASH,
+		serverHash: "H-pic",
+		seq: 93,
+	});
 	return { engine, ids, tree, api, bodies, localTrash, deleteEvents };
 }
 
@@ -291,7 +298,11 @@ test("self-heal sweep still pushes a file the user edited after the tombstone", 
 
 test("a tombstone no newer than the device's own row does not fence the path", async () => {
 	const { engine, tree } = await setup("noop");
-	(engine as any).syncState.set(`${OLD}/${PIC}`, { hash: 1, serverHash: "H-pic", seq: 200 });
+	(engine as any).syncState.set(`${OLD}/${PIC}`, {
+		hash: PIC_HASH,
+		serverHash: "H-pic",
+		seq: 200,
+	});
 	await engine.handleStreamEvent({
 		event_type: "delete",
 		kind: "attachment",

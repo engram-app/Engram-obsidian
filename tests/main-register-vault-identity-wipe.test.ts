@@ -216,6 +216,7 @@ describe("noteIdsVaultId records provenance, not the active vault", () => {
 				getSyncStateVaultId: () => null,
 				queue: { persistable: () => [] },
 				issues: { serialize: () => [] },
+				pullRetries: { serialize: () => [] },
 				ignoredFiles: { serialize: () => [] },
 			},
 			writePluginData: async (d: Record<string, unknown>) => {
