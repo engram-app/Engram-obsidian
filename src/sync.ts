@@ -8688,7 +8688,15 @@ export class SyncEngine {
 				// edited and drift-copy it (#1928: 54 conflict copies on one first
 				// sync; test_101).
 				const flushed = await this.flushedProjection(this.crdt, effectiveId, file);
-				let consumed: string | null = flushed.onDisk;
+				// Or the file has a newer edit already, which only its own modify event
+				// brings in. As the baseline it was never sent (#941): that stays the
+				// text both sides started from.
+				const sent = opts.genesisContent;
+				const isUnseen = (text: string) =>
+					text !== sent &&
+					text !== preApplyDisk &&
+					!sameNoteMeaning(text, flushed.projection);
+				let consumed: string | null = isUnseen(flushed.onDisk) ? sent : flushed.onDisk;
 				// M1: `genesisContent` was frozen before the create round-trip, and
 				// the apply above flushes it over disk. Anything that landed in that
 				// window survives only in `preApplyDisk`. NO reread: it would read
@@ -8708,7 +8716,7 @@ export class SyncEngine {
 					// the write below is guarded against it (an edit landing while the
 					// merge runs is never overwritten), and it is the baseline when
 					// nothing is written.
-					let held: string = consumed;
+					let held: string = flushed.onDisk;
 					try {
 						held = await this.app.vault.cachedRead(file);
 					} catch {
@@ -8721,7 +8729,8 @@ export class SyncEngine {
 						flushed.projection, // what the doc holds: the merge's expected text
 						preApplyDisk,
 					);
-					if (merged !== null) {
+					if (isUnseen(held)) consumed = sent;
+					else if (merged !== null) {
 						consumed = await this.baselineFromDisk(
 							normalized,
 							file,

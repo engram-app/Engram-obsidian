@@ -216,6 +216,25 @@ describe("a stored create whose disk moved during the round trip", () => {
 		expect(doc()).toBe(SERVER);
 		expect(calls.copies).toEqual([overlapping]);
 	});
+
+	test("an edit newer than the one it merges stays in the file, and is not synced yet", async () => {
+		const { engine, doc } = makeEngine(LOCAL_EDIT, SERVER);
+		const newer = "# t0\nA: a2 a3\n--\nS: -\n";
+		engine.app.vault.cachedRead = mock()
+			.mockResolvedValue(newer)
+			.mockResolvedValueOnce(LOCAL_EDIT);
+		const written: string[] = [];
+		engine.writeCrdtNote = async (_p: string, text: string) => {
+			written.push(text);
+			return text;
+		};
+
+		const consumed = await seed(engine, "stored", SENT);
+
+		expect(doc()).toBe("# t0\nA: a2\n--\nS: s3\n");
+		expect(written).toEqual([]);
+		expect(consumed).toBe(SENT);
+	});
 });
 
 describe("the three-way base is in the projection's form", () => {

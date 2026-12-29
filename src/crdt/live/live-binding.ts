@@ -41,7 +41,7 @@ import type { UndecidedEditor } from "../../sync";
 import { isDestroyedError } from "../destroyed-error";
 import { fenceGap } from "../frontmatter-codec";
 import { hasCr, lfEditsToRaw, toLf } from "../line-endings";
-import { liftBodyFence } from "../note-seed";
+import { bodyWasEmptied, liftBodyFence } from "../note-seed";
 import {
 	applyCmChangesToYText,
 	type CmChangeSpec,
@@ -280,10 +280,8 @@ export class LiveBindingValue implements PluginValue, Pane {
 	private attachSeq = 0;
 	/** The permanent delta->editor observer, once live. */
 	private observer: ((event: Y.YTextEvent, tr: Y.Transaction) => void) | null = null;
-	/** One-shot observer waiting for an unseeded doc to receive its server seed. */
-	private deferObserver: ((event: Y.YTextEvent, tr: Y.Transaction) => void) | null = null;
-	/** Unsubscribe from the load gate's empty-server opening (gated defer). */
-	private gateOpenUnsub: (() => void) | null = null;
+	/** Stops the wait of an unseeded doc for its server seed (`deferSeed`). */
+	private seedWaitStop: (() => void) | null = null;
 	/** Withdraws this editor from an undecided note (`waitUndecided`). */
 	private undecidedUnsub: (() => void) | null = null;
 	/** The coordinator's `keepFileEdit`, asked at attach: a save of what is typed
@@ -705,6 +703,15 @@ export class LiveBindingValue implements PluginValue, Pane {
 		const decide = this.showsOtherNote() ? decideOtherNote : decideReconcile;
 		const action = decide(editorText, docText, this.dirtySinceAttach, base);
 		if (action.kind === "defer") {
+			// Not unseeded: the text was deleted, and the file did not follow (#265).
+			// No seed will come. What only this editor has is kept by the gate's merge,
+			// or in a copy when it shows another note: that text has no base here, and
+			// `resolveLoaded` would send it straight back.
+			if (bodyWasEmptied(text)) {
+				if (this.showsOtherNote()) this.keepBoth(text);
+				else this.resolveLoaded(text);
+				return;
+			}
 			// The load gate: a server-known note waits for the server's state like
 			// any empty doc, but resolves it with the gate's own merge on arrival.
 			const gated =
@@ -779,43 +786,55 @@ export class LiveBindingValue implements PluginValue, Pane {
 		doc.transact(() => applyCmChangesToYText(text, mapped), this);
 	}
 
-	/** Wait for the server seed, then reconcile. Reconciling on the FIRST non-empty
-	 *  observe cannot catch a half-applied doc: a seed arrives as one syncStep2,
-	 *  which `readSyncMessage` applies as a single Y.applyUpdate, and Yjs fires
-	 *  observers once at transaction cleanup with every delta already applied. A
-	 *  partial seed would need the server to split one document across separate
-	 *  transactions, which the sync protocol never does. */
+	/** Wait for the server seed, then reconcile. The seed can also be a note that
+	 *  was emptied: tombstones only, which no text observer reports, so this
+	 *  listens to the doc. Reconciling on the FIRST such update cannot catch a
+	 *  half-applied doc: a seed arrives as one syncStep2, which `readSyncMessage`
+	 *  applies as a single Y.applyUpdate, and Yjs reports it once at transaction
+	 *  cleanup with everything already applied. A partial seed would need the
+	 *  server to split one document across separate transactions, which the sync
+	 *  protocol never does. */
 	private deferSeed(text: Y.Text, gated = false): void {
-		const onSeed = (_event: Y.YTextEvent, _tr: Y.Transaction) => {
-			if (this.destroyed || this.ytext !== text) {
-				text.unobserve(onSeed);
-				this.deferObserver = null;
-				return;
-			}
-			if (text.length === 0) return; // still unseeded — keep waiting
-			text.unobserve(onSeed);
-			this.deferObserver = null;
-			this.gateOpenUnsub?.();
-			this.gateOpenUnsub = null;
+		const doc = text.doc;
+		if (!doc) return;
+		// Yjs and the gate each call a copy of their listeners, so one that is
+		// already removed can still run: another pane's seed ends this wait midway.
+		let waiting = true;
+		const onUpdate = () => {
+			if (!waiting) return;
+			if (text.length === 0 && !bodyWasEmptied(text)) return; // still unseeded
+			this.stopSeedWait();
 			if (gated) this.resolveLoaded(text);
-			else this.reconcileAndGoLive(text); // now non-empty -> adopt branch
+			else this.reconcileAndGoLive(text); // seeded now, so it does not defer again
 		};
-		this.deferObserver = onSeed;
-		text.observe(onSeed);
+		doc.on("update", onUpdate);
 		// The server state may hold no structs (a row with no CRDT state yet):
 		// no seed will come, and the gate opens instead. Seed from the editor.
-		if (gated && this.noteId && this.boundCoordinator) {
-			this.gateOpenUnsub = this.boundCoordinator.onLoadGateOpen(this.noteId, () => {
-				this.gateOpenUnsub = null;
-				if (this.destroyed || this.ytext !== text || this.deferObserver !== onSeed) return;
-				text.unobserve(onSeed);
-				this.deferObserver = null;
-				const fullText = this.editor.state.doc.toString();
-				const prefix = frontmatterPrefixLen(fullText);
-				const changes = textDiffToChangeSpec(toLf(text.toJSON()), fullText.slice(prefix));
-				this.applyAndGoLive(text, { kind: "forward", changes }, prefix);
-			});
-		}
+		const gateUnsub =
+			gated && this.noteId
+				? this.boundCoordinator?.onLoadGateOpen(this.noteId, () => {
+						if (!waiting) return;
+						this.stopSeedWait();
+						const fullText = this.editor.state.doc.toString();
+						const prefix = frontmatterPrefixLen(fullText);
+						const changes = textDiffToChangeSpec(
+							toLf(text.toJSON()),
+							fullText.slice(prefix),
+						);
+						this.applyAndGoLive(text, { kind: "forward", changes }, prefix);
+					})
+				: undefined;
+		this.seedWaitStop = () => {
+			waiting = false;
+			doc.off("update", onUpdate);
+			gateUnsub?.();
+		};
+	}
+
+	/** Seeded, or detached. */
+	private stopSeedWait(): void {
+		this.seedWaitStop?.();
+		this.seedWaitStop = null;
 	}
 
 	/** The load gate's reconcile (`decideLoadedReconcile`). Still not live while
@@ -993,7 +1012,7 @@ export class LiveBindingValue implements PluginValue, Pane {
 			this.driftTimer = null;
 		}
 		if (this.observer && this.ytext) this.ytext.unobserve(this.observer);
-		if (this.deferObserver && this.ytext) this.ytext.unobserve(this.deferObserver);
+		this.stopSeedWait();
 		if (this.keepFileTimer !== null) window.clearTimeout(this.keepFileTimer);
 		this.keepFileTimer = null;
 		this.copyStop?.();
@@ -1003,12 +1022,9 @@ export class LiveBindingValue implements PluginValue, Pane {
 		this.movedId = null;
 		const asked = this.fileEdit !== null && !this.ready;
 		this.fileEdit = null;
-		this.gateOpenUnsub?.();
-		this.gateOpenUnsub = null;
 		this.undecidedUnsub?.();
 		this.undecidedUnsub = null;
 		this.observer = null;
-		this.deferObserver = null;
 		// Release against the coordinator we BOUND to, not the current module one:
 		// after a stack swap they differ, and releasing on the new coordinator would
 		// leave the old one's refcount stuck (path forever "bound" -> flush skipped).
