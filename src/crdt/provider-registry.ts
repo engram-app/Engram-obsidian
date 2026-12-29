@@ -28,13 +28,11 @@ import {
 	CONTENT_KEY,
 	differsInRefusedProperties,
 	FRONTMATTER_KEY,
-	frontmatterOf,
 	holdsRefusedProperties,
 	isValueEdit,
 	keepDiskFrontmatter,
 	parseFrontmatterBlock,
-	projectNote,
-	rawFrontmatterOf,
+	projectNoteDoc,
 	sameBesideRaws,
 	sameFrontmatterMeaning,
 	sameNoteMeaning,
@@ -69,19 +67,6 @@ const REMOTE = Symbol("remote");
 /** Origin of a disk ingest's seed: a local change, but not an editor's, so
  *  it never arms the editor-echo window (`localHead`). */
 const DISK = Symbol("disk");
-/** A note doc as its file's text. LF even while the doc still holds CRs the room
- *  has not healed yet (line-endings.ts): every merge guard and disk flush reads
- *  this. */
-function projectNoteDoc(doc: Y.Doc): string {
-	const { order, values } = frontmatterOf(doc);
-	return projectNote(
-		order,
-		values,
-		toLf(doc.getText(CONTENT_KEY).toJSON()),
-		rawFrontmatterOf(doc),
-	);
-}
-
 /** IndexedDB key, in the doc's own store, of the note's merge base. */
 const MERGE_BASE_KEY = "merge-base";
 /** IndexedDB key, same store: the doc's state from before a file edit that is not
