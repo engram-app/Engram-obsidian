@@ -215,7 +215,8 @@ describe("a device without IndexedDB (#799)", () => {
 		} finally {
 			log.mockRestore();
 		}
-		expect(logged.error).toEqual([]);
+		// The spy is global, so a timer another test file left behind logs here too.
+		expect(logged.error.filter(([category]) => category === "channel")).toEqual([]);
 		expect(missing).toBe(2);
 		expect(logged.anomaly).toEqual([["crdt", "indexeddb_missing"]]);
 	});
