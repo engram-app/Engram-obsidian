@@ -2,9 +2,13 @@
  * Open editors over the real `CrdtLiveViews` and `LiveBindingValue`, for a vault
  * from ./first-sync-fm.ts. The editor is a fake CodeMirror view: text, cursor
  * and `dispatch`. Like Obsidian it saves its text to the file (`save`, also on
- * close) and shows a file changed on disk when nothing unsaved is in it.
+ * close) and shows a file changed on disk. Unsaved typing is merged with it, as
+ * docs/context/obsidian-cdp-binding-probe.md (finding 2) saw. That it is this merge,
+ * a fuzzy patch of the file's change, is an assumption. `merges: false`: the change
+ * stays out of the editor, as when no part of the patch fits.
  */
 import { ChangeSet, Text, Transaction } from "@codemirror/state";
+import { diff_match_patch } from "diff-match-patch";
 import { LiveBindingValue, setLiveBindingCoordinator } from "../../src/crdt/live/live-binding";
 import { CrdtLiveViews } from "../../src/crdt/live/live-views";
 import type { fmVault } from "./first-sync-fm";
@@ -13,7 +17,7 @@ type Vault = Omit<ReturnType<typeof fmVault>, "ids" | "files">;
 type Pane = ReturnType<typeof pane>;
 
 /** The live-editor stack of one device, wired as main.ts does it. */
-export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
+export function openEditors(d: Vault, opts: { limitMs?: number; merges?: boolean } = {}) {
 	const panes = new Set<Pane>();
 	const views = new CrdtLiveViews({
 		app: d.app,
@@ -66,7 +70,7 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 		const saved = () => {
 			for (const o of others()) o.fileChanged();
 		};
-		const x: Pane = pane(d, path, saved, () => panes.delete(x));
+		const x: Pane = pane(d, path, saved, () => panes.delete(x), opts.merges ?? true);
 		panes.add(x);
 		return x;
 	};
@@ -77,10 +81,12 @@ export function openEditors(d: Vault, opts: { limitMs?: number } = {}) {
 	return { views, open, moved, end: () => setLiveBindingCoordinator(null) };
 }
 
-function pane(d: Vault, path: string, onSave: () => void, onClose: () => void) {
+function pane(d: Vault, path: string, onSave: () => void, onClose: () => void, merges: boolean) {
 	const ed: any = { text: d.disk.get(path) as string, composing: false };
 	let cursor = 0;
 	let dirty = false;
+	/** The file's text as this editor last loaded or saved it. */
+	let inFile: string = ed.text;
 	let binding: LiveBindingValue | null = null;
 	const info = { file: { path }, editor: { cm: ed } };
 	const state = (t: string) => ({ doc: { toString: () => t }, field: () => info });
@@ -128,13 +134,21 @@ function pane(d: Vault, path: string, onSave: () => void, onClose: () => void) {
 		save() {
 			if (!dirty || !d.disk.has(path)) return;
 			dirty = false;
+			inFile = ed.text;
 			d.disk.set(path, ed.text);
 			onSave();
 			d.engine.handleModify(d.app.vault.getFileByPath(path));
 		},
 		fileChanged() {
-			if (dirty) return;
-			const now = d.disk.get(path) as string;
+			if (dirty && !merges) return;
+			const file = d.disk.get(path) as string;
+			const dmp = new diff_match_patch();
+			// With one text in both there is nothing to merge.
+			const now =
+				dirty && file !== ed.text
+					? (dmp.patch_apply(dmp.patch_make(inFile, file), ed.text)[0] as string)
+					: file;
+			inFile = file;
 			if (now === ed.text) return;
 			// Only what differs. A whole-text replace of a note with properties is
 			// taken back by the binding's drift check, settled or not.

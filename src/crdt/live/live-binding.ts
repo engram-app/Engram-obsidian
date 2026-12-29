@@ -153,8 +153,9 @@ export interface LiveBindingCoordinator {
 	editorSettled?(noteId: string, viewId: string, left?: boolean): void;
 	/** `SyncEngine.editorWaits`: a live editor no longer sends what is typed. */
 	editorWaits?(noteId: string, viewId: string): void;
-	/** `ProviderRegistry.editorShows`: the editor has this text now. */
-	editorShows?(noteId: string, text: string): void;
+	/** `ProviderRegistry.editorShows`: the editor has this text now. `before`: the
+	 *  one that a merge of the file replaced. */
+	editorShows?(noteId: string, text: string, before?: string): void;
 	/** `ProviderRegistry.editorTypes`: the user edits what the editor showed. */
 	editorTypes?(noteId: string, shown: () => string): void;
 	/** `SyncEngine.holdText`: keep trying until `text` is in a copy. */
@@ -373,7 +374,7 @@ export class LiveBindingValue implements PluginValue, Pane {
 				this.boundCoordinator?.editorTypes?.(this.noteId, () =>
 					u.startState.doc.toString(),
 				);
-		} else if (!u.transactions.every(painted)) this.tellShown();
+		} else if (!u.transactions.every(painted)) this.tellShown(u.startState.doc.toString());
 		if (!this.ready || !this.ytext) {
 			// Typed before the doc finished hydrating: remember it so the reconcile
 			// FORWARDS these edits into the doc instead of reverting them. Only real
@@ -531,9 +532,10 @@ export class LiveBindingValue implements PluginValue, Pane {
 	}
 
 	/** Which properties this editor shows decides what a save of it changed. */
-	private tellShown(): void {
-		if (this.noteId !== null && !this.awaitingFile)
-			this.boundCoordinator?.editorShows?.(this.noteId, this.editor.state.doc.toString());
+	private tellShown(before?: string): void {
+		if (this.noteId === null || this.awaitingFile) return;
+		const now = this.editor.state.doc.toString();
+		this.boundCoordinator?.editorShows?.(this.noteId, now, before);
 	}
 
 	/** The update this sends finds the id at `path`, and attaches. */

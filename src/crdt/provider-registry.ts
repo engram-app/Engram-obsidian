@@ -43,6 +43,7 @@ import {
 } from "./frontmatter-codec";
 import { diskOnlyText, merge3, mergeDiskOntoDoc, mergeSure } from "./lca-merge";
 import { toLf } from "./line-endings";
+import { retryUntilKept } from "./live/keep-shown-text";
 import { holdsAllOf } from "./live/live-binding-decisions";
 import { type FrameKind, NoteProvider } from "./note-provider";
 import {
@@ -376,6 +377,8 @@ interface Entry {
 	/** In-flight disk-flush from the last remote merge; applyRemoteUpdate awaits
 	 *  it so a write failure can leave crdtHead unadvanced (#235). */
 	pendingFlush: Promise<void> | null;
+	/** `flushUntilCopied` runs. */
+	awaitsCopy?: boolean;
 	/** A flush is waiting behind the running one (`queueFlush`). */
 	flushWaiting: boolean;
 	/** The first server state is not on disk yet: the next flush must still
@@ -504,6 +507,9 @@ export interface ProviderRegistryOpts {
 	 *  text as a conflict copy beside the note. True when the copy was written;
 	 *  the doc then keeps its text and is written back to disk. */
 	onMergeConflict?: (noteId: string, diskText: string) => Promise<boolean>;
+	/** `SyncEngine.holdText`: keep trying until `text`, which is nowhere else, is in
+	 *  a conflict copy. */
+	holdText?: (noteId: string, text: string) => Promise<void>;
 	/** Write `text` (the doc after a disk merge) over disk ONLY if disk still
 	 *  holds `expectedDisk`, through the engine's single guarded write
 	 *  (`SyncEngine.writeNoteIfDiskStill`). Returns the bytes written, their
@@ -744,12 +750,16 @@ export class ProviderRegistry {
 	}
 
 	/** The note's open editor has this text now, by a load of the file or a change
-	 *  that is not typing. */
-	editorShows(noteId: string, text: string): void {
+	 *  that is not typing. `before`: what it had. When that is a merge of the file, it
+	 *  can take away a value that was typed and not saved: that goes to a copy. */
+	editorShows(noteId: string, text: string, before?: string): void {
 		const e = this.entries.get(noteId);
 		if (!e?.lifetime.active || e.kind !== "note") return;
-		const block = splitFrontmatter(toLf(text)).fmBlock ?? "";
-		e.overwritten.shows(block);
+		const [was, block] = [before, text].map((t) =>
+			t === undefined ? null : (splitFrontmatter(toLf(t)).fmBlock ?? ""),
+		) as [string | null, string];
+		if (e.overwritten.took(was, block, shownProperties(e.doc)) && before !== undefined)
+			this.holdText(noteId, before);
 		if (this.knownProperties(noteId) === null) e.shownFm ??= block;
 	}
 
@@ -1035,8 +1045,10 @@ export class ProviderRegistry {
 			// Before the file is written: it may be the only place that text is.
 			const mine = this.earlyEdits.mixed(noteId);
 			if (mine !== null) {
-				if ((await this.opts.onMergeConflict?.(noteId, projectNoteDoc(mine))) !== true)
+				if ((await this.opts.onMergeConflict?.(noteId, projectNoteDoc(mine))) !== true) {
+					this.flushUntilCopied(noteId, entry);
 					throw new Error(`no copy for the mixed-up edit of ${noteId}`);
+				}
 				this.earlyEdits.drop(noteId);
 				return write(); // the doc may have moved on meanwhile
 			}
@@ -1125,6 +1137,21 @@ export class ProviderRegistry {
 			.finally(() => {
 				if (entry.pendingFlush === flush) entry.pendingFlush = null;
 			});
+	}
+
+	/** The copy of a mixed-up edit failed, so nothing was written. The next change may
+	 *  never come: flush again until the copy is there. */
+	private flushUntilCopied(noteId: string, entry: Entry): void {
+		if (entry.awaitsCopy) return;
+		entry.awaitsCopy = true;
+		retryUntilKept(async () => {
+			if (entry.lifetime.active && this.earlyEdits.has(noteId)) {
+				this.queueFlush(noteId, entry);
+				await entry.pendingFlush;
+			}
+			entry.awaitsCopy = false;
+			return true;
+		});
 	}
 
 	/** Sync handle for the live-editor ViewPlugin: the resident Y.Text now (empty
@@ -1452,11 +1479,16 @@ export class ProviderRegistry {
 		const done = seed();
 		const now = shownProperties(e.doc);
 		if (unseen.some((key) => was.has(key) && !sameShown(was.get(key), now.get(key))))
-			// A failed copy is shown to the user by the handler.
-			void Promise.resolve(this.opts.onMergeConflict?.(noteId, text)).catch((err) =>
+			this.holdText(noteId, text);
+		return done;
+	}
+
+	private holdText(noteId: string, text: string): void {
+		void this.opts
+			.holdText?.(noteId, text)
+			.catch((err) =>
 				rlog().warn("crdt", `conflict copy failed for ${noteId}: ${errMsg(err)}`),
 			);
-		return done;
 	}
 
 	/** After a merge seeded the doc: if the doc kept work disk lacks (a failed

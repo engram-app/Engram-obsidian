@@ -8,6 +8,7 @@ import { useCanonicalEmitter } from "../src/crdt/frontmatter-codec";
 import { loadWasmCore, resetWasmCore } from "../src/wasm-core";
 import { drop, online, openNote, set, syncedNote } from "./helpers/open-note";
 import { PATH, tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
 
 const note = (status: string, n = 2, body = "one two\n") =>
 	`---\nstatus: ${status}\ncount: ${n}\n---\n${body}`;
@@ -24,9 +25,9 @@ async function synced(winner: "mine" | "theirs") {
 }
 
 /** The same, open in an editor. */
-async function opened(winner: "mine" | "theirs") {
+async function opened(winner: "mine" | "theirs", opts?: Parameters<typeof openNote>[1]) {
 	const n = await synced(winner);
-	return { ...n, ...(await openNote(n.d)) };
+	return { ...n, ...(await openNote(n.d, opts)) };
 }
 
 afterEach(() => resetWasmCore());
@@ -94,16 +95,106 @@ describe.each(["the wasm core", "the yaml fallback"])("written by %s", (writer) 
 		});
 	});
 
-	test.each(["saved", "closed"])("open and unsaved as theirs comes in, then %s", async (how) => {
+	describe.each(["saved", "closed"])("open and unsaved as theirs comes in, then %s", (how) => {
+		const end = async (n: Awaited<ReturnType<typeof opened>>) => {
+			if (how === "saved") await n.save();
+			await n.close();
+			await tick(100);
+		};
+
+		test("the editor keeps mine", async () => {
+			await start();
+			const n = await opened("theirs", { merges: false });
+			n.swap("status: a", "status: mine");
+			n.remote(set("status", '"theirs"'));
+			await n.arrives();
+			await end(n);
+			expect(shown(n.d)).toEqual({ note: "mine", copies: ["theirs"] });
+		});
+
+		// What the merge makes of the two values differs, down to one of neither.
+		test.each([
+			["mine", "theirs"],
+			["b", "c"],
+			["in progress", "done"],
+			["a very long value typed here", "x"],
+			["a1", "a2"],
+		])("Obsidian merges %j and %j", async (mine, theirs) => {
+			await start();
+			const n = await opened("theirs");
+			n.swap("status: a", `status: ${mine}`);
+			n.remote(set("status", JSON.stringify(theirs)));
+			await n.arrives();
+			await end(n);
+			const { note: kept, copies: rest } = shown(n.d);
+			expect([kept, ...rest]).toEqual(expect.arrayContaining([mine, theirs]));
+			expect(new Set(rest).size).toBe(rest.length);
+			expect(rest).not.toContain(kept);
+		});
+
+		test("typed through the value of the other device", async () => {
+			await start();
+			const n = await opened("theirs", { merges: false });
+			n.swap("two", "TWO");
+			await n.arrives(set("status", "1"));
+			n.swap("status: a", "status: 1");
+			n.swap("status: 1", "status: 10");
+			await end(n);
+			expect(shown(n.d)).toEqual({ note: "10", copies: ["1"] });
+		});
+	});
+
+	test.each(["mine", "theirs"] as const)("both add one property, %s wins", async (winner) => {
 		await start();
-		const n = await opened("theirs");
-		n.swap("status: a", "status: mine");
-		n.remote(set("status", '"theirs"'));
-		await n.arrives();
-		if (how === "saved") await n.save();
-		await n.close();
-		await tick(100);
-		expect(shown(n.d)).toEqual({ note: "mine", copies: ["theirs"] });
+		for (const open of [true, false]) {
+			const n = open ? await opened(winner) : { ...(await synced(winner)), close: tick };
+			n.d.connect(false);
+			const text = note("a").replace("count", "due: mine\ncount");
+			if (open) {
+				(n as Awaited<ReturnType<typeof opened>>).swap("count", "due: mine\ncount");
+				await (n as Awaited<ReturnType<typeof opened>>).save();
+			} else await n.d.save(PATH, text);
+			await tick(40);
+			n.remote(set("due", '"theirs"'));
+			await online(n.d);
+			await tick(100);
+			const due = (t: string) => /^due: (.+)$/m.exec(t)?.[1];
+			expect([due(n.d.disk.get(PATH)), ...copies(n.d).map(due)]).toEqual(
+				winner === "mine" ? ["mine", "theirs"] : ["theirs", "mine"],
+			);
+			await n.close(1);
+		}
+	});
+
+	describe.each(["offline", "unsaved"])("the copy cannot be written at first (%s)", (how) => {
+		test.each(["another change comes", "nothing comes"])(
+			"%s",
+			async (then) => {
+				await start();
+				const n = await opened("mine", { merges: false });
+				const { create } = n.d.app.vault;
+				let tries = 0;
+				n.d.app.vault.create = async (...a: any[]) => {
+					if (tries++ < 2) throw new Error("EBUSY");
+					return create(...a);
+				};
+				if (how === "offline") n.d.connect(false);
+				n.swap("status: a", "status: mine");
+				if (how === "offline") await n.save();
+				n.remote(set("status", '"theirs"'));
+				await (how === "offline" ? online(n.d) : n.arrives());
+				await n.save();
+				if (then === "another change comes") {
+					n.d.server.getText("content").insert(0, "more ");
+					await n.arrives();
+				}
+				await waitFor(() => copies(n.d).length > 0, "the copy", 15_000);
+				await tick(300);
+				expect(shown(n.d)).toEqual({ note: "mine", copies: ["theirs"] });
+				await n.close();
+			},
+			30_000,
+		);
 	});
 
 	test("deleted here, set there: the value is in the note or the copy", async () => {
@@ -135,6 +226,48 @@ describe.each(["the wasm core", "the yaml fallback"])("written by %s", (writer) 
 	});
 
 	describe("no conflict, no copy", () => {
+		test("one device: half-typed values saved, and reconnects", async () => {
+			await start();
+			const n = await opened("theirs");
+			for (const [old, now] of [
+				["status: a", "status: "],
+				["status: ", 'status: "in'],
+				['status: "in', 'status: "in work"'],
+				["count: 2", "count: 2\ndue"],
+				["due", "due: 1"],
+				["due: 1", "due: 10"],
+			] as const) {
+				n.d.connect(false);
+				n.swap(old, now);
+				await n.save();
+				n.swap("one", "one more");
+				await online(n.d);
+				await n.save();
+				await n.arrives();
+			}
+			await n.close();
+			expect(n.d.disk.get(PATH)).toContain("due: 10");
+			expect(copies(n.d)).toEqual([]);
+		}, 20_000);
+
+		test("another device types a value letter by letter, and this one types elsewhere", async () => {
+			await start();
+			const n = await opened("mine");
+			n.d.connect(false);
+			n.swap("count: 2", "count: 5");
+			await n.save();
+			for (const v of ["t", "th", "the"]) n.remote(set("status", JSON.stringify(v)));
+			await online(n.d);
+			for (const v of ["thei", "their"]) {
+				n.swap("one", "one more");
+				await n.arrives(set("status", JSON.stringify(v)));
+			}
+			await n.save();
+			await n.close();
+			expect(shown(n.d)).toEqual({ note: "their", copies: [] });
+			expect(n.d.disk.get(PATH)).toContain("count: 5");
+		});
+
 		test("each device set its own property", async () => {
 			await start();
 			const n = await opened("theirs");

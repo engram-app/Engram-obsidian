@@ -21,9 +21,14 @@ const copies = (d: any) => [...d.disk.keys()].filter((p: string) => p !== PATH);
 const synced = (...lines: string[]) => syncedNote(note(...lines), note(...lines, "n: 1"));
 
 /** The same, open in an editor. */
-async function opened(...lines: string[]) {
+const opened = (...lines: string[]) => openedWith({}, ...lines);
+
+/** The same, where the file's change does not get into unsaved typing. */
+const openedUnmerged = (...lines: string[]) => openedWith({ merges: false }, ...lines);
+
+async function openedWith(opts: { merges?: boolean }, ...lines: string[]) {
 	const n = await synced(...lines);
-	const editor = await openNote(n.d);
+	const editor = await openNote(n.d, opts);
 	return { ...n, ...editor, top: (text: string) => editor.pane.type(4, text) };
 }
 
@@ -67,7 +72,7 @@ describe.each(["the wasm core", "the yaml fallback"])("properties written by %s"
 
 		test("an edit to one property does not undo the other", async () => {
 			await start();
-			const n = await opened("status: a", "prio: low");
+			const n = await openedUnmerged("status: a", "prio: low");
 			n.swap("low", "mid");
 			n.top(typed);
 			await n.arrives((fm) => {
@@ -163,7 +168,7 @@ describe.each(["the wasm core", "the yaml fallback"])("properties written by %s"
 
 	test("a property broken while another device changes it: no undo, and a real edit syncs", async () => {
 		await start();
-		const n = await opened("status: a", "tags: [x]");
+		const n = await openedUnmerged("status: a", "tags: [x]");
 		n.swap("status: a", "status a");
 		await n.arrives(set("status", '"c"'));
 		await n.save();

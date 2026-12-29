@@ -50,9 +50,9 @@ export async function syncedNote(first: string, then: string, serverId?: number)
 	return { d, remote, arrives };
 }
 
-/** The note of `d` in an editor. */
-export async function openNote(d: any) {
-	const { open, end } = openEditors(d);
+/** The note of `d` in an editor. `opts`: see `openEditors`. */
+export async function openNote(d: any, opts: Parameters<typeof openEditors>[1] = {}) {
+	const { open, end } = openEditors(d, opts);
 	const pane = open(PATH);
 	await tick(60);
 	const swap = (old: string, text: string) => {
