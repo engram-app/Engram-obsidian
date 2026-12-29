@@ -902,6 +902,14 @@ describe("EngramApi", () => {
 		});
 	});
 
+	describe("getBillingUsage", () => {
+		test("a reply without usage carries its status: the server did answer", async () => {
+			mockRequestUrl.mockResolvedValue({ status: 200, json: {} });
+			const api = new EngramApi("https://engram.example.com", "k");
+			await expect(api.getBillingUsage()).rejects.toMatchObject({ status: 200 });
+		});
+	});
+
 	describe("setLocale", () => {
 		test("sends PATCH /me with the locale", async () => {
 			mockRequestUrl.mockResolvedValueOnce({
