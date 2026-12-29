@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.49.3](https://github.com/engram-app/Engram-obsidian/compare/1.49.2...1.49.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* keep and retry attachments during catch-up ([#919](https://github.com/engram-app/Engram-obsidian/issues/919)) ([fa3ac0e](https://github.com/engram-app/Engram-obsidian/commit/fa3ac0e53147256250bdfaa63f6fe819d32cca85))
+* stop five ways an open note loses text ([#922](https://github.com/engram-app/Engram-obsidian/issues/922)) ([331e3e7](https://github.com/engram-app/Engram-obsidian/commit/331e3e75ef99a6981c50e85dee643d737ee59f88))
+* stop re-uploading notes over the plan limit ([#927](https://github.com/engram-app/Engram-obsidian/issues/927)) ([7139f88](https://github.com/engram-app/Engram-obsidian/commit/7139f88370555e4991f880cb308f53849321f140))
+
 ## [1.49.2](https://github.com/engram-app/Engram-obsidian/compare/1.49.1...1.49.2) (2026-12-28)
 
 

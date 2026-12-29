@@ -4,7 +4,6 @@
 import { type App, Notice, PluginSettingTab, type Setting } from "obsidian";
 import { offersUpgrades } from "./backend-mode";
 import { devLog } from "./dev-log";
-import { DeviceFlowModal } from "./device-flow-modal";
 import { errMsg } from "./error-util";
 import { t } from "./i18n";
 import { userErrorMessage } from "./i18n/user-error";
@@ -306,22 +305,7 @@ export class EngramSyncSettingTab extends PluginSettingTab {
 	}
 
 	async startDeviceFlow(): Promise<void> {
-		const modal = new DeviceFlowModal(this.app, this.plugin);
-		const result = await modal.waitForResult();
-		if (result) {
-			await this.plugin.saveOAuthTokens(
-				result.refresh_token,
-				result.vault_id,
-				result.user_email,
-			);
-			this.rerender();
-			// Go straight into the first-sync preview. Linking connects the
-			// account but syncs nothing, and the preview is where that gets said
-			// AND acted on — so it replaces the old "you're linked, now click
-			// here" screen rather than sitting behind it. Tokens are persisted
-			// above, so the sync can authenticate.
-			void this.plugin.doSyncWithFirstSyncCheck();
-		}
+		await this.plugin.linkDevice();
 	}
 
 	/** Render (or re-render) the connection status row in place. Idempotent —

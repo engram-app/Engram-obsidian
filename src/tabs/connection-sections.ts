@@ -22,10 +22,7 @@ import {
 	pluginSwitchTarget,
 } from "../auth-state";
 import { modeForUrl } from "../backend-mode";
-import { devLog } from "../dev-log";
-import { errMsg } from "../error-util";
 import { t } from "../i18n";
-import { userErrorMessage } from "../i18n/user-error";
 import type { TabContext } from "./types";
 import { ENGRAM_CLOUD_URL, engramWebUrl } from "./urls";
 
@@ -278,14 +275,7 @@ export function renderAuthSection(ctx: TabContext): void {
 					.onClick(async () => {
 						plugin.settings.apiKey = "";
 						await plugin.saveSettings();
-						startDeviceFlow().catch((e) => {
-							devLog().log("error", `sign-in failed: ${errMsg(e)}`);
-							new Notice(
-								t("Engram: sign-in failed ({error})", {
-									error: userErrorMessage(e),
-								}),
-							);
-						});
+						void startDeviceFlow();
 					}),
 			);
 		return;
@@ -307,16 +297,7 @@ export function renderAuthSection(ctx: TabContext): void {
 			btn
 				.setButtonText(t("Sign in"))
 				.setCta()
-				// A rejected device flow (saveOAuthTokens throwing) otherwise
-				// vanishes into the button handler with nothing on screen.
-				.onClick(() =>
-					startDeviceFlow().catch((e) => {
-						devLog().log("error", `sign-in failed: ${errMsg(e)}`);
-						new Notice(
-							t("Engram: sign-in failed ({error})", { error: userErrorMessage(e) }),
-						);
-					}),
-				),
+				.onClick(() => void startDeviceFlow()),
 		);
 
 	// setHeading(), matching every other section break in the settings UI (Sync

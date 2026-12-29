@@ -6,12 +6,14 @@
 import { afterEach, beforeEach, describe, expect, type Mock, test } from "bun:test";
 import { Platform, requestUrl } from "obsidian";
 import { DeviceFlowModal, verificationUrlWithCode } from "../src/device-flow-modal";
+import { makeLocalStorage } from "./helpers/local-storage";
 
 const mockRequestUrl = requestUrl as unknown as Mock<() => Promise<any>>;
 
 const makeApp = (vaultName: string) =>
 	({
 		vault: { getName: () => vaultName },
+		...makeLocalStorage(),
 	}) as any;
 
 const makePlugin = (apiUrl: string, clientId: string) =>
@@ -162,7 +164,7 @@ describe("DeviceFlowModal poll — pending statuses", () => {
 			cleared.push(id);
 		}) as unknown as typeof window.clearInterval;
 		try {
-			await modal.pollOnce("https://example.test/api", "dc-1", Date.now(), 300);
+			await modal.pollOnce("https://example.test/api", "dc-1");
 		} finally {
 			window.clearInterval = realClear;
 		}
@@ -280,7 +282,7 @@ describe("post-link handoff", () => {
 		};
 		modal.pollInterval = null;
 
-		await modal.pollOnce("https://example.test/api", "dc-1", Date.now(), 300);
+		await modal.pollOnce("https://example.test/api", "dc-1");
 
 		expect((resolvedWith as { user_email: string }).user_email).toBe("me@example.test");
 		expect(closed).toBe(1);

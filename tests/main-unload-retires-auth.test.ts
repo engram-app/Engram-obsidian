@@ -12,6 +12,7 @@
  */
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import { OAuthAuth } from "../src/auth";
+import { DeviceFlowModal } from "../src/device-flow-modal";
 import EngramSyncPlugin from "../src/main";
 
 // DEV_MODE is an esbuild-injected define; bun test loads sources directly.
@@ -20,14 +21,9 @@ import EngramSyncPlugin from "../src/main";
 describe("onunload auth-provider retirement", () => {
 	const order: string[] = [];
 
-	test("disposes the OAuthAuth so a post-unload refresh cannot persist", () => {
-		order.length = 0;
-		const old = new OAuthAuth("engram_rt_old", "vault-1", "u@test.com", mock());
-		const disposeSpy = spyOn(old, "dispose");
-		let hidden = 0;
-		const toast = { hide: () => hidden++ };
-		const fake = Object.assign(Object.create(EngramSyncPlugin.prototype), {
-			authProvider: old,
+	const makeFake = (over: Record<string, unknown>) =>
+		Object.assign(Object.create(EngramSyncPlugin.prototype), {
+			authProvider: null,
 			crdtWiring: null,
 			api: { beacon: { flush() {} } },
 			syncEngine: {
@@ -50,6 +46,18 @@ describe("onunload auth-provider retirement", () => {
 			// optional in production — both fields always exist on a real plugin.
 			noteIdMap: { flushNow: () => order.push("flush") },
 			indexRoom: { destroy: () => {} },
+			legalNoticeToasts: new Map(),
+			...over,
+		});
+
+	test("disposes the OAuthAuth so a post-unload refresh cannot persist", () => {
+		order.length = 0;
+		const old = new OAuthAuth("engram_rt_old", "vault-1", "u@test.com", mock());
+		const disposeSpy = spyOn(old, "dispose");
+		let hidden = 0;
+		const toast = { hide: () => hidden++ };
+		const fake = makeFake({
+			authProvider: old,
 			legalNoticeToasts: new Map([["terms_of_service@2026-12-01", toast]]),
 		});
 
@@ -70,33 +78,40 @@ describe("onunload auth-provider retirement", () => {
 		order.length = 0;
 		const old = new OAuthAuth("engram_rt_old", "vault-1", "u@test.com", mock());
 		spyOn(old, "dispose");
-		const fake = Object.assign(Object.create(EngramSyncPlugin.prototype), {
+		const fake = makeFake({
 			authProvider: old,
-			crdtWiring: null,
-			api: { beacon: { flush() {} } },
-			syncEngine: {
-				getLastSync() {
-					return 0;
-				},
-				async stashPendingAttachmentDeletes() {},
-				destroy() {},
-			},
-			async savePluginData(_ls: unknown) {},
-			baseStore: null,
-			crdtOpQueue: null,
-			noteStream: { disconnect: () => order.push("disconnect") },
-			crdtLiveViews: null,
-			crdtManager: null,
-			syncInterval: null,
-			promiseTracker: null,
-			noteIdMap: { flushNow: () => order.push("flush") },
 			indexRoom: { destroy: () => order.push("destroy") },
-			legalNoticeToasts: new Map(),
 		});
 
 		EngramSyncPlugin.prototype.onunload.call(fake as never);
 
 		expect(order.indexOf("flush")).toBeGreaterThanOrEqual(0);
 		expect(order.indexOf("flush")).toBeLessThan(order.indexOf("disconnect"));
+	});
+
+	// A Modal outlives its plugin. Left open, the old instance's screen and the
+	// new instance's would both spend the same single-use device code.
+	test("closes an open link screen, also before it has a code", async () => {
+		const opened = spyOn(DeviceFlowModal.prototype, "open").mockImplementation(() => {});
+		const closed = spyOn(DeviceFlowModal.prototype, "close").mockImplementation(function (
+			this: DeviceFlowModal,
+		) {
+			this.onClose();
+		});
+		const fake = makeFake({
+			app: {},
+			linking: false,
+			settings: { apiUrl: "https://example.test" },
+		});
+		const done = fake.linkDevice();
+		expect(opened).toHaveBeenCalledTimes(1);
+
+		fake.onunload();
+
+		expect(closed).toHaveBeenCalledTimes(1);
+		await done;
+		expect(fake.linking).toBe(false);
+		opened.mockRestore();
+		closed.mockRestore();
 	});
 });

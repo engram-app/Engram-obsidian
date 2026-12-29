@@ -256,6 +256,19 @@ export function isBlobMissing(err: unknown): boolean {
 	return statusOf(err) === 410 && errorBody(err).code === "blob_missing";
 }
 
+/** A 409 on an attachment upload that named the version it replaces
+ *  (`base_hash`): the server holds another one, and wrote nothing. Keyed on the
+ *  code: uploads answer 409 for other reasons too. */
+export function isVersionConflict(err: unknown): boolean {
+	return statusOf(err) === 409 && errorBody(err).error === "version_conflict";
+}
+
+/** The content hash of the version that refused the upload. */
+export function serverVersionOf(conflict: unknown): string | undefined {
+	const held = errorBody(conflict).server_attachment as { content_hash?: unknown } | null;
+	return typeof held?.content_hash === "string" ? held.content_hash : undefined;
+}
+
 /** A 503 on an attachment GET while the server's verify job is still reading
  *  the fresh upload back: `{code: "verify_pending"}` (both the server route
  *  and download-targets send it). Transient by construction, so a pull treats

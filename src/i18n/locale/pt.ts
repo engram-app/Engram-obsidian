@@ -77,6 +77,7 @@ const pt: Dict = {
 	"Check sync status": "Verificar o estado da sincronização",
 	"Checking for changes.": "A verificar alterações.",
 	"Checking server…": "A verificar o servidor…",
+	"Checking...": "A verificar...",
 	"Choose sync direction": "Escolha a direção da sincronização",
 	Clear: "Limpar",
 	"Clear all": "Limpar tudo",
@@ -108,6 +109,8 @@ const pt: Dict = {
 	"Could not load vaults: {error}": "Não foi possível carregar os cofres: {error}",
 	"Could not reach Engram — check connection":
 		"Não foi possível aceder a Engram — verifique a ligação",
+	"Could not reach Engram. Check your connection, then check again.":
+		"Não foi possível aceder a Engram. Verifique a sua ligação e tente novamente.",
 	"Couldn't create vault — the name may be invalid or already in use.":
 		"Não foi possível criar o cofre — o nome pode ser inválido ou já estar em uso.",
 	"Couldn't save a second copy": "Não foi possível guardar uma segunda cópia",
@@ -268,6 +271,8 @@ const pt: Dict = {
 		"Engram: tem de iniciar sessão novamente neste dispositivo. Engram agora guarda as suas credenciais no armazenamento seguro deste dispositivo, em vez das definições do plugin sincronizado.",
 	"Engram: sign-in failed ({error})": "Engram: falha ao iniciar sessão ({error})",
 	"Engram: signed out": "Engram: saiu da conta",
+	"Engram: still checking your last sign-in. Try again in a few seconds.":
+		"Engram: ainda a verificar a sua última sessão. Tente novamente em alguns segundos.",
 	"Engram: still refused by the server. We will keep checking automatically.":
 		"Engram: continua a ser rejeitado pelo servidor. Vamos continuar a verificar automaticamente.",
 	"Engram: sync conflict on {path} — your local edit was saved as {copy}":
@@ -316,6 +321,8 @@ const pt: Dict = {
 		"Engram: a sua sessão expirou — abra as definições de Engram para reconectar.",
 	"Engram: your server address uses http://, so your sign-in token travels unencrypted over the internet. Change it to https:// in Engram settings.":
 		"Engram: o endereço do seu servidor usa http://, pelo que o seu token de início de sessão viaja sem encriptação pela internet. Altere para https:// nas definições de Engram.",
+	"Engram: your server or login changed, so the last sign-in was not used. Sign in again if you still need it.":
+		"Engram: o servidor ou o login foram alterados, pelo que a última sessão não foi utilizada. Inicie sessão novamente, se necessário.",
 	"Engram: your server runs version {version}, which is too old for this plugin, so sync cannot connect. Update the server to {min} or newer.":
 		"Engram: o seu servidor utiliza a versão {version}, que é demasiado antiga para este plugin, pelo que a sincronização não consegue conectar. Atualize o servidor para a versão {min} ou superior.",
 	"Engram: {count} attachments skipped. See Sync Center for why.": {
@@ -430,6 +437,8 @@ const pt: Dict = {
 		"Nenhum cofre está selecionado. Escolha um cofre nas Engram definições.",
 	"No vaults found — first sync will create one":
 		"Nenhum cofre encontrado — a primeira sincronização irá criar um",
+	"Not approved yet. Approve the link in your browser, then check again.":
+		"Ainda não aprovado. Aprová o link no seu navegador e verifique novamente.",
 	"Not configured": "Não configurado",
 	"Not connected yet. Click to open settings and link this vault.":
 		"Ainda não está conectado. Clique para abrir as definições e ligar este cofre.",
@@ -645,6 +654,8 @@ const pt: Dict = {
 	"This cannot be undone.": "Esta ação não pode ser desfeita.",
 	"This code expired before the link finished. Generate a new code to try again.":
 		"Este código expirou antes de a ligação ser concluída. Gere um novo código para tentar novamente.",
+	"This device blocks the storage Engram needs to sync. On iPhone and iPad, Lockdown Mode does this: turn it off for Obsidian, then restart Obsidian.":
+		"Este dispositivo bloqueia o armazenamento que o Engram precisa para sincronizar. Em iPhone e iPad, o Modo de Bloqueio faz isso: desative-o para o Obsidian, depois reinicie o Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"O cofre deste dispositivo está vazio. Deseja descarregar {what} do servidor?",
 	"This file type isn't accepted by this server.":

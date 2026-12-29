@@ -28,7 +28,7 @@ import {
 	uuidBytes,
 } from "../src/direct-transfer-core/segments";
 import { redactSecrets, scrubLogText } from "../src/error-util";
-import { isBlobMissing, isVerifyPending } from "../src/issue-store";
+import { isBlobMissing, isVerifyPending, isVersionConflict } from "../src/issue-store";
 import { LimitExceededError } from "../src/limit-error";
 import { loadWasmCore, resetWasmCore, type SegmentCore, segmentCore } from "../src/wasm-core";
 
@@ -566,6 +566,54 @@ describe("direct upload", () => {
 		const t = new AttachmentTransfer(fake.send, fake.storage);
 		const e = await t.upload("a.png", bytesOf(10), "image/png", 1).catch((x) => x);
 		expect(e).toBeInstanceOf(DirectFallback);
+		expect(fake.aborted).toHaveLength(1);
+	});
+
+	/** What each complete call carried, over a fake that may answer for it. */
+	const completes = (fake: Fake, answer?: (n: number) => unknown) => {
+		const bodies: Item[] = [];
+		const real = fake.send;
+		fake.send = async (m, p, b) => {
+			if (!p.endsWith("/complete")) return real(m, p, b);
+			bodies.push((b as { uploads?: Item[] } | undefined)?.uploads?.[0] ?? (b as Item));
+			const own = answer?.(bodies.length);
+			if (own instanceof Error) throw own;
+			return own ? ok(own) : real(m, p, b);
+		};
+		return bodies;
+	};
+	const conflict = {
+		status: 409,
+		error: "version_conflict",
+		server_attachment: { id: "x", path: "a.png", content_hash: "NEWER" },
+	};
+
+	for (const formats of [[2], [2, 3]])
+		test(`formats ${formats}: the complete names the version it replaces, a retry the same`, async () => {
+			const { fake } = setup(undefined, formats);
+			const bodies = completes(fake, (n) => (n === 1 ? new Error("net::ERR") : undefined));
+			const t = new AttachmentTransfer(fake.send, fake.storage);
+			t.setAttachmentFormats(formats);
+			await t.upload("a.png", bytesOf(5), "image/png", 1, "SEEN");
+			expect(bodies.map((b) => b.base_hash)).toEqual(["SEEN", "SEEN"]);
+		});
+
+	test("a chunked complete names the version it replaces; without one it has no body", async () => {
+		const { fake } = setup();
+		const bodies = completes(fake);
+		const t = new AttachmentTransfer(fake.send, fake.storage);
+		await t.chunkedUpload("big.pdf", bytesOf(5), "application/pdf", 1, "SEEN");
+		await t.chunkedUpload("big.pdf", bytesOf(5), "application/pdf", 1);
+		expect(bodies).toEqual([{ base_hash: "SEEN" }, undefined]);
+	});
+
+	test("a newer version on the server refuses the upload: no fallback, session freed", async () => {
+		const { fake } = setup();
+		completes(fake, () => ({ uploads: [conflict] }));
+		const t = new AttachmentTransfer(fake.send, fake.storage);
+		const e = await t.upload("a.png", bytesOf(5), "image/png", 1, "SEEN").catch((x) => x);
+		expect(e).not.toBeInstanceOf(DirectFallback);
+		expect(isVersionConflict(e)).toBe(true);
 		expect(fake.aborted).toHaveLength(1);
 	});
 
