@@ -1,15 +1,20 @@
 /** An AI app makes and edits a note on the server while this device only gets the
  *  live messages, some without text, some lost. Then the app restarts, and the note
- *  is opened, edited and reconnected. The text must be there once (Engram#2373).
+ *  is opened, edited and reconnected. No text may be there twice (Engram#2373).
  *
- *  SEED=<n> sets the first run, RUNS=<n> how many. The usual ones hold runs 62
- *  and 87, which doubled the text before #876. */
+ *  Only doubled text is checked. Lost text is not checked yet:
+ *  engram-app/Engram-obsidian#953.
+ *
+ *  SEED=<n> sets the first run, RUNS=<n> how many. A seed does not replay
+ *  exactly: the random draws race real timers. The usual runs hold 62 and 87;
+ *  before #876, 62 doubled the text in 5 of 5 tries and 87 in 2 of 5. */
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { toB64 } from "../src/crdt/wire";
 import { fnv1a } from "../src/sync";
 import { openEditors } from "./helpers/open-editor";
-import { device, PATH, tick } from "./helpers/room-device";
+import { device, PATH, tick, upsertChange } from "./helpers/room-device";
+import { times } from "./helpers/times";
 import { mulberry32 } from "./sim/prng";
 
 const FENCE = "---\na: 1\n---\n";
@@ -25,21 +30,7 @@ async function run(seed: number) {
 	let seq = 1;
 	let up = true;
 	const hash = () => `s${fnv1a(d.text())}`;
-	const change = () => ({
-		kind: "upsert",
-		id: d.id,
-		path: PATH,
-		title: "a",
-		content: fence + d.text(),
-		content_hash: hash(),
-		version: seq,
-		seq,
-		folder: "",
-		tags: [],
-		deleted: false,
-		mtime: 0,
-		updated_at: "",
-	});
+	const change = () => upsertChange(d.id, PATH, fence + d.text(), hash(), seq);
 	const online = async <T>(answer: () => T): Promise<T> => {
 		await tick(upTo(4));
 		if (!up) throw new Error("not joined");
@@ -152,7 +143,6 @@ async function run(seed: number) {
 		await tick(30);
 	}
 	const bad: string[] = [];
-	const times = (all: string, part: string) => all.split(part).length - 1;
 	for (const [where, text] of [
 		["server", d.text()],
 		["file", d.disk.get(PATH) ?? ""],

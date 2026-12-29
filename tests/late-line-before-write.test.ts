@@ -1,6 +1,7 @@
 /** #813: a line saved to a synced, closed note while a server update is being
  *  written to it. The write replaces only text the note's doc has taken in;
  *  anything newer is merged first (or kept as a copy), never overwritten. */
+
 import { expect, mock, test } from "bun:test";
 import { TFolder } from "obsidian";
 import * as Y from "yjs";
@@ -8,6 +9,7 @@ import { seedContentInto } from "../src/crdt/note-seed";
 import { MAX_CRDT_NOTE_BYTES } from "../src/sync";
 import { fmVault } from "./helpers/first-sync-fm";
 import { openEditors } from "./helpers/open-editor";
+import { times } from "./helpers/times";
 
 const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const BODY = "# Note\n\nfirst\n";
@@ -79,8 +81,6 @@ async function synced(path = `Late/${++seq}.md`, body = BODY) {
 	};
 }
 
-const count = (text: string, part: string) => text.split(part).length - 1;
-
 test("an update with nothing typed is written once, with no copy", async () => {
 	const n = await synced();
 	await n.update(0, "from the server\n");
@@ -149,14 +149,14 @@ test("a file that keeps changing is left alone, and the update is not acknowledg
 	const typed = n.writes();
 	expect(typed).toBeLessThanOrEqual(12); // it gives up
 	const all = [n.disk.get(n.path) as string, ...n.copies].join("\n");
-	for (let k = 1; k <= typed; k++) expect(count(all, `line ${k}\n`)).toBe(1);
+	for (let k = 1; k <= typed; k++) expect(times(all, `line ${k}\n`)).toBe(1);
 	// Quiet again: the next update brings both sides together.
 	n.onWrite(() => undefined);
 	await n.update(0, "again\n");
 	await settle(120);
 	const text = n.disk.get(n.path) as string;
 	expect(text).toContain("again\nfrom the server\n");
-	for (let k = 1; k <= typed; k++) expect(count(text, `line ${k}\n`)).toBe(1);
+	for (let k = 1; k <= typed; k++) expect(times(text, `line ${k}\n`)).toBe(1);
 	expect(await n.reg.projectedText(n.id)).toBe(text);
 	await n.end();
 });
@@ -651,8 +651,8 @@ test("a sync tool that puts its own text back every time does not loop", async (
 	await settle(300);
 	expect(n.writes()).toBe(writes); // quiet: nobody writes on their own
 	const doc = await n.reg.projectedText(n.id);
-	expect(count(doc, LATE)).toBe(1);
-	expect(count(doc, "from the server\n")).toBe(1);
+	expect(times(doc, LATE)).toBe(1);
+	expect(times(doc, "from the server\n")).toBe(1);
 	expect(n.copies.length).toBeLessThanOrEqual(1);
 	await n.end();
 });
@@ -840,7 +840,7 @@ test("slow reads: a line saved just before a rename, during an update, is kept o
 		// The save's own event, which Obsidian sends for the file's new path.
 		n.engine.handleModify(n.file);
 		await settle(150);
-		expect({ at, late: count([...n.disk.values()].join("\n"), LATE) }).toEqual({ at, late: 1 });
+		expect({ at, late: times([...n.disk.values()].join("\n"), LATE) }).toEqual({ at, late: 1 });
 		// The update may have been refused under the rename: the next brings it.
 		n.server.getText("content").insert(0, "next\n");
 		const state = Y.encodeStateAsUpdate(n.server);

@@ -15,7 +15,9 @@
  *
  * Real ProviderRegistry, wired as `createCrdtWiring` wires it.
  */
+
 import { expect, mock, test } from "bun:test";
+import { times } from "./helpers/times";
 import "fake-indexeddb/auto";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
@@ -33,7 +35,6 @@ const BODY = `# Queued\n\n${MARKER}\n`;
 const REMOTE = "edit from another device\n";
 
 const textOf = (doc: Y.Doc) => doc.getText("content").toString();
-const count = (s: string) => s.split(MARKER).length - 1;
 
 async function scenario(dbPrefix: string) {
 	const disk = new Map<string, string>([[PATH, BODY]]);
@@ -120,8 +121,8 @@ async function scenario(dbPrefix: string) {
 		await new Promise((r) => setTimeout(r, 20));
 	};
 	const outcome = async () => ({
-		doc: count(textOf(await mgr.getDoc(id))),
-		disk: count(disk.get(PATH) ?? ""),
+		doc: times(textOf(await mgr.getDoc(id)), MARKER),
+		disk: times(disk.get(PATH) ?? "", MARKER),
 		remote: (disk.get(PATH) ?? "").includes(REMOTE),
 		files: [...disk.keys()],
 		renamed: app.vault.rename.mock.calls.length + app.fileManager.renameFile.mock.calls.length,
@@ -142,7 +143,7 @@ test("lost-ack replay with a rebuilt frame: occupied adopts the stored lineage, 
 	const union = new Y.Doc();
 	Y.applyUpdate(union, Y.encodeStateAsUpdate(s.server));
 	Y.applyUpdate(union, replay?.update as Uint8Array);
-	expect(count(textOf(union))).toBe(2);
+	expect(times(textOf(union), MARKER)).toBe(2);
 
 	await s.e.applyCrdtCreateAck(s.id, s.id, PATH, false, replay, "occupied");
 	await s.remoteEditFansOut();

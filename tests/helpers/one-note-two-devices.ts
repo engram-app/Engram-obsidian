@@ -12,6 +12,7 @@ import { fromB64, toB64 } from "../../src/crdt/wire";
 import { createCrdtWiring } from "../../src/crdt/wiring";
 import { fnv1a, SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
+import { deleteDocStores } from "./doc-stores";
 import { fakeProcess } from "./fake-process";
 
 export const PATH = "ticks.md";
@@ -35,17 +36,6 @@ function updateOf(b64: string): Uint8Array {
 	decoding.readVarUint(dec); // message kind
 	decoding.readVarUint(dec); // sync step
 	return decoding.readVarUint8Array(dec);
-}
-
-/** The browser evicted every note's IndexedDB store. */
-async function deleteDocStores(): Promise<void> {
-	for (const { name } of await indexedDB.databases()) {
-		if (!name) continue;
-		await new Promise<void>((resolve) => {
-			const req = indexedDB.deleteDatabase(name);
-			req.onsuccess = req.onerror = req.onblocked = () => resolve();
-		});
-	}
 }
 
 /** What outlives an app restart: disk, IndexedDB, the resend marks, sync

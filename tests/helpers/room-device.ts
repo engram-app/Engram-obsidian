@@ -18,6 +18,7 @@ import { createCrdtWiring } from "../../src/crdt/wiring";
 import EngramSyncPlugin from "../../src/main";
 import { fnv1a, SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
+import { deleteDocStores } from "./doc-stores";
 
 export const PATH = "a.md";
 export const BASE = "folder note plain LOCAL";
@@ -37,14 +38,30 @@ afterEach(async () => {
 	}
 });
 
-const dropDatabase = (name: string) =>
-	new Promise<void>((done, failed) => {
-		const ask = indexedDB.deleteDatabase(name);
-		ask.onsuccess = () => done();
-		ask.onerror = () => failed(ask.error);
-	});
-
 let runs = 0;
+
+/** A feed row for a note that exists, with `content` as of `seq`. */
+export const upsertChange = (
+	id: string,
+	path: string,
+	content: string,
+	hash: string,
+	seq: number,
+) => ({
+	kind: "upsert" as const,
+	id,
+	path,
+	title: "a",
+	content,
+	content_hash: hash,
+	version: seq,
+	seq,
+	folder: "",
+	tags: [],
+	deleted: false,
+	mtime: 0,
+	updated_at: "",
+});
 
 /** The state a server holds for a note created with `text`. */
 export function genesisOf(text: string): Uint8Array {
@@ -197,21 +214,7 @@ export async function device(
 	engine.setCrdtLiveCheck(() => net.up);
 	engine.setReady();
 	const row = (content: string, hash: string, seq: number) =>
-		engine.applyChange({
-			kind: "upsert",
-			id,
-			path: at,
-			title: "a",
-			content,
-			content_hash: hash,
-			version: seq,
-			seq,
-			folder: "",
-			tags: [],
-			deleted: false,
-			mtime: 0,
-			updated_at: "",
-		} as any);
+		engine.applyChange(upsertChange(id, at, content, hash, seq) as any);
 	if (opts.discovered) await row(base, "s1", 1);
 	else if (!opts.unseen) {
 		await reg.applyRemoteUpdate(id, Y.encodeStateAsUpdate(server));
@@ -246,9 +249,7 @@ export async function device(
 		restart: async (left: { rows?: Record<string, any>; docs?: "gone" } = {}) => {
 			const rows = left.rows ?? structuredClone(engine.exportSyncState());
 			await reg.destroyAll();
-			if (left.docs === "gone")
-				for (const { name } of await indexedDB.databases())
-					if (name?.startsWith(`room-device-${run}-`)) await dropDatabase(name);
+			if (left.docs === "gone") await deleteDocStores(`room-device-${run}-`);
 			(engine as any).syncState.clear();
 			engine.importSyncState(rows);
 			(engine as any).pendingConvergence.clear();
