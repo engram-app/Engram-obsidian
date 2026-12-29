@@ -193,6 +193,12 @@ const pt: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sincronização: recebida {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sincronização: recebida {pulled} (extras locais eliminados)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		{
+			one: "Engram Sincronização: transferidos {pulled}, mas {count} ficheiro não foi possível transferir. Abra o registo de sincronização para detalhes.",
+			many: "Engram Sincronização: transferidos {pulled}, mas {count} ficheiros não puderam ser transferidos. Abra o registo de sincronização para mais detalhes.",
+			other: "Engram Sincronização: transferidos {pulled}, mas {count} ficheiros não puderam ser transferidos. Abra o registo de sincronização para mais detalhes.",
+		},
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		{
 			one: "Engram Sincronização: transferidos {pulled}, mas {count} anexo local não pôde ser eliminado. Abra o registo de sincronização para detalhes.",
@@ -213,6 +219,12 @@ const pt: Dict = {
 		"Engram Sincronização: substituída a versão remota pela versão local ({pushed} enviada)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sincronização: o estado de sincronização de "{name}" não foi legível — a cópia no disco está a ser utilizada.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		{
+			one: "Engram Sincronização: {count} item no servidor foi mantido porque poderá ter sido alterado neste dispositivo durante a sincronização. Elimine os que não deseja.",
+			many: "Engram Sincronização: {count} itens no servidor foram mantidos porque poderão ter sido alterados neste dispositivo durante a sincronização. Elimine os que não deseja.",
+			other: "Engram Sincronização: {count} elementos no servidor foram mantidos porque poderão ter sido alterados neste dispositivo durante a sincronização. Elimine os que não deseja.",
+		},
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
 		one: "Engram Sincronização: {count} nota no servidor não pôde ser eliminada. Execute novamente.",
 		many: "Engram Sincronização: {count} notas no servidor não puderam ser apagadas. Execute novamente.",
@@ -487,6 +499,8 @@ const pt: Dict = {
 		"Nada foi eliminado: a lista completa de notas não pôde ser lida do servidor. Tente novamente.",
 	"Nothing will be deleted.": "Nada será eliminado.",
 	"Nothing will be removed from this device.": "Nada será removido deste dispositivo.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Apenas parte do cofre foi sincronizada: a lista completa não pôde ser lida do servidor. Tente novamente.",
 	Open: "Abrir",
 	"Open Connection": "Abrir ligação",
 	"Open Engram": "Abrir Engram",

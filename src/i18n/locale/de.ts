@@ -177,6 +177,11 @@ const de: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sync: heruntergeladen {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sync: heruntergeladen {pulled} (lokale Extras gelöscht)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		{
+			one: "Engram Synchronisieren: {pulled} Dateien heruntergeladen, aber {count} Datei konnte nicht heruntergeladen werden. Öffne das Synchronisationsprotokoll für Details.",
+			other: "Engram Synchronisieren: {pulled} Dateien heruntergeladen, aber {count} Dateien konnten nicht heruntergeladen werden. Öffne das Synchronisationsprotokoll für Details.",
+		},
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		{
 			one: "Engram Synchronisierung: {pulled} heruntergeladen, aber {count} lokale Datei konnte nicht gelöscht werden. Öffne das Synchronisierungsprotokoll für Details.",
@@ -195,6 +200,11 @@ const de: Dict = {
 		"Engram Sync: Remote durch lokale Version ersetzt ({pushed} hochgeladen)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sync: Der Synchronisierungsstatus für "{name}" konnte nicht gelesen werden – es wird die lokale Kopie verwendet.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		{
+			one: "Engram Synchronisierung: {count} Element auf dem Server wurde beibehalten, da es möglicherweise sich während der Synchronisierung auf diesem Gerät geändert hat. Lösche es, wenn du es nicht möchtest.",
+			other: "Engram Synchronisierung: {count} Elemente auf dem Server wurden beibehalten, da sie möglicherweise während der Synchronisierung auf diesem Gerät geändert wurden. Lösche die, die du nicht benötigst.",
+		},
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
 		one: "Engram Synchronisieren: {count} Notiz konnte auf dem Server nicht gelöscht werden. Versuche es erneut.",
 		other: "Engram Synchronisieren: {count} Notizen auf dem Server konnten nicht gelöscht werden. Starte es erneut.",
@@ -459,6 +469,8 @@ const de: Dict = {
 		"Nichts wurde gelöscht: Die vollständige Liste der Notizen konnte nicht vom Server gelesen werden. Versuche es erneut.",
 	"Nothing will be deleted.": "Nichts wird gelöscht.",
 	"Nothing will be removed from this device.": "Nichts wird von diesem Gerät entfernt.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Nur ein Teil des Vault wurde übertragen: Die vollständige Liste konnte nicht vom Server gelesen werden. Versuche es erneut.",
 	Open: "Öffnen",
 	"Open Connection": "Verbindung öffnen",
 	"Open Engram": "Engram öffnen",

@@ -430,7 +430,7 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 					fullSync: async () => ({ pulled: 0, pushed: 0 }),
 					pullAll: async () => 0,
 					pushAll: async () => 0,
-					snapshotLocalPaths: () => new Set<string>(),
+					beginReplaceRemote: () => new Set<string>(),
 					ignoreRevision: () => 0,
 				},
 			});
@@ -453,7 +453,7 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 				async markSyncGateAccepted() {},
 				syncEngine: {
 					pushAll: async () => 3,
-					snapshotLocalPaths: () => new Set<string>(),
+					beginReplaceRemote: () => new Set<string>(),
 					ignoreRevision: () => 0,
 					replaceStopped: stopped,
 				},
@@ -480,7 +480,7 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 					syncEngine: {
 						pullAll: async () => 0,
 						pushAll: async () => 0,
-						snapshotLocalPaths: () => new Set<string>(),
+						beginReplaceRemote: () => new Set<string>(),
 						ignoreRevision: () => 0,
 						replaceStopped: false,
 						pullProblem: problem,

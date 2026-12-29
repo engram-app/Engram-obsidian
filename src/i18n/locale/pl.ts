@@ -202,6 +202,13 @@ const pl: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Synchronizacja: pobrano {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Synchronizacja: pobrano {pulled} (lokalne dodatki usunięte)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		{
+			one: "Engram Synchronizacja: pobrano {pulled}, ale nie udało się pobrać {count} pliku. Otwórz dziennik synchronizacji, aby zobaczyć szczegóły.",
+			few: "Engram Synchronizacja: pobrano {pulled}, ale nie udało się pobrać {count} plików. Otwórz dziennik synchronizacji, aby zobaczyć szczegóły.",
+			many: "Engram Synchronizacja: pobrano {pulled}, ale nie udało się pobrać {count} plików. Otwórz dziennik synchronizacji, aby zobaczyć szczegóły.",
+			other: "Engram Synchronizacja: pobrano {pulled}, ale nie udało się pobrać {count} plików. Otwórz dziennik synchronizacji, aby zobaczyć szczegóły.",
+		},
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		{
 			one: "Engram Synchronizacja: pobrano {pulled}, ale nie można usunąć {count} lokalnego pliku. Otwórz dziennik synchronizacji, aby zobaczyć szczegóły.",
@@ -224,6 +231,13 @@ const pl: Dict = {
 		"Engram Synchronizacja: zastąpiono zdalną wersję lokalną ({pushed} przesłanych)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Synchronizacja: stan synchronizacji dla "{name}" był nieczytelny — użyto kopii z dysku.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		{
+			one: "Engram Synchronizacja: {count} element na serwerze został zachowany, ponieważ mógł ulec zmianie na tym urządzeniu podczas synchronizacji. Usuń go, jeśli nie chcesz go.",
+			few: "Engram Synchronizacja: {count} elementy na serwerze zostały zachowane, ponieważ mogły ulec zmianie na tym urządzeniu podczas synchronizacji. Usuń te, których nie chcesz.",
+			many: "Engram Synchronizacja: {count} elementów na serwerze zostało zachowanych, ponieważ mogły ulec zmianie na tym urządzeniu podczas synchronizacji. Usuń te, których nie chcesz.",
+			other: "Engram Synchronizacja: {count} elementy na serwerze zostały zachowane, ponieważ mogły ulec zmianie na tym urządzeniu podczas synchronizacji. Usuń te, których nie chcesz.",
+		},
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
 		one: "Engram Synchronizacja: Nie można usunąć {count} notatki z serwera. Spróbuj ponownie.",
 		few: "Engram Synchronizacja: Nie można usunąć {count} notatek z serwera. Uruchom ponownie.",
@@ -508,6 +522,8 @@ const pl: Dict = {
 		"Nic nie zostało usunięte: nie można było odczytać pełnej listy notatek z serwera. Spróbuj ponownie.",
 	"Nothing will be deleted.": "Nic nie zostanie usunięte.",
 	"Nothing will be removed from this device.": "Nic nie zostanie usunięte z tego urządzenia.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Synchronizowano tylko część sejfu: nie można było odczytać pełnej listy z serwera. Spróbuj ponownie.",
 	Open: "Otwórz",
 	"Open Connection": "Otwórz połączenie",
 	"Open Engram": "Otwórz Engram",

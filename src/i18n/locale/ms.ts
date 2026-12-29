@@ -157,6 +157,8 @@ const ms: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sync: telah mengambil {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sync: telah mengambil {pulled} (fail tambahan tempatan telah dipadam)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		"Engram Segerakkan: berjaya ambil {pulled}, tetapi {count} fail tidak dapat diambil. Buka log sync untuk maklumat lanjut.",
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		"Engram Segerakkan: berjaya ambil {pulled}, tetapi {count} fail tambahan tempatan tidak dapat dipadam. Buka log sync untuk maklumat lanjut.",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
@@ -169,6 +171,8 @@ const ms: Dict = {
 		"Engram Sync: telah menggantikan fail jauh dengan fail tempatan ({pushed} telah dimuat naik)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sync: keadaan sync untuk "{name}" tidak dapat dibaca — menggunakan salinan dalam cakera.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		"Engram Segerakkan: {count} item di server kekal kerana mungkin berubah pada peranti ini semasa proses sync. Padam yang anda tidak mahu.",
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
 		"Engram Segerakkan: {count} nota pada server tidak dapat dipadam. Jalankan semula.",
 	"Engram Sync: {details}": "Engram Segerakkan: {details}",
@@ -409,6 +413,8 @@ const ms: Dict = {
 	"Nothing will be deleted.": "Tiada apa yang akan dipadam.",
 	"Nothing will be removed from this device.":
 		"Tiada apa yang akan dipadam daripada peranti ini.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Hanya sebahagian petinya yang diselaraskan: senarai penuh tidak dapat dibaca dari pelayan. Cuba lagi.",
 	Open: "Buka",
 	"Open Connection": "Buka Sambungan",
 	"Open Engram": "Buka Engram",

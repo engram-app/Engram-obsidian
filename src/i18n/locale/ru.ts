@@ -202,6 +202,13 @@ const ru: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sync: получено {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sync: получено {pulled} (локальные дополнительные файлы удалены)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		{
+			one: "Engram: Синхронизация: получено {pulled}, но {count} файл не удалось получить. Откройте журнал синхронизации для получения подробностей.",
+			few: "Engram: Синхронизация: получено {pulled}, но {count} файла не удалось получить. Откройте журнал синхронизации для получения подробностей.",
+			many: "Engram: Синхронизация: получено {pulled}, но {count} файлов не удалось синхронизировать. Откройте журнал синхронизации для получения подробностей.",
+			other: "Engram: Синхронизация: получено {pulled}, но {count} файла не удалось получить. Откройте журнал синхронизации для получения подробностей.",
+		},
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		{
 			one: "Engram: Синхронизация: получено {pulled}, но {count} локальный файл не удалось удалить. Откройте журнал синхронизации для получения подробностей.",
@@ -224,6 +231,13 @@ const ru: Dict = {
 		"Engram Sync: удалённая версия заменена локальной ({pushed} загружено)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sync: состояние синхронизации для "{name}" не удалось прочитать — используется локальная копия.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		{
+			one: "Engram Синхронизация: {count} элемент на сервере были сохранены, так как они могли измениться на этом устройстве во время синхронизации. Удалите ненужные.",
+			few: "Engram Синхронизация: {count} элемента на сервере были сохранены, так как они могли измениться на этом устройстве во время синхронизации. Удалите ненужные.",
+			many: "Engram Синхронизация: {count} элементов на сервере были сохранены, так как они могли измениться на этом устройстве во время синхронизации. Удалите ненужные.",
+			other: "Engram Синхронизация: {count} элемента на сервере были сохранены, так как они могли измениться на этом устройстве во время синхронизации. Удалите ненужные.",
+		},
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
 		one: "Engram Синхронизация: {count} заметка на сервере не удалось удалить. Попробуйте снова.",
 		few: "Engram Синхронизация: {count} заметки на сервере не удалось удалить. Попробуйте снова.",
@@ -509,6 +523,8 @@ const ru: Dict = {
 		"Ничего не было удалено: полный список заметок не удалось прочитать с сервера. Попробуйте снова.",
 	"Nothing will be deleted.": "Ничего не будет удалено.",
 	"Nothing will be removed from this device.": "Ничего не будет удалено с этого устройства.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Синхронизирована только часть хранилища: полный список не удалось прочитать с сервера. Попробуйте ещё раз.",
 	Open: "Открыть",
 	"Open Connection": "Открыть подключение",
 	"Open Engram": "Открыть Engram",

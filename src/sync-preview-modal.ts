@@ -203,6 +203,8 @@ export function planLoadErrorMessage(hasAuth: boolean, e?: unknown): string {
 				);
 			case "timeout":
 				return t("Live sync did not connect in time. Try again in a moment.");
+			case "incomplete":
+				break; // the general text below fits
 		}
 	}
 	return t("Could not compare with the cloud. Check your connection.");

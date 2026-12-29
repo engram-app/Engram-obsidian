@@ -161,6 +161,8 @@ const id: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sinkronisasi: diambil {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sinkronisasi: diambil {pulled} (ekstra lokal dihapus)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		"Engram Sinkronisasi: berhasil menarik {pulled}, tetapi {count} berkas tidak dapat ditarik. Buka log sinkronisasi untuk detailnya.",
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		"Engram Sinkronisasi: berhasil menarik {pulled}, tetapi {count} tambahan lokal tidak dapat dihapus. Buka log sinkronisasi untuk detailnya.",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
@@ -173,6 +175,8 @@ const id: Dict = {
 		"Engram Sinkronisasi: mengganti data server dengan data lokal ({pushed} diunggah)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sinkronisasi: status sinkronisasi untuk "{name}" tidak terbaca — menggunakan salinan di disk.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		"Engram Sinkronisasi: {count} item di server disimpan karena mungkin telah berubah di perangkat ini selama sinkronisasi. Hapus item yang tidak Anda inginkan.",
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
 		"Engram Sinkronisasi: {count} catatan di server tidak dapat dihapus. Jalankan lagi.",
 	"Engram Sync: {details}": "Engram Sinkronisasi: {details}",
@@ -411,6 +415,8 @@ const id: Dict = {
 		"Tidak ada yang dihapus: daftar lengkap catatan tidak dapat dibaca dari server. Coba lagi.",
 	"Nothing will be deleted.": "Tidak ada yang akan dihapus.",
 	"Nothing will be removed from this device.": "Tidak ada yang akan dihapus dari perangkat ini.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Hanya sebagian Vault yang disinkronkan: daftar lengkap tidak dapat dibaca dari server. Coba lagi.",
 	Open: "Buka",
 	"Open Connection": "Buka Koneksi",
 	"Open Engram": "Buka Engram",

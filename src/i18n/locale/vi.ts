@@ -155,6 +155,8 @@ const vi: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sync: đã tải {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sync: đã tải {pulled} (các tệp bổ sung cục bộ đã bị xóa)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		"Engram Đồng bộ hóa: đã tải {pulled}, nhưng {count} tệp không thể tải. Mở nhật ký đồng bộ hóa để biết chi tiết.",
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		"Engram Đồng bộ hóa: đã tải {pulled}, nhưng {count} tệp đính kèm cục bộ không thể xóa. Mở nhật ký đồng bộ hóa để biết chi tiết.",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
@@ -167,6 +169,8 @@ const vi: Dict = {
 		"Engram Sync: đã thay thế phiên bản từ xa bằng phiên bản cục bộ ({pushed} đã được tải lên)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sync: trạng thái đồng bộ hóa của "{name}" không thể đọc được — đang sử dụng bản sao trên ổ đĩa.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		"Engram Đồng bộ hóa: {count} mục trên máy chủ được giữ lại vì có thể đã thay đổi trên thiết bị này trong quá trình đồng bộ hóa. Xóa những mục bạn không muốn.",
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
 		"Engram Đồng bộ hóa: Không thể xóa {count} ghi chú trên máy chủ. Hãy thử lại.",
 	"Engram Sync: {details}": "Đồng bộ hóa Engram: {details}",
@@ -406,6 +410,8 @@ const vi: Dict = {
 		"Không có gì bị xóa: không thể đọc toàn bộ danh sách ghi chú từ máy chủ. Thử lại.",
 	"Nothing will be deleted.": "Không có gì sẽ bị xóa.",
 	"Nothing will be removed from this device.": "Không có gì sẽ bị xóa khỏi thiết bị này.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Chỉ một phần của kho lưu trữ đã được tải: danh sách đầy đủ không thể đọc được từ máy chủ. Thử lại.",
 	Open: "Mở",
 	"Open Connection": "Mở kết nối",
 	"Open Engram": "Mở Engram",

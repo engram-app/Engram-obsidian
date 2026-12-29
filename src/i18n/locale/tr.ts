@@ -176,6 +176,11 @@ const tr: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Senkronizasyonu: {pulled} indirildi",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Senkronizasyonu: {pulled} indirildi (yerel ekler silindi)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		{
+			one: "Engram Senkronizasyon: {pulled} indirildi, ancak {count} dosya indirilemedi. Detaylar için senkronizasyon günlüğünü açın.",
+			other: "Engram Senkronizasyon: {pulled} indirildi, ancak {count} dosya indirilemedi. Detaylar için senkronizasyon günlüğünü açın.",
+		},
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		{
 			one: "Engram Senkronizasyon: {pulled} indirildi, ancak {count} yerel dosya silinemedi. Detaylar için senkronizasyon günlüğünü açın.",
@@ -194,6 +199,11 @@ const tr: Dict = {
 		"Engram Senkronizasyonu: Uzak kopyayı yerel ile değiştirdi ({pushed} yüklendi)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Senkronizasyon: "{name}" için senkronizasyon durumu okunamadı — diskteki kopyası kullanılıyor.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		{
+			one: "Engram Senkronizasyon: Sunucudaki {count} öğe, senkronizasyon sırasında bu cihazda değişmiş olabileceği için saklandı. İstemiyorsanız silin.",
+			other: "Engram Senkronizasyon: Sunucudaki {count} öğe, senkronizasyon sırasında bu cihazda değişmiş olabilecekleri için saklandı. İstemediğiniz öğeleri silin.",
+		},
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
 		one: "Engram Senkronizasyon: Sunucudaki {count} not silinemedi. Lütfen tekrar deneyin.",
 		other: "Engram Senkronizasyon: Sunucudaki {count} not silinemedi. Lütfen tekrar deneyin.",
@@ -458,6 +468,8 @@ const tr: Dict = {
 		"Hiçbir şey silinmedi: notların tam listesi sunucudan okunamadı. Tekrar deneyin.",
 	"Nothing will be deleted.": "Herhangi bir veri silinmeyecek.",
 	"Nothing will be removed from this device.": "Bu cihazdan hiçbir şey silinmeyecek.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Sadece kasadan bir bölüm çekildi: sunucudan tam liste okunamadı. Lütfen tekrar deneyin.",
 	Open: "Aç",
 	"Open Connection": "Bağlantıyı Aç",
 	"Open Engram": "Engram uygulamasını açın",

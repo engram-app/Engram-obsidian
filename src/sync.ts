@@ -117,6 +117,7 @@ interface MovedNote {
  *  was restored from disk (checked against the file at its first retry). */
 type StuckRecord = Omit<StuckMove, "from"> & { restored?: boolean };
 
+import * as bulkSyncMessages from "./bulk-sync-messages";
 import { FileArrivals } from "./file-arrivals";
 import { FollowingFiles } from "./following-files";
 import { t } from "./i18n";
@@ -152,8 +153,10 @@ import {
 import { attachmentCapabilityGained, type PlanState, samePlanState } from "./plan-state";
 import { formatBytes, usageRoom } from "./plan-usage";
 import { PreviewUnavailableError } from "./preview-error";
+import { type FileTick, pullProgress } from "./pull-progress";
 import { PullRetries, type PullRetry } from "./pull-retry";
 import { rlog } from "./remote-log";
+import { ReplaceRun } from "./replace-run";
 import { ReplacedNotes } from "./replaced-notes";
 import { Semaphore } from "./semaphore";
 import { createCoalescedRunner } from "./single-flight";
@@ -676,10 +679,6 @@ const DOC_STATE_FRAME = "crdt_doc_state";
 /** Room-free full Yjs state for one note — see `CrdtChannel.crdtDocState`. */
 /** A server folder move as paths on this device; null for an end it cannot place. */
 type FolderMovePaths = { from: string | null; to: string | null };
-
-/** One FILE-unit tick of a replay: a live row written to disk, or, with
- *  `checked`, one that was already current here (nothing downloaded). */
-type FileTick = (path: string, checked?: boolean) => void;
 
 /** A marker write this device sent: `present` after it, and the number of
  *  the last poll started when it landed (infinite while in flight). */
@@ -1333,7 +1332,17 @@ export class SyncEngine {
 			this.bindNoteIdMapHooks(this.noteIdMap);
 		}
 		if ("enrollment" in ports) this.crdtEnrollment = ports.enrollment ?? null;
-		if ("create" in ports) this.crdtCreate = ports.create ?? null;
+		if ("create" in ports) {
+			const create = ports.create ?? null;
+			this.crdtCreate = create
+				? async (...args) => {
+						this.replaceRun?.ownNote(args[0]);
+						const ack = await create(...args);
+						this.replaceRun?.ownNote(ack?.docId);
+						return ack;
+					}
+				: null;
+		}
 		if ("delete" in ports) this.crdtDelete = ports.delete ?? null;
 		if ("enqueue" in ports) {
 			const enqueue = ports.enqueue ?? null;
@@ -1345,6 +1354,7 @@ export class SyncEngine {
 			this.crdtEnqueue = enqueue
 				? (op) => {
 						if (op.kind !== "create") return enqueue(op);
+						this.replaceRun?.ownNote(op.docId);
 						const path = this.noteIdMap?.pathForId(op.docId) ?? op.path;
 						this.markQueuedNewFile(path);
 						return enqueue({ ...op, path });
@@ -2471,6 +2481,7 @@ export class SyncEngine {
 	): Promise<void> {
 		const path = this.createAckPath(sentPath, effectiveId);
 		const normalized = normalizePath(path);
+		this.replaceRun?.ownNote(effectiveId);
 		this.noteIdMap?.set(normalized, effectiveId);
 		// Oracle flip: the server row exists, so hasServerNote must be true for
 		// this id immediately. The first convergence overwrites the sentinel with
@@ -6396,6 +6407,9 @@ export class SyncEngine {
 	/** Set by pushAll: what the user must hear when the last replace-remote did
 	 *  not delete every remote extra for any other reason. Null = it did. */
 	replaceProblem: string | null = null;
+	/** The running replace-remote's record of what is this device's own. Null
+	 *  between runs. Not vault state: a switch stops the run that holds it. */
+	private replaceRun: ReplaceRun | null = null;
 	/** Set by pullAll: what the user must hear when the last pull-all was
 	 *  aborted or could not delete every local extra. Null = it did its job. */
 	pullProblem: string | null = null;
@@ -9825,6 +9839,7 @@ export class SyncEngine {
 		this.serverTombstones.delete(normalizePath(oldPath));
 		this.serverTombstones.delete(normalizePath(file.path));
 		this.forgetStuckMove(oldPath);
+		this.replaceRun?.renamed(oldPath, file.path, file instanceof TFolder);
 		if (file instanceof TFile && this.wentWithOurFolder(file, oldPath)) {
 			this.settleFilesSoon();
 			return;
@@ -10734,7 +10749,7 @@ export class SyncEngine {
 		if (!file || (!id && !this.isBinaryFile(file))) return;
 		try {
 			const switched = this.vaultFence();
-			const hash = await this.stuckHash(file);
+			const hash = await this.diskHash(file);
 			if (switched()) return;
 			this.stuckMoves.set(normalizePath(from), {
 				id,
@@ -10751,9 +10766,9 @@ export class SyncEngine {
 		}
 	}
 
-	/** Content hash a stuck record is checked against (the same one the
-	 *  sync row holds for that kind of file). */
-	private async stuckHash(file: TFile): Promise<number> {
+	/** Content hash of a file on disk, the one the sync row holds for that kind
+	 *  of file. */
+	private async diskHash(file: TFile): Promise<number> {
 		return this.isBinaryFile(file)
 			? fnv1aBase64(await this.app.vault.readBinary(file))
 			: fnv1a(await this.app.vault.read(file));
@@ -12094,6 +12109,7 @@ export class SyncEngine {
 				if (this.uploadsHeld())
 					return route === "server" ? false : await this.holdUpload(file, force);
 				const mimeType = this.getMimeType(file);
+				this.replaceRun?.ownFile(file.path);
 				const attResp = await this.api.pushAttachment(
 					file.path,
 					() => arrayBufferToBase64(buffer),
@@ -12748,6 +12764,7 @@ export class SyncEngine {
 					// for the type union only.
 					return false;
 				}
+				this.replaceRun?.ownNote(resp.note.id);
 				const serverPath = resp.note.path;
 				// The version is the row's proof of this ack (`hasServerNoteProof`).
 				const acked: FileSyncState = {
@@ -13339,6 +13356,7 @@ export class SyncEngine {
 		this.renaming.set(file, move);
 		try {
 			await move;
+			this.replaceRun?.moved(from, to);
 		} finally {
 			if (folder !== null) this.movingFolders.delete(folder);
 			if (this.renaming.get(file) === move) this.renaming.delete(file);
@@ -13666,12 +13684,14 @@ export class SyncEngine {
 	 *  unwinding; the replay itself is what a switch has to stop, not its
 	 *  subscribers. */
 	private seqReplayFileListeners = this.track(["destroy"], new Set<FileTick>());
-	/** Rows handled by any replay, ever. Only its movement matters: a waiter
-	 *  tells a slow catch-up from a stuck one by it. */
+	/** Rows and pending heals handled by any replay, ever. Only its movement
+	 *  matters: a waiter tells a slow catch-up from a stuck one by it. */
 	private seqReplayRows = 0;
-	/** How long the running replay may handle no row before a waiter gives up.
-	 *  Longer than the slowest single step, one attachment download
-	 *  (`EngramApi.attachmentTimeoutMs`, 120 s). A field so tests can shrink it. */
+	/** How long the running replay may show no progress before a waiter gives up.
+	 *  One row can take far longer: a large file is many storage requests, each
+	 *  with its own deadline (`EngramApi.attachmentTimeoutMs`, 120 s). So every
+	 *  finished request counts too, and this only has to outlast one of them.
+	 *  A field so tests can shrink it. */
 	private replayStallMs = 180_000;
 	private seqHealLastAt = 0;
 	private seqHealTimer: number | null = null;
@@ -13851,7 +13871,7 @@ export class SyncEngine {
 		// A pure read: no `onPage`, so the real catch-up cursor is never touched.
 		// Fetch errors propagate — the preview must fail visibly, never render a
 		// wrong (short) plan.
-		await this.walkOpLog({
+		const complete = await this.walkOpLog({
 			seq: 0,
 			id: null,
 			onRow: (c) => {
@@ -13865,6 +13885,7 @@ export class SyncEngine {
 				}
 			},
 		});
+		if (!complete) throw new PreviewUnavailableError("incomplete");
 		const ignored = new Set<string>();
 		const hidden = (path: string, deleted: boolean): boolean => {
 			if (!this.shouldIgnore(path)) return false;
@@ -13919,6 +13940,8 @@ export class SyncEngine {
 		serverAttachmentPaths: Set<string>;
 		/** Live server rows at ignored paths (note ids + attachment paths). */
 		ignoredLive: Set<string>;
+		/** The last path the feed named for each note id. */
+		notePaths: Map<string, string>;
 		/** `true` when THIS call executed the replay loop exclusively (so
 		 *  `serverIds`/`serverAttachmentPaths` are real + complete); `false` when it
 		 *  COALESCED behind an in-flight replay and returned EMPTY sets. Destructive
@@ -13935,6 +13958,7 @@ export class SyncEngine {
 		const serverIds = new Set<string>();
 		const serverAttachmentPaths = new Set<string>();
 		const ignoredLive = new Set<string>();
+		const notePaths = new Map<string, string>();
 
 		// Gate closed: walk NOTHING. The block used to live per-file inside
 		// flushFromCrdt, so a blocked replay still fetched every page, and the
@@ -13985,6 +14009,7 @@ export class SyncEngine {
 				serverIds,
 				serverAttachmentPaths,
 				ignoredLive,
+				notePaths,
 				ran: false,
 				complete: false,
 			};
@@ -14006,6 +14031,7 @@ export class SyncEngine {
 					serverIds,
 					serverAttachmentPaths,
 					ignoredLive,
+					notePaths,
 					ran: false,
 					complete: false,
 				};
@@ -14041,6 +14067,7 @@ export class SyncEngine {
 				serverIds,
 				serverAttachmentPaths,
 				ignoredLive,
+				notePaths,
 				ran: false,
 				complete: false,
 			};
@@ -14086,6 +14113,7 @@ export class SyncEngine {
 						serverIds,
 						serverAttachmentPaths,
 						ignoredLive,
+						notePaths,
 						tickedKeys,
 						opts.enumerateOnly ?? false,
 						emitFileApplied,
@@ -14160,6 +14188,7 @@ export class SyncEngine {
 				serverIds,
 				serverAttachmentPaths,
 				ignoredLive,
+				notePaths,
 				ran: true,
 				complete,
 			};
@@ -14180,7 +14209,7 @@ export class SyncEngine {
 	 *  (pull-all wipe, push-all replace-remote) or a full restore. A coalesced
 	 *  call returns EMPTY sets, and trusting those would treat every local file as
 	 *  a server-absent extra and trash the whole vault. So wait for the running
-	 *  replay to finish, for as long as it handles rows, then take the lock.
+	 *  replay to finish, for as long as it makes progress, then take the lock.
 	 *
 	 *  Returns `null` when the running replay is stuck, the vault was switched, the
 	 *  gate is closed, or (unless `allowPartial`) the walk stopped short; the
@@ -14199,6 +14228,8 @@ export class SyncEngine {
 		serverIds: Set<string>;
 		serverAttachmentPaths: Set<string>;
 		ignoredLive: Set<string>;
+		notePaths: Map<string, string>;
+		complete: boolean;
 	} | null> {
 		const { allowPartial = false, switched = () => false, ...replayOpts } = opts;
 		// The running replay downloads files this pull then finds current, so show
@@ -14212,7 +14243,7 @@ export class SyncEngine {
 		};
 		if (opts.onFileApplied) this.seqReplayFileListeners.add(onDownload);
 		try {
-			let rows = this.seqReplayRows;
+			let progress = this.replayProgress();
 			let movedAt = this.time.now();
 			// Inline, with no await between the last check and the replay below, so
 			// nobody else can take the lock in between.
@@ -14226,8 +14257,8 @@ export class SyncEngine {
 					),
 					this.sleep(1_000),
 				]);
-				if (this.seqReplayRows !== rows) {
-					rows = this.seqReplayRows;
+				if (this.replayProgress() !== progress) {
+					progress = this.replayProgress();
 					movedAt = this.time.now();
 				} else if (
 					this.seqReplayRunning &&
@@ -14269,20 +14300,9 @@ export class SyncEngine {
 		};
 	}
 
-	private pullBusyMessage(wipe: boolean): string {
-		return wipe
-			? t("Nothing was deleted: another sync is still running. Try again when it finishes.")
-			: t("Pull all aborted: another sync is running. Try again when it finishes.");
-	}
-
-	private gateClosedMessage(): string {
-		return t("Engram: sync is not set up yet, so nothing in this vault will sync.");
-	}
-
-	private vaultSwitchedMessage(): string {
-		return t(
-			"The sync stopped because you switched to another vault. Run it again if you still want it.",
-		);
+	/** Moves whenever a replay gets anything done (see `replayStallMs`). */
+	private replayProgress(): number {
+		return this.seqReplayRows + (this.api.transferSteps ?? 0);
 	}
 
 	/** End a pull-all that did not run: keep the reason for the caller's notice,
@@ -14293,28 +14313,6 @@ export class SyncEngine {
 		this.logEntry("pull", "", "error", problem);
 		this.onSyncProgress?.({ phase: "complete", current: 0, total: 0, failed: 1 });
 		return 0;
-	}
-
-	/** FILE-unit "pulling" progress for the sync UI, one emitter per pull.
-	 *  `current` counts files written to disk, the plan's unit and the one the
-	 *  recap reports. `checked` counts live files found already current here
-	 *  (nothing downloaded), so a pull over a matching vault visibly moves
-	 *  without the download count claiming files it never fetched. */
-	private pullProgress(): FileTick {
-		let pulled = 0;
-		let checked = 0;
-		return (path, isChecked) => {
-			if (isChecked) checked += 1;
-			else pulled += 1;
-			this.onSyncProgress?.({
-				phase: "pulling",
-				current: pulled,
-				total: 0,
-				failed: 0,
-				currentPath: path,
-				...(checked > 0 ? { checked } : {}),
-			});
-		};
 	}
 
 	/** The single catch-up path (socket-only, no REST fallback — a wedged socket
@@ -14347,7 +14345,9 @@ export class SyncEngine {
 		// FILE-unit progress for the sync UI (fullSync's pull leg). Opt-in: the
 		// background poll/reconnect callers emit nothing, exactly as before —
 		// they have no progress surface and never emit a terminal "complete".
-		const onFileApplied = opts.reportProgress ? this.pullProgress() : undefined;
+		const onFileApplied = opts.reportProgress
+			? pullProgress((p) => this.onSyncProgress?.(p))
+			: undefined;
 		try {
 			// #283: capture before the fetch so reconcileFromManifest can refuse its
 			// destructive pass if an OAuth swap lands while the manifest is in flight.
@@ -14467,6 +14467,7 @@ export class SyncEngine {
 		/** Note ids and attachment paths live at an IGNORED path (see the set
 		 *  update below). Disjoint from the two sets above. */
 		ignoredLive: Set<string>,
+		notePaths: Map<string, string>,
 		/** Session-scoped: keys already counted as downloaded files (and, with a
 		 *  `checked:` prefix, as checked ones). Multiple op-log rows for the same
 		 *  note/attachment tick each counter once. */
@@ -14639,6 +14640,7 @@ export class SyncEngine {
 					const visible = !c.deleted && !hidden;
 					const key = c.type === "attachment" ? c.path : c.id;
 					const set = c.type === "attachment" ? serverAttachmentPaths : serverIds;
+					if (c.type !== "attachment" && c.id && c.path) notePaths.set(c.id, c.path);
 					if (key) {
 						if (visible) set.add(key);
 						else set.delete(key);
@@ -15737,7 +15739,7 @@ export class SyncEngine {
 	async pullAll(opts: { deleteLocalExtras?: boolean } = {}): Promise<number> {
 		if (this.syncBlocked) {
 			devLog().log("sync-blocked", "pullAll short-circuited — gate closed");
-			return this.abortPullAll(this.gateClosedMessage());
+			return this.abortPullAll(bulkSyncMessages.gateClosed());
 		}
 		return this._pullAll(opts.deleteLocalExtras ?? false);
 	}
@@ -15754,7 +15756,7 @@ export class SyncEngine {
 	private async _pullAll(wipe: boolean): Promise<number> {
 		if (this.pulling) {
 			// Not `abortPullAll`: the progress UI belongs to the running pull.
-			this.pullProblem = this.pullBusyMessage(wipe);
+			this.pullProblem = bulkSyncMessages.pullBusy(wipe);
 			return 0;
 		}
 
@@ -15770,14 +15772,23 @@ export class SyncEngine {
 		const switched = this.vaultSwitchFence();
 		// The replay can wait minutes for another one. A note written meanwhile is
 		// not on the server yet, and is not one of the extras the user agreed to lose.
-		const localAtStart = wipe ? this.snapshotLocalPaths() : new Set<string>();
+		// By file, not by path: a file renamed onto an extra's path is not that extra,
+		// and one written since is the user's newer work.
+		const localAtStart = new Map<TFile, { path: string; mtime: number }>();
+		if (wipe)
+			for (const f of this.app.vault.getFiles())
+				localAtStart.set(f, { path: f.path, mtime: f.stat.mtime });
+		const untouched = (f: TFile): boolean => {
+			const was = localAtStart.get(f);
+			return was?.path === f.path && was.mtime === f.stat.mtime;
+		};
 
 		try {
 			this.onSyncProgress?.({ phase: "pulling", current: 0, total: 0, failed: 0 });
 
 			// Per-file progress in FILE units (the plan's denominator) — the raw
 			// op-count would balloon past the plan on vaults with delete history.
-			const onFileApplied = this.pullProgress();
+			const onFileApplied = pullProgress((p) => this.onSyncProgress?.(p));
 
 			// Destructive wipe MUST decide the trash set from an EXCLUSIVE replay
 			// (real, complete server sets). A coalesced replay returns EMPTY sets —
@@ -15804,13 +15815,11 @@ export class SyncEngine {
 						: "no complete server list";
 				devLog().log("error", `${label} ABORTED: ${why}`);
 				rlog().error("pull", `${label} ABORTED: ${why}`);
-				if (switched()) return this.abortPullAll(this.vaultSwitchedMessage());
+				if (switched()) return this.abortPullAll(bulkSyncMessages.vaultSwitched());
 				return this.abortPullAll(
 					wipe && !this.seqReplayRunning
-						? t(
-								"Nothing was deleted: the full list of notes could not be read from the server. Try again.",
-							)
-						: this.pullBusyMessage(wipe),
+						? bulkSyncMessages.pullListUnread()
+						: bulkSyncMessages.pullBusy(wipe),
 				);
 			}
 			const {
@@ -15839,7 +15848,7 @@ export class SyncEngine {
 				const files = this.app.vault.getFiles();
 				const extras = files.filter((f) => {
 					if (!this.isSyncable(f) || this.skipsUpload(f.path)) return false;
-					if (!localAtStart.has(normalizePath(f.path))) return false;
+					if (!untouched(f)) return false;
 					const key = this.isBinaryFile(f) ? f.path : (this.noteIdMap?.get(f.path) ?? "");
 					const onServer = this.isBinaryFile(f) ? serverAttachmentPaths : serverIds;
 					// Held live at an ignored path is still held: never a local extra.
@@ -15851,15 +15860,17 @@ export class SyncEngine {
 				for (let i = 0; i < extras.length; i++) {
 					// The list is the old vault's: it says nothing about the new one.
 					if (switched()) {
-						problem = this.vaultSwitchedMessage();
+						problem = bulkSyncMessages.vaultSwitched();
 						rlog().error("pull", `${label} stopped deleting: vault switched`);
 						break;
 					}
 					const file = extras[i]!;
 					try {
-						await this.trashRemotelyDeleted(file);
-						trashed++;
-						this.logEntry("delete", file.path, "ok", undefined, "wipe");
+						if (untouched(file)) {
+							await this.trashRemotelyDeleted(file);
+							trashed++;
+							this.logEntry("delete", file.path, "ok", undefined, "wipe");
+						}
 					} catch (e) {
 						deleteFailed++;
 						const msg = errMsg(e);
@@ -15886,13 +15897,15 @@ export class SyncEngine {
 					`${label} trashed ${trashed} local extras (failed=${deleteFailed})`,
 				);
 				if (!problem && deleteFailed > 0) {
-					problem = t(
-						"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.",
-						{ pulled: pulledFileCount, count: deleteFailed },
-					);
+					problem = bulkSyncMessages.pullExtrasLeft(pulledFileCount, deleteFailed);
 				}
 			}
 
+			// Nothing was deleted on this list's word (`wipe` aborts above), but the
+			// rest of the vault did not come down.
+			if (!problem && !replay.complete) problem = bulkSyncMessages.pullPartial();
+			if (!problem && replayFailed > 0)
+				problem = bulkSyncMessages.pullFilesFailed(pulledFileCount, replayFailed);
 			this.pullProblem = problem;
 
 			// The recap counts FILES (the plan's unit), not op-log rows — `applied`
@@ -15903,7 +15916,7 @@ export class SyncEngine {
 				phase: "complete",
 				current: pulledFileCount,
 				total: pulledFileCount,
-				failed: replayFailed + deleteFailed + (problem && deleteFailed === 0 ? 1 : 0),
+				failed: Math.max(replayFailed + deleteFailed, problem ? 1 : 0),
 			});
 
 			devLog().log(
@@ -19440,6 +19453,7 @@ export class SyncEngine {
 					`Pending heal skipped: ${noteRef(issue.path)} | ${errMsg(e, issue.path)}`,
 				);
 			}
+			this.seqReplayRows += 1;
 		}
 	}
 
@@ -19506,10 +19520,12 @@ export class SyncEngine {
 				wrote = sameBytes(now, still);
 				return wrote ? text : now;
 			});
+			if (wrote) this.replaceRun?.rewrote(file.path, fnv1a(still), fnv1a(text));
 			return wrote;
 		}
 		if (!sameBytes(await this.app.vault.cachedRead(file), still)) return false;
 		await this.app.vault.modify(file, text);
+		this.replaceRun?.rewrote(file.path, fnv1a(still), fnv1a(text));
 		return true;
 	}
 
@@ -19731,6 +19747,7 @@ export class SyncEngine {
 				// that were on disk at startup -- which is exactly the hole e2e
 				// test_93 fell through while a manual test on an older note passed.
 				this.rememberFileFor(normalized);
+				this.replaceRun?.deliver(normalized, fnv1a(text));
 				return { disk: text, synced: text };
 			}
 		} catch (e) {
@@ -19795,6 +19812,7 @@ export class SyncEngine {
 		}
 		this.markRecentlyFlushed(normalized);
 		await this.app.vault.createBinary(normalized, data);
+		this.replaceRun?.deliver(normalized, fnv1aBase64(data));
 	}
 
 	/** The file a pending folder op of ours moved away from `path`, if any.
@@ -21060,6 +21078,28 @@ export class SyncEngine {
 		);
 	}
 
+	/** `snapshotLocalPaths` for a replace-remote the user just picked. From here
+	 *  on the engine records what is this device's own and what another device
+	 *  delivers, until the `pushAll` that gets this snapshot has ended. */
+	beginReplaceRemote(): Set<string> {
+		const snapshot = this.snapshotLocalPaths();
+		this.replaceRun = new ReplaceRun(snapshot, this.noteIdsAt(snapshot));
+		return snapshot;
+	}
+
+	private noteIdsAt(paths: Iterable<string>): string[] {
+		return [...paths].flatMap((p) => this.noteIdMap?.get(p) ?? []);
+	}
+
+	/** The file at `path` as `ReplaceRun` judges it: its hash, null when it is in
+	 *  use or cannot be read, undefined when there is none. */
+	private async fileForReplace(path: string): Promise<number | null | undefined> {
+		const file = this.app.vault.getFileByPath(normalizePath(path));
+		if (!file) return undefined;
+		if (this.isLiveBound(normalizePath(path))) return null;
+		return this.diskHash(file).catch(() => null);
+	}
+
 	/** The server's current content hash per attachment path, fetched ONCE per
 	 *  bulk sweep so a forced push can prove convergence instead of re-sending
 	 *  every attachment in the vault. One request for the whole vault.
@@ -21106,7 +21146,29 @@ export class SyncEngine {
 		} = {},
 	): Promise<number> {
 		// Thin wrapper so the sweep is marked without reindenting the whole body.
-		return this.inBulkSweep(() => this.pushAllInner(opts));
+		return this.inBulkSweep(async () => {
+			if (!opts.replaceRemote) return this.pushAllInner(opts);
+			const started = this.replaceRun;
+			const snapshot = opts.localSnapshot ?? this.snapshotLocalPaths();
+			const run =
+				started?.snapshot === snapshot
+					? started
+					: new ReplaceRun(snapshot, this.noteIdsAt(snapshot));
+			this.replaceRun = run;
+			try {
+				return await this.pushAllInner(opts, run);
+			} finally {
+				if (this.replaceRun === run) this.replaceRun = null;
+			}
+		});
+	}
+
+	/** End a push-all that did not run: the reason for the caller's notice, and
+	 *  the progress UI settled as a failure. */
+	private abortPushAll(problem: string): number {
+		this.replaceProblem = problem;
+		this.onSyncProgress?.({ phase: "complete", current: 0, total: 0, failed: 1 });
+		return 0;
 	}
 
 	private async pushAllInner(
@@ -21115,11 +21177,11 @@ export class SyncEngine {
 			localSnapshot?: Set<string>;
 			ignoreRevision?: number;
 		} = {},
+		run: ReplaceRun | null = null,
 	): Promise<number> {
 		if (this.syncBlocked) {
 			devLog().log("sync-blocked", "pushAll short-circuited — gate closed");
-			this.replaceProblem = this.gateClosedMessage();
-			return 0;
+			return this.abortPushAll(bulkSyncMessages.gateClosed());
 		}
 		this.syncLog?.clear();
 
@@ -21137,7 +21199,10 @@ export class SyncEngine {
 		// during the push cannot retroactively orphan a locally-present note).
 		// The actual deletes run push-FIRST (below) — push-then-delete avoids the
 		// 2026-07-08 wipe-before-enumerate vault-wipe incident.
+		// The list is only the candidates: the user keeps working while this waits
+		// and uploads, so each row is judged again right before its delete.
 		let replaceExtras: { ids: string[]; attachments: string[] } | null = null;
+		let notePaths = new Map<string, string>();
 		// The ignore list decides which server rows are "extras". If it changes
 		// between the snapshot and the deletes, the run would delete rows the
 		// preview promised to keep, so the delete pass is skipped instead.
@@ -21145,10 +21210,6 @@ export class SyncEngine {
 		this.replaceStopped = false;
 		this.replaceProblem = null;
 		const switched = this.vaultSwitchFence();
-		const listUnread = (): string =>
-			t(
-				"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.",
-			);
 		const ignoreListChanged = (): boolean => {
 			if (this.replaceStopped || this.ignoreRevision() === ignoreRevisionAtStart)
 				return this.replaceStopped;
@@ -21159,7 +21220,7 @@ export class SyncEngine {
 			);
 			return true;
 		};
-		if (opts.replaceRemote) {
+		if (run) {
 			// The server-extra DELETE decision MUST come from an EXCLUSIVE replay: a
 			// coalesced replay returns EMPTY sets, which here would silently under-
 			// delete (no data loss, but the replace is incomplete). On persistent
@@ -21174,29 +21235,25 @@ export class SyncEngine {
 				// The user agreed to replace the OLD vault. Uploading these files into
 				// the new one is not what they picked.
 				rlog().error("push", "replace-remote: vault switched; nothing uploaded or deleted");
-				this.replaceProblem = this.vaultSwitchedMessage();
-				this.onSyncProgress?.({ phase: "complete", current: 0, total: 0, failed: 1 });
-				return 0;
+				return this.abortPushAll(bulkSyncMessages.vaultSwitched());
 			}
 			if (!replay) {
-				this.replaceProblem = listUnread();
+				this.replaceProblem = bulkSyncMessages.replaceListUnread();
 				rlog().error(
 					"push",
 					"replace-remote: no complete server list; skipping server-extra deletes, the push still ran",
 				);
 			} else if (!ignoreListChanged()) {
 				const { serverIds, serverAttachmentPaths } = replay;
-				const snap = opts.localSnapshot ?? this.snapshotLocalPaths();
-				const localIds = new Set<string>();
-				for (const path of snap) {
-					const id = this.noteIdMap?.get(path);
-					if (id) localIds.add(id);
-				}
+				// Defaulted for callers that stub the replay without it.
+				notePaths = replay.notePaths ?? notePaths;
+				// Ids learned since the start. A path that another device's note
+				// has taken over since is not ours by its old name.
+				for (const path of run.snapshot)
+					if (run.deliveredAs(path) === undefined) run.ownNote(this.noteIdMap?.get(path));
 				replaceExtras = {
-					ids: [...serverIds].filter((id) => !localIds.has(id)),
-					attachments: [...serverAttachmentPaths].filter(
-						(p) => !snap.has(normalizePath(p)),
-					),
+					ids: [...serverIds].filter((id) => !run.ownsNote(id)),
+					attachments: [...serverAttachmentPaths].filter((p) => !run.ownsFile(p)),
 				};
 			}
 		}
@@ -21217,7 +21274,7 @@ export class SyncEngine {
 					new Set(held.map((f) => normalizePath(f.path))),
 				);
 				replaceExtras.ids = keep ? replaceExtras.ids.filter((id) => !keep.has(id)) : [];
-				if (!keep) this.replaceProblem = listUnread();
+				if (!keep) this.replaceProblem = bulkSyncMessages.replaceListUnread();
 			}
 		}
 		// When a pre-gate snapshot is supplied (replace-remote), upload ONLY files
@@ -21231,7 +21288,10 @@ export class SyncEngine {
 			toSync = toSync.filter((f: TFile) => snap.has(normalizePath(f.path)));
 		}
 
-		if (this.notesRoomDue() && !(await this.askNotesRoom())) return 0;
+		if (this.notesRoomDue() && !(await this.askNotesRoom()))
+			return this.abortPushAll(
+				switched() ? bulkSyncMessages.vaultSwitched() : bulkSyncMessages.gateClosed(),
+			);
 
 		let pushed = 0;
 		let failed = 0;
@@ -21265,78 +21325,49 @@ export class SyncEngine {
 		// from these sets, so nothing local is deleted. Failures are logged, not
 		// thrown, so a partial delete never aborts the sync.
 		let delFailed = 0;
-		if (replaceExtras) {
-			const delTotal = replaceExtras.ids.length + replaceExtras.attachments.length;
-			let delDone = 0;
-			const loggedErrors = new Set<string>();
-			const stopDeleting = (): boolean => {
-				if (switched()) this.replaceProblem = this.vaultSwitchedMessage();
-				return switched() || ignoreListChanged();
-			};
-			this.onSyncProgress?.({ phase: "deleting", current: 0, total: delTotal, failed: 0 });
-			for (const id of replaceExtras.ids) {
-				if (stopDeleting()) break;
-				try {
-					if (!this.crdtDelete) throw new Error("no live connection to delete on");
-					await this.crdtDelete(id);
-					this.notesCapGate?.open(); // a note was freed
-					this.logEntry("delete", id, "ok", undefined, "replace-remote");
-				} catch (e) {
-					delFailed++;
-					const msg = errMsg(e);
-					this.logEntry("delete", id, "error", msg);
-					// At once, so a run that never ends still leaves it; one line per
-					// distinct error, or a dead socket sends a line per note.
-					if (!loggedErrors.has(msg)) {
-						loggedErrors.add(msg);
-						rlog().error(
-							"push",
-							`replace-remote delete failed: note_id=${id} | ${msg}`,
-						);
-					}
-				}
-				this.onSyncProgress?.({
-					phase: "deleting",
-					current: ++delDone,
-					total: delTotal,
-					failed: delFailed,
-				});
-			}
+		// With nothing to delete no loop below would notice.
+		if (run && switched()) this.replaceProblem = bulkSyncMessages.vaultSwitched();
+		if (run && replaceExtras) {
+			const done = await run.deleteExtras(
+				{ ...replaceExtras, notePaths },
+				{
+					stop: () => {
+						if (switched()) this.replaceProblem = bulkSyncMessages.vaultSwitched();
+						return switched() || ignoreListChanged();
+					},
+					fileAt: (path) => this.fileForReplace(path),
+					notePath: (id) => this.noteIdMap?.pathForId(id),
+					deleteNote: async (id) => {
+						if (!this.crdtDelete) throw new Error("no live connection to delete on");
+						await this.crdtDelete(id);
+						this.notesCapGate?.open(); // a note was freed
+					},
+					// Through the offline queue, not a fire-once loop: the drain batches
+					// them, and a 429/5xx/offline failure is retried on the queue's
+					// backoff instead of logged and dropped. The server's own list is
+					// this path's sync evidence.
+					deleteAttachment: (path) =>
+						this.enqueueChange({
+							path,
+							action: "delete",
+							kind: "attachment",
+							timestamp: Date.now(),
+							vaultId: this.settings.vaultId ?? undefined,
+							evidenced: true,
+						}),
+					progress: (p) => this.onSyncProgress?.({ phase: "deleting", ...p }),
+					log: (key, result, error, detail) =>
+						this.logEntry("delete", key, result, error, detail),
+				},
+			);
+			delFailed = done.failed;
 			if (delFailed > 0) {
-				rlog().error(
-					"push",
-					`replace-remote: ${delFailed} of ${replaceExtras.ids.length} note deletes failed`,
-				);
-				this.replaceProblem ??= t(
-					"Engram Sync: {count} notes on the server could not be deleted. Run it again.",
-					{ count: delFailed },
-				);
-			}
-			// Attachment deletes go through the offline queue, not a fire-once
-			// loop: the drain batches them, and a 429/5xx/offline failure is
-			// retried on the queue's backoff instead of logged and dropped. The
-			// server-only extras were enumerated from the manifest, which is this
-			// path's sync evidence.
-			for (const path of replaceExtras.attachments) {
-				if (stopDeleting()) break;
-				await this.enqueueChange({
-					path,
-					action: "delete",
-					kind: "attachment",
-					timestamp: Date.now(),
-					vaultId: this.settings.vaultId ?? undefined,
-					evidenced: true,
-				});
-				this.logEntry("delete", path, "ok", undefined, "replace-remote:queued");
-				this.onSyncProgress?.({
-					phase: "deleting",
-					current: ++delDone,
-					total: delTotal,
-					failed: delFailed,
-					currentPath: path,
-				});
+				this.replaceProblem ??= bulkSyncMessages.replaceDeletesFailed(delFailed);
 			}
 			if (replaceExtras.attachments.length > 0) await this.flushQueue();
+			if (done.left > 0) {
+				this.replaceProblem ??= bulkSyncMessages.replaceKept(done.left);
+			}
 		}
 
 		// Flush first so the terminal "complete" can report the plan-skipped
@@ -21350,7 +21381,10 @@ export class SyncEngine {
 			phase: "complete",
 			current: pushed,
 			total,
-			failed: failed + delFailed,
+			failed:
+				failed +
+				delFailed +
+				(run && delFailed === 0 && (this.replaceProblem || this.replaceStopped) ? 1 : 0),
 			skipped: this.lastBatchSkipped,
 		});
 
@@ -21364,8 +21398,8 @@ export class SyncEngine {
 			`PushAll done — pushed=${pushed}, skipped=${skipped}, failed=${failed}`,
 		);
 
-		// Post-push reconciliation
-		const reconcileResult = await this.reconcile();
+		// Post-push reconciliation, against the vault that got the push only.
+		const reconcileResult = switched() ? null : await this.reconcile();
 		if (reconcileResult) {
 			const { missing, diverged } = reconcileResult;
 			const toFix = [...missing, ...diverged];
@@ -22409,6 +22443,7 @@ export class SyncEngine {
 							`Echo skip (attachment): ${noteRef(entry.path)} | hash=${queuedHash}`,
 						);
 					} else {
+						this.replaceRun?.ownFile(entry.path);
 						const attResp = await this.api.pushAttachment(
 							entry.path,
 							content,
@@ -22652,6 +22687,7 @@ export class SyncEngine {
 					// leaves a stale version (next push 409s avoidably) and no
 					// serverHash (hash-skip dedupe misses the echo).
 					if (!("conflict" in resp) && content !== undefined) {
+						this.replaceRun?.ownNote(resp.note.id);
 						const np = normalizePath(entry.path);
 						this.stampSyncedRow(np, {
 							hash: fnv1a(content),

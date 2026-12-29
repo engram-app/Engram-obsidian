@@ -155,6 +155,8 @@ const ko: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram 동기화: {pulled} 가져오기 완료",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram 동기화: {pulled} 가져오기 완료 (로컬 추가 파일 삭제)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		"Engram 동기화: {pulled}개의 파일은 동기화되었지만, {count}개의 파일은 동기화되지 않았습니다. 자세한 내용은 동기화 로그를 확인하세요.",
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		"Engram 동기화: {pulled}개 가져왔지만, {count}개의 로컬 추가 파일은 삭제할 수 없습니다. 자세한 내용은 동기화 로그를 확인하세요.",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
@@ -167,6 +169,8 @@ const ko: Dict = {
 		"Engram 동기화: 원격 파일을 로컬 파일로 대체 ({pushed} 업로드됨)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram 동기화: "{name}"의 동기화 상태를 읽을 수 없음 - 디스크 복사본 사용.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		"Engram 동기화: 서버에 {count}개의 항목이 보관되었습니다. 이는 동기화 과정에서 이 장치에서 변경되었을 수 있기 때문입니다. 원치 않는 항목은 삭제하세요.",
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
 		"Engram 동기화: 서버에 있는 {count} 노트 삭제에 실패했습니다. 다시 실행해 주세요.",
 	"Engram Sync: {details}": "Engram 동기화: {details}",
@@ -405,6 +409,8 @@ const ko: Dict = {
 		"삭제된 항목 없음: 서버에서 노트 목록을 읽을 수 없습니다. 다시 시도하세요.",
 	"Nothing will be deleted.": "삭제되는 항목은 없습니다.",
 	"Nothing will be removed from this device.": "이 기기에서 파일은 삭제되지 않습니다.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"보관함의 일부만 동기화되었습니다. 서버에서 전체 목록을 읽을 수 없었습니다. 다시 시도해 주세요.",
 	Open: "열기",
 	"Open Connection": "연결 열기",
 	"Open Engram": "Engram 열기",

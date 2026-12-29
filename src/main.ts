@@ -3841,8 +3841,8 @@ export default class EngramSyncPlugin extends Plugin {
 				// lets queued live WS events into the vault, and a race-delivered
 				// remote note would otherwise look "local" to the replace-remote
 				// push and dodge the server-only delete (test_86 gate-open race).
-				// See SyncEngine.snapshotLocalPaths.
-				const localSnapshot = this.syncEngine.snapshotLocalPaths();
+				// See SyncEngine.beginReplaceRemote.
+				const localSnapshot = this.syncEngine.beginReplaceRemote();
 				const ignoreRevision = this.syncEngine.ignoreRevision();
 				await this.markSyncGateAccepted();
 				const pushed = await this.syncEngine.pushAll({

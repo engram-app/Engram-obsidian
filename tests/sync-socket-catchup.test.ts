@@ -456,6 +456,7 @@ describe("catchupViaSeqReplay", () => {
 			serverIds: new Set(),
 			serverAttachmentPaths: new Set(),
 			ignoredLive: new Set(),
+			notePaths: new Map(),
 			ran: true,
 			// NOT complete: the walk never happened, so the empty sets describe our
 			// ignorance, not the server. A destructive caller reading these as
@@ -1133,7 +1134,8 @@ describe("op-log pager — contract shared by replay + enumerate", () => {
 		expect(calls).toBe(2);
 	});
 
-	test("enumerate stops when a page fails to advance the composite cursor", async () => {
+	// A plan from that short list would promise the wrong uploads and deletes.
+	test("enumerate refuses a feed whose cursor stops advancing", async () => {
 		const engine = makeEnumerableEngine();
 		let calls = 0;
 		engine.setCrdtCatchupSince(async () => {
@@ -1147,7 +1149,10 @@ describe("op-log pager — contract shared by replay + enumerate", () => {
 			};
 		});
 
-		await (engine as any).enumerateServerState();
+		await expect((engine as any).enumerateServerState()).rejects.toMatchObject({
+			name: "PreviewUnavailableError",
+			reason: "incomplete",
+		});
 
 		expect(calls).toBe(2);
 	});

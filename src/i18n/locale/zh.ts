@@ -140,6 +140,8 @@ const zh: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram 同步：已下载 {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram 同步：已下载 {pulled} (已删除本地额外文件)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		"Engram 同步：已同步 {pulled} 个文件，但 {count} 个文件同步失败。查看同步日志获取详情。",
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		"Engram 同步：已同步 {pulled}，但 {count} 本地文件删除失败。查看同步日志获取详情。",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
@@ -152,6 +154,8 @@ const zh: Dict = {
 		"Engram 同步：已用本地文件替换远程文件 ({pushed} 已上传)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram 同步：无法读取 "{name}" 的同步状态，正在使用本地副本。',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		"Engram 同步：服务器上保留了 {count} 个项目，因为它们可能在此设备上同步期间发生了更改。删除您不需要的项目。",
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
 		"Engram 同步：服务器上 {count} 笔记删除失败。请重试。",
 	"Engram Sync: {details}": "Engram 同步：{details}",
@@ -382,6 +386,8 @@ const zh: Dict = {
 		"未删除任何内容：无法从服务器读取所有笔记的列表。请再次尝试。",
 	"Nothing will be deleted.": "不会删除任何内容。",
 	"Nothing will be removed from this device.": "此设备上的内容不会被删除。",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"仅同步了部分仓库：无法从服务器读取完整列表。请重试。",
 	Open: "打开",
 	"Open Connection": "打开连接",
 	"Open Engram": "打开 Engram",

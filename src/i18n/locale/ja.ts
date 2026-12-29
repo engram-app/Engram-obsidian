@@ -158,6 +158,8 @@ const ja: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram 同期: {pulled} を取得しました",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram 同期: {pulled} を取得しました (ローカルの追加ファイルを削除)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		"Engram 同期: {pulled} 件を同期しましたが、{count} 件は同期できませんでした。詳細については、同期ログをご確認ください。",
 	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
 		"Engram 同期: {pulled} を取得しました。ただし、{count} 個のローカル追加ファイルは削除できませんでした。詳細については、同期ログを開いてください。",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
@@ -170,6 +172,8 @@ const ja: Dict = {
 		"Engram 同期: リモートをローカルで置き換えました ({pushed} をアップロード)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram 同期: "{name}" の同期状態が読み込めませんでした。ディスク上のコピーを使用しています。',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		"Engram 同期: サーバー上の{count}個の項目は、同期中にこのデバイスで変更された可能性があるため、保持されています。不要なものは削除してください。",
 	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
 		"Engram 同期: サーバー上の {count} ノートを削除できませんでした。再実行してください。",
 	"Engram Sync: {details}": "Engram 同期: {details}",
@@ -409,6 +413,8 @@ const ja: Dict = {
 		"データは削除されませんでした：サーバーからノートの一覧を読み込めませんでした。再度お試しください。",
 	"Nothing will be deleted.": "データは削除されません。",
 	"Nothing will be removed from this device.": "このデバイスからファイルは削除されません。",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"保管庫の一部しか同期されませんでした。サーバーから完全なリストを読み込めませんでした。再試行してください。",
 	Open: "開く",
 	"Open Connection": "接続を開く",
 	"Open Engram": "Engramを開く",
