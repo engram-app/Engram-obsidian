@@ -183,6 +183,8 @@ const id: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} tersedia. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram tidak dapat memeriksa lokasi file ini di disk Anda, jadi file tersebut tidak dipindahkan atau dihapus.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		"Engram menemukan {count} berkas yang diimpor dari luar Vault Anda ke folder {folders} karena kesalahan sinkronisasi, yang sekarang sudah diperbaiki.",
 	"Engram is the backend that powers sync and semantic search.":
@@ -600,6 +602,8 @@ const id: Dict = {
 		"Perangkat ini memblokir penyimpanan yang dibutuhkan oleh Engram untuk sinkronisasi. Pada iPhone dan iPad, Mode Lockdown melakukan ini: matikan untuk Obsidian, lalu restart Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Vault perangkat ini kosong. Apakah Anda ingin mengunduh {what} dari server?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"File ini berada di luar Vault Anda, jadi Engram tidak mengubah namanya. Ubah namanya menjadi {path} sendiri, dan file tersebut akan disinkronkan lagi.",
 	"This file type isn't accepted by this server.":
 		"Jenis file ini tidak diterima oleh server ini.",
 	"This note could not be processed and was skipped.":
@@ -719,6 +723,12 @@ const id: Dict = {
 		'{count} gagal. Jalankan "{command}" untuk detailnya.',
 	"{count} files": "{count} berkas",
 	"{count} files already up to date": "{count} berkas sudah terbaru",
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.":
+		"{count} berkas berada di luar Vault Anda, jadi Engram tidak mengubah namanya. Lihat Pusat Sinkronisasi.",
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		"{count} berkas berada di luar Vault Anda, sehingga tetap ada di perangkat ini dan tidak lagi disinkronkan. Anda dapat memulihkannya di Pusat Sinkronisasi.",
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		"{count} berkas tidak dapat ditempatkan di sini: perangkat ini sudah memiliki berkas dengan nama yang sama, kecuali perbedaan huruf besar dan kecil. Lihat Pusat Sinkronisasi.",
 	"{count} files not included in your plan": "{count} berkas tidak termasuk dalam paket Anda",
 	"{count} files queued": "{count} berkas dalam antrean",
 	"{count} ignored": "{count} diabaikan",
@@ -733,6 +743,8 @@ const id: Dict = {
 	"{formatted} per day": "{formatted} per hari",
 	"{label} ({count} queued)": "{label} ({count} dalam antrean)",
 	"{n} of 5": "{n} dari 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} berada di luar Vault Anda, jadi file tersebut tetap berada di perangkat ini dan tidak lagi disinkronkan. Anda dapat memulihkannya di Pusat Sinkronisasi.",
 	"▶ Watch on YouTube": "▶ Tonton di YouTube",
 	"⚙️ Advanced": "⚙️ Lanjutan",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Terdeteksi: {label}/ ({formatted} berkas)",

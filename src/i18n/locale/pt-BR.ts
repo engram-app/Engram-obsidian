@@ -234,6 +234,8 @@ const ptBR: Dict = {
 	"Engram URL": "URL do Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} está disponível. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram não conseguiu verificar onde este arquivo está no seu disco, então ele não o moveu nem o excluiu.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
 			one: "Engram encontrou {count} arquivo que foi importado de fora do seu cofre para a pasta {folders} devido a um erro de sincronização, agora corrigido.",
@@ -687,6 +689,8 @@ const ptBR: Dict = {
 		"Este dispositivo bloqueia o armazenamento que o Engram precisa para sincronizar. Em iPhone e iPad, o Modo de Bloqueio faz isso: desative-o para Obsidian, depois reinicie Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"O cofre deste dispositivo está vazio. Deseja baixar {what} do servidor?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Este arquivo está fora do seu cofre, então Engram não o renomeou. Renomeie-o para {path} manualmente e ele será sincronizado novamente.",
 	"This file type isn't accepted by this server.":
 		"Este tipo de arquivo não é aceito por este servidor.",
 	"This note could not be processed and was skipped.":
@@ -859,6 +863,23 @@ const ptBR: Dict = {
 		many: "{count} de arquivos já sincronizados",
 		other: "{count} arquivos já estão atualizados",
 	},
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.": {
+		one: "{count} arquivo está fora do seu cofre, então o Engram não o renomeou. Veja a Central de sincronização.",
+		many: "{count} arquivos estão fora do seu cofre, então o Engram não os renomeou. Veja a Central de sincronização.",
+		other: "{count} arquivos estão fora do seu cofre, então o Engram não os renomeou. Veja a Central de sincronização.",
+	},
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		{
+			one: "{count} arquivo está fora do seu cofre, então ele permanece neste dispositivo e não será mais sincronizado. Você pode restaurá-lo na Central de sincronização.",
+			many: "{count} arquivos estão fora do seu Cofre, então eles permanecem neste dispositivo e não serão mais sincronizados. Você pode restaurá-los na Central de sincronização.",
+			other: "{count} arquivos estão fora do seu cofre, então eles permanecem neste dispositivo e não serão mais sincronizados. Você pode restaurá-los na Central de sincronização.",
+		},
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		{
+			one: "{count} arquivo não pôde ser colocado aqui: este dispositivo já possui arquivos com os mesmos nomes (considerando apenas letras maiúsculas e minúsculas). Veja a Central de sincronização.",
+			many: "{count} arquivos não puderam ser salvos aqui: este dispositivo já possui arquivos com os mesmos nomes (considerando letras maiúsculas e minúsculas). Veja a Central de sincronização.",
+			other: "{count} arquivos não puderam ser salvos aqui: este dispositivo já possui arquivos com os mesmos nomes (considerando apenas letras maiúsculas e minúsculas). Veja a Central de sincronização.",
+		},
 	"{count} files not included in your plan": {
 		one: "{count} arquivo não incluso no seu plano",
 		many: "{count} arquivos não incluídos no seu plano",
@@ -909,6 +930,8 @@ const ptBR: Dict = {
 		other: "{label} ({count} na fila)",
 	},
 	"{n} of 5": "{n} de 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} está fora do seu cofre, então ele permanece neste dispositivo e não é mais sincronizado. Você pode restaurá-lo na Central de sincronização.",
 	"▶ Watch on YouTube": "▶ Assista no YouTube",
 	"⚙️ Advanced": "⚙️ Avançado",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Detectado: {label} / ({formatted} arquivos)",

@@ -212,6 +212,8 @@ const tr: Dict = {
 	"Engram URL": "Engram URL'si",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} mevcut. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram, bu dosyanın diskinizdeki yerini kontrol edemediği için, onu taşıyamadı veya silemedi.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
 			one: "Engram tarafından, kasanızın dışından aktarılan ve {folders} klasörüne taşınan {count} dosya bulundu. Bu sorun, düzeltilmiş bir senkronizasyon hatası nedeniyle oluştu.",
@@ -654,6 +656,8 @@ const tr: Dict = {
 		"Bu cihaz, Engram'ın senkronizasyon için ihtiyaç duyduğu depolamayı engelliyor. iPhone ve iPad'de, Kilitlenme Modu bunu yapar: Obsidian için kapatın, ardından Obsidian'i yeniden başlatın.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Bu cihazın kasası boş. Sunucudan {what} dosyasını indirmek ister misiniz?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Bu dosya, kasanızın dışında olduğu için Engram tarafından yeniden adlandırılmadı. Kendi başınıza {path} olarak yeniden adlandırın, böylece tekrar senkronize olur.",
 	"This file type isn't accepted by this server.":
 		"Bu dosya türü bu sunucu tarafından kabul edilmiyor.",
 	"This note could not be processed and was skipped.": "Bu not işlenemedi ve atlandı.",
@@ -795,6 +799,20 @@ const tr: Dict = {
 		one: "{count} dosya zaten güncel",
 		other: "{count} dosya zaten güncel",
 	},
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.": {
+		one: "{count} dosya kasanızın dışında, bu nedenle Engram onu yeniden adlandırmadı. Senkronizasyon Merkezi'ne bakın.",
+		other: "{count} dosya kasanızın dışında olduğu için Engram bunları yeniden adlandırmadı. Senkronizasyon Merkezi'ne bakın.",
+	},
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		{
+			one: "{count} dosya kasanızın dışında. Bu nedenle cihazınızda kalacak ve senkronize edilmeyecektir. Senkronizasyon merkezinden geri yükleyebilirsiniz.",
+			other: "{count} dosya kasanızın dışında. Bu nedenle cihazınızda kalacak ve senkronize edilmeyecekler. Bunları Senkronizasyon Merkezi'nden geri yükleyebilirsiniz.",
+		},
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		{
+			one: "{count} dosya buraya yerleştirilemedi: Bu cihazda aynı ada sahip bir dosya zaten var (büyük/küçük harf fark etmeksizin). Senkronizasyon Merkezi'ne bakın.",
+			other: "{count} dosya buraya yerleştirilemedi: Bu cihazda zaten aynı ada sahip dosyalar var (büyük/küçük harf fark etmeksizin). Senkronizasyon Merkezi'ne bakın.",
+		},
 	"{count} files not included in your plan": {
 		one: "Planınızda olmayan {count} dosya",
 		other: "Planınızda yer almayan {count} dosya",
@@ -827,6 +845,8 @@ const tr: Dict = {
 		other: "{label} ({count} sırada)",
 	},
 	"{n} of 5": "5'in {n}",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path}, kasanızın dışında olduğu için bu cihazda kalır ve artık senkronize olmaz. Senkronizasyon Merkezi'nden geri yükleyebilirsiniz.",
 	"▶ Watch on YouTube": "▶ YouTube'da izle",
 	"⚙️ Advanced": "⚙️ Gelişmiş Ayarlar",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Tespit edildi: {label}/ ({formatted} dosya)",

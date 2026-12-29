@@ -2349,7 +2349,9 @@ describe("SyncEngine pull accuracy", () => {
 
 		// Local file has LATER mtime than remote
 		const localFile = new TFile("Assets/image.png", Date.now());
-		(mockApp.vault.getFileByPath as jest.Mock).mockReturnValueOnce(localFile);
+		(mockApp.vault.getFileByPath as jest.Mock).mockImplementation((path: string) =>
+			path === localFile.path ? localFile : null,
+		);
 
 		const result = await engine.applyAttachmentChange(
 			{

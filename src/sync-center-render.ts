@@ -659,7 +659,7 @@ async function restoreFile(
 	path: string,
 	refresh: () => void,
 ): Promise<void> {
-	plugin.syncEngine.ignoredFiles.remove(path);
+	await plugin.syncEngine.syncAgain(path);
 	await plugin.persistEngineState();
 	new Notice(t("Restored {path} — will sync on next push.", { path }));
 	refresh();
