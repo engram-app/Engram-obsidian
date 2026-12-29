@@ -7,7 +7,7 @@ import { NoteIdMap } from "../../src/crdt/note-id-map";
 import type { PullRetry } from "../../src/pull-retry";
 import { SyncEngine } from "../../src/sync";
 import { ManualTimeProvider } from "../../src/time-provider";
-import { DEFAULT_SETTINGS, type SyncChange } from "../../src/types";
+import { DEFAULT_SETTINGS, type FileSyncState, type SyncChange } from "../../src/types";
 
 export const bytesOf = (text: string): ArrayBuffer =>
 	new Uint8Array(new TextEncoder().encode(text)).buffer;
@@ -39,6 +39,7 @@ interface Saved {
 	seq: number;
 	id: string | null;
 	pulls: PullRetry[];
+	rows: Record<string, FileSyncState>;
 }
 
 export function attachmentDevice(
@@ -54,6 +55,8 @@ export function attachmentDevice(
 	const refuse = new Map<string, Error>();
 	const gets: string[] = [];
 	const uploads: string[] = [];
+	/** Every upload with the version it says it replaces. */
+	const sent: { path: string; bytes?: ArrayBuffer; base?: string }[] = [];
 	const time = new ManualTimeProvider(1_000_000);
 	const fileAt = (p: string): TFile | null => {
 		const bytes = disk.get(p);
@@ -73,10 +76,21 @@ export function attachmentDevice(
 			await device.onGet(path);
 			return { path, bytes: SERVER, content_hash: `server-${path}` };
 		},
-		pushAttachment: async (path: string) => {
+		pushAttachment: async (
+			path: string,
+			_content: unknown,
+			_mime: string,
+			_mtime: number,
+			bytes?: ArrayBuffer,
+			_route?: string,
+			base?: string,
+		) => {
 			uploads.push(path);
+			sent.push({ path, bytes, base });
+			if (await device.onPush(path)) return null;
 			return { attachment: { content_hash: `pushed-${path}` } };
 		},
+		sendsAttachmentBase: () => true,
 		canMatchAttachmentDigests: async () => false,
 		ping: async () => ({ ok: true }),
 		health: async () => device.online,
@@ -117,7 +131,7 @@ export function attachmentDevice(
 		},
 		workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [] },
 	};
-	const saved: Saved = from?.saved ?? { seq: 0, id: null, pulls: [] };
+	const saved: Saved = from?.saved ?? { seq: 0, id: null, pulls: [], rows: {} };
 	const engine: any = new SyncEngine(
 		app as never,
 		api,
@@ -127,12 +141,14 @@ export function attachmentDevice(
 			saved.seq = engine.getCatchupSeq();
 			saved.id = engine.getCatchupId();
 			saved.pulls = JSON.parse(JSON.stringify(engine.pullRetries.serialize()));
+			saved.rows = JSON.parse(JSON.stringify(engine.exportSyncState()));
 		},
 		time,
 	);
 	engine.setCatchupSeq(saved.seq);
 	engine.setCatchupId(saved.id);
 	engine.pullRetries.hydrate(saved.pulls);
+	engine.importSyncState(saved.rows);
 	engine.setCrdtManager({
 		hasHistory: async () => false,
 		projectedText: async () => "",
@@ -154,11 +170,14 @@ export function attachmentDevice(
 		refuse,
 		gets,
 		uploads,
+		sent,
 		saved,
 		online: true,
 		onCreate: (_p: string): void => {},
 		/** Runs while a download is on its way. */
 		onGet: async (_p: string): Promise<void> => {},
+		/** Runs while an upload is on its way; true: it landed and was replaced since. */
+		onPush: async (_p: string): Promise<boolean> => false,
 		file: (p: string) => fileAt(p),
 		synced: (p: string, bytes: ArrayBuffer) =>
 			engine.patchSyncedRow(p, { hash: fnv1aBase64(bytes), serverHash: `old-${p}` }),

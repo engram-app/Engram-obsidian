@@ -741,6 +741,7 @@ describe("connectChannel server-features wiring", () => {
 		const setRawDown = mock((_on: boolean) => {});
 		const setBatch = mock((_on: boolean) => {});
 		const setHashMatch = mock((_on: boolean) => {});
+		const setBase = mock((_on: boolean) => {});
 		const setDirect = mock((_on: boolean) => {});
 		const setChunked = mock((_on: boolean) => {});
 		const setFormats = mock((_f: unknown) => {});
@@ -750,6 +751,7 @@ describe("connectChannel server-features wiring", () => {
 			setRawAttachmentDownload: setRawDown,
 			setAttachmentBatchDelete: setBatch,
 			setAttachmentHashMatch: setHashMatch,
+			setAttachmentBaseHash: setBase,
 			setDirectAttachments: setDirect,
 			setChunkedAttachmentUpload: setChunked,
 			setAttachmentFormats: setFormats,
@@ -764,6 +766,7 @@ describe("connectChannel server-features wiring", () => {
 				rawAttachmentUpload: boolean;
 				rawAttachmentDownload: boolean;
 				attachmentHashMatch?: boolean;
+				attachmentBaseHash?: boolean;
 				directAttachments?: boolean;
 				attachmentFormats?: unknown;
 				chunkedAttachmentUpload?: boolean;
@@ -774,6 +777,7 @@ describe("connectChannel server-features wiring", () => {
 			rawAttachmentUpload: true,
 			rawAttachmentDownload: false,
 			attachmentHashMatch: true,
+			attachmentBaseHash: true,
 			directAttachments: true,
 			attachmentFormats: [2, 3],
 			chunkedAttachmentUpload: true,
@@ -783,6 +787,7 @@ describe("connectChannel server-features wiring", () => {
 		expect(setDirect).toHaveBeenCalledWith(true);
 		expect(setChunked).toHaveBeenCalledWith(true);
 		expect(setHashMatch).toHaveBeenCalledWith(true);
+		expect(setBase).toHaveBeenCalledWith(true);
 		expect(setRawDown).toHaveBeenCalledWith(false);
 		// The backend release (gates room-free diffs) is learned once per join.
 		expect(learnVersion).toHaveBeenCalledTimes(1);
@@ -794,6 +799,7 @@ describe("connectChannel server-features wiring", () => {
 		fakeThis.channelEpoch++;
 		setBatch.mockClear();
 		setHashMatch.mockClear();
+		setBase.mockClear();
 		setDirect.mockClear();
 		setFormats.mockClear();
 		stale.onServerFeatures({
@@ -801,6 +807,7 @@ describe("connectChannel server-features wiring", () => {
 			rawAttachmentDownload: true,
 			attachmentBatchDeleteOrigin: true,
 			attachmentHashMatch: true,
+			attachmentBaseHash: true,
 			directAttachments: true,
 		});
 		expect(setRaw).not.toHaveBeenCalled();
@@ -808,6 +815,7 @@ describe("connectChannel server-features wiring", () => {
 		expect(setFormats).not.toHaveBeenCalled();
 		expect(setBatch).not.toHaveBeenCalled();
 		expect(setHashMatch).not.toHaveBeenCalled();
+		expect(setBase).not.toHaveBeenCalled();
 		expect(setRawDown).not.toHaveBeenCalled();
 		expect(learnVersion).toHaveBeenCalledTimes(1);
 	});

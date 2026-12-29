@@ -6,7 +6,12 @@
 
 import { type RequestUrlResponse, requestUrl } from "obsidian";
 import { AttachmentDeleteBatcher } from "./attachment-delete-batcher";
-import { AttachmentTransfer, DirectFallback, type StorageFetch } from "./attachment-transfer";
+import {
+	AttachmentTransfer,
+	baseField,
+	DirectFallback,
+	type StorageFetch,
+} from "./attachment-transfer";
 import type { AuthProvider } from "./auth";
 import { interpretHealthProbe, type PreflightResult } from "./auth-state";
 import {
@@ -32,6 +37,7 @@ import type {
 	AttachmentResponse,
 	DeleteResponse,
 	ManifestResponse,
+	NoteDetail,
 	NoteResponse,
 	SearchResponse,
 	VaultInfo,
@@ -185,6 +191,19 @@ export class EngramApi {
 	 *  file over the single-request ceiling when direct is off or refused. */
 	private chunkedAttachmentUpload = false;
 
+	/** The server advertised `features.attachment_base_hash`: it compares an
+	 *  upload's `base_hash` with the live version. Until then none is sent. */
+	private attachmentBaseHash = false;
+
+	setAttachmentBaseHash(enabled: boolean): void {
+		this.attachmentBaseHash = enabled;
+	}
+
+	/** Whether uploads carry the version they replace. */
+	sendsAttachmentBase(): boolean {
+		return this.attachmentBaseHash;
+	}
+
 	setDirectAttachments(enabled: boolean): void {
 		this.directAttachments = enabled;
 	}
@@ -330,6 +349,7 @@ export class EngramApi {
 			this.rawAttachmentDownload = false;
 			this.attachmentBatchDelete = false;
 			this.directAttachments = false;
+			this.attachmentBaseHash = false;
 			this.setAttachmentFormats(undefined);
 			this.chunkedAttachmentUpload = false;
 			this.serverVersion = null;
@@ -870,6 +890,12 @@ export class EngramApi {
 		}
 	}
 
+	/** A note as the server reads it now, with its text. */
+	async getNote(path: string): Promise<NoteDetail> {
+		const resp = await this.request("GET", `/notes/${encodePath(path)}`);
+		return resp.json as NoteDetail;
+	}
+
 	/** Delete a note. */
 	async deleteNote(path: string): Promise<DeleteResponse> {
 		const encoded = encodePath(path);
@@ -897,13 +923,18 @@ export class EngramApi {
 		 *  re-uploads through the server route (server-sealed, verified at
 		 *  once), or the same client-side sealing bug would loop. */
 		route: "any" | "server" = "any",
+		/** The server's hash of the version this device last saw, never of the new
+		 *  bytes. When the file changed since, the server refuses the upload
+		 *  (`isVersionConflict`) instead of replacing a version nobody here read. */
+		lastSeenHash?: string,
 	): Promise<AttachmentResponse | null> {
+		const baseHash = this.attachmentBaseHash ? lastSeenHash : undefined;
 		// A delete of this path still pending or in flight must land first, or
 		// the server could apply it after this upload and delete the new file.
 		await this.attachmentDeletes.settled(path);
 		if (bytes && this.directAttachments && route === "any") {
 			try {
-				return await this.transfer.upload(path, bytes, mimeType, mtime);
+				return await this.transfer.upload(path, bytes, mimeType, mtime, baseHash);
 			} catch (e) {
 				if (!(e instanceof DirectFallback)) throw e;
 				rlog().info("api", `Direct upload using the server route | reason=${e.reason}`);
@@ -918,10 +949,15 @@ export class EngramApi {
 				? bytes.byteLength <= BODY_MAX_BYTES
 				: fitsJsonBody(bytes.byteLength))
 		) {
-			return this.transfer.chunkedUpload(path, bytes, mimeType, mtime);
+			return this.transfer.chunkedUpload(path, bytes, mimeType, mtime, baseHash);
 		}
 		if (this.rawAttachmentUpload && bytes) {
-			const qs = new URLSearchParams({ path, mime_type: mimeType, mtime: String(mtime) });
+			const qs = new URLSearchParams({
+				path,
+				mime_type: mimeType,
+				mtime: String(mtime),
+				...baseField(baseHash),
+			});
 			try {
 				const resp = await this.request("POST", `/attachments?${qs}`, bytes);
 				return resp.json as AttachmentResponse;
@@ -958,6 +994,7 @@ export class EngramApi {
 			content_base64: typeof contentBase64 === "function" ? contentBase64() : contentBase64,
 			mime_type: mimeType,
 			mtime,
+			...baseField(baseHash),
 		});
 		return resp.json as AttachmentResponse;
 	}
