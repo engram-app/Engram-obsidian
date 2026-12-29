@@ -18,6 +18,7 @@ type WiringSyncEngine = Pick<
 	| "flushStrandedNote"
 	| "isUnchangedSynced"
 	| "keepConflictCopy"
+	| "holdText"
 	| "setConfirmed"
 	| "settleRow"
 	| "settleOlderWork"
@@ -358,6 +359,10 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			return path
 				? syncEngine.keepConflictCopy(path, diskText, "disk edit overlaps the doc")
 				: false;
+		},
+		holdText: async (noteId, text) => {
+			const path = noteIdMap.pathForId(noteId);
+			if (path) await syncEngine.holdText(path, text);
 		},
 		onConfirmed: (noteId, confirmed) => syncEngine.setConfirmed(noteId, confirmed),
 		onLoaded: (noteId) => syncEngine.settleRow(noteId),

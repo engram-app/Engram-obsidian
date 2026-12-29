@@ -7,13 +7,22 @@
  * concurrent change, and where both sides moved paragraphs, Yjs mixes the two
  * into a text neither device had. So the note's state from just before the edit
  * is kept until the device has caught up, and each server change is checked: did
- * the two sides mix (`mixed`)? Then the local text gets a copy.
+ * the two sides mix (`mixed`)? Then the local text gets a copy. A property that both
+ * changed keeps one value, from either side: the copy has the other one (#909).
  *
  * That state is saved beside the doc (`save`), so an edit from an earlier session
  * is checked too: the doc has it, and its row may read as synced (#818).
  */
 import * as Y from "yjs";
-import { CONTENT_KEY, frontmatterOf, rawFrontmatterOf } from "./frontmatter-codec";
+import {
+	CONTENT_KEY,
+	FRONTMATTER_KEY,
+	RAW_FRONTMATTER_KEY,
+	type ShownProperty,
+	sameShown,
+	shownProperties,
+	showProperty,
+} from "./frontmatter-codec";
 import { keptBothSides } from "./lca-merge";
 import { toLf } from "./line-endings";
 import { type DeleteRanges, dsCovers } from "./yjs-covers";
@@ -29,13 +38,23 @@ interface EarlyEdit {
 	before: Uint8Array;
 	ours: Uint8Array[];
 	theirs: ServerUpdate[];
+	/** Made in an open editor: its body went into the doc as it was typed, beside
+	 *  the other device's, so only the properties are judged. */
+	propertiesOnly: boolean;
+	/** It needs a copy that is not written yet, with these values of the other
+	 *  device: a later update can hide them. */
+	lost?: Map<string, ShownProperty>;
 }
+
+/** More local updates than this are merged into one. An open editor makes one per
+ *  key, and Yjs takes quadratic time to merge many at once. */
+export const MAX_OURS = 100;
 
 /** The note as `updates` make it. What builds on changes that are not among them
  *  is left out: it was made knowing the other side, or its first part is still to
  *  come. */
-function docOf(updates: Uint8Array[]): Y.Doc {
-	const doc = new Y.Doc();
+function docOf(updates: Uint8Array[], gc = true): Y.Doc {
+	const doc = new Y.Doc({ gc });
 	for (const u of updates) Y.applyUpdate(doc, u);
 	doc.store.pendingStructs = null;
 	doc.store.pendingDs = null;
@@ -92,18 +111,71 @@ function keptOf(base: Y.Doc, mine: Y.Doc): string {
 	return toLf(text);
 }
 
-/** Does `now` have another value of a property, or of the unreadable block, than
- *  the two sides' changes make? The doc keeps one of two values, and the one it
- *  keeps can be a value that a side only put back. */
+/** Does the text of `now` show another value of a property than the two sides'
+ *  changes make? The doc keeps one of two values, and the one it keeps can be a
+ *  value that a side only put back, or one that the other side's delete hides. */
 function propertiesClash(base: Y.Doc, mine: Y.Doc, theirs: Y.Doc, now: Y.Doc): boolean {
-	const clash = (read: (doc: Y.Doc) => Record<string, string>) => {
-		const [b, m, t, n] = [read(base), read(mine), read(theirs), read(now)];
-		return Object.keys({ ...b, ...m, ...t, ...n }).some((k) => {
-			const both = m[k] !== b[k] && t[k] !== b[k] && m[k] !== t[k];
-			return both || n[k] !== (m[k] === b[k] ? t[k] : m[k]);
-		});
-	};
-	return clash((d) => frontmatterOf(d).values) || clash(rawFrontmatterOf);
+	const [b, m] = [shownProperties(base), shownProperties(mine)];
+	const [t, n] = [shownProperties(theirs), shownProperties(now)];
+	return [...new Set([b, m, t, n].flatMap((side) => [...side.keys()]))].some((k) => {
+		const [weDid, theyDid] = [m, t].map((side) => !sameShown(side.get(k), b.get(k)));
+		const both = weDid && theyDid && !sameShown(m.get(k), t.get(k));
+		return both || !sameShown(n.get(k), (weDid ? m : t).get(k));
+	});
+}
+
+/** The first value of each property in `sides` that none of `known` shows. */
+function lostValues(
+	sides: ReadonlyMap<string, ShownProperty>[],
+	known: ReadonlyMap<string, ShownProperty>[],
+): Map<string, ShownProperty> {
+	const lost = new Map<string, ShownProperty>();
+	for (const side of sides)
+		for (const [key, value] of side)
+			if (!lost.has(key) && known.every((shown) => !sameShown(shown.get(key), value)))
+				lost.set(key, value);
+	return lost;
+}
+
+/** The values the other device set while we set the same property, neither knowing
+ *  of the other. One that lost at once is deleted in every doc that has both, so
+ *  this reads what each property was ever set to. `all`: both sides, nothing
+ *  forgotten (no `gc`). Not a value that the other device itself replaced, or took
+ *  out again: `asSent` has what it did. */
+function setBesideOurs(
+	base: Y.Doc,
+	mine: Y.Doc,
+	all: Y.Doc,
+	asSent: Y.Doc,
+	ours: Uint8Array,
+): Map<string, ShownProperty> {
+	const known = Y.decodeStateVector(Y.encodeStateVector(base));
+	const { from } = Y.parseUpdateMeta(ours);
+	const isOurs = ({ id }: Y.Item) =>
+		id.clock >= (from.get(id.client) ?? Number.POSITIVE_INFINITY);
+	const [had, has] = [shownProperties(base), shownProperties(mine)];
+	const set = new Map<string, ShownProperty>();
+	for (const name of [FRONTMATTER_KEY, RAW_FRONTMATTER_KEY])
+		for (const [key, last] of all.getMap(name)._map) {
+			const items: Y.Item[] = [];
+			for (let i: Y.Item | null = last; i !== null; i = i.left) items.push(i);
+			const sent = asSent.getMap(name)._map.get(key);
+			// One that we took out has no item of ours.
+			const weChanged = items.some(isOurs) || (had.has(key) && !has.has(key));
+			if (!weChanged || (sent?.deleted && !isOurs(sent))) continue;
+			// An item starts from the one its author saw.
+			const seen = new Set(items.map(({ origin: o }) => o && `${o.client}:${o.clock}`));
+			for (const i of items) {
+				const { client, clock } = i.lastId;
+				if (isOurs(i) || clock < (known.get(client) ?? 0) || seen.has(`${client}:${clock}`))
+					continue;
+				if (!(i.content instanceof Y.ContentAny)) continue; // the server dropped it
+				const text: unknown = i.content.arr[i.content.arr.length - 1];
+				if (typeof text === "string")
+					set.set(key, { raw: name === RAW_FRONTMATTER_KEY, text });
+			}
+		}
+	return set;
 }
 
 /** What `doc` has that `before`, an older state of it, does not. Through a doc's
@@ -122,21 +194,29 @@ export class EarlyEdits {
 
 	/** `save`: keep a note's `before` across a restart; null forgets it. */
 	constructor(
-		private readonly save: (noteId: string, before: Uint8Array | null) => void = () => {},
+		private readonly save: (
+			noteId: string,
+			before: Uint8Array | null,
+			propertiesOnly: boolean,
+		) => void = () => {},
 	) {}
 
 	/** The doc was loaded from its store, with a `before` that was saved for it. */
-	resume(noteId: string, before: Uint8Array, doc: Y.Doc): void {
+	resume(noteId: string, before: Uint8Array, doc: Y.Doc, propertiesOnly = false): void {
 		if (this.edits.has(noteId)) return;
-		this.edits.set(noteId, { before, ours: madeSince(before, doc), theirs: [] });
+		const ours = madeSince(before, doc);
+		this.edits.set(noteId, { before, ours, theirs: [], propertiesOnly });
 	}
 
-	/** Call right before a file edit goes into `doc`. */
-	start(noteId: string, doc: Y.Doc): void {
-		if (this.edits.has(noteId)) return; // this one is checked together with the last
-		const before = Y.encodeStateAsUpdate(doc);
-		this.edits.set(noteId, { before, ours: [], theirs: [] });
-		this.save(noteId, before);
+	/** Call right before a file edit goes into `doc`, or an open editor's properties
+	 *  (`propertiesOnly`). */
+	start(noteId: string, doc: Y.Doc, propertiesOnly = false): void {
+		const last = this.edits.get(noteId);
+		// This one is checked together with the last.
+		if (last && (propertiesOnly || !last.propertiesOnly)) return;
+		const edit = last ?? { before: Y.encodeStateAsUpdate(doc), ours: [], theirs: [] };
+		this.edits.set(noteId, { ...edit, propertiesOnly });
+		this.save(noteId, edit.before, propertiesOnly);
 	}
 
 	has(noteId: string): boolean {
@@ -145,7 +225,10 @@ export class EarlyEdits {
 
 	/** A local update the doc just took. */
 	add(noteId: string, update: Uint8Array): void {
-		this.edits.get(noteId)?.ours.push(update);
+		const ours = this.edits.get(noteId)?.ours;
+		if (!ours) return;
+		ours.push(update);
+		if (ours.length >= MAX_OURS) ours.splice(0, ours.length, Y.mergeUpdates(ours));
 	}
 
 	/** An update of the server, right BEFORE the doc takes it. As it came: the doc's
@@ -170,8 +253,10 @@ export class EarlyEdits {
 		if (last) last.news = news;
 	}
 
-	/** Did the server's changes and the local ones mix in the doc? Returns a doc of
-	 *  the local side alone, whose text needs a copy; null when all is well.
+	/** Did the server's changes and the local ones mix in the doc? Returns a doc whose
+	 *  text needs a copy: the local side alone, with each value of the other side
+	 *  that the note does not show. Null when all is well. Once it returns a doc it
+	 *  does so until `drop`: the copy may fail, and the next update can hide the mix.
 	 *  Only what the two sides did beside each other is judged: what was made on
 	 *  top of both is not in either (`docOf`). */
 	mixed(noteId: string): Y.Doc | null {
@@ -192,29 +277,47 @@ export class EarlyEdits {
 			docOf([edit.before, ...edit.theirs.map((u) => u.raw)]),
 		];
 		const now = docOf([mine, theirs].map((d) => Y.encodeStateAsUpdate(d)));
-		if (
+		const bodiesMixed = () =>
 			(guessed && changedWhereWeDeleted(base, asSent, ours)) ||
-			// A value that lost to ours counts as deleted in `theirs`, and one that we
-			// replaced does in `asSent`: only what both show is their doing.
-			(propertiesClash(base, mine, theirs, now) &&
-				propertiesClash(base, mine, asSent, now)) ||
 			!keptBothSides(
 				bodyOf(base),
 				bodyOf(mine),
 				bodyOf(theirs),
 				bodyOf(now),
 				guessed ? keptOf(base, mine) : null,
-			)
-		)
+			);
+		// A value that lost to ours counts as deleted in `theirs`, and one that we
+		// replaced does in `asSent`: only what both show is their doing.
+		const clash =
+			propertiesClash(base, mine, theirs, now) && propertiesClash(base, mine, asSent, now);
+		const all = docOf([edit.before, ...edit.theirs.map((u) => u.raw), ours], false);
+		const lost = lostValues(
+			[
+				...(clash ? [theirs, asSent].map(shownProperties) : []),
+				// Those are no clash when the server's deletions look like ours.
+				setBesideOurs(base, mine, all, asSent, ours),
+				edit.lost ?? new Map(),
+			],
+			[base, mine, now, all].map(shownProperties),
+		);
+		if (edit.lost || clash || lost.size > 0 || (!edit.propertiesOnly && bodiesMixed())) {
+			edit.lost = lost;
+			// `mine` then has whatever lost: the note itself shows what won.
+			// Where it does not show ours, the copy is the only place left for it.
+			const [ourSide, inNote] = [shownProperties(mine), shownProperties(now)];
+			for (const [key, value] of lost)
+				if (!ourSide.has(key) || sameShown(inNote.get(key), ourSide.get(key)))
+					showProperty(mine, key, value);
 			return mine;
+		}
 		// More may come in another part: it is checked on top of this one.
 		Object.assign(edit, { before: known, theirs: [] });
-		this.save(noteId, known);
+		this.save(noteId, known, edit.propertiesOnly);
 		return null;
 	}
 
 	drop(noteId: string): void {
-		if (this.edits.delete(noteId)) this.save(noteId, null);
+		if (this.edits.delete(noteId)) this.save(noteId, null, false);
 	}
 
 	/** The docs are unloaded; what was saved stays. */
@@ -222,8 +325,8 @@ export class EarlyEdits {
 		this.edits.clear();
 	}
 
-	/** Forget the edits of every note but `waiting`. */
+	/** Forget the edits of every note but `waiting`, and those that need a copy. */
 	keepOnly(waiting: (noteId: string) => boolean): void {
-		for (const id of [...this.edits.keys()]) if (!waiting(id)) this.drop(id);
+		for (const [id, { lost }] of [...this.edits]) if (!lost && !waiting(id)) this.drop(id);
 	}
 }

@@ -55,6 +55,42 @@ export function rawFrontmatterOf(doc: Y.Doc): Record<string, string> {
 	return doc.getMap<string>(RAW_FRONTMATTER_KEY).toJSON();
 }
 
+/** One property as a reader sees it: its JSON value, or the line kept word for
+ *  word (`raw`), which hides a value. */
+export interface ShownProperty {
+	raw: boolean;
+	text: string;
+}
+
+export const sameShown = (a: ShownProperty | undefined, b: ShownProperty | undefined): boolean =>
+	a?.raw === b?.raw && (a?.text === b?.text || (!a?.raw && !isValueEdit(a!.text, b!.text)));
+
+/** The properties the note's text shows: those in the order (`emitFrontmatter`). */
+export function shownProperties(doc: Y.Doc): Map<string, ShownProperty> {
+	// From the maps: a plain object also has a `constructor`, which is no property.
+	const values = doc.getMap<string>(FRONTMATTER_KEY);
+	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
+	const shown = new Map<string, ShownProperty>();
+	for (const key of uniqueKeyOrder(doc.getArray<string>(ORDER_KEY).toArray())) {
+		const raw = raws.get(key);
+		const text = raw ?? values.get(key);
+		if (text !== undefined) shown.set(key, { raw: raw !== undefined, text });
+	}
+	return shown;
+}
+
+/** Make the note's text show `property`. */
+export function showProperty(doc: Y.Doc, key: string, { raw, text }: ShownProperty): void {
+	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
+	const order = doc.getArray<string>(ORDER_KEY);
+	if (raw) raws.set(key, text);
+	else {
+		raws.delete(key);
+		doc.getMap<string>(FRONTMATTER_KEY).set(key, text);
+	}
+	if (!order.toArray().includes(key)) order.push([key]);
+}
+
 const FENCE = "---";
 // Matches a closing fence line: --- with optional trailing spaces/tabs + optional CR.
 const CLOSE_MID = /\n---[ \t]*\r?\n/;
@@ -372,6 +408,19 @@ export function projectNote(
 	return withFrontmatter(block === "" ? null : block, body);
 }
 
+/** A note doc as its file's text. LF even while the doc still holds CRs the room
+ *  has not healed yet (line-endings.ts): every merge guard and disk flush reads
+ *  this. */
+export function projectNoteDoc(doc: Y.Doc): string {
+	const { order, values } = frontmatterOf(doc);
+	return projectNote(
+		order,
+		values,
+		toLf(doc.getText(CONTENT_KEY).toJSON()),
+		rawFrontmatterOf(doc),
+	);
+}
+
 /** `body` under a properties block as `splitFrontmatter` gives it. */
 export function withFrontmatter(fmBlock: string | null, body: string): string {
 	return fmBlock === null ? body : `${FENCE}\n${fmBlock}${FENCE}\n${body}`;
@@ -460,10 +509,10 @@ export function fenceGap(block: string, body: string): string {
  *  built from the doc's projection then never rewrites YAML the user wrote
  *  (comments, flow lists, spacing) that the doc only re-serialised.
  *
- *  When they differ, `next` still keeps disk's lines of each property that
- *  matches by number: for a note an older plugin synced, the file has the only
- *  copy of what was typed (`01234` for the doc's 1234). `edited`: the keys whose
- *  number another device typed, never kept from disk. */
+ *  When they differ, `next` still keeps disk's lines of each property that did
+ *  not change (#921). For a number in a note that an older plugin synced, the
+ *  file has the only copy of what was typed (`01234` for the doc's 1234).
+ *  `edited`: the keys whose number another device typed, never kept from disk. */
 export function keepDiskFrontmatter(
 	rawNext: string,
 	rawDisk: string,
@@ -477,29 +526,30 @@ export function keepDiskFrontmatter(
 	const n = splitFrontmatter(next);
 	const d = splitFrontmatter(disk);
 	if (!sameFrontmatterMeaning(n.fmBlock, d.fmBlock, edited))
-		return withFrontmatter(keepTypedNumbers(n.fmBlock, d.fmBlock, edited), n.body);
+		return withFrontmatter(keepUntouchedLines(n.fmBlock, d.fmBlock, edited), n.body);
 	const block = disk.slice(0, disk.length - d.body.length);
 	return block + fenceGap(block, n.body) + n.body;
 }
 
-/** `next` with `disk`'s own lines for each property that only matches by number
+/** `next` with `disk`'s own lines for each property whose value is the same
  *  (see `keepDiskFrontmatter`). `next` itself when there is none, or when those
  *  lines do not stand on their own (a flow block, an anchor). */
-function keepTypedNumbers(
+function keepUntouchedLines(
 	next: string | null,
 	disk: string | null,
 	edited?: ReadonlySet<string>,
 ): string | null {
 	if (next === null || disk === null) return next;
 	const [pn, pd] = [parseFrontmatterBlock(next), parseFrontmatterBlock(disk)];
-	if (pn.kind !== "ok" || pd.kind !== "ok" || Object.keys(pd.byValue).length === 0) return next;
+	if (pn.kind !== "ok" || pd.kind !== "ok") return next;
 	const lines = propertyLines(disk);
 	const kept: Record<string, string> = {};
 	for (const key of pn.order) {
 		const typed = pd.order.find((k) => k === key || pd.spellings[k] === key);
 		const own = typed === undefined ? undefined : lines[typed];
-		if (typed === undefined || own === undefined || edited?.has(key)) continue;
-		if (pn.values[key] !== pd.values[typed] && sameValue(pn, key, pd, typed)) kept[key] = own;
+		if (typed === undefined || own === undefined) continue;
+		const same = pn.values[key] === pd.values[typed];
+		if (same || (!edited?.has(key) && sameValue(pn, key, pd, typed))) kept[key] = own;
 	}
 	if (Object.keys(kept).length === 0) return next;
 	const block = emitFrontmatter(pn.order, pn.values, kept);
