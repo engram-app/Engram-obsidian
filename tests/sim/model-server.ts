@@ -138,7 +138,8 @@ export class ModelServer {
 	manifestFolders: boolean;
 	/** The real backend's REST write: identity is the PATH. A write to a path
 	 *  with no row creates one (a fork if the note moved), and one carrying a
-	 *  `base_hash` for a path with no row is a 409 `stale_base`. Off = the
+	 *  `base_hash` for a path with no row, or one that is not the row's present
+	 *  text, is a 409 `stale_base`. Off = the
 	 *  legacy id-first lookup the older tests rely on. */
 	strictRestPath: boolean;
 	/** Where a folder op's attachment legs (delete(old) + upsert(new)) go on
@@ -964,6 +965,20 @@ export class ModelServer {
 						reason: "stale_base",
 						server_note: known ? this.noteDetailJson(known) : null,
 					},
+					text: "stale_base",
+				};
+			}
+			// A base that is not the note's present text (`check_base_hash`): 409
+			// with the note as served, unless it holds the sent text already.
+			if (
+				at &&
+				body.base_hash !== undefined &&
+				body.base_hash !== this.head(at) &&
+				this.text(at) !== content
+			) {
+				return {
+					status: 409,
+					json: { conflict: true, server_note: this.noteDetailJson(at) },
 					text: "stale_base",
 				};
 			}

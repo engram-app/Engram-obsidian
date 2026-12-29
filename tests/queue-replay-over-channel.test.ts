@@ -11,7 +11,8 @@ import { TFile } from "obsidian";
 import type { EngramApi } from "../src/api";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { NotesCapGate } from "../src/crdt-op-dispatch";
-import { CRDT_HEAD_CREATED, MAX_CRDT_NOTE_BYTES, SyncEngine } from "../src/sync";
+import { RETRY_CAP } from "../src/issue-store";
+import { CRDT_HEAD_CREATED, fnv1a, MAX_CRDT_NOTE_BYTES, SyncEngine } from "../src/sync";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
 
@@ -26,15 +27,21 @@ interface SetupOpts {
 	gate?: boolean;
 }
 
+/** What the server and the file last had in common, for `synced`. */
+const SYNCED = "synced text\n";
+
 function setup(opts: SetupOpts = {}) {
 	const paths = opts.paths ?? ["Notes/a.md"];
 	const path = paths[0]!;
 	const files = new Map(paths.map((p) => [p, new TFile(p, 1000)]));
 	const file = files.get(path)!;
 	const state = { live: opts.live ?? true, body: opts.body ?? "edited offline" };
-	const pushNote = mock(async () => ({
-		note: { id: "n1", path, version: 2, content_hash: "h" },
-	}));
+	const pushNote = mock(
+		async (..._args: unknown[]): Promise<any> => ({
+			note: { id: "n1", path, version: 2, content_hash: "h" },
+		}),
+	);
+	const getNote = mock(async () => ({ content: SYNCED, content_hash: "asked", version: 1 }));
 	const applyLocalEdit = mock(async (_id: string, content: string) => content as string | null);
 	// The server refuses the create; the op queue then owns the retry.
 	const create = mock(async () => {
@@ -59,6 +66,10 @@ function setup(opts: SetupOpts = {}) {
 				return made;
 			}),
 			createFolder: mock(async () => undefined),
+			process: mock(async (_f: TFile, change: (now: string) => string) => {
+				state.body = change(state.body);
+				return state.body;
+			}),
 		},
 		fileManager: { trashFile: mock(async (f: TFile) => void files.delete(f.path)) },
 		workspace: { getActiveViewOfType: () => null },
@@ -68,6 +79,7 @@ function setup(opts: SetupOpts = {}) {
 		app,
 		{
 			pushNote,
+			getNote,
 			health: mock().mockResolvedValue(true),
 			ping: mock().mockResolvedValue({ ok: true }),
 			getRateLimit: mock().mockResolvedValue(0),
@@ -115,6 +127,8 @@ function setup(opts: SetupOpts = {}) {
 		liveSave,
 		flushes,
 		pushNote,
+		getNote,
+		file,
 		applyLocalEdit,
 		create,
 		pending,
@@ -178,10 +192,180 @@ describe("a queued note edit", () => {
 
 	test("a note too big for the channel still goes over HTTP", async () => {
 		const h = setup({ body: "x".repeat(MAX_CRDT_NOTE_BYTES + 1) });
+		synced(h, "h1");
 		await h.queue();
 		await h.engine.flushQueue();
 		expect(h.pushNote).toHaveBeenCalledTimes(1);
 		expect(h.engine.queue.size).toBe(0);
+	});
+});
+
+/** The note's row as a sync of `SYNCED` leaves it. */
+function synced(h: ReturnType<typeof setup>, serverHash?: string): void {
+	(h.engine as any).stampSyncedRow(h.path, {
+		hash: fnv1a(SYNCED),
+		version: 1,
+		serverHash,
+		crdtHead: CRDT_HEAD_CREATED,
+	});
+}
+
+const HUGE = `${"x".repeat(MAX_CRDT_NOTE_BYTES)}\nmine\n`;
+const refusal = (status: number) => Object.assign(new Error(`status ${status}`), { status });
+const conflict = (content: string, content_hash: string) => ({
+	conflict: true,
+	server_note: { content, content_hash, version: 9 },
+});
+
+// The server refuses a save made from another text than the one it holds (409).
+describe("a save over HTTP of a note the server holds (#955)", () => {
+	const bases = (h: ReturnType<typeof setup>) => h.pushNote.mock.calls.map((c) => c[5]);
+
+	test("refused, but the server's text is the last synced one: sent once more on its hash", async () => {
+		const h = setup({ body: HUGE });
+		synced(h, "old");
+		h.pushNote.mockImplementationOnce(async () => conflict(SYNCED, "now"));
+		expect(await h.liveSave()).toBe(true);
+		expect(bases(h)).toEqual(["old", "now"]);
+		expect(h.copies).toEqual([]);
+		expect(h.engine.queue.size).toBe(0);
+	});
+
+	test("refused for text this device never saw: both texts are kept, nothing is sent over it", async () => {
+		const h = setup({ body: HUGE });
+		synced(h, "old");
+		h.pushNote.mockImplementationOnce(async () => conflict("another device's text\n", "now"));
+		await h.liveSave();
+		expect(bases(h)).toEqual(["old"]);
+		expect(h.copies).toEqual([HUGE]);
+		expect(h.state.body).toBe("another device's text\n");
+		// The file is at the server's text: no other upload.
+		await h.liveSave();
+		expect(h.pushNote).toHaveBeenCalledTimes(1);
+	});
+
+	test("the edits do not meet: merged, sent once more, no copy", async () => {
+		const h = setup({ body: `${HUGE}a\nb\nc\nd\nmy end\n` });
+		(h.engine as any).baseStore = {
+			get: () => ({ content: `${HUGE}a\nb\nc\nd\n` }),
+			set: () => undefined,
+		};
+		synced(h, "old");
+		(h.engine as any).patchSyncedRow(h.path, { hash: fnv1a(`${HUGE}a\nb\nc\nd\n`) });
+		h.pushNote.mockImplementationOnce(async () =>
+			conflict(`their top\n${HUGE}a\nb\nc\nd\n`, "now"),
+		);
+		expect(await h.liveSave()).toBe(true);
+		expect(bases(h)).toEqual(["old", "now"]);
+		const merged = `their top\n${HUGE}a\nb\nc\nd\nmy end\n`;
+		expect(h.pushNote.mock.calls[1]?.[1] === merged).toBe(true);
+		expect(h.state.body === merged).toBe(true);
+		expect(h.copies).toEqual([]);
+	});
+
+	test("no base known: the server's text is asked for, never written over blind", async () => {
+		const h = setup({ body: HUGE });
+		synced(h);
+		expect(await h.liveSave()).toBe(true);
+		expect(h.getNote).toHaveBeenCalledTimes(1);
+		expect(bases(h)).toEqual(["asked"]);
+	});
+
+	test("refused every time: two requests a try, then it is parked and shown", async () => {
+		const h = setup({ body: HUGE });
+		synced(h, "old");
+		h.pushNote.mockImplementation(async () => conflict(SYNCED, "never right"));
+		expect(await h.liveSave()).toBe(false);
+		expect(h.pushNote).toHaveBeenCalledTimes(2);
+		expect(h.engine.queue.size).toBe(1);
+		for (let i = 0; i < 20; i++) {
+			h.time.advance(3_600_000);
+			await h.engine.flushQueue();
+		}
+		expect(h.pushNote.mock.calls.length).toBeLessThanOrEqual(2 * RETRY_CAP);
+		expect(h.engine.issues.get(h.path)).toBeDefined();
+	});
+
+	test("a queued one that is refused stays queued", async () => {
+		const h = setup({ body: HUGE });
+		synced(h, "old");
+		h.pushNote.mockImplementation(async () => conflict(SYNCED, "never right"));
+		await h.queue();
+		await h.engine.flushQueue();
+		expect(h.engine.queue.size).toBe(1);
+	});
+
+	test("so does one of a note the server is not known to hold", async () => {
+		const h = setup({ body: HUGE, known: false });
+		h.pushNote.mockImplementation(async () => conflict("theirs\n", "x"));
+		await h.queue();
+		await h.engine.flushQueue();
+		expect(h.engine.queue.size).toBe(1);
+	});
+
+	test("too large for the server: shown, and not sent again until it changes", async () => {
+		const h = setup({ body: HUGE });
+		synced(h, "old");
+		h.pushNote.mockImplementation(async () => {
+			throw refusal(413);
+		});
+		expect(await h.liveSave()).toBe(false);
+		expect(h.engine.issues.get(h.path)?.category).toBe("too_large");
+		expect(h.engine.queue.size).toBe(0);
+		await h.liveSave();
+		await h.queue();
+		await h.flushes(3);
+		expect(h.pushNote).toHaveBeenCalledTimes(1);
+		h.file.stat.mtime += 5000;
+		h.file.stat.size += 1;
+		await h.liveSave();
+		expect(h.pushNote).toHaveBeenCalledTimes(2);
+	});
+
+	test("the reply is lost: a restart still knows the doc may be older than the file", async () => {
+		const h = setup({ body: HUGE });
+		synced(h, "old");
+		h.pushNote.mockImplementationOnce(async () => {
+			throw new Error("net::ERR_FAILED");
+		});
+		expect(await h.liveSave()).toBe(false);
+		expect(h.engine.queue.size).toBe(1);
+
+		const next = setup({ body: "small again\n" });
+		next.engine.importSyncState(JSON.parse(JSON.stringify(h.engine.exportSyncState())));
+		expect(await next.liveSave()).toBe(true);
+		// Not into the older doc: whole, over HTTP.
+		expect(next.applyLocalEdit).not.toHaveBeenCalled();
+		expect(bases(next)).toEqual(["old"]);
+	});
+
+	test("an open editor whose doc lacks the text: queued, never sent beside its frames", async () => {
+		const h = setup({ body: HUGE });
+		synced(h, "old");
+		(h.engine as any).isLiveBound = () => true;
+		(h.engine as any).crdt.holdsEditorSave = () => false;
+		expect(await h.liveSave()).toBe(false);
+		expect(h.pushNote).not.toHaveBeenCalled();
+		expect(h.engine.queue.size).toBe(1);
+	});
+
+	test("an open editor whose doc has the text: its frames carry it, the queued one is done", async () => {
+		const h = setup({ body: HUGE });
+		synced(h, "old");
+		(h.engine as any).isLiveBound = () => true;
+		(h.engine as any).crdt.holdsEditorSave = () => true;
+		await h.queue();
+		await h.engine.flushQueue();
+		expect(h.pushNote).not.toHaveBeenCalled();
+		expect(h.engine.queue.size).toBe(0);
+	});
+
+	test("under the limit, a doc that takes nothing yet still waits: no HTTP", async () => {
+		const h = setup();
+		synced(h, "old");
+		h.applyLocalEdit.mockImplementation(async () => null);
+		expect(await h.liveSave()).toBe(true);
+		expect(h.pushNote).not.toHaveBeenCalled();
 	});
 });
 

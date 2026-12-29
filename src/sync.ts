@@ -220,6 +220,7 @@ import type {
 	ManifestEntry,
 	ManifestResponse,
 	NoteChange,
+	NoteResponse,
 	NoteStreamEvent,
 	ParseReason,
 	QueueEntry,
@@ -232,6 +233,7 @@ import type {
 	SyncPlan,
 	SyncProgress,
 	SyncStatus,
+	VersionConflictResponse,
 } from "./types";
 import { isUpgradeRequired } from "./upgrade-required";
 import {
@@ -4267,6 +4269,12 @@ export class SyncEngine {
 			this.isUnsyncedNewFile(normalized)
 		)
 			return null;
+		if (loadId && file instanceof TFile && onDisk !== null) {
+			// The first load is the server's full state.
+			if (loadedId !== undefined && this.isDocBehind(loadId))
+				this.patchSyncedRow(this.rowPathOf(file, loadId), { docBehind: undefined });
+			else if (await this.flushBehindSave(file, loadId, onDisk)) return onDisk;
+		}
 		// Disk still at the baseline is a merge base, even with none recorded
 		// yet (the first launch after upgrade): if this write then fails, the
 		// next disk edit still merges from it instead of reverting the doc.
@@ -4992,6 +5000,10 @@ export class SyncEngine {
 		const path = this.noteIdMap?.pathForId(noteId);
 		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
 		if (!file || !this.crdt) return null;
+		if (this.isDocBehind(noteId)) {
+			this.catchDocUp(noteId); // the editor asks again
+			return false;
+		}
 		// Asked before a save of the editor can record a text the doc lacks.
 		const read = this.app.vault.cachedRead(file);
 		let recorded = this.syncState.get(this.rowPathOf(file, noteId))?.hash;
@@ -5443,6 +5455,264 @@ export class SyncEngine {
 		}
 	}
 
+	// --- Saves over REST of a note the server holds (#955) ---------------------
+	// Past MAX_CRDT_NOTE_BYTES the socket refuses a note's frames, so its text
+	// goes up whole. The note's own Y.Doc does not take that text in: the server
+	// turns the save into ops and sends them to every device, this one too.
+	// Until they are here the doc is OLDER than the file (`docBehind`).
+
+	/** Texts on their way up, by note id. */
+	private readonly restSaves = this.track(["vault", "destroy"], new Map<string, string>());
+	/** Merges of the server's full state that run, by note id, each with the row
+	 *  hash of when that state was read. */
+	private readonly bringing = this.track(["vault", "destroy"], new Map<string, number>());
+	/** When a note's doc was last fetched to catch up, on the engine's clock. */
+	private readonly catchUps = this.track(["vault", "destroy"], new Map<string, number>());
+
+	private isDocBehind(noteId: string | null | undefined): boolean {
+		const at = noteId ? this.rowPathOfId(noteId) : null;
+		return at !== null && this.syncState.get(normalizePath(at))?.docBehind === true;
+	}
+
+	/** Must this text of a note the server holds go over REST? Past the limit, and
+	 *  also under it while the doc is behind: a small text folded into the older
+	 *  doc would leave the large one on the server. */
+	private savesOverRest(noteId: string, text: string): boolean {
+		return exceedsCrdtNoteLimit(text, MAX_CRDT_NOTE_BYTES) || this.isDocBehind(noteId);
+	}
+
+	/** The text the file and the server last had in common; null when not known. */
+	private async lastSyncedText(at: string, noteId: string): Promise<string | null> {
+		const saved = this.baseStore?.get(at)?.content;
+		if (saved !== undefined && fnv1a(saved) === this.syncState.get(at)?.hash) return saved;
+		if (this.isDocBehind(noteId)) return null;
+		return (await this.crdt?.mergeBaseOf?.(noteId)) ?? null;
+	}
+
+	/** POST the whole text of a note the server holds, with the server text it was
+	 *  made from as its base. The server refuses (409) when its text is another
+	 *  one, and then:
+	 *  - it is the text this device last synced (edits over the socket do not tell
+	 *    us its new hash): sent once more, with that hash;
+	 *  - it is text this device has not seen. A save without a base would delete
+	 *    it, so both are kept: merged and sent once more, or the file's text goes
+	 *    to a conflict copy, a note of its own, and the file gets the server's.
+	 *  Never a third request. Returns what was saved, or null when a copy holds
+	 *  it. Throws when nothing was, for the push's own retry and report. */
+	private async saveOverRest(
+		file: TFile,
+		noteId: string,
+		path: string,
+		content: string,
+		mtime: number,
+	): Promise<{ resp: NoteResponse; text: string } | null> {
+		const at = normalizePath(path);
+		const switched = this.vaultFence();
+		const conflict = () =>
+			Object.assign(new Error("The server's text of this note changed during the save"), {
+				status: 409,
+			});
+		let text = content;
+		let base = this.syncState.get(at)?.serverHash;
+		for (const last of [false, true]) {
+			let held: { content?: string; content_hash?: string } | null;
+			if (base === undefined && !last) {
+				// Asked, not guessed: without a base the save could delete an edit.
+				held = await this.api.getNote(path);
+			} else {
+				const resp = await this.postFrom(noteId, at, text, mtime, base, file);
+				if (!("conflict" in resp)) return { resp, text };
+				held = resp.server_note ?? null;
+			}
+			if (switched() || last || held?.content_hash === undefined) throw conflict();
+			const theirs = held.content ?? "";
+			base = held.content_hash;
+			const known = await this.lastSyncedText(at, noteId);
+			if (
+				sameNoteText(theirs, text) ||
+				fnv1a(theirs) === this.syncState.get(at)?.hash ||
+				(known !== null && sameNoteText(known, theirs))
+			)
+				continue;
+			const merged =
+				known === null || this.isCanvasPath(at)
+					? null
+					: mergeSure(toLf(known), toLf(text), toLf(theirs));
+			let copy: string | null = null;
+			if (merged === null) {
+				try {
+					copy = await this.keepHeldText(at, text);
+				} catch (e) {
+					this.reportCopyFailed(at, e);
+					throw e;
+				}
+			}
+			// Saved again meanwhile: the next push looks at the newer text.
+			if (switched() || !(await this.replaceIfStill(file, text, merged ?? theirs)))
+				throw conflict();
+			this.patchSyncedRow(at, { hash: fnv1a(theirs), serverHash: base, docBehind: true });
+			this.baseStore?.set(at, theirs, this.syncState.get(at)?.version ?? 0);
+			if (copy !== null) {
+				this.tellConflictCopy(at, copy);
+				return null;
+			}
+			text = merged ?? text;
+		}
+		throw conflict();
+	}
+
+	/** One such POST. The doc counts as behind from before it leaves: the server's
+	 *  update can arrive ahead of the reply, or after a reply that was lost. */
+	private async postFrom(
+		noteId: string,
+		at: string,
+		text: string,
+		mtime: number,
+		base: string | undefined,
+		file: TFile,
+	): Promise<NoteResponse | VersionConflictResponse> {
+		const before = this.syncState.get(at)?.docBehind;
+		const refused = () => this.patchSyncedRow(at, { docBehind: before });
+		this.restSaves.set(noteId, text);
+		this.patchSyncedRow(at, { docBehind: true });
+		try {
+			const { ctime } = fileTimes(file);
+			const resp = await this.api.pushNote(
+				at,
+				text,
+				mtime,
+				undefined,
+				undefined,
+				base,
+				ctime,
+			);
+			if ("conflict" in resp) {
+				this.restSaves.delete(noteId);
+				refused();
+			}
+			return resp;
+		} catch (e) {
+			this.restSaves.delete(noteId);
+			// An answer: not saved. None, or a crash: it may have been.
+			const { status } = categorizeError(e);
+			if (status !== undefined && status < 500) refused();
+			throw e;
+		}
+	}
+
+	/** Record such a save. Merged into the row, which keeps its head and seq: the
+	 *  note is the same one. */
+	private recordRestSave(at: string, noteId: string, text: string, resp: NoteResponse): void {
+		const { version, content_hash: serverHash } = resp.note;
+		// The server's update came first (`flushBehindSave`), and the row may be
+		// past this text already.
+		const hash = this.isDocBehind(noteId) ? { hash: fnv1a(text) } : {};
+		this.patchSyncedRow(at, { ...hash, version, serverHash });
+		if (this.syncState.get(at)?.hash === fnv1a(text))
+			this.baseStore?.set(at, text, version ?? 0);
+		this.restSaves.delete(noteId);
+	}
+
+	/** The doc wants its text on disk. While it is behind a save that must not
+	 *  happen: it may hold text from before the save, or that with another
+	 *  device's edit in it. True: leave the file as it is.
+	 *  When the doc turns out to hold the saved text, it is behind no more: that
+	 *  text is what the file's next edit is made from. */
+	private async flushBehindSave(file: TFile, noteId: string, disk: string): Promise<boolean> {
+		const at = this.rowPathOf(file, noteId);
+		const row = this.syncState.get(at);
+		if (!row?.docBehind) return false;
+		const sent = this.restSaves.get(noteId);
+		const known = sent ?? (await this.lastSyncedText(at, noteId));
+		if (sent === undefined && this.bringing.get(noteId) === row.hash) {
+			// Merged with all the server has: any other text in it is an edit.
+			this.patchSyncedRow(at, { docBehind: undefined });
+			if (known !== null) this.crdt?.setMergeBase?.(noteId, known);
+			return false;
+		}
+		const doc = await this.currentDocText(normalizePath(file.path));
+		const holds =
+			doc !== null && (known === null ? fnv1a(doc) === row.hash : sameNoteText(doc, known));
+		if (!holds) {
+			this.catchDocUp(noteId);
+			return true;
+		}
+		this.patchSyncedRow(at, { docBehind: undefined });
+		this.recordCrdtBaseline(at, known ?? doc);
+		if (disk === (known ?? doc)) return false;
+		// Typed on since: that is the next push, never a drift to put in a copy.
+		this.handleModify(file);
+		return true;
+	}
+
+	/** Merge the server's full present state into the note's doc, as `bring` does.
+	 *  Read since the last save, it ends `docBehind`, whatever else it brings. */
+	private async bringingAll<T>(noteId: string, bring: () => Promise<T>): Promise<T> {
+		const at = this.rowPathOfId(noteId);
+		const row = at === null ? undefined : this.syncState.get(normalizePath(at));
+		if (!row?.docBehind || this.restSaves.has(noteId)) return bring();
+		this.bringing.set(noteId, row.hash);
+		try {
+			const out = await bring();
+			// No write was due, so nothing has asked yet.
+			const path = this.noteIdMap?.pathForId(noteId);
+			if (path && this.crdt && this.isDocBehind(noteId))
+				await this.flushFromCrdt(
+					path,
+					await this.crdt.projectedText(noteId),
+					undefined,
+					noteId,
+				);
+			return out;
+		} finally {
+			this.bringing.delete(noteId);
+		}
+	}
+
+	/** Fetch the server's state for a doc that is behind. One at a time, and not
+	 *  more often than the heal cooldown: it is as large as the note. */
+	private catchDocUp(noteId: string): void {
+		const last = this.catchUps.get(noteId);
+		const now = this.time.now();
+		if (this.restSaves.has(noteId) || this.bringing.has(noteId)) return;
+		if (last !== undefined && now - last < this.healCooldownMs) return;
+		const path = this.noteIdMap?.pathForId(noteId);
+		if (!path || !(this.crdtLive?.() ?? true)) return;
+		this.catchUps.set(noteId, now);
+		const switched = this.vaultFence();
+		void this.serial
+			.run(noteId, () =>
+				this.bringingAll(noteId, async () => {
+					const state = await this.readServerDocState(noteId, path);
+					if (switched()) return true;
+					return (
+						state !== null &&
+						(await this.crdt?.applyRemoteUpdate(
+							noteId,
+							fromB64(state.b64),
+							state.gen,
+						)) === true
+					);
+				}),
+			)
+			.catch((e: unknown) => {
+				rlog().warn("crdt", `catch-up after a save failed: ${errMsg(e, path)}`);
+				return false;
+			})
+			.then((done) => {
+				if (!done && !switched()) this.socketConverge(path, noteId, "doc_state_failed");
+			});
+	}
+
+	private tellConflictCopy(path: string, copy: string): void {
+		new Notice(
+			t("Engram: sync conflict on {path} — your local edit was saved as {copy}", {
+				path,
+				copy,
+			}),
+		);
+	}
+
 	/** Fold a disk edit into the note's doc and record what the doc took as the
 	 *  baseline and merge base. Every disk ingest of a server-known note goes
 	 *  through here: a fold that records nothing leaves the merge base behind the
@@ -5464,7 +5734,8 @@ export class SyncEngine {
 		 *  stays cleared until a push or a write proves the text synced. */
 		keepCleared = false,
 	): Promise<string | null> {
-		if (!this.crdt) return null;
+		// Into a doc behind a save, the edit would bring the saved text a second time.
+		if (!this.crdt || this.isDocBehind(noteId)) return null;
 		// Whose text this is was decided before the read, and names can have been
 		// traded since (#908).
 		if (this.isOthersFile(file, noteId)) throw new Error(OTHERS_FILE);
@@ -5534,6 +5805,8 @@ export class SyncEngine {
 		// Two unsettled texts: only `settleUndecided` decides between them, and the
 		// write behind this merge goes through it.
 		if (this.isLoadUndecided(noteId)) return true;
+		// So does `flushBehindSave`, for a doc behind a save.
+		if (this.isDocBehind(noteId)) return true;
 		const file = this.app.vault.getAbstractFileByPath(normalizePath(path));
 		if (!(file instanceof TFile)) return true;
 		if (this.ignoredFiles.has(normalizePath(path))) return true; // `tryCrdtWrite` leaves it
@@ -9218,26 +9491,28 @@ export class SyncEngine {
 				// then record a note as converged that holds none of the server's
 				// state — after which every catch-up compares equal hashes and
 				// skips it, permanently. Fall back to the room.
-				const state = await this.readServerDocState(noteId, change.path);
-				if (state === null) throw new Error("crdt_doc_state unavailable");
-				const update = fromB64(state.b64);
-				// The acked mark is a claim about what the server HOLDS, and a
-				// server can lose it (a restore, a doc reset, a relink). The read
-				// returns the server's full state, so check the claim before
-				// trusting it; if the server no longer covers it, re-send.
-				if (this.crdt.ackedCoveredBy?.(noteId, update) === false) {
-					rlog().anomaly("crdt", "acked_state_missing_on_server");
-					this.crdt.clearDelivered?.(noteId);
-					if (!(await this.deliverQueuedOpsRoomFree({ path: normalized, noteId }))) {
-						throw new Error(
-							"the server lost acked state and the room-free re-send failed",
-						);
+				await this.bringingAll(noteId, async () => {
+					const state = await this.readServerDocState(noteId, change.path);
+					if (state === null || !this.crdt) throw new Error("crdt_doc_state unavailable");
+					const update = fromB64(state.b64);
+					// The acked mark is a claim about what the server HOLDS, and a
+					// server can lose it (a restore, a doc reset, a relink). The read
+					// returns the server's full state, so check the claim before
+					// trusting it; if the server no longer covers it, re-send.
+					if (this.crdt.ackedCoveredBy?.(noteId, update) === false) {
+						rlog().anomaly("crdt", "acked_state_missing_on_server");
+						this.crdt.clearDelivered?.(noteId);
+						if (!(await this.deliverQueuedOpsRoomFree({ path: normalized, noteId }))) {
+							throw new Error(
+								"the server lost acked state and the room-free re-send failed",
+							);
+						}
 					}
-				}
-				if (!(await this.crdt.applyRemoteUpdate(noteId, update, state.gen))) {
-					throw new Error("the registry refused the crdt_doc_state update");
-				}
-				await this.writeIfDiskBehind(noteId, normalized);
+					if (!(await this.crdt.applyRemoteUpdate(noteId, update, state.gen))) {
+						throw new Error("the registry refused the crdt_doc_state update");
+					}
+					await this.writeIfDiskBehind(noteId, normalized);
+				});
 				// `onSynced` fires ONLY from NoteProvider.handleFrame on an
 				// inbound syncStep2 — an applyRemoteUpdate does not fire it. So
 				// the staged episode has to be driven to commit explicitly, or
@@ -12559,9 +12834,9 @@ export class SyncEngine {
 				//
 				// Costs one extra cachedRead, and only on the non-echo path — every
 				// echo already returned above without taking a slot.
-				const content = await this.app.vault.cachedRead(file);
+				let content = await this.app.vault.cachedRead(file);
 				if (this.holdsBeside(file)) return false;
-				const hash = fnv1a(content);
+				let hash = fnv1a(content);
 
 				// note_id-keyed CRDT rework (Task 5): resolve (or mint) this note's
 				// stable id BEFORE routing, so both the CRDT path (Task 6) and the
@@ -12698,28 +12973,45 @@ export class SyncEngine {
 				// A fresh mint therefore falls through to the genesis crdt_create
 				// branch, which ADOPTS the server's authoritative id for a path it
 				// already owns and re-keys the map — the recovery that already exists.
-				if (this.crdt && noteId && !mintedNow && this.hasServerNote(noteId)) {
+				const serverId = !mintedNow && this.hasServerNote(noteId) ? noteId : null;
+				// An open editor's doc has the text already, and its frames carry it:
+				// a whole-body save beside them would put it in twice.
+				const inEditor = serverId !== null && this.isLiveBound(normalizePath(file.path));
+				const editorHasIt =
+					inEditor &&
+					exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES) &&
+					this.crdt?.holdsEditorSave?.(serverId, content) === true;
+				let overRest =
+					serverId !== null && !editorHasIt && this.savesOverRest(serverId, content);
+				if (this.crdt && noteId && serverId && !overRest) {
 					// In the note's lane, so this fold never interleaves with a
 					// fan-out's capture and flush for the same note.
-					const consumed = await this.serial.run(noteId, () =>
-						routeModify(
-							{
-								crdtEligible: this.isCrdtEligible(file),
-								noteId,
-								// A LIVE read, not the frozen `content` above: routeModify
-								// forwards this as the manager's stale-snapshot reread, and a
-								// frozen closure would defeat that guard (e2e test_83).
-								readContent: () => this.readWithBaseline(file, noteId),
-							},
-							{
-								applyLocalEdit: (id, content, _hasLca, reread) =>
-									this.foldDiskEdit(file, id, content, reread),
-							},
-							MAX_CRDT_NOTE_BYTES,
-						),
-					);
+					const id = noteId;
+					const consumed = editorHasIt
+						? content
+						: await this.serial.run(id, () =>
+								routeModify(
+									{
+										crdtEligible: this.isCrdtEligible(file),
+										noteId: id,
+										// A LIVE read, not the frozen `content` above: routeModify
+										// forwards this as the manager's stale-snapshot reread, and a
+										// frozen closure would defeat that guard (e2e test_83).
+										readContent: () => this.readWithBaseline(file, id),
+									},
+									{
+										applyLocalEdit: (id, content, _hasLca, reread) =>
+											this.foldDiskEdit(file, id, content, reread),
+									},
+									MAX_CRDT_NOTE_BYTES,
+								),
+							);
 					// The baseline below belongs to the vault this push started in.
 					if (switched()) return false;
+					if (editorHasIt)
+						this.recordCrdtBaseline(this.rowPathOf(file, noteId), content, {
+							mergeBase: "if-doc-holds",
+						});
 					if (consumed !== null) {
 						// `foldDiskEdit` recorded what the doc CONSUMED as the echo baseline
 						// (final review IMPORTANT-4). Against the last-FLUSHED baseline an
@@ -12774,6 +13066,15 @@ export class SyncEngine {
 						rlog().info("push", `CRDT push ok: ${noteRef(file.path)}`);
 						return true;
 					}
+					// Declined because the file grew past the limit since the read above:
+					// that text goes over REST, below.
+					const now = await this.app.vault.cachedRead(file);
+					if (switched()) return false;
+					overRest = this.savesOverRest(noteId, now);
+					if (overRest) {
+						content = now;
+						hash = fnv1a(now);
+					}
 					// DECLINED (also: a deleted note, or a live remote storm that left no
 					// stable reread). Mostly the load gate
 					// (`ProviderRegistry.awaitsServerState`): the server holds this note and the doc has none of its history
@@ -12784,14 +13085,11 @@ export class SyncEngine {
 					// was lost. Do not "simplify" it into a seed: that is the rival-
 					// lineage doubling the gate exists for. Enroll only an open,
 					// md-eligible note under the cap (8 MB WS frame limit).
-					if (
-						this.isCrdtEligible(file) &&
-						!exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES) &&
-						this.isLiveBound(normalizePath(file.path))
-					) {
-						this.openRoom(noteId, "push");
+					if (!overRest) {
+						if (this.isLiveBound(normalizePath(file.path)))
+							this.openRoom(noteId, "push");
+						return true;
 					}
-					return true;
 				}
 
 				// Socket-native genesis (Plan B1, Task 3): a brand-new / never-synced
@@ -13118,6 +13416,7 @@ export class SyncEngine {
 				// 409/conflict surface); the server may still sanitize the path.
 				if (this.holdsBeside(file)) return false;
 				if (
+					!overRest &&
 					this.isCrdtEligible(file) &&
 					!exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES)
 				) {
@@ -13145,7 +13444,17 @@ export class SyncEngine {
 				// A path-addressed push under our pending folder op names a path the
 				// server does not have yet: queue it, and the replay hold
 				// (holdsRestReplay) sends it once the op leaves.
-				if (this.createWaitsForFolderOp(pushedPath)) {
+				if (inEditor && overRest && serverId && this.isDocBehind(serverId))
+					this.catchDocUp(serverId);
+				if (
+					this.createWaitsForFolderOp(pushedPath) ||
+					// Ops the server lacks (a small edit from before the note grew) hold
+					// text that is in `content` too: sent later, they would bring it twice.
+					// So would those of an open editor that is still to take the text in.
+					(overRest &&
+						serverId &&
+						(inEditor || !(await this.opsAreUp(serverId, pushedPath))))
+				) {
 					await this.enqueueChange({
 						path: pushedPath,
 						action: "upsert",
@@ -13157,9 +13466,21 @@ export class SyncEngine {
 					});
 					return false;
 				}
+				const saved =
+					overRest && serverId
+						? await this.saveOverRest(file, serverId, pushedPath, content, mtime)
+						: undefined;
+				if (switched()) return false;
+				if (saved === null) {
+					// A copy beside the note holds the text now, a new note's upload.
+					this.issues.clear(file.path);
+					success = true;
+					return true;
+				}
 				const ctime = fileTimes(file).ctime;
-				const resp =
-					ctime === undefined
+				const resp = saved
+					? saved.resp
+					: ctime === undefined
 						? await this.api.pushNote(pushedPath, content, mtime)
 						: await this.api.pushNote(
 								pushedPath,
@@ -13184,6 +13505,10 @@ export class SyncEngine {
 					version: resp.note.version,
 					serverHash: resp.note.content_hash,
 				};
+				if (saved && serverId) {
+					const row = this.rowPathOfId(serverId) ?? file.path;
+					this.recordRestSave(normalizePath(row), serverId, saved.text, saved.resp);
+				}
 				if (file.path !== pushedPath) {
 					// Renamed locally while in flight; handleRename owns the new path.
 					devLog().log(
@@ -13223,7 +13548,7 @@ export class SyncEngine {
 					// two paths.
 					this.noteIdMap?.release(normalizePath(pushedPath));
 					this.noteIdMap?.set(normalizePath(serverPath), resp.note.id);
-				} else {
+				} else if (!saved) {
 					this.stampSyncedRow(normalizePath(file.path), acked);
 					this.noteIdMap?.set(normalizePath(file.path), resp.note.id);
 				}
@@ -13291,6 +13616,13 @@ export class SyncEngine {
 				await this.deferRateLimited(this.uploadEntry(file, force, listedHash), classified);
 				return false;
 			}
+			// The server moved the note, and the pull that says where is still owed.
+			if (!isBinary && isHttpStatus(e, 409) && this.releasedUnpulled) {
+				const entry: QueueEntry = { ...this.uploadEntry(file, force), kind: "note" };
+				await this.enqueueChange(entry);
+				this.holdAfterStaleRelease(entry);
+				return false;
+			}
 			// Plan-limit 402s (needs_pro, quota) are expected Free-tier outcomes,
 			// not programming errors — don't pollute the dev console. Gate by
 			// disposition so both informational reasons stay quiet, and the folder
@@ -13313,7 +13645,11 @@ export class SyncEngine {
 				message: classified.message,
 				sizeBytes: classified.category === "too_large" ? file.stat.size : undefined,
 				upgradeUrl: classified.upgradeUrl,
-				parkedAt: isBinary ? this.parkStamp(file) : undefined,
+				// A note too large for the server is only sent again once it changes.
+				parkedAt:
+					isBinary || classified.category === "too_large"
+						? this.parkStamp(file)
+						: undefined,
 				firstFailedAt: now,
 				lastFailedAt: now,
 				attempts: 1,
@@ -19055,15 +19391,7 @@ export class SyncEngine {
 							// The load that follows settles the note with this same copy.
 							if (this.isUnsyncedNewFile(normalized))
 								this.patchSyncedRow(normalized, { hash: 0, unbanked: "undecided" });
-							new Notice(
-								t(
-									"Engram: sync conflict on {path} — your local edit was saved as {copy}",
-									{
-										path: normalized,
-										copy,
-									},
-								),
-							);
+							this.tellConflictCopy(normalized, copy);
 							if (noteId) {
 								this.stageAndConverge(
 									"conflict_copy",
@@ -22658,14 +22986,26 @@ export class SyncEngine {
 		return true;
 	}
 
+	/** Does the server have every op of this note's doc? Those it lacks are sent
+	 *  now. False: they could not be, so a whole-body save has to wait. */
+	private async opsAreUp(noteId: string, path: string): Promise<boolean> {
+		if (!this.crdt || !this.isUnconfirmed(normalizePath(path), noteId)) return true;
+		// No channel: the reconnect sends them, and flushes the queue after.
+		if (!(this.crdtLive?.() ?? true)) return false;
+		if (await this.deliverQueuedOpsRoomFree({ path, noteId })) return true;
+		this.socketConverge(path, noteId, "undelivered");
+		return false;
+	}
+
 	/** Send a queued note edit as a live push would, and say what is left to do.
 	 *  `done`: the file is at its synced baseline, is gone, or something durable
 	 *  sends it. `parked`: refused or given up, its issue stays. `wait`: keep it. */
 	private async replayOverChannel(
 		entry: QueueEntry,
 		file: TFile,
+		overRest = false,
 	): Promise<"done" | "parked" | "wait"> {
-		if (!this.crdt || !(this.crdtLive?.() ?? true)) return "wait";
+		if (!overRest && (!this.crdt || !(this.crdtLive?.() ?? true))) return "wait";
 		// The drain is a bulk caller: the create backoff holds it like a sweep.
 		if (this.bulkCreateHeld(file)) return this.capHoldsNote(file.path) ? "done" : "wait";
 		let report: PushReport | undefined;
@@ -23500,9 +23840,15 @@ export class SyncEngine {
 					if (
 						noteFile &&
 						this.isCrdtEligible(noteFile) &&
-						!exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES)
+						(!exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES) ||
+							// A large note the server holds: its live push saves it over REST.
+							this.hasServerNote(this.noteIdMap?.get(noteFile.path) ?? null))
 					) {
-						const sent = await this.replayOverChannel(entry, noteFile);
+						const sent = await this.replayOverChannel(
+							entry,
+							noteFile,
+							exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES),
+						);
 						if (switched()) break;
 						if (sent === "wait") continue;
 						await this.queue.dequeue(entry);
@@ -23598,8 +23944,11 @@ export class SyncEngine {
 						// silently dequeued and the local edit vanished from the
 						// pipeline with no conflict handling at all. pushFile re-reads
 						// current disk content (fresher than the queued snapshot).
+						// Not sent by it either: the entry is the edit's only way up. Its
+						// retries are counted, like any failed send's.
 						const conflicted = this.app.vault.getFileByPath(entry.path);
-						if (conflicted) await this.pushFile(conflicted, true);
+						if (conflicted && !(await this.pushFile(conflicted, true)))
+							throw Object.assign(new Error("Note conflict"), { status: 409 });
 					}
 					// Record fresh sync state — without this the replayed push
 					// leaves a stale version (next push 409s avoidably) and no
