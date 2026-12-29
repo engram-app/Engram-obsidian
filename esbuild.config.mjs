@@ -41,9 +41,13 @@ const context = await esbuild.context({
 		"@lezer/highlight",
 		"@lezer/lr",
 		...builtins,
+		...builtins.map((name) => `node:${name}`),
 	],
 	format: "cjs",
 	target: "es2018",
+	// `import("node:fs")` becomes a `require`. Left as it is, Electron's window
+	// takes it for a web import, and that knows no "node:" address.
+	supported: { "dynamic-import": false },
 	logLevel: "info",
 	sourcemap: prod ? false : "inline",
 	treeShaking: true,
