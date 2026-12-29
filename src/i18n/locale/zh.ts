@@ -219,6 +219,8 @@ const zh: Dict = {
 		"Engram: 服务器已重新接受此设备。同步正在恢复。",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram：服务器返回了另一个账户的响应，因此同步已暂停。您的登录信息已保留。要解决此问题，请在 Engram 设置中退出并重新登录。",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: 服务器有不同版本的 {count} 文件。您的版本在 "{folder}"。',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: 服务器上的 {count} 笔记版本不同。您的版本在 "{folder}"。',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
@@ -507,6 +509,8 @@ const zh: Dict = {
 		"Engram 服务器不再接受此插件版本，因此笔记无法发送或接收。在此设备上进行的更改将在此处保留，直到您更新。",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Engram 服务器不再接受此插件版本。{versions} 在此设备上进行的更改将在此处保留，直到您更新。",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"下载失败。此文件的修改保存在本地，直到下载成功。",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"文件超过服务器大小限制。压缩或拆分后，即可同步。",
 	"The file is too large for the server.": "文件过大，服务器无法处理。",

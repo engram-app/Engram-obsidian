@@ -290,6 +290,12 @@ const ptBR: Dict = {
 		"Engram: o servidor aceitou este dispositivo novamente. A sincronização está sendo retomada.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: o servidor respondeu para outra conta, então a sincronização está pausada. Seu login foi mantido. Para corrigir, saia e entre novamente nas configurações de Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		{
+			one: 'Engram: o servidor tinha uma versão diferente de {count} arquivo. Suas versões estão em "{folder}".',
+			many: 'Engram: o servidor tinha uma versão diferente de {count} arquivos. Suas versões estão em "{folder}".',
+			other: 'Engram: o servidor tinha uma versão diferente de {count} arquivos. Suas versões estão em "{folder}".',
+		},
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		{
 			one: 'Engram: o servidor tinha uma versão diferente de {count} nota. Suas versões estão em "{folder}".',
@@ -617,6 +623,8 @@ const ptBR: Dict = {
 		"O servidor Engram não aceita mais esta versão do plugin, portanto, as notas não estão sendo enviadas ou recebidas. As alterações feitas neste dispositivo permanecem aqui até você atualizar.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"O servidor Engram não aceita mais esta versão do plugin. {versions} As alterações feitas neste dispositivo permanecem aqui até você atualizar.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"O download falhou. As edições neste arquivo permanecem neste dispositivo até que funcione.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"O arquivo excede o limite de tamanho do servidor. Comprima ou divida-o, então ele será sincronizado.",
 	"The file is too large for the server.": "O arquivo é muito grande para o servidor.",

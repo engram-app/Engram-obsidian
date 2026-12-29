@@ -88,6 +88,7 @@ import { parsePlanState } from "./plan-state";
 import { atomicWriteJson, resilientReadJson } from "./plugin-data-io";
 import { setPluginVersion } from "./plugin-version";
 import { PreviewUnavailableError } from "./preview-error";
+import type { PullRetry } from "./pull-retry";
 import { destroyRemoteLog, initRemoteLog, LOG_LIMIT_STORE_KEY, rlog } from "./remote-log";
 import { SearchModal } from "./search-modal";
 import { SEARCH_VIEW_TYPE, SearchView } from "./search-view";
@@ -182,6 +183,8 @@ interface PluginData {
 	syncedHashes?: Record<string, number>;
 	/** Persistent failures surfaced in the Sync Center "Issues" panel. */
 	syncIssues?: SyncIssue[];
+	/** Attachment downloads `catchupSeq` has moved past, tried again. */
+	pullRetries?: PullRetry[];
 	/** User-explicit per-file ignores (Sync Center "Ignore" button). */
 	ignoredFiles?: string[];
 	/** Hash fingerprint of (apiKey/refreshToken + vaultId) that the user
@@ -1091,6 +1094,7 @@ export default class EngramSyncPlugin extends Plugin {
 		}
 		this.hydrateGateJournal(saved);
 		this.syncEngine.issues.hydrate(saved?.syncIssues);
+		this.syncEngine.pullRetries.hydrate(saved?.pullRetries);
 		this.syncEngine.ignoredFiles.hydrate(saved?.ignoredFiles);
 
 		// Seed plan state from persisted settings WITHOUT re-syncing. A normal
@@ -2324,6 +2328,7 @@ export default class EngramSyncPlugin extends Plugin {
 			syncState: this.syncEngine.exportSyncState(),
 			syncStateVaultId: this.syncEngine.getSyncStateVaultId(),
 			syncIssues: this.syncEngine.issues.serialize(),
+			pullRetries: this.syncEngine.pullRetries.serialize(),
 			ignoredFiles: this.syncEngine.ignoredFiles.serialize(),
 			syncGateAcceptedFor: this.syncGateAcceptedFor,
 			noteIds: this.noteIdMap.toJSON(),

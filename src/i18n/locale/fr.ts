@@ -288,6 +288,12 @@ const fr: Dict = {
 		"Engram: le serveur accepte à nouveau cet appareil. La synchronisation reprend.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram : le serveur a répondu pour un autre compte, la synchronisation est donc en pause. Ta connexion a été conservée. Pour corriger cela, déconnecte-toi puis reconnecte-toi dans les paramètres Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		{
+			one: 'Engram : le serveur avait une version différente de {count} fichier. Tes versions sont dans "{folder}".',
+			many: 'Engram : le serveur avait une version différente de {count} de fichiers. Tes versions sont dans "{folder}".',
+			other: 'Engram : le serveur avait une version différente de {count} fichiers. Tes versions sont dans "{folder}".',
+		},
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		{
 			one: 'Engram : le serveur avait une version différente de {count} note. Tes versions sont dans "{folder}".',
@@ -617,6 +623,8 @@ const fr: Dict = {
 		"Le serveur Engram n'accepte plus cette version du plugin, donc les notes ne sont ni envoyées ni reçues. Les modifications effectuées sur cet appareil restent ici jusqu'à ce que tu mettes à jour.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Le serveur Engram n'accepte plus cette version du plugin. {versions} Les modifications effectuées sur cet appareil restent ici jusqu'à ce que tu mettes à jour.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Le téléchargement a échoué. Tes modifications de ce fichier restent sur cet appareil jusqu'à ce que cela fonctionne.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Le fichier dépasse la limite de taille du serveur. Compresse-le ou divise-le, puis il sera synchronisé.",
 	"The file is too large for the server.": "Le fichier est trop volumineux pour le serveur.",

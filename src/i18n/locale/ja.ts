@@ -239,6 +239,8 @@ const ja: Dict = {
 		"Engram: サーバーがこのデバイスを再度許可しました。同期を再開します。",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: サーバーが別のアカウントとして応答したため、同期を一時停止しています。ログイン情報はそのまま保持されています。解決するには、Engram の設定でサインアウトしてから、もう一度サインインしてください。",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: サーバーが {count} ファイルの異なるバージョンを持っていました。お客様のバージョンは "{folder}" にあります。',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: サーバーが {count} ノートの異なるバージョンを持っていました。お客様のバージョンは "{folder}" にあります。',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
@@ -543,6 +545,8 @@ const ja: Dict = {
 		"Engramサーバーは、このプラグインのバージョンに対応していません。そのため、ノートの送受信ができません。このデバイスで行った変更は、アップデートするまでここで保存されます。",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Engram サーバーは、このプラグインのバージョンをサポートしていません。{versions} このデバイスで行った変更は、アップデートするまでここで保持されます。",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"ダウンロードに失敗しました。このファイルの編集内容は、正常に完了するまでこのデバイスに保存されます。",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"ファイルがサーバーのサイズ制限を超えています。圧縮するか分割し、再度同期してください。",
 	"The file is too large for the server.": "ファイルがサーバーの許容量を超えています。",

@@ -2,9 +2,11 @@
  * The visible folder for older local text that the server's text replaced
  * (#804): a file no sync has recorded, not made in this session, whose text
  * really differs. The server's text wins; the old one is written here first.
+ * Attachments too (#882): local bytes that differ and were never synced.
  * Which paths are ours, and why they never sync: replaced-notes-path.ts.
  */
 import { TFolder, type Vault } from "obsidian";
+import { buffersEqual } from "./content-hash";
 import { parentOf } from "./folder-path";
 import { isReplacedNoteFile, REPLACED_NOTES_FOLDER } from "./replaced-notes-path";
 import { freeCopyPath } from "./stamped-copy";
@@ -20,22 +22,24 @@ function isOurs(folder: TFolder): boolean {
 export class ReplacedNotes {
 	/** Chosen on the first save, so a sync that replaces nothing makes nothing. */
 	private root: string | null = null;
-	/** Path to the text saved for it and where: a write that failed is tried again
-	 *  on the next sync, and must not save the same text twice. */
-	private readonly saved = new Map<string, { text: string; copy: string }>();
+	/** Path to where its content was saved: a write that failed is tried again on
+	 *  the next sync, and must not save the same content twice. */
+	private readonly saved = new Map<string, string>();
 	/** Copies being created now: not in the vault's index yet. */
 	private readonly making = new Set<string>();
 	private count = 0;
+	private attachments = false;
 
 	constructor(
 		private readonly vault: Vault,
 		private readonly makeFolders: (path: string) => Promise<void>,
 	) {}
 
-	/** Save `text`, the file at `path` before it is replaced. Throws when it
-	 *  cannot be written: then the file must not be replaced. */
-	async save(path: string, text: string): Promise<void> {
-		if (await this.isSaved(path, text)) return;
+	/** Save `content` (a note's text or an attachment's bytes), the file at `path`
+	 *  before it is replaced. Throws when it cannot be written: then the file must
+	 *  not be replaced. */
+	async save(path: string, content: string | ArrayBuffer): Promise<void> {
+		if (await this.isSaved(path, content)) return;
 		this.root ??= this.pickRoot();
 		const at = `${this.root}/${path}`;
 		await this.makeFolders(parentOf(at));
@@ -46,19 +50,24 @@ export class ReplacedNotes {
 		);
 		this.making.add(copy);
 		try {
-			await this.vault.create(copy, text);
+			if (typeof content === "string") await this.vault.create(copy, content);
+			else await this.vault.createBinary(copy, content);
 		} finally {
 			this.making.delete(copy);
 		}
-		this.saved.set(path, { text, copy });
+		this.saved.set(path, copy);
 		this.count += 1;
+		if (typeof content !== "string") this.attachments = true;
 	}
 
 	/** Asked of the file: the user may delete the folder at any time. */
-	private async isSaved(path: string, text: string): Promise<boolean> {
-		const saved = this.saved.get(path);
-		const file = saved?.text === text ? this.vault.getFileByPath(saved.copy) : null;
-		return file !== null && (await this.vault.read(file)) === text;
+	private async isSaved(path: string, content: string | ArrayBuffer): Promise<boolean> {
+		const copy = this.saved.get(path);
+		const file = copy === undefined ? null : this.vault.getFileByPath(copy);
+		if (!file) return false;
+		return typeof content === "string"
+			? (await this.vault.read(file)) === content
+			: buffersEqual(await this.vault.readBinary(file), content);
 	}
 
 	/** The write went through: nothing left to repeat. */
@@ -66,11 +75,13 @@ export class ReplacedNotes {
 		this.saved.delete(path);
 	}
 
-	/** Copies since the last call, and the folder they are in. */
-	take(): { count: number; folder: string } {
-		const count = this.count;
+	/** Copies since the last call, whether any is an attachment, and the folder
+	 *  they are in. */
+	take(): { count: number; attachments: boolean; folder: string } {
+		const { count, attachments } = this;
 		this.count = 0;
-		return { count, folder: this.root ?? REPLACED_NOTES_FOLDER };
+		this.attachments = false;
+		return { count, attachments, folder: this.root ?? REPLACED_NOTES_FOLDER };
 	}
 
 	private pickRoot(): string {

@@ -239,6 +239,8 @@ const ms: Dict = {
 		"Engram: pelayan menerima peranti ini semula. Proses sync sedang disambung semula.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: pelayan menjawab untuk akaun lain, jadi penyegerakan dijeda. Log masuk anda dikekalkan. Untuk membetulkannya, log keluar dan log masuk semula dalam tetapan Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		'Engram: pelayan mempunyai versi berbeza bagi fail {count}. Versi anda berada dalam "{folder}".',
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		'Engram: pelayan mempunyai versi {count} nota yang berbeza. Versi anda berada dalam "{folder}".',
 	"Engram: the server sent a sign-in link that is not https, so it was not opened.":
@@ -546,6 +548,8 @@ const ms: Dict = {
 		"Pelayan Engram tidak lagi menerima versi plugin ini, jadi nota tidak dihantar atau diterima. Perubahan yang dibuat pada peranti ini kekal di sini sehingga anda mengemas kini.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Pelayan Engram tidak lagi menerima versi plugin ini. {versions} Perubahan yang dibuat pada peranti ini kekal di sini sehingga anda mengemas kini.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Muat turun gagal. Perubahan pada fail ini kekal pada peranti ini sehingga berjaya.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Saiz fail melebihi had pelayan. Kompres atau bahagikannya, kemudian ia akan disegerakkan.",
 	"The file is too large for the server.": "Fail ini terlalu besar untuk pelayan.",

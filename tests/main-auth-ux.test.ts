@@ -515,9 +515,10 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 		}
 	});
 
-	test("savePluginData persists the gate journal with its vault", async () => {
+	test("savePluginData persists the gate journal with its vault, and the owed downloads", async () => {
 		let written: Record<string, unknown> = {};
 		const journal = [{ op: "delete", path: "a.md" }];
+		const owed = [{ path: "a.png", attempts: 1, nextAttemptAt: 0 }];
 		const fake = Object.assign(Object.create(EngramSyncPlugin.prototype), {
 			settings: { vaultId: "v1" },
 			deviceId: "d",
@@ -534,6 +535,7 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 				exportSyncState: () => ({}),
 				getSyncStateVaultId: () => "v1",
 				issues: { serialize: () => [] },
+				pullRetries: { serialize: () => owed },
 				ignoredFiles: { serialize: () => [] },
 				exportGateJournal: () => journal,
 				exportFolderOps: () => [],
@@ -548,6 +550,7 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 
 		expect(written.gateJournal).toEqual(journal);
 		expect(written.gateJournalVaultId).toBe("v1");
+		expect(written.pullRetries).toEqual(owed);
 	});
 
 	test("savePluginData no longer writes the legacy syncedHashes format", async () => {
@@ -566,6 +569,7 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 				exportHashes: () => ({ "a.md": 1 }),
 				getSyncStateVaultId: () => "v1",
 				issues: { serialize: () => [] },
+				pullRetries: { serialize: () => [] },
 				ignoredFiles: { serialize: () => [] },
 				exportGateJournal: () => [],
 				exportFolderOps: () => [],

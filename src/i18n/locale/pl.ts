@@ -303,6 +303,13 @@ const pl: Dict = {
 		"Engram: serwer ponownie akceptuje to urządzenie. Synchronizacja jest wznawiana.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: serwer odpowiedział dla innego konta, więc synchronizacja jest wstrzymana. Twoje logowanie zostało zachowane. Aby to naprawić, wyloguj się i zaloguj ponownie w ustawieniach Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		{
+			one: 'Engram: serwer miał inną wersję {count} pliku. Twoja wersja znajduje się w "{folder}".',
+			few: 'Engram: serwer miał inną wersję {count} plików. Twoje wersje znajdują się w "{folder}".',
+			many: 'Engram: serwer miał inną wersję {count} plików. Twoje wersje znajdują się w "{folder}".',
+			other: 'Engram: serwer miał inną wersję {count} plików. Twoje wersje znajdują się w "{folder}".',
+		},
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		{
 			one: 'Engram: serwer miał inną wersję {count} notatki. Twoja wersja znajduje się w "{folder}".',
@@ -636,6 +643,8 @@ const pl: Dict = {
 		"Serwer Engram nie obsługuje już tej wersji wtyczki, więc notatki nie są wysyłane ani odbierane. Zmiany wprowadzone na tym urządzeniu pozostają tutaj, dopóki nie zaktualizujesz.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"Serwer Engram nie obsługuje już tej wersji wtyczki. {versions} Zmiany wprowadzone na tym urządzeniu pozostają tutaj, dopóki nie zaktualizujesz.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"Pobieranie nie powiodło się. Zmiany w tym pliku pozostają na tym urządzeniu do momentu poprawnego działania.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"Plik przekracza limit rozmiaru serwera. Skompresuj lub podziel go, a następnie synchronizacja się wykona.",
 	"The file is too large for the server.": "Plik jest zbyt duży dla serwera.",
