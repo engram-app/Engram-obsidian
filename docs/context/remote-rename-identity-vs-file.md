@@ -105,3 +105,27 @@ single identity source); the index wire currently ships off.
 - No e2e test asserts move-not-recreate. Every inbound-rename test checks the
   bytes land at the new path, which passes when the file is destroyed and
   rebuilt. That gap is why this was invisible.
+
+## A name that stays different for good (#911)
+
+_Last verified: 2026-12-29_
+
+The feed sends a row once. When renames cross, the row that tells of another
+device's rename can be applied under the old name, and nothing brought the name
+again: the check of all names at connect read "the server does not list our
+path" as a rename of ours on its way, every time. Three rules now:
+
+- `missedRename` (`reconcileNoteIdMapFromManifest`): the server's name wins when
+  its row is at or below the feed cursor and no rename made here is unsent
+  (`relocating`, a queued op, the fence, or an event in the gate journal, which
+  the check runs before) and our row is no newer than the list request. Not for a name a file here has: the id
+  would go to that file and its text into the note. Not for a name
+  `inboundFileProblem` refuses: later edits of the note were never sent.
+- A folder move by another device keeps `relocating` on the rows in it
+  (`renamePath` with the folder's move). It was stripped, so the user's own
+  rename was never sent, and the rule above would have undone it.
+- A folder rename event of our own move is marked when it fires (`movedByUs`).
+  The folder index alone cannot tell once the old path is a new folder's.
+
+`movingDevice` answers the device's own folder moves only with
+`server.answersFolderOps = true`; without it such a move stays queued.
