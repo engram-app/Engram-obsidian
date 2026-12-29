@@ -131,3 +131,82 @@ for (const newer of [true, false])
 		if (newer) expect(files["moved/a.md"]).toBe("the newest text\n");
 		else expect(files["moved/a.md"]).toContain("THEIRS");
 	});
+
+/** The feed's delete row can name a path the note has left (#630). */
+const B = "dir/b.md";
+const deletedAt = (server: Awaited<ReturnType<typeof device>>["server"], n: any, path: string) => {
+	server.remove(n, false);
+	return { ...server.row(n), path };
+};
+
+for (const how of ["here", "there"] as const)
+	test(`deleted at the old path in the feed, renamed ${how}: the file goes where it is`, async () => {
+		const { server, d, note, feed } = await device();
+		if (how === "here") {
+			await d.connect(false);
+			expect(d.rename(PATH, B)).toBe(true);
+		} else {
+			server.renameNote(note, B, false);
+			await feed();
+		}
+		await tick(60);
+		expect([...d.disk.keys()]).toEqual([B]);
+		const applied = await d.engine.applyOp(deletedAt(server, note, PATH));
+		await tick(60);
+		const out = { applied, files: [...d.disk.keys()], at: d.map.pathForId(note.id) };
+		const fenced = d.reg.deletedAtSeq(note.id);
+		await d.end();
+		expect(out).toEqual({ applied: true, files: [], at: null });
+		expect(fenced).toBe(note.seq);
+	});
+
+test("deleted at the old path in the feed, with an unsent edit: a copy has the edit", async () => {
+	const { server, d, note } = await device();
+	await d.connect(false);
+	expect(d.rename(PATH, B)).toBe(true);
+	await tick(60);
+	d.save(B, `${TEXT}MINE\n`);
+	await tick(60);
+	await d.engine.applyOp(deletedAt(server, note, PATH));
+	await tick(60);
+	const files = Object.fromEntries(d.disk);
+	await d.end();
+	expect(files[B]).toBeUndefined();
+	expect(Object.values(files)).toEqual([`${TEXT}MINE\n`]);
+});
+
+for (const known of [true, false])
+	test(`another note took the deleted note's name: its file stays, deleted one known here ${known}`, async () => {
+		const other = "# Other\n\nKeep me.\n";
+		const { server, d, notes, note, feed } = await device({ [PATH]: TEXT, "dir/c.md": other });
+		const second = notes[1] as (typeof notes)[number];
+		if (known) {
+			server.renameNote(note, B, false);
+			await feed();
+		} else {
+			server.remove(note, false);
+			await feed();
+		}
+		server.renameNote(second, PATH, false);
+		await feed(second);
+		await tick(60);
+		expect(d.disk.get(PATH)).toBe(other);
+		await d.engine.applyOp(deletedAt(server, note, PATH));
+		await tick(60);
+		const out = { files: Object.fromEntries(d.disk), at: d.map.pathForId(second.id) };
+		await d.end();
+		expect(out).toEqual({ files: { [PATH]: other }, at: PATH });
+	});
+
+test("a delete row older than the note's own row: the file stays", async () => {
+	const { server, d, note, feed } = await device();
+	const row = deletedAt(server, note, PATH);
+	note.deleted = false; // restored
+	server.renameNote(note, B, false);
+	await feed();
+	await d.engine.applyOp(row);
+	await tick(60);
+	const files = Object.fromEntries(d.disk);
+	await d.end();
+	expect(files).toEqual({ [B]: TEXT });
+});

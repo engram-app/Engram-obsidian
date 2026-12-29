@@ -405,6 +405,9 @@ interface Entry {
 	 *  may lack some of it. Saved, for an app closed right then. A doc with neither
 	 *  is an older plugin's, which the file was synced with. */
 	filledByServer: boolean;
+	/** All its text was typed since it was opened: the server's comes in on top of
+	 *  that, and the file may lack it (`filledByServer`) just the same (#923). */
+	typedFirst?: boolean;
 	/** Asked for again since it was loaded: whoever did may still use it. */
 	shared?: true;
 	/** Bindings waiting for `openLoadGate` (an empty server state). Fired and
@@ -977,6 +980,7 @@ export class ProviderRegistry {
 			const firstLoad = !entry.hadHistory && docHasAnyHistory(doc, kind);
 			if (firstLoad) entry.hadHistory = true;
 			if (origin !== provider && origin !== REMOTE) {
+				if (firstLoad && origin !== persistence && origin !== DISK) entry.typedFirst = true;
 				entry.localSinceAck = true;
 				if (origin !== persistence) this.earlyEdits.add(noteId, _u);
 				// Not the IndexedDB replay: loadAcked decides that one against the mark.
@@ -1001,10 +1005,9 @@ export class ProviderRegistry {
 				this.markAckedDirty(noteId, entry);
 			}
 			entry.remoteSeq += 1;
-			if (firstLoad) {
-				entry.firstLoadOpen = true;
-				this.markFilledByServer(noteId, entry);
-			}
+			if (firstLoad) entry.firstLoadOpen = true;
+			if (firstLoad || entry.typedFirst) this.markFilledByServer(noteId, entry);
+			entry.typedFirst = false;
 			this.queueFlush(noteId, entry);
 		});
 		entry.ready = persistence.whenSynced.then(async () => {
@@ -1344,6 +1347,10 @@ export class ProviderRegistry {
 			return this.keepBoth(noteId, e, diskContent);
 		}
 		let base = history ? (echo === "echo" ? diskContent : this.diskBaseFor(noteId, e)) : null;
+		// The doc took in this very text before, so what it has more is newer: typing
+		// that is not saved yet, which a two-way diff would delete (#923).
+		const taken = !e.heldLost && e.held?.hash === fnv1a(diskContent);
+		if (history && base === null && taken && e.kind === "note") base = diskContent;
 		// The server's text came in as the doc's first, while this edit was read
 		// from disk (#873): a two-way diff would delete the other device's lines.
 		const { baseOfFile } = this.opts;
@@ -1353,6 +1360,8 @@ export class ProviderRegistry {
 			// A create whose reply was lost: the file only adds to what the server has,
 			// so no line of another device can be deleted by it.
 			if (base === null && holdsAllOf(toLf(diskContent), now)) base = now;
+			// A file with no text yet has nothing to add, and nothing to keep.
+			if (base === null && diskContent.trim() === "") base = diskContent;
 			if (base === null && !sameNoteMeaning(now, diskContent))
 				return this.keepBoth(noteId, e, diskContent);
 		}

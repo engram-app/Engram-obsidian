@@ -100,6 +100,10 @@ for (const typed of [true, false])
 			await waitFor(() => pane.isLive(), "the editor is live", 5000);
 			await tick(100);
 			pane.close();
+			const sent = () =>
+				(!typed || server.text(a).includes("MINE")) &&
+				pathsOf(server) === "dir/b.md,dir/old.md";
+			await waitFor(sent, "the typing and the names are sent", 8000).catch(() => {});
 			await tick(150);
 			const texts = [server.text(a as never), server.text(b as never)];
 			const files = Object.fromEntries(d.disk);
@@ -109,6 +113,112 @@ for (const typed of [true, false])
 			expect(texts).toEqual([mine, OTHER]);
 			expect(files).toEqual({ "dir/b.md": mine, "dir/old.md": OTHER });
 		});
+
+const pathsOf = (server: ReturnType<typeof makeServer>) =>
+	[...server.notes.values()].map((n) => n.path).join();
+
+/** The first of two renames waits for its push. A push of the second file in that
+ *  time found no id at the new name: the typing went into a second note (#900). */
+test("the first rename is slow, and the second file is pushed meanwhile: no second note", async () => {
+	const server = makeServer(`slow${++runs}`, { "dir/a.md": DAY, "dir/b.md": OTHER });
+	const first = await movingDevice(server, () => 1);
+	await tick(60);
+	const d = await first.restart(false);
+	const [a, b] = [...server.notes.values()] as Parameters<typeof server.edit>[0][];
+	const mine = DAY.replace("first line here", "first line here MINE");
+	await d.connect(true);
+	await tick(60);
+	const { engine } = d as any;
+	const push = engine.pushFile.bind(engine);
+	let go!: () => void;
+	const slow = new Promise<void>((done) => (go = done));
+	engine.pushFile = async (file: { path: string }, ...rest: unknown[]) => {
+		if (file.path === "dir/old.md") await slow;
+		return push(file, ...rest);
+	};
+	d.save("dir/a.md", mine);
+	d.rename("dir/b.md", "dir/old.md");
+	d.rename("dir/a.md", "dir/b.md");
+	await tick(5);
+	await engine.pushFile(d.app.vault.getFileByPath("dir/b.md"));
+	go();
+	await waitFor(() => server.text(a) === mine && b.path === "dir/old.md", "sent", 8000).catch(
+		() => {},
+	);
+	await tick(50);
+	const paths = [...server.notes.values()].map((n) => n.path).sort();
+	const texts = [server.text(a as never), server.text(b as never)];
+	const files = Object.fromEntries(d.disk);
+	await d.end();
+	expect(paths).toEqual(["dir/b.md", "dir/old.md"]);
+	expect(texts).toEqual([mine, OTHER]);
+	expect(files).toEqual({ "dir/b.md": mine, "dir/old.md": OTHER });
+});
+
+/** The server's list still has both notes at their old names while the renames wait
+ *  to be sent. b.md in it is the other note's: no reason to take the name back. */
+test("the server's list is read before two renames are sent: the names stay", async () => {
+	const server = makeServer(`list${++runs}`, { "dir/a.md": DAY, "dir/b.md": OTHER });
+	const first = await movingDevice(server, () => 1);
+	await tick(60);
+	const d = await first.restart(false);
+	await d.connect(true);
+	await tick(60);
+	const { engine } = d as any;
+	const push = engine.pushFile.bind(engine);
+	let go!: () => void;
+	const slow = new Promise<void>((done) => (go = done));
+	engine.pushFile = async (...args: unknown[]) => {
+		await slow;
+		return push(...args);
+	};
+	d.rename("dir/b.md", "dir/old.md");
+	d.rename("dir/a.md", "dir/b.md");
+	await tick(5);
+	await engine.reconcileNoteIdMapFromManifest();
+	await tick(50);
+	const between = Object.fromEntries(d.disk);
+	go();
+	await waitFor(() => pathsOf(server) === "dir/b.md,dir/old.md", "sent", 8000).catch(() => {});
+	await tick(50);
+	const files = Object.fromEntries(d.disk);
+	const paths = [...server.notes.values()].map((n) => n.path);
+	await d.end();
+	expect(between).toEqual({ "dir/b.md": DAY, "dir/old.md": OTHER });
+	expect(files).toEqual(between);
+	expect(paths).toEqual(["dir/b.md", "dir/old.md"]);
+});
+
+/** The server refuses a name another note still has, and the plugin parks the note. */
+test("a file that took another's name is sent after that one left it", async () => {
+	const server = makeServer(`order${++runs}`, { "dir/a.md": DAY, "dir/b.md": OTHER });
+	const d = await movingDevice(server, () => 1);
+	await tick(60);
+	const create = server.create;
+	const taken: string[] = [];
+	server.create = (id, path, b64) => {
+		const holder = [...server.notes.values()].find((n) => n.path === path && n.id !== id);
+		if (holder) taken.push(path);
+		return create(id, path, b64);
+	};
+	const { engine } = d as any;
+	const push = engine.pushFile.bind(engine);
+	engine.pushFile = async (file: { path: string }, ...rest: unknown[]) => {
+		if (file.path === "dir/old.md") await tick(40);
+		return push(file, ...rest);
+	};
+	d.rename("dir/b.md", "dir/old.md");
+	d.rename("dir/a.md", "dir/b.md");
+	await tick(5);
+	// Any other push of it waits as well.
+	expect(await engine.pushFile(d.app.vault.getFileByPath("dir/b.md"))).toBe(false);
+	await waitFor(() => pathsOf(server) === "dir/b.md,dir/old.md", "sent", 8000).catch(() => {});
+	await tick(50);
+	const paths = [...server.notes.values()].map((n) => n.path);
+	await d.end();
+	expect(taken).toEqual([]);
+	expect(paths).toEqual(["dir/b.md", "dir/old.md"]);
+});
 
 test("the note's id never follows the rename: the editor does not wait for good", async () => {
 	const server = makeServer(`gone${++runs}`, { [PATH]: BASE });
