@@ -288,51 +288,140 @@ test("a stuck note gets the server's text and loses its issue once the name is f
 
 /** Quit and start again, on the same kind of disk from the first moment. */
 describe("another note or attachment took the file of a waiting one", () => {
-	const oldPathTaken = async (text: string) => {
+	const oldPathTaken = async (text: string, live = false) => {
 		const x = await stuckNote();
-		await x.d.connect(false);
+		if (!live) await x.d.connect(false);
 		x.server.create(`other${runs}`, "b.md", encodeUpdateFrame(genesisOf(text)));
-		await x.d.connect(true);
+		if (!live) await x.d.connect(true);
 		await tick(400);
 		await again(x.d);
 		expect(x.d.disk.get("b.md")).toBe(text);
 		return x;
 	};
 
-	for (const [name, text] of [
-		["other text", "# Other\n"],
-		["the same text", TWIN],
-	]) {
-		test(`the waiting note is deleted elsewhere: the file stays (${name})`, async () => {
-			const x = await oldPathTaken(text);
-			x.server.remove(x.at("Notes/idea.md"), true);
-			await tick(400);
-			await again(x.d);
-			expect(x.d.disk.get("b.md")).toBe(text);
-			await x.d.end();
-		});
+	for (const how of ["at the next connect", "live"] as const) {
+		const live = how === "live";
+		for (const [name, text] of [
+			["other text", "# Other\n"],
+			["the same text", TWIN],
+		]) {
+			test(`the waiting note is deleted elsewhere: the file stays (${name}, ${how})`, async () => {
+				const x = await oldPathTaken(text, live);
+				x.server.remove(x.at("Notes/idea.md"), true);
+				await tick(400);
+				await again(x.d);
+				expect(x.d.disk.get("b.md")).toBe(text);
+				await x.d.end();
+			});
 
-		test(`an edit of the file goes to the note that has it now (${name})`, async () => {
-			const x = await oldPathTaken(text);
-			x.d.save("b.md", `${text}typed\n`);
-			await tick(400);
-			await again(x.d);
-			expect(x.at("b.md").id).toBe(`other${runs}`);
-			expect(x.server.text(x.at("b.md"))).toBe(`${text}typed\n`);
-			expect(x.server.text(x.at("Notes/idea.md"))).toBe(TWIN);
-			await x.d.end();
-		});
+			test(`an edit of the file goes to the note that has it now (${name}, ${how})`, async () => {
+				const x = await oldPathTaken(text, live);
+				x.d.save("b.md", `${text}typed\n`);
+				await tick(400);
+				await again(x.d);
+				expect(x.at("b.md").id).toBe(`other${runs}`);
+				expect(x.server.text(x.at("b.md"))).toBe(`${text}typed\n`);
+				expect(x.server.text(x.at("Notes/idea.md"))).toBe(TWIN);
+				await x.d.end();
+			});
 
-		test(`the user renames the file: the note that has it now is renamed (${name})`, async () => {
-			const x = await oldPathTaken(text);
-			x.d.rename("b.md", "c.md");
-			await tick(400);
-			await again(x.d);
-			expect(x.d.map.pathForId(`other${runs}`)).toBe("c.md");
-			expect(x.d.map.pathForId(x.at("Notes/idea.md").id)).toBe("Notes/idea.md");
-			await x.d.end();
-		});
+			test(`the user renames the file: the note that has it now is renamed (${name}, ${how})`, async () => {
+				const x = await oldPathTaken(text, live);
+				x.d.rename("b.md", "c.md");
+				await tick(400);
+				await again(x.d);
+				expect(x.d.map.pathForId(`other${runs}`)).toBe("c.md");
+				expect(x.d.map.pathForId(x.at("Notes/idea.md").id)).toBe("Notes/idea.md");
+				await x.d.end();
+			});
+		}
 	}
+
+	test("a new note at a waiting path while online arrives and survives a restart, and the waiting note still comes home", async () => {
+		const x = await oldPathTaken("# Other\n", true);
+		expect(x.d.engine.issues.get("Notes/idea.md")?.category).toBe("name_taken");
+		// Previous text of the waiting file is kept locally in replaced notes, not uploaded as a conflict copy.
+		const replaced = [...x.d.disk.keys()].filter((p) => p.startsWith("Engram replaced notes/"));
+		expect(replaced).toHaveLength(1);
+		expect(x.d.disk.get(replaced[0])).toBe(TWIN);
+		expect([...x.d.disk.keys()].filter((p) => p.includes("(conflict"))).toEqual([]);
+
+		// Free the taken name and restart: both notes have their own files.
+		x.d.rename("Notes/Idea.md", "Notes/First.md");
+		await tick(300);
+		await again(x.d);
+		expect(x.d.disk.get("Notes/idea.md")).toBe(TWIN);
+		expect(x.d.disk.get("b.md")).toBe("# Other\n");
+		expect(x.d.engine.issues.all()).toEqual([]);
+
+		const next = await restarted(x);
+		expect(next.disk.get("Notes/idea.md")).toBe(TWIN);
+		expect(next.disk.get("b.md")).toBe("# Other\n");
+		expect(next.engine.issues.all()).toEqual([]);
+		await next.end();
+	});
+
+	test("a new note at a waiting path while online after a restart arrives cleanly", async () => {
+		const x = await stuckNote();
+		const d = await restarted(x);
+		expect(d.engine.stuckMoves.has("b.md")).toBe(true);
+		x.server.create(`other${runs}`, "b.md", encodeUpdateFrame(genesisOf("# Other\n")));
+		await tick(400);
+		await again(d);
+		expect(d.disk.get("b.md")).toBe("# Other\n");
+		expect(d.engine.stuckMoves.has("b.md")).toBe(false);
+		expect(d.engine.issues.get("Notes/idea.md")?.category).toBe("name_taken");
+		await d.end();
+	});
+
+	test("a new empty note at a waiting path while online gets its file once edited", async () => {
+		const x = await stuckNote();
+		x.server.create(`other${runs}`, "b.md", encodeUpdateFrame(genesisOf("")));
+		await tick(400);
+		await again(x.d);
+		x.server.edit(x.at("b.md"), 0, "# Other\n");
+		await tick(400);
+		await again(x.d);
+		expect(x.d.disk.get("b.md")).toBe("# Other\n");
+		expect(x.d.engine.stuckMoves.has("b.md")).toBe(false);
+		expect([...x.d.disk.keys()].filter((p) => p.includes("(conflict"))).toEqual([]);
+		const replaced = [...x.d.disk.keys()].filter((p) => p.startsWith("Engram replaced notes/"));
+		expect(replaced).toHaveLength(1);
+		expect(x.d.disk.get(replaced[0])).toBe(TWIN);
+		await x.d.end();
+	});
+
+	test("a waiting file's local edit is kept in replaced notes when a new note takes its path online", async () => {
+		const x = await stuckNote();
+		const edited = `${TWIN}my edit\n`;
+		x.d.save("b.md", edited);
+		await tick(100);
+		x.server.create(`other${runs}`, "b.md", encodeUpdateFrame(genesisOf("# Other\n")));
+		await tick(400);
+		await again(x.d);
+		expect(x.d.disk.get("b.md")).toBe("# Other\n");
+		const replaced = [...x.d.disk.keys()].filter((p) => p.startsWith("Engram replaced notes/"));
+		expect(replaced).toHaveLength(1);
+		expect(x.d.disk.get(replaced[0])).toBe(edited);
+		await x.d.end();
+	});
+
+	test("another note renamed onto a waiting file's path online gets that file", async () => {
+		const x = await device({ "Notes/Idea.md": MINE, "b.md": TWIN, "c.md": "# Other\n" });
+		x.server.renameNote(x.at("b.md"), "Notes/idea.md", true);
+		await tick(400);
+		x.server.renameNote(x.at("c.md"), "b.md", true);
+		await tick(400);
+		await again(x.d);
+		expect(x.d.disk.has("c.md")).toBe(false);
+		expect(x.d.disk.get("b.md")).toBe("# Other\n");
+		expect(x.d.engine.stuckMoves.has("b.md")).toBe(false);
+		expect(x.d.engine.issues.get("Notes/idea.md")?.category).toBe("name_taken");
+		const replaced = [...x.d.disk.keys()].filter((p) => p.startsWith("Engram replaced notes/"));
+		expect(replaced).toHaveLength(1);
+		expect(x.d.disk.get(replaced[0])).toBe(TWIN);
+		await x.d.end();
+	});
 
 	test("a waiting attachment is deleted elsewhere: the file stays", async () => {
 		const x = withAttachments(["Pics/A.png", "Old/a.png"]);
