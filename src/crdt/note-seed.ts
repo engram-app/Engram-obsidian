@@ -31,6 +31,14 @@ export function textHasHistory(text: Y.Text): boolean {
 	return text.length > 0;
 }
 
+/** The body had text and every bit of it was deleted. Yjs keeps what was deleted
+ *  as tombstones, so this is proof, unlike an empty body: that is also what a doc
+ *  shows before its text has come in. Not while an update waits for one that is
+ *  missing: that one may bring the text. */
+export function bodyWasEmptied(text: Y.Text): boolean {
+	return text.length === 0 && text._start !== null && !text.doc?.store.pendingStructs;
+}
+
 /** True when either shape already holds content (markdown body OR canvas maps). */
 export function docHasHistory(doc: Y.Doc, kind: "note" | "canvas"): boolean {
 	return kind === "canvas" ? !canvasIsEmpty(doc) : textHasHistory(doc.getText(CONTENT_KEY));
