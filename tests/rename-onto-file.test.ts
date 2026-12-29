@@ -116,3 +116,41 @@ test("closed in the middle of the rename: the synced edit stays, that text is in
 	expect(disk.get(NEW)).toBe(NOW);
 	expect([...disk.values()]).toContain(OLD);
 });
+
+// Moved by another sync tool, or the app was killed before its records were saved.
+for (const when of ["before connecting", "while connecting"])
+	test(`the note's file has the new name already and is typed in ${when}: an edit of the note`, async () => {
+		const server = makeServer(`moved-first${++runs}`, { [PATH]: OLD });
+		const first = await movingDevice(server, () => 4);
+		await tick(240);
+		const note = [...server.notes.values()][0] as any;
+		server.renameNote(note, NEW, false);
+		first.disk.delete(PATH);
+		first.disk.set(NEW, OLD);
+		const d = await first.restart(false);
+		await d.startupCheck();
+		const mine = OLD.replace("tent.", "tent. MINE");
+		if (when === "before connecting") d.save(NEW, mine);
+		const up = d.connect(true);
+		if (when === "while connecting") d.save(NEW, mine);
+		await up;
+		await tick(300);
+		await d.catchUp();
+		await tick(200);
+		await d.end();
+		expect(server.text(note)).toBe(mine);
+		expect(Object.fromEntries(d.disk)).toEqual({ [NEW]: mine });
+		expect(server.notes.size).toBe(1);
+	});
+
+test("the file at the new name holds the note's text and more: an edit, not another program's", async () => {
+	const server = makeServer(`moved-first${++runs}`, { [PATH]: OLD });
+	const d: any = await movingDevice(server, () => 1);
+	await tick(60);
+	const note = [...server.notes.values()][0] as any;
+	await put(d, NEW, `${OLD}MINE\n`);
+	expect(await d.engine.foreignFileAt(NEW, note.id)).toBeNull();
+	await d.app.vault.modify(d.app.vault.getFileByPath(NEW), "# Other\n");
+	expect(await d.engine.foreignFileAt(NEW, note.id)).not.toBeNull();
+	await d.end();
+});

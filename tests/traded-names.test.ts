@@ -339,3 +339,38 @@ test("a note is renamed while its folder is being moved: it keeps its one file",
 	expect(vault.getFileByPath("new/b.md")).toBe(file);
 	expect(Object.fromEntries(d.disk)).toEqual({ "new/b.md": server.text(a), "new/c.md": C });
 });
+
+for (const gap of [4, 12, 20])
+	test(`the user trades two names, ${gap} ms apart: the last rename is sent too`, async () => {
+		const server = makeServer(`user-trade${gap}`, { "dir/a.md": A, "dir/b.md": C });
+		const d: any = await movingDevice(server, () => 4);
+		await tick(240);
+		await d.connect(true);
+		const [a, b] = [...server.notes.values()] as any[];
+		d.rename("dir/a.md", "dir/t.md");
+		await tick(gap);
+		d.rename("dir/b.md", "dir/a.md");
+		await tick(gap);
+		d.rename("dir/t.md", "dir/b.md");
+		await tick(500);
+		await d.catchUp();
+		await tick(100);
+		await d.end();
+		expect([a.path, b.path]).toEqual(["dir/b.md", "dir/a.md"]);
+	});
+
+test("a queued create is answered after its note was renamed again: the new name still goes up", async () => {
+	const { d, a } = await start();
+	const row = () => d.engine.syncState.get("dir/new.md");
+	await d.connect(false);
+	d.rename("dir/a.md", "dir/t.md");
+	await tick(20);
+	d.rename("dir/t.md", "dir/new.md");
+	await tick(20);
+	expect(row().relocating).toBe(true);
+	await d.engine.applyCrdtCreateAck(a.id, a.id, "dir/t.md");
+	expect(row().relocating).toBe(true);
+	await d.engine.applyCrdtCreateAck(a.id, a.id, "dir/new.md");
+	expect(row().relocating).toBeUndefined();
+	await d.end();
+});

@@ -1935,6 +1935,8 @@ export class SyncEngine {
 		const disk = await this.app.vault.read(file);
 		const text = await this.crdt.projectedText(noteId);
 		if (disk.trim() === "" || this.holdsNoText(at, text)) return null;
+		// The note's text with typing added is an edit of it.
+		if (holdsAllOf(toLf(disk), toLf(text))) return null;
 		return this.reallyDiffers(at, disk, text) ? file : null;
 	}
 
@@ -2498,7 +2500,11 @@ export class SyncEngine {
 		effectiveId: string,
 		sentPath: string,
 		consumed: string | null,
-		opts?: { flushHeld?: boolean },
+		opts?: {
+			flushHeld?: boolean;
+			/** What the server was told, when `sentPath` is already where the note is now. */
+			toldPath?: string;
+		},
 	): Promise<void> {
 		const path = this.createAckPath(sentPath, effectiveId);
 		const normalized = normalizePath(path);
@@ -2509,7 +2515,9 @@ export class SyncEngine {
 		// the authoritative head.
 		this.setCrdtHead(path, CRDT_HEAD_CREATED);
 		// The create at this path IS the relocation of a local rename (renamePath).
-		this.patchSyncedRow(normalized, { relocating: undefined, movedFrom: undefined });
+		// Renamed again since it was sent, the server still has to hear the new name.
+		if (normalizePath(opts?.toldPath ?? sentPath) === normalized)
+			this.patchSyncedRow(normalized, { relocating: undefined, movedFrom: undefined });
 		this.confirmNoteId(effectiveId);
 		this.queueCreatedCtime(normalized);
 		if (consumed !== null) {
@@ -3094,7 +3102,7 @@ export class SyncEngine {
 		}
 		// Task 1's canSendLive gate held effectiveId's live update(s) (including
 		// the disk-content seed above) until this exact moment.
-		await this.adoptCreateAck(effectiveId, path, consumed);
+		await this.adoptCreateAck(effectiveId, path, consumed, { toldPath: sentPath });
 	}
 
 	/** Where a create's ack applies: the path the create was SENT with, unless
@@ -17117,7 +17125,11 @@ export class SyncEngine {
 		// when the new path already has a row or base of its own.
 		await this.clearTheWay(normalizePath(newPath), id);
 		if (switched()) return newPath;
-		const foreign = await this.foreignFileAt(newPath, id).catch(() => null);
+		// No file left at the old path: the one at the new path is the note's own,
+		// moved by another program or before our records were saved.
+		const foreign = this.fileToMove(id, normalizePath(priorPath))
+			? await this.foreignFileAt(newPath, id).catch(() => null)
+			: null;
 		if (switched()) return newPath;
 		if (this.noteIdMap?.pathForId(id) !== priorPath)
 			return this.noteIdMap?.pathForId(id) ?? newPath;
