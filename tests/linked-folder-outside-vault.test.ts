@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileSystemAdapter, Platform, TFile } from "obsidian";
+import { fnv1aBase64 } from "../src/content-hash";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
 import { makeServer, movingDevice, type Server } from "./helpers/moving-device";
@@ -196,6 +197,7 @@ test("a note made again where the file was left does not overwrite it", async ()
 function withAttachment(desktop = true) {
 	const { base, outsideNow } = realDisk({ "linked/pic.png": "PNG" });
 	const file = new TFile("linked/pic.png");
+	const bytes = new TextEncoder().encode("PNG").buffer as ArrayBuffer;
 	const trashed: string[] = [];
 	const adapter: any = Object.assign(new FileSystemAdapter(), { getBasePath: () => base });
 	const app: any = {
@@ -206,6 +208,7 @@ function withAttachment(desktop = true) {
 			getFileByPath: (p: string) => (p === file.path ? file : null),
 			getFiles: () => [file],
 			getName: () => "Test Vault",
+			readBinary: async () => bytes,
 		},
 		fileManager: {
 			trashFile: async (f: TFile) => {
@@ -221,6 +224,7 @@ function withAttachment(desktop = true) {
 		{ ...DEFAULT_SETTINGS, vaultId: "v1" },
 		async () => {},
 	);
+	engine.syncState.set("linked/pic.png", { hash: fnv1aBase64(bytes) });
 	const remove = () =>
 		engine.applyAttachmentChange({
 			path: "linked/pic.png",
