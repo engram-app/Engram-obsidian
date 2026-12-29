@@ -10,7 +10,9 @@
  * recovery (rebase, conflict copy, reset without tombstone, adopt) against a
  * small server model that does what CrdtCompaction.rebase does.
  */
+
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { times } from "../helpers/times";
 import "fake-indexeddb/auto";
 import * as Y from "yjs";
 import type { EngramApi } from "../../src/api";
@@ -364,8 +366,6 @@ async function offlineDevice() {
 	return { reg, s0 };
 }
 
-const count = (hay: string, needle: string) => hay.split(needle).length - 1;
-
 describe("LineageRecovery", () => {
 	test("an offline edit made before compaction lands exactly once", async () => {
 		const { reg, s0 } = await offlineDevice();
@@ -376,7 +376,7 @@ describe("LineageRecovery", () => {
 		const naive = new Y.Doc();
 		Y.applyUpdate(naive, Y.encodeStateAsUpdate(server.current));
 		Y.applyUpdate(naive, await reg.encodeStateAsUpdate("n1"));
-		expect(count(textOf(naive), "alpha")).toBe(2);
+		expect(times(textOf(naive), "alpha")).toBe(2);
 
 		const { deps, events } = recoveryDeps(reg, server);
 		await new LineageRecovery(deps).recover("n1", 1);
@@ -384,7 +384,7 @@ describe("LineageRecovery", () => {
 		expect(events).toEqual(["drift", "rebase:0", "prepare", "adopt:1"]);
 		expect(textOf(server.current)).toBe("gamma\nalpha beta\n");
 		expect(await reg.projectedText("n1")).toBe("gamma\nalpha beta\n");
-		expect(count(await reg.projectedText("n1"), "beta")).toBe(1);
+		expect(times(await reg.projectedText("n1"), "beta")).toBe(1);
 		expect(await reg.generation("n1")).toBe(1);
 		expect(reg.removedIds.has("n1")).toBe(false);
 

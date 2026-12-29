@@ -6,6 +6,7 @@
  *
  * More runs: `RUNS=500 FROM=1 bun test tests/create-race-open-note-random.test.ts`.
  */
+
 import { expect, test } from "bun:test";
 import type { TFile } from "obsidian";
 import * as Y from "yjs";
@@ -14,13 +15,13 @@ import { toB64 } from "../src/crdt/wire";
 import { fmVault } from "./helpers/first-sync-fm";
 import { openEditors } from "./helpers/open-editor";
 import { rng } from "./helpers/rng";
+import { times } from "./helpers/times";
 
 const PATH = "Race/Open.md";
 const THEIRS = "# Raced\n\napi-content\nshared\n";
 const RUNS = Number(process.env.RUNS ?? 25);
 const FROM = Number(process.env.FROM ?? 1);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const times = (text: string, word: string) => text.split(word).length - 1;
 
 async function scenario(seed: number) {
 	const r = rng(seed);

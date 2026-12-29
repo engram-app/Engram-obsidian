@@ -10,7 +10,9 @@
  * Y.Doc holds no history, so the edit waits on disk until the server's state
  * is loaded.
  */
+
 import { afterEach, describe, expect, mock, test } from "bun:test";
+import { times } from "./helpers/times";
 import "fake-indexeddb/auto";
 import * as decoding from "lib0/decoding";
 import { TFile } from "obsidian";
@@ -593,7 +595,6 @@ describe("renamed offline, then the app restarts", () => {
 		if (order.startsWith("renamed")) await d.edit(NEW);
 		return d;
 	};
-	const times = (text: string, part: string) => text.split(part).length - 1;
 
 	for (const order of orders) {
 		test(`${order}: the text is there once`, async () => {

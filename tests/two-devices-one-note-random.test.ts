@@ -10,12 +10,14 @@
  * with `SLOW=20` for file reads of 20 ms, `COLD=1` for docs that are only on disk
  * at the start, as after Obsidian opened.
  */
+
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { merge3 } from "../src/crdt/lca-merge";
 import { openEditors } from "./helpers/open-editor";
 import { rng } from "./helpers/rng";
 import { device, PATH, tick } from "./helpers/room-device";
+import { times } from "./helpers/times";
 import { waitFor } from "./helpers/wait-for";
 
 const LINES = ["# Title", "first line", "second line", "third line"];
@@ -28,7 +30,6 @@ const cold = process.env.COLD === "1";
 
 type Device = Awaited<ReturnType<typeof device>>;
 
-const times = (text: string, word: string) => text.split(word).length - 1;
 const copiesOf = (d: Device) => [...d.disk].filter(([p]) => p !== PATH).map(([, t]) => t);
 
 async function scenario(seed: number) {
