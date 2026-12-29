@@ -868,6 +868,12 @@ const pt: Dict = {
 		many: "{count} ficheiros estão fora do seu cofre, pelo que o Engram não os renomeou. Consulte o Centro de sincronização.",
 		other: "{count} ficheiros estão fora do seu cofre, pelo que o Engram não os renomeou. Consulte o Centro de sincronização.",
 	},
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		{
+			one: "{count}. Os ficheiros estão fora do seu cofre, por isso permanecem neste dispositivo e não são mais sincronizados. Pode restaurá-los no Centro de sincronização.",
+			many: "{count} ficheiros estão fora do seu cofre, por isso permanecem neste dispositivo e não são mais sincronizados. É possível restaurá-los no Centro de sincronização.",
+			other: "{count} ficheiros estão fora do seu cofre, por isso permanecem neste dispositivo e não são mais sincronizados. É possível restaurá-los no Centro de sincronização.",
+		},
 	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
 		{
 			one: "{count} ficheiro não pôde ser colocado aqui: este dispositivo já tem ficheiros com os mesmos nomes, ignorando diferenças entre letras maiúsculas e minúsculas. Consulte o Centro de sincronização.",
