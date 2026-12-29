@@ -1922,6 +1922,22 @@ export class SyncEngine {
 		}
 	}
 
+	/** The file at the note's new path when it is no note's: another program put it
+	 *  there before the rename came (#862). The note's row comes along with the note,
+	 *  so that file's text would pass for an edit of it, on every device. Marked
+	 *  (`waitForSave`), it is saved and the note's text is written (`settleUndecided`). */
+	private async foreignFileAt(path: string, noteId: string): Promise<TFile | null> {
+		const at = normalizePath(path);
+		const file = this.app.vault.getFileByPath(at);
+		if (!file || !this.crdt || this.isBinaryPath(at)) return null;
+		if (this.followingFiles.ownerOf(file) === noteId) return null;
+		if (this.isOthersFile(file, noteId) || this.passingNoteAt(at, noteId)) return null;
+		const disk = await this.app.vault.read(file);
+		const text = await this.crdt.projectedText(noteId);
+		if (disk.trim() === "" || this.holdsNoText(at, text)) return null;
+		return this.reallyDiffers(at, disk, text) ? file : null;
+	}
+
 	/** The note at `file`'s path `from` lives at `note.path` now, where a file
 	 *  already is: keep what only the old file holds, then `trash` it. True when
 	 *  the old file is gone. When its text cannot be kept the file stays, as a
@@ -1941,7 +1957,13 @@ export class SyncEngine {
 			// but the note's own file, and its text is "kept" only in itself (#868).
 			if (normalizePath(file.path) !== from) return true;
 			if (text !== null) {
+				const foreign = await this.foreignFileAt(note.path, note.noteId);
+				if (switched()) return false;
+				if (foreign) this.waitForSave(foreign, note.noteId);
 				await trash(text);
+				if (switched()) return false;
+				// False: the mark stays, and whoever needs the note next tries again.
+				await this.settleUndecided(note.noteId);
 				return !switched();
 			}
 		} catch (e) {
@@ -17029,6 +17051,8 @@ export class SyncEngine {
 		// when the new path already has a row or base of its own.
 		await this.clearTheWay(normalizePath(newPath), id);
 		if (switched()) return newPath;
+		const foreign = await this.foreignFileAt(newPath, id).catch(() => null);
+		if (switched()) return newPath;
 		if (this.noteIdMap?.pathForId(id) !== priorPath)
 			return this.noteIdMap?.pathForId(id) ?? newPath;
 		const synced = {
@@ -17062,6 +17086,8 @@ export class SyncEngine {
 		// does (see renamePath): the old key still goes away, so a later create
 		// there isn't echo-suppressed, but the evidence is not destroyed.
 		this.renamePath(normalizePath(priorPath), normalizePath(newPath), "remote");
+		// With the row, not later: the app can be closed before the old file is away.
+		if (foreign) this.waitForSave(foreign, id);
 		// Its file is still being moved: who does that follows the note to here. A
 		// second move at the same time left the file behind, with its edit (#908).
 		if (!this.carried.has(id)) {
