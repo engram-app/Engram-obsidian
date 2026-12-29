@@ -1180,6 +1180,23 @@ describe("op-log pager — contract shared by replay + enumerate", () => {
 		expect(res).toBeNull();
 	});
 
+	test("an exclusive replay refuses a feed that stands still with more to come", async () => {
+		// Nothing throws here: the server keeps saying there is more and serves the
+		// same page. The rows after it were never seen, so they look like extras.
+		const engine = makeEngineWithCrdt({ closeDoc: () => {} });
+		(engine as any).applySyncChange = mock(async () => true);
+		engine.setCrdtCatchupSince(async () => ({
+			changes: [noteRow(5, "id-a", "Notes/a.md")],
+			has_more: true,
+			next_seq: 5,
+			next_id: "id-a",
+		}));
+
+		const res = await (engine as any).catchupViaSeqReplayExclusive({ fromZero: true });
+
+		expect(res).toBeNull();
+	});
+
 	test("a persist failure is not swallowed as a fetch failure", async () => {
 		// The replay deliberately swallows FETCH errors so it keeps the pages it
 		// already applied. It must not also swallow errors from its OWN work: a

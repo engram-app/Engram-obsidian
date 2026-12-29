@@ -13737,7 +13737,9 @@ export class SyncEngine {
 	 *  Fetch errors PROPAGATE — the two callers want opposite things and that is
 	 *  the one behaviour that must stay per-caller: the replay swallows them to
 	 *  keep the pages it already applied, the preview lets them surface rather
-	 *  than render a plan off a short walk. */
+	 *  than render a plan off a short walk.
+	 *
+	 *  False: it stopped before the end of the feed, so rows are missing. */
 	private async walkOpLog(opts: {
 		seq: number;
 		id: string | null;
@@ -13745,9 +13747,9 @@ export class SyncEngine {
 		onPageRows?: (rows: SyncChange[]) => Promise<void>;
 		onRow: (c: SyncChange) => void | Promise<void>;
 		onPage?: (seq: number, id: string | null) => void | Promise<void>;
-	}): Promise<void> {
+	}): Promise<boolean> {
 		const fetchPage = this.crdtCatchupSince;
-		if (!fetchPage) return;
+		if (!fetchPage) return false;
 		let cursor = opts.seq;
 		let cursorId = opts.id;
 		// A page answers for the vault it was requested in. After a switch its
@@ -13794,12 +13796,14 @@ export class SyncEngine {
 			}
 			if (switched()) stop();
 			await opts.onPage?.(cursor, cursorId);
-			if (!resp.has_more) break;
+			if (!resp.has_more) return true;
 			// Stuck-cursor guard: if a page returned rows but the composite cursor
 			// did NOT advance from the page start (a backend quirk / an empty page
 			// with has_more), stop rather than refetch the same window forever.
 			if (!this.cursorAdvances(cursor, cursorId, pageStartSeq, pageStartId)) break;
 		}
+		rlog().warn("crdt", `op-log walk stopped before the end at cursor=${cursor}`);
+		return false;
 	}
 
 	/** Server rows at ignored paths are filtered HERE, once, by their FINAL
@@ -14533,8 +14537,9 @@ export class SyncEngine {
 		// (server path -> content_hash), proven before the page is applied so
 		// none of them is downloaded just to be found unchanged.
 		let identical = new Map<string, string>();
+		let complete: boolean;
 		try {
-			await this.walkOpLog({
+			complete = await this.walkOpLog({
 				seq: cursor,
 				id: cursorId,
 				onPageRows: enumerateOnly
@@ -14681,7 +14686,7 @@ export class SyncEngine {
 			// upload queue wait for this catch-up.
 			this.startPullRetries();
 		}
-		return { applied, files, failed, deletes, complete: true, fromGenesis: startedAtZero };
+		return { applied, files, failed, deletes, complete, fromGenesis: startedAtZero };
 	}
 
 	/** Per-note discovery from a room-open announce that carries a path
