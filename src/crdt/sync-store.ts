@@ -225,6 +225,11 @@ export class SyncStore {
 	 *  op left the queue). Optional so the store stays usable headless. */
 	holdsCommit?: (path: string) => boolean;
 
+	/** What speaks for a note being at this path: 0 no file, 1 a file, 2 a file
+	 *  with a sync record. The engine owns both, so it answers. Asked per note
+	 *  and per read: it must be a lookup, never a disk call. */
+	fileAt?: (path: string) => 0 | 1 | 2;
+
 	/** Has this note_id been permanently tombstoned by the CRDT manager?
 	 *  Injected because the store must not depend on the registry; see the
 	 *  aliveness check in `getOrMint`. Absent in tests that do not model it. */
@@ -366,12 +371,36 @@ export class SyncStore {
 		if (this.deleteSet.has(path)) return null;
 		if (this.forgotten.has(path) && !this.overlay.has(path)) return null;
 		// Cache LAST: anything the shared doc knows outranks a local memory of it.
-		const cached = this.cache.get(path) ?? null;
-		const meta =
-			this.overlay.get(path) ?? this.map.get(path) ?? this.parked.get(path) ?? cached;
-		if (!meta || !this.leftBehind(path, meta.note_id)) return meta;
-		// The note left. The cache may know the one made here since.
-		return cached && !this.leftBehind(path, cached.note_id) ? cached : null;
+		const meta = this.overlay.get(path) ?? this.map.get(path) ?? this.parked.get(path);
+		if (meta && !this.leftBehind(path, meta.note_id)) return meta;
+		// None, or the note left. The cache may know the one made here since.
+		return this.cachedAt(path);
+	}
+
+	/** What the data.json cache still says of `path`. A claim elsewhere does not
+	 *  erase a cached entry: until the file has followed, this is the only record
+	 *  of whose file is here. Once it has, the entry named the note a second time,
+	 *  so a new note made here passed for it and never reached the server (#686). */
+	private cachedAt(path: string): FileMeta | null {
+		const cached = this.cache.get(path);
+		if (!cached || this.leftBehind(path, cached.note_id)) return null;
+		return this.hasArrived(cached.note_id, path) ? null : cached;
+	}
+
+	/** Does note `id`, cached at `from`, have its file at its current path? The
+	 *  file there can be that of a note which has yet to leave it (`a -> b` while
+	 *  `b -> c`), so the notes cached there are followed. Not settled within a few
+	 *  steps, or in a circle: no, and `from` keeps its entry. */
+	private hasArrived(id: string, from: string): boolean {
+		for (let step = 0; step < 8; step++) {
+			const at = this.pathForId(id);
+			if (at === null || at === from || !this.fileAt?.(at)) return false;
+			const before = this.cache.get(at)?.note_id;
+			if (!before || before === id) return true;
+			id = before;
+			from = at;
+		}
+		return false;
 	}
 
 	/** Is `path` one a note with a held rename has left? The shared index still
@@ -683,6 +712,8 @@ export class SyncStore {
 		if (held && held.note_id !== deletedId && this.pendingUpload.has(held.note_id)) {
 			return;
 		}
+		// Not for a rename's old leg: that note is at another path by now.
+		if (deletedId && this.pathForId(deletedId) === path) this.uncache(deletedId);
 		this.forget(path);
 	}
 
@@ -707,6 +738,9 @@ export class SyncStore {
 		// claim published while the new one was held. The id never comes from the
 		// data.json cache: a stale one could unclaim a live note.
 		const id = (this.overlay.get(resolved) ?? this.map.get(resolved))?.note_id;
+		// The cache forgets it too, or its old names come back with the next commit.
+		const gone = id ?? this.getMeta(resolved)?.note_id;
+		if (gone) this.uncache(gone);
 		if (id) {
 			for (const at of this.overlay.byId.get(id)) this.overlay.delete(at);
 			// Another note may be staged at one of them by now.
@@ -831,8 +865,9 @@ export class SyncStore {
 			last(this.parked.byId.get(note_id)) ??
 			// The cache last, and only where nothing newer holds that path: a stale
 			// id would otherwise resolve onto the note that has since taken its
-			// path, the wrong-mint cross-file overwrite shape.
-			lastWhere(this.cache.byId.get(note_id), (at) => {
+			// path, the wrong-mint cross-file overwrite shape. Of several, the one
+			// its file is at: data.json can name a path the note left (#686).
+			lastWhere(this.byFile(this.cache.byId.get(note_id)), (at) => {
 				if (this.deleteSet.has(at)) return false;
 				const live = this.overlay.get(at)?.note_id ?? this.map.get(at)?.note_id;
 				return !live || live === note_id;
@@ -845,15 +880,26 @@ export class SyncStore {
 		return path;
 	}
 
+	/** `paths` with the likeliest home of a file last. */
+	private byFile(paths: readonly string[]): readonly string[] {
+		const { fileAt } = this;
+		if (!fileAt || paths.length < 2) return paths;
+		return [...paths].sort((a, b) => fileAt(a) - fileAt(b));
+	}
+
+	/** The note is gone: no path it ever had may answer with its id. */
+	private uncache(note_id: string): void {
+		for (const at of this.cache.byId.get(note_id)) this.cache.delete(at);
+	}
+
 	/** Every live entry, committed + staged, with deletions applied. The
 	 *  snapshot `data.json` persistence and any full-vault reconcile read. */
 	entries(): [string, FileMeta][] {
 		const out = new Map<string, FileMeta>();
 		// Cache first, so committed/overlay outrank it — same precedence as reads.
-		for (const [path, meta] of this.cache) {
-			if (!this.deleteSet.has(path) && !this.leftBehind(path, meta.note_id)) {
-				out.set(path, meta);
-			}
+		for (const path of this.cache.keys()) {
+			const meta = this.deleteSet.has(path) ? null : this.cachedAt(path);
+			if (meta) out.set(path, meta);
 		}
 		// (committed/overlay below overwrite by PATH, which is the right key here)
 		this.map.forEach((meta, path) => {

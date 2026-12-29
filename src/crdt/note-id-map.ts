@@ -104,6 +104,15 @@ export class NoteIdMap {
 		if (this.relocateHandler) store.onRelocate = this.relocateHandler;
 		if (this.replaceHandler) store.onReplace = this.replaceHandler;
 		if (this.commitHold) store.holdsCommit = this.commitHold;
+		if (this.fileCheck) store.fileAt = this.fileCheck;
+	}
+
+	private fileCheck: SyncStore["fileAt"];
+
+	/** See `SyncStore.fileAt`. */
+	setFileCheck(fn: NonNullable<SyncStore["fileAt"]>): void {
+		this.fileCheck = fn;
+		this.store.fileAt = fn;
 	}
 
 	private commitHold: ((path: string) => boolean) | null = null;

@@ -97,3 +97,12 @@ verdict") is the worked example.
   `delete()`/`release()` publish and resolve through the rename chain. A forget
   that resolved reached through a staged rename and published a bare deletion —
   the exact failure it was written to prevent.
+
+## The data.json cache: an entry that must stop answering (#686)
+The opposite shape. The cache kept a note's old path after a move, so a new note
+made there passed for the moved one and was never pushed. Do not drop the entry
+on the move: until the file follows, it is the only record of whose file is at
+the old path, and `priorPathsForId` finds that file through it. `cachedAt` stops
+answering once the note's file is at its new path (`SyncStore.fileAt`, asked of
+the engine, never of the disk). Code that must know a path the note has left
+asks `priorPathsForId`, not `get`. A delete drops all cached paths of the note.
