@@ -157,6 +157,8 @@ const ms: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sync: telah mengambil {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sync: telah mengambil {pulled} (fail tambahan tempatan telah dipadam)",
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		"Engram Segerakkan: berjaya ambil {pulled}, tetapi {count} fail tambahan tempatan tidak dapat dipadam. Buka log sync untuk maklumat lanjut.",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram Segerakan: ditarik {pulled}, dihantar {pushed}",
 	"Engram Sync: pushed {count} files": "Engram Segerakkan: menghantar {count} fail",
@@ -167,6 +169,8 @@ const ms: Dict = {
 		"Engram Sync: telah menggantikan fail jauh dengan fail tempatan ({pushed} telah dimuat naik)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sync: keadaan sync untuk "{name}" tidak dapat dibaca — menggunakan salinan dalam cakera.',
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
+		"Engram Segerakkan: {count} nota pada server tidak dapat dipadam. Jalankan semula.",
 	"Engram Sync: {details}": "Engram Segerakkan: {details}",
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -398,6 +402,10 @@ const ms: Dict = {
 		"Tiada apa yang perlu disegerakkan setakat ini — peti nota ini kosong di kedua-dua bahagian. Mulakan sync dan semua yang anda tulis akan muncul pada peranti anda yang lain.",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"Tiada apa untuk disegerakkan: setiap fail di sini ada dalam senarai pengecualian anda. Mulakan proses sync dan semua yang anda tulis akan muncul pada peranti anda yang lain.",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"Tiada yang dipadam: proses sync lain masih berjalan. Cuba lagi apabila selesai.",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"Tiada yang dipadam: senarai lengkap nota tidak dapat dibaca dari pelayan. Cuba lagi.",
 	"Nothing will be deleted.": "Tiada apa yang akan dipadam.",
 	"Nothing will be removed from this device.":
 		"Tiada apa yang akan dipadam daripada peranti ini.",
@@ -431,10 +439,8 @@ const ms: Dict = {
 	Plans: "Pakej",
 	"Privacy Policy": "Dasar Privasi",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"Mengambil semua (padamkan yang berlebihan) dibatalkan: tidak dapat mendapatkan salinan server eksklusif (persaingan). Tiada yang dipadam.",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"Semua proses tarik dibatalkan: proses sync lain sedang berjalan (konflik). Cuba lagi apabila selesai.",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"Semua operasi dibatalkan: proses sync lain sedang berjalan. Cuba lagi apabila selesai.",
 	"Pull all failed: {error}": "Mengambil semua gagal: {error}",
 	"Pull all from server (force overwrite)": "Tarik semua daripada pelayan (timpa paksa)",
 	Pulled: "Ditarik",
@@ -563,6 +569,8 @@ const ms: Dict = {
 		"Pelayan telah kehilangan kandungan fail ini dan akan cuba memulihkannya. Tiada apa yang berubah pada peranti ini.",
 	"The server took too long to respond. Try again.":
 		"Pelayan mengambil masa terlalu lama untuk menjawab. Cuba lagi.",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"Proses sync berhenti kerana anda beralih ke peti nota lain. Jalankan semula jika anda masih inginkannya.",
 	"The vault changed while loading. Close this and try again.":
 		"Peti nota berubah semasa memuatkan. Tutup dan cuba lagi.",
 	"These files are fine. Each card below says why they did not sync.":
@@ -658,6 +666,8 @@ const ms: Dict = {
 		"Anda telah menggunakan semua ruang simpan lampiran dalam langganan anda. Tingkatkan untuk lebih banyak ruang.",
 	"Your code:": "Kod anda:",
 	"Your feedback": "Maklum balas anda",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"Fail anda telah dimuat naik, tetapi tiada yang dipadam di pelayan kerana senarai lengkapnya tidak dapat dibaca. Jalankan semula.",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"Log masuk anda telah tamat tempoh. Log masuk semula dalam tetapan Engram untuk meneruskan.",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

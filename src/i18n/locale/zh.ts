@@ -140,6 +140,8 @@ const zh: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram 同步：已下载 {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram 同步：已下载 {pulled} (已删除本地额外文件)",
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		"Engram 同步：已同步 {pulled}，但 {count} 本地文件删除失败。查看同步日志获取详情。",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram 同步：已下载 {pulled}，已上传 {pushed}",
 	"Engram Sync: pushed {count} files": "Engram 同步：已推送 {count} 个文件",
@@ -150,6 +152,8 @@ const zh: Dict = {
 		"Engram 同步：已用本地文件替换远程文件 ({pushed} 已上传)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram 同步：无法读取 "{name}" 的同步状态，正在使用本地副本。',
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
+		"Engram 同步：服务器上 {count} 笔记删除失败。请重试。",
 	"Engram Sync: {details}": "Engram 同步：{details}",
 	"Engram URL": "Engram 地址",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -372,6 +376,10 @@ const zh: Dict = {
 		"暂无内容可同步 — 此仓库在两端都为空。开始同步，您所写的内容将出现在您的其他设备上。",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"暂无内容同步：这里的文件都在忽略列表中。开始同步，您的所有笔记都将出现在其他设备上。",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"未删除任何内容：另一个同步正在进行中。完成后再试。",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"未删除任何内容：无法从服务器读取所有笔记的列表。请再次尝试。",
 	"Nothing will be deleted.": "不会删除任何内容。",
 	"Nothing will be removed from this device.": "此设备上的内容不会被删除。",
 	Open: "打开",
@@ -400,10 +408,8 @@ const zh: Dict = {
 	Plans: "计划",
 	"Privacy Policy": "隐私政策",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"导入所有（删除多余）失败：无法获取独占服务器快照（冲突）。没有删除任何内容。",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"导入所有失败：另一个同步正在进行（冲突）。等待完成后再试。",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"拉取已中断：另一个同步正在进行中。完成后再试。",
 	"Pull all failed: {error}": "导入所有失败：{error}",
 	"Pull all from server (force overwrite)": "从服务器拉取所有内容（强制覆盖）",
 	Pulled: "已拉取",
@@ -523,6 +529,8 @@ const zh: Dict = {
 	"The server lost this file's stored content and will try to restore it. Nothing on this device was changed.":
 		"服务器丢失了该文件的内容，正在尝试恢复。本设备未做任何更改。",
 	"The server took too long to respond. Try again.": "服务器响应时间过长。请重试。",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"同步已停止，因为您切换了仓库。如果仍然需要，请再次运行。",
 	"The vault changed while loading. Close this and try again.":
 		"加载时仓库发生变化。请关闭并重试。",
 	"These files are fine. Each card below says why they did not sync.":
@@ -612,6 +620,8 @@ const zh: Dict = {
 		"您已用完计划中的所有附件存储空间。升级以获得更多空间。",
 	"Your code:": "您的代码：",
 	"Your feedback": "您的反馈",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"您的文件已上传，但服务器未删除任何内容，因为无法读取所有笔记的列表。请再次运行。",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"您的登录已过期。请在 Engram 设置中重新登录以继续。",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

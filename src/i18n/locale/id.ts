@@ -161,6 +161,8 @@ const id: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sinkronisasi: diambil {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sinkronisasi: diambil {pulled} (ekstra lokal dihapus)",
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		"Engram Sinkronisasi: berhasil menarik {pulled}, tetapi {count} tambahan lokal tidak dapat dihapus. Buka log sinkronisasi untuk detailnya.",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram Sinkronisasi: diambil {pulled}, dikirim {pushed}",
 	"Engram Sync: pushed {count} files": "Engram Sinkronisasi: mengirim {count} berkas",
@@ -171,6 +173,8 @@ const id: Dict = {
 		"Engram Sinkronisasi: mengganti data server dengan data lokal ({pushed} diunggah)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sinkronisasi: status sinkronisasi untuk "{name}" tidak terbaca — menggunakan salinan di disk.',
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
+		"Engram Sinkronisasi: {count} catatan di server tidak dapat dihapus. Jalankan lagi.",
 	"Engram Sync: {details}": "Engram Sinkronisasi: {details}",
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -401,6 +405,10 @@ const id: Dict = {
 		"Belum ada yang perlu disinkronkan — Vault ini kosong di kedua sisi. Mulai sinkronisasi dan semua yang Anda tulis akan muncul di perangkat lain Anda.",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"Belum ada yang perlu disinkronkan: setiap file di sini ada dalam daftar abaikan Anda. Mulai sinkronisasi dan semua yang Anda tulis akan muncul di perangkat lain Anda.",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"Tidak ada yang dihapus: sinkronisasi lain masih berjalan. Coba lagi setelah selesai.",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"Tidak ada yang dihapus: daftar lengkap catatan tidak dapat dibaca dari server. Coba lagi.",
 	"Nothing will be deleted.": "Tidak ada yang akan dihapus.",
 	"Nothing will be removed from this device.": "Tidak ada yang akan dihapus dari perangkat ini.",
 	Open: "Buka",
@@ -433,10 +441,8 @@ const id: Dict = {
 	Plans: "Paket",
 	"Privacy Policy": "Kebijakan Privasi",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"Pembatalan tarik semua (hapus yang duplikat): tidak dapat memperoleh snapshot server eksklusif (konflik replay). Tidak ada yang dihapus.",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"Pembatalan tarik semua: sinkronisasi lain sedang berjalan (konflik replay). Coba lagi setelah selesai.",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"Pengunduhan dibatalkan: sinkronisasi lain sedang berjalan. Coba lagi setelah selesai.",
 	"Pull all failed: {error}": "Gagal tarik semua: {error}",
 	"Pull all from server (force overwrite)": "Ambil semua dari server (paksa penimpaan)",
 	Pulled: "Ditarik",
@@ -566,6 +572,8 @@ const id: Dict = {
 		"Server kehilangan konten file ini dan akan mencoba memulihkannya. Tidak ada yang berubah di perangkat ini.",
 	"The server took too long to respond. Try again.":
 		"Server membutuhkan waktu terlalu lama untuk merespons. Coba lagi.",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"Sinkronisasi berhenti karena Anda beralih ke Vault lain. Jalankan lagi jika Anda masih menginginkannya.",
 	"The vault changed while loading. Close this and try again.":
 		"Vault berubah saat sedang dimuat. Tutup ini dan coba lagi.",
 	"These files are fine. Each card below says why they did not sync.":
@@ -662,6 +670,8 @@ const id: Dict = {
 		"Anda telah menggunakan semua ruang penyimpanan lampiran pada paket Anda. Tingkatkan untuk mendapatkan lebih banyak.",
 	"Your code:": "Kode Anda:",
 	"Your feedback": "Umpan balik Anda",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"File Anda telah diunggah, tetapi tidak ada yang dihapus di server karena daftar lengkapnya tidak dapat dibaca. Jalankan lagi.",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"Login Anda telah kedaluwarsa. Masuk kembali di pengaturan Engram untuk melanjutkan.",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

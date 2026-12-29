@@ -155,6 +155,8 @@ const vi: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sync: đã tải {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sync: đã tải {pulled} (các tệp bổ sung cục bộ đã bị xóa)",
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		"Engram Đồng bộ hóa: đã tải {pulled}, nhưng {count} tệp đính kèm cục bộ không thể xóa. Mở nhật ký đồng bộ hóa để biết chi tiết.",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Đồng bộ hóa Engram: đã tải {pulled}, đã đẩy {pushed}",
 	"Engram Sync: pushed {count} files": "Engram Sync: Đã đẩy {count} tệp",
@@ -165,6 +167,8 @@ const vi: Dict = {
 		"Engram Sync: đã thay thế phiên bản từ xa bằng phiên bản cục bộ ({pushed} đã được tải lên)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sync: trạng thái đồng bộ hóa của "{name}" không thể đọc được — đang sử dụng bản sao trên ổ đĩa.',
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
+		"Engram Đồng bộ hóa: Không thể xóa {count} ghi chú trên máy chủ. Hãy thử lại.",
 	"Engram Sync: {details}": "Đồng bộ hóa Engram: {details}",
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -396,6 +400,10 @@ const vi: Dict = {
 		"Hiện tại chưa có gì để đồng bộ hóa — kho lưu trữ này trống ở cả hai phía. Bắt đầu đồng bộ hóa và mọi thứ bạn viết sẽ xuất hiện trên các thiết bị khác của bạn.",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"Chưa có gì để đồng bộ hóa: mọi tệp ở đây đều nằm trong danh sách bỏ qua của bạn. Bắt đầu đồng bộ hóa và mọi thứ bạn viết sẽ hiển thị trên các thiết bị khác.",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"Không có gì bị xóa: một quá trình đồng bộ hóa khác đang chạy. Thử lại khi nó hoàn thành.",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"Không có gì bị xóa: không thể đọc toàn bộ danh sách ghi chú từ máy chủ. Thử lại.",
 	"Nothing will be deleted.": "Không có gì sẽ bị xóa.",
 	"Nothing will be removed from this device.": "Không có gì sẽ bị xóa khỏi thiết bị này.",
 	Open: "Mở",
@@ -428,10 +436,8 @@ const vi: Dict = {
 	Plans: "Các gói",
 	"Privacy Policy": "Chính sách bảo mật",
 	Pro: "Phiên bản Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"Bỏ qua thao tác kéo tất cả (xóa dữ liệu thừa): không thể lấy bản chụp nhanh độc quyền của máy chủ (xung đột). Không có gì bị xóa.",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"Bỏ qua thao tác kéo tất cả: một thao tác đồng bộ khác đang chạy (xung đột). Thử lại khi nó hoàn thành.",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"Tải dữ liệu bị gián đoạn: một quá trình đồng bộ hóa khác đang chạy. Thử lại khi nó hoàn thành.",
 	"Pull all failed: {error}": "Thao tác kéo tất cả thất bại: {error}",
 	"Pull all from server (force overwrite)": "Tải tất cả từ máy chủ (ghi đè)",
 	Pulled: "Đã kéo",
@@ -559,6 +565,8 @@ const vi: Dict = {
 	"The server lost this file's stored content and will try to restore it. Nothing on this device was changed.":
 		"Máy chủ đã mất nội dung của tệp này và sẽ cố gắng khôi phục. Không có gì thay đổi trên thiết bị này.",
 	"The server took too long to respond. Try again.": "Máy chủ phản hồi quá chậm. Thử lại.",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"Đồng bộ hóa đã dừng vì bạn đã chuyển sang kho lưu trữ khác. Chạy lại nếu bạn vẫn muốn.",
 	"The vault changed while loading. Close this and try again.":
 		"Kho lưu trữ đã thay đổi trong quá trình tải. Đóng lại và thử lại.",
 	"These files are fine. Each card below says why they did not sync.":
@@ -655,6 +663,8 @@ const vi: Dict = {
 		"Bạn đã sử dụng hết dung lượng lưu trữ tệp đính kèm trong gói của bạn. Nâng cấp để có thêm dung lượng.",
 	"Your code:": "Mã của bạn:",
 	"Your feedback": "Phản hồi của bạn",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"Các tệp của bạn đã được tải lên, nhưng không có gì bị xóa trên máy chủ vì không thể đọc toàn bộ danh sách. Chạy lại.",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"Phiên đăng nhập của bạn đã hết hạn. Đăng nhập lại trong phần cài đặt Engram để tiếp tục.",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

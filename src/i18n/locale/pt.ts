@@ -193,6 +193,12 @@ const pt: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sincronização: recebida {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sincronização: recebida {pulled} (extras locais eliminados)",
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		{
+			one: "Engram Sincronização: transferidos {pulled}, mas {count} anexo local não pôde ser eliminado. Abra o registo de sincronização para detalhes.",
+			many: "Engram Sincronização: transferidos {pulled}, mas {count} anexos locais não puderam ser eliminados. Abra o registo de sincronização para mais detalhes.",
+			other: "Engram Sincronização: transferidos {pulled}, mas {count} anexos locais não puderam ser eliminados. Abra o registo de sincronização para detalhes.",
+		},
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram Sincronização: transferidos {pulled}, enviados {pushed}",
 	"Engram Sync: pushed {count} files": {
@@ -207,6 +213,11 @@ const pt: Dict = {
 		"Engram Sincronização: substituída a versão remota pela versão local ({pushed} enviada)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sincronização: o estado de sincronização de "{name}" não foi legível — a cópia no disco está a ser utilizada.',
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
+		one: "Engram Sincronização: {count} nota no servidor não pôde ser eliminada. Execute novamente.",
+		many: "Engram Sincronização: {count} notas no servidor não puderam ser apagadas. Execute novamente.",
+		other: "Engram Sincronização: {count} notas no servidor não puderam ser eliminadas. Execute novamente.",
+	},
 	"Engram Sync: {details}": "Engram: Sincronização: {details}",
 	"Engram URL": "URL do Engram",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -470,6 +481,10 @@ const pt: Dict = {
 		"Ainda não há nada para sincronizar — este cofre está vazio em ambos os lados. Inicie a sincronização e tudo o que escreve aparece nos seus outros dispositivos.",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"Ainda não há nada para sincronizar: todos os ficheiros aqui estão na sua lista de ignorados. Comece a sincronizar e tudo o que escreve aparece nos seus outros dispositivos.",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"Nada foi eliminado: outra sincronização está em curso. Tente novamente quando terminar.",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"Nada foi eliminado: a lista completa de notas não pôde ser lida do servidor. Tente novamente.",
 	"Nothing will be deleted.": "Nada será eliminado.",
 	"Nothing will be removed from this device.": "Nada será removido deste dispositivo.",
 	Open: "Abrir",
@@ -502,10 +517,8 @@ const pt: Dict = {
 	Plans: "Planos",
 	"Privacy Policy": "Política de privacidade",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		'A operação "importar tudo" foi interrompida: não foi possível obter uma cópia exclusiva do servidor (conflito de repetição). Nada foi eliminado.',
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		'A operação "importar tudo" foi interrompida: outra sincronização está em curso (conflito de repetição). Tente novamente quando terminar.',
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"A transferência foi interrompida: outra sincronização está em execução. Tente novamente quando terminar.",
 	"Pull all failed: {error}": 'A operação "importar tudo" falhou: {error}',
 	"Pull all from server (force overwrite)": "Descarregar tudo do servidor (substituição forçada)",
 	Pulled: "Recebido",
@@ -638,6 +651,8 @@ const pt: Dict = {
 		"O servidor perdeu o conteúdo guardado deste ficheiro e tentará restaurá-lo. Nada foi alterado neste dispositivo.",
 	"The server took too long to respond. Try again.":
 		"O servidor demorou demasiado tempo a responder. Tente novamente.",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"A sincronização parou porque mudou para outro cofre. Execute-a novamente se ainda quiser.",
 	"The vault changed while loading. Close this and try again.":
 		"O cofre foi alterado durante o carregamento. Feche isto e tente novamente.",
 	"These files are fine. Each card below says why they did not sync.":
@@ -750,6 +765,8 @@ const pt: Dict = {
 		"Utilizou todo o armazenamento de anexos do seu plano. Atualize para obter mais.",
 	"Your code:": "O seu código:",
 	"Your feedback": "O seu feedback",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"Os seus ficheiros foram enviados, mas nada foi eliminado no servidor porque a sua lista completa não pôde ser lida. Execute-a novamente.",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"A sua sessão expirou. Inicie sessão novamente nas Engram definições para continuar.",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

@@ -6393,6 +6393,12 @@ export class SyncEngine {
 	/** Set by pushAll: the last replace-remote stopped its delete pass because
 	 *  the ignore list changed, so the server is NOT a mirror yet. */
 	replaceStopped = false;
+	/** Set by pushAll: what the user must hear when the last replace-remote did
+	 *  not delete every remote extra for any other reason. Null = it did. */
+	replaceProblem: string | null = null;
+	/** Set by pullAll: what the user must hear when the last pull-all was
+	 *  aborted or could not delete every local extra. Null = it did its job. */
+	pullProblem: string | null = null;
 
 	/** Count of attachments skipped this session because the backend returned
 	 *  402 attachments_disabled (Free tier). Reset on each batch via
@@ -13660,6 +13666,13 @@ export class SyncEngine {
 	 *  unwinding; the replay itself is what a switch has to stop, not its
 	 *  subscribers. */
 	private seqReplayFileListeners = this.track(["destroy"], new Set<FileTick>());
+	/** Rows handled by any replay, ever. Only its movement matters: a waiter
+	 *  tells a slow catch-up from a stuck one by it. */
+	private seqReplayRows = 0;
+	/** How long the running replay may handle no row before a waiter gives up.
+	 *  Longer than the slowest single step, one attachment download
+	 *  (`EngramApi.attachmentTimeoutMs`, 120 s). A field so tests can shrink it. */
+	private replayStallMs = 180_000;
 	private seqHealLastAt = 0;
 	private seqHealTimer: number | null = null;
 	private static readonly SEQ_HEAL_COOLDOWN_MS = 4_000;
@@ -14158,20 +14171,23 @@ export class SyncEngine {
 		}
 	}
 
-	/** Run `catchupViaSeqReplay` for a DESTRUCTIVE delete decision (pull-all wipe,
-	 *  push-all replace-remote). Retries until THIS call executes the replay
-	 *  exclusively (`ran === true`), so the returned server sets are real and
-	 *  complete. A coalesced call (a background catch-up holds the single-flight
-	 *  lock) returns EMPTY sets — trusting those would treat every local file as a
-	 *  server-absent extra and trash the whole vault. Between attempts we yield a
-	 *  short tick so the in-flight replay finishes and releases the lock. Returns
-	 *  `null` if contention never clears; the caller MUST abort the delete pass on
-	 *  `null` (never delete on untrustworthy sets — "empty set never means server
-	 *  empty"). */
+	/** Run `catchupViaSeqReplay` so that THIS call executes the replay, for a
+	 *  caller that needs its own walk from zero: a DESTRUCTIVE delete decision
+	 *  (pull-all wipe, push-all replace-remote) or a full restore. A coalesced
+	 *  call returns EMPTY sets, and trusting those would treat every local file as
+	 *  a server-absent extra and trash the whole vault. So wait for the running
+	 *  replay to finish, for as long as it handles rows, then take the lock.
+	 *
+	 *  Returns `null` when the running replay is stuck, the vault was switched, the
+	 *  gate is closed, or (unless `allowPartial`) the walk stopped short; the
+	 *  caller MUST abort its delete pass on `null` (never delete on untrustworthy
+	 *  sets: "empty set never means server empty"). */
 	private async catchupViaSeqReplayExclusive(opts: {
 		fromZero?: boolean;
 		enumerateOnly?: boolean;
 		onFileApplied?: FileTick;
+		allowPartial?: boolean;
+		switched?: () => boolean;
 	}): Promise<{
 		applied: number;
 		files: number;
@@ -14180,25 +14196,99 @@ export class SyncEngine {
 		serverAttachmentPaths: Set<string>;
 		ignoredLive: Set<string>;
 	} | null> {
-		for (let attempt = 0; attempt < 10; attempt++) {
-			const res = await this.catchupViaSeqReplay(opts);
-			if (res.ran) {
-				// Ran exclusively but the walk stopped short (socket dropped mid-feed,
-				// or no socket at all): the sets are a PARTIAL view of the server. That
-				// is just as unsafe as the coalesced empty-set case — every file the
-				// walk never reached looks server-absent — so refuse it the same way.
-				if (!res.complete) {
-					rlog().error(
-						"crdt",
-						"seq-replay: exclusive replay ended INCOMPLETE (walk stopped short) — refusing to hand back partial server sets",
-					);
+		const { allowPartial = false, switched = () => false, ...replayOpts } = opts;
+		// The running replay downloads files this pull then finds current, so show
+		// and count them. Its `checked` ticks are left out: our own walk checks
+		// the same files again.
+		let downloadedMeanwhile = 0;
+		const onDownload: FileTick = (path, checked) => {
+			if (checked) return;
+			downloadedMeanwhile += 1;
+			opts.onFileApplied?.(path);
+		};
+		if (opts.onFileApplied) this.seqReplayFileListeners.add(onDownload);
+		try {
+			let rows = this.seqReplayRows;
+			let movedAt = this.time.now();
+			// Inline, with no await between the last check and the replay below, so
+			// nobody else can take the lock in between.
+			while (this.seqReplayRunning) {
+				const running = this.seqReplayResult;
+				if (!running || switched()) return null;
+				await Promise.race([
+					running.then(
+						() => {},
+						() => {}, // its owner reports it; the lock is free either way
+					),
+					this.sleep(1_000),
+				]);
+				if (this.seqReplayRows !== rows) {
+					rows = this.seqReplayRows;
+					movedAt = this.time.now();
+				} else if (
+					this.seqReplayRunning &&
+					this.time.now() - movedAt >= this.replayStallMs
+				) {
+					rlog().error("crdt", "seq-replay: gave up waiting for a stuck replay");
 					return null;
 				}
-				return res;
 			}
-			await this.sleep(50);
+		} finally {
+			this.seqReplayFileListeners.delete(onDownload);
 		}
-		return null;
+		if (switched()) return null;
+		const res = await this.catchupViaSeqReplay(replayOpts);
+		if (!res.ran || switched()) return null;
+		// Ran exclusively but the walk stopped short (socket dropped mid-feed,
+		// or no socket at all): the sets are a PARTIAL view of the server. That
+		// is just as unsafe as the coalesced empty-set case, because every file the
+		// walk never reached looks server-absent, so refuse it the same way.
+		if (!res.complete && !allowPartial) {
+			rlog().error(
+				"crdt",
+				"seq-replay: exclusive replay ended INCOMPLETE (walk stopped short), refusing to hand back partial server sets",
+			);
+			return null;
+		}
+		return downloadedMeanwhile > 0 ? { ...res, files: res.files + downloadedMeanwhile } : res;
+	}
+
+	/** True once another vault is active than at the time of this call, whether
+	 *  or not the switch has wiped the per-vault state yet. No vault at all is a
+	 *  sign-out, not a switch (same rule as `invalidateIfVaultChanged`). */
+	private vaultSwitchFence(): () => boolean {
+		const wiped = this.vaultFence();
+		const vaultId = this.settings.vaultId;
+		return () => {
+			const now = this.settings.vaultId;
+			return wiped() || (!!now && now !== vaultId);
+		};
+	}
+
+	private pullBusyMessage(wipe: boolean): string {
+		return wipe
+			? t("Nothing was deleted: another sync is still running. Try again when it finishes.")
+			: t("Pull all aborted: another sync is running. Try again when it finishes.");
+	}
+
+	private gateClosedMessage(): string {
+		return t("Engram: sync is not set up yet, so nothing in this vault will sync.");
+	}
+
+	private vaultSwitchedMessage(): string {
+		return t(
+			"The sync stopped because you switched to another vault. Run it again if you still want it.",
+		);
+	}
+
+	/** End a pull-all that did not run: keep the reason for the caller's notice,
+	 *  the status and the sync log, and settle the progress UI as a failure. */
+	private abortPullAll(problem: string): number {
+		this.pullProblem = problem;
+		this.lastError = problem;
+		this.logEntry("pull", "", "error", problem);
+		this.onSyncProgress?.({ phase: "complete", current: 0, total: 0, failed: 1 });
+		return 0;
 	}
 
 	/** FILE-unit "pulling" progress for the sync UI, one emitter per pull.
@@ -14462,6 +14552,7 @@ export class SyncEngine {
 							);
 						},
 				onRow: async (c) => {
+					this.seqReplayRows += 1;
 					if (!enumerateOnly) {
 						try {
 							const changed =
@@ -15641,7 +15732,7 @@ export class SyncEngine {
 	async pullAll(opts: { deleteLocalExtras?: boolean } = {}): Promise<number> {
 		if (this.syncBlocked) {
 			devLog().log("sync-blocked", "pullAll short-circuited — gate closed");
-			return 0;
+			return this.abortPullAll(this.gateClosedMessage());
 		}
 		return this._pullAll(opts.deleteLocalExtras ?? false);
 	}
@@ -15656,7 +15747,11 @@ export class SyncEngine {
 	 *  blind pre-wipe followed by a failed/partial refetch used to strand the
 	 *  vault empty). */
 	private async _pullAll(wipe: boolean): Promise<number> {
-		if (this.pulling) return 0;
+		if (this.pulling) {
+			// Not `abortPullAll`: the progress UI belongs to the running pull.
+			this.pullProblem = this.pullBusyMessage(wipe);
+			return 0;
+		}
 
 		this.syncLog?.clear();
 		this.pulling = true;
@@ -15666,6 +15761,11 @@ export class SyncEngine {
 		const label = wipe ? "pullAll(deleteLocalExtras)" : "pullAll";
 		devLog().log("pull", `${label}: replaying note op-log from 0`);
 		rlog().info("pull", `${label} started — replay from 0`);
+
+		const switched = this.vaultSwitchFence();
+		// The replay can wait minutes for another one. A note written meanwhile is
+		// not on the server yet, and is not one of the extras the user agreed to lose.
+		const localAtStart = wipe ? this.snapshotLocalPaths() : new Set<string>();
 
 		try {
 			this.onSyncProgress?.({ phase: "pulling", current: 0, total: 0, failed: 0 });
@@ -15679,78 +15779,44 @@ export class SyncEngine {
 			// treating those as "server has nothing" trashes the whole vault. Abort
 			// the wipe rather than trash on untrustworthy sets. Pull-all-keep is
 			// non-destructive, so it may coalesce harmlessly.
-			let applied: number;
-			let pulledFileCount: number;
-			let replayFailed: number;
-			let serverIds: Set<string>;
-			let serverAttachmentPaths: Set<string>;
-			let ignoredLive: Set<string> = new Set();
-			if (wipe) {
-				const replay = await this.catchupViaSeqReplayExclusive({
-					fromZero: true,
-					onFileApplied,
-				});
-				if (!replay) {
-					this.lastError = t(
-						"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.",
-					);
-					devLog().log(
-						"error",
-						`${label} ABORTED — replay coalesced under contention; refusing to trash`,
-					);
-					rlog().error(
-						"pull",
-						`${label} ABORTED — replay never ran exclusively (persistent contention); refusing to trash on an untrustworthy (possibly empty) server set`,
-					);
-					return 0;
-				}
-				({
-					applied,
-					files: pulledFileCount,
-					failed: replayFailed,
-					serverIds,
-					serverAttachmentPaths,
-					// Defaulted for callers that stub the replay without it.
-					ignoredLive = new Set<string>(),
-				} = replay);
-			} else {
-				// Keep-branch needs the from-zero replay to ACTUALLY run too: a
-				// coalesced call rides an incremental session (fromZero silently
-				// dropped), so files behind the persisted cursor never re-download
-				// while the recap claims a completed restore. Bounded retry until
-				// this call runs the replay itself — but unlike the wipe, an
-				// INCOMPLETE walk is fine: pulled files are real and nothing is
-				// trashed off the partial sets.
-				let replay: {
-					applied: number;
-					files: number;
-					failed: number;
-					serverIds: Set<string>;
-					serverAttachmentPaths: Set<string>;
-				} | null = null;
-				for (let attempt = 0; attempt < 10; attempt++) {
-					const res = await this.catchupViaSeqReplay({ fromZero: true, onFileApplied });
-					if (res.ran) {
-						replay = res;
-						break;
-					}
-					await this.sleep(50);
-				}
-				if (!replay) {
-					this.lastError = t(
-						"Pull all aborted: another sync is running (replay contention). Try again when it finishes.",
-					);
-					rlog().warn("pull", `${label} ABORTED: replay never ran exclusively`);
-					return 0;
-				}
-				({
-					applied,
-					files: pulledFileCount,
-					failed: replayFailed,
-					serverIds,
-					serverAttachmentPaths,
-				} = replay);
+			//
+			// Pull-all-keep needs its own walk too: a coalesced call rides an
+			// incremental session (fromZero silently dropped), so files behind the
+			// persisted cursor never re-download while the recap claims a completed
+			// restore. But an INCOMPLETE walk is fine there: pulled files are real and
+			// nothing is trashed off the partial sets.
+			const replay = await this.catchupViaSeqReplayExclusive({
+				fromZero: true,
+				onFileApplied,
+				allowPartial: !wipe,
+				switched,
+			});
+			if (!replay) {
+				const why = switched()
+					? "vault switched"
+					: this.seqReplayRunning
+						? "another replay is running"
+						: "no complete server list";
+				devLog().log("error", `${label} ABORTED: ${why}`);
+				rlog().error("pull", `${label} ABORTED: ${why}`);
+				if (switched()) return this.abortPullAll(this.vaultSwitchedMessage());
+				return this.abortPullAll(
+					wipe && !this.seqReplayRunning
+						? t(
+								"Nothing was deleted: the full list of notes could not be read from the server. Try again.",
+							)
+						: this.pullBusyMessage(wipe),
+				);
 			}
+			const {
+				applied,
+				files: pulledFileCount,
+				failed: replayFailed,
+				serverIds,
+				serverAttachmentPaths,
+				// Defaulted for callers that stub the replay without it.
+				ignoredLive = new Set<string>(),
+			} = replay;
 
 			devLog().log(
 				"pull",
@@ -15759,6 +15825,7 @@ export class SyncEngine {
 			rlog().info("pull", `${label} replay done — applied=${applied}`);
 
 			let deleteFailed = 0;
+			let problem: string | null = null;
 			if (wipe) {
 				// Suppress delete sync — these are locally-decided extras, not a
 				// server-originated delete; stays true until the local trash pass
@@ -15767,6 +15834,7 @@ export class SyncEngine {
 				const files = this.app.vault.getFiles();
 				const extras = files.filter((f) => {
 					if (!this.isSyncable(f) || this.skipsUpload(f.path)) return false;
+					if (!localAtStart.has(normalizePath(f.path))) return false;
 					const key = this.isBinaryFile(f) ? f.path : (this.noteIdMap?.get(f.path) ?? "");
 					const onServer = this.isBinaryFile(f) ? serverAttachmentPaths : serverIds;
 					// Held live at an ignored path is still held: never a local extra.
@@ -15774,10 +15842,18 @@ export class SyncEngine {
 				});
 				const total = extras.length;
 				this.onSyncProgress?.({ phase: "deleting", current: 0, total, failed: 0 });
+				let trashed = 0;
 				for (let i = 0; i < extras.length; i++) {
+					// The list is the old vault's: it says nothing about the new one.
+					if (switched()) {
+						problem = this.vaultSwitchedMessage();
+						rlog().error("pull", `${label} stopped deleting: vault switched`);
+						break;
+					}
 					const file = extras[i]!;
 					try {
 						await this.trashRemotelyDeleted(file);
+						trashed++;
 						this.logEntry("delete", file.path, "ok", undefined, "wipe");
 					} catch (e) {
 						deleteFailed++;
@@ -15798,13 +15874,21 @@ export class SyncEngine {
 				}
 				devLog().log(
 					"pull",
-					`${label}: trashed ${extras.length - deleteFailed} local extras (failed=${deleteFailed})`,
+					`${label}: trashed ${trashed} local extras (failed=${deleteFailed})`,
 				);
 				rlog().info(
 					"pull",
-					`${label} trashed ${extras.length - deleteFailed} local extras`,
+					`${label} trashed ${trashed} local extras (failed=${deleteFailed})`,
 				);
+				if (!problem && deleteFailed > 0) {
+					problem = t(
+						"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.",
+						{ pulled: pulledFileCount, count: deleteFailed },
+					);
+				}
 			}
+
+			this.pullProblem = problem;
 
 			// The recap counts FILES (the plan's unit), not op-log rows — `applied`
 			// includes tombstones and superseded rows and overshoots the plan's
@@ -15814,7 +15898,7 @@ export class SyncEngine {
 				phase: "complete",
 				current: pulledFileCount,
 				total: pulledFileCount,
-				failed: replayFailed + deleteFailed,
+				failed: replayFailed + deleteFailed + (problem && deleteFailed === 0 ? 1 : 0),
 			});
 
 			devLog().log(
@@ -15832,8 +15916,7 @@ export class SyncEngine {
 				`PullAll failed: ${errMsg(e)}`,
 				e instanceof Error ? e.stack : undefined,
 			);
-			this.lastError = t("Pull all failed: {error}", { error: userErrorMessage(e) });
-			return 0;
+			return this.abortPullAll(t("Pull all failed: {error}", { error: userErrorMessage(e) }));
 		} finally {
 			this.pulling = false;
 			this.suppressDeletes = false;
@@ -21030,6 +21113,7 @@ export class SyncEngine {
 	): Promise<number> {
 		if (this.syncBlocked) {
 			devLog().log("sync-blocked", "pushAll short-circuited — gate closed");
+			this.replaceProblem = this.gateClosedMessage();
 			return 0;
 		}
 		this.syncLog?.clear();
@@ -21054,6 +21138,12 @@ export class SyncEngine {
 		// preview promised to keep, so the delete pass is skipped instead.
 		const ignoreRevisionAtStart = opts.ignoreRevision ?? this.ignoreRevision();
 		this.replaceStopped = false;
+		this.replaceProblem = null;
+		const switched = this.vaultSwitchFence();
+		const listUnread = (): string =>
+			t(
+				"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.",
+			);
 		const ignoreListChanged = (): boolean => {
 			if (this.replaceStopped || this.ignoreRevision() === ignoreRevisionAtStart)
 				return this.replaceStopped;
@@ -21073,11 +21163,21 @@ export class SyncEngine {
 			const replay = await this.catchupViaSeqReplayExclusive({
 				fromZero: true,
 				enumerateOnly: true,
+				switched,
 			});
+			if (switched()) {
+				// The user agreed to replace the OLD vault. Uploading these files into
+				// the new one is not what they picked.
+				rlog().error("push", "replace-remote: vault switched; nothing uploaded or deleted");
+				this.replaceProblem = this.vaultSwitchedMessage();
+				this.onSyncProgress?.({ phase: "complete", current: 0, total: 0, failed: 1 });
+				return 0;
+			}
 			if (!replay) {
+				this.replaceProblem = listUnread();
 				rlog().error(
 					"push",
-					"replace-remote extras enumeration never ran exclusively (persistent replay contention); skipping server-extra deletes — the push still ran",
+					"replace-remote: no complete server list; skipping server-extra deletes, the push still ran",
 				);
 			} else if (!ignoreListChanged()) {
 				const { serverIds, serverAttachmentPaths } = replay;
@@ -21112,6 +21212,7 @@ export class SyncEngine {
 					new Set(held.map((f) => normalizePath(f.path))),
 				);
 				replaceExtras.ids = keep ? replaceExtras.ids.filter((id) => !keep.has(id)) : [];
+				if (!keep) this.replaceProblem = listUnread();
 			}
 		}
 		// When a pre-gate snapshot is supplied (replace-remote), upload ONLY files
@@ -21158,25 +21259,53 @@ export class SyncEngine {
 		// A locally-present note/attachment was just (re)pushed and is excluded
 		// from these sets, so nothing local is deleted. Failures are logged, not
 		// thrown, so a partial delete never aborts the sync.
+		let delFailed = 0;
 		if (replaceExtras) {
 			const delTotal = replaceExtras.ids.length + replaceExtras.attachments.length;
 			let delDone = 0;
+			const loggedErrors = new Set<string>();
+			const stopDeleting = (): boolean => {
+				if (switched()) this.replaceProblem = this.vaultSwitchedMessage();
+				return switched() || ignoreListChanged();
+			};
 			this.onSyncProgress?.({ phase: "deleting", current: 0, total: delTotal, failed: 0 });
 			for (const id of replaceExtras.ids) {
-				if (ignoreListChanged()) break;
+				if (stopDeleting()) break;
 				try {
-					await this.crdtDelete?.(id);
+					if (!this.crdtDelete) throw new Error("no live connection to delete on");
+					await this.crdtDelete(id);
 					this.notesCapGate?.open(); // a note was freed
 					this.logEntry("delete", id, "ok", undefined, "replace-remote");
 				} catch (e) {
-					this.logEntry("delete", id, "error", errMsg(e));
+					delFailed++;
+					const msg = errMsg(e);
+					this.logEntry("delete", id, "error", msg);
+					// At once, so a run that never ends still leaves it; one line per
+					// distinct error, or a dead socket sends a line per note.
+					if (!loggedErrors.has(msg)) {
+						loggedErrors.add(msg);
+						rlog().error(
+							"push",
+							`replace-remote delete failed: note_id=${id} | ${msg}`,
+						);
+					}
 				}
 				this.onSyncProgress?.({
 					phase: "deleting",
 					current: ++delDone,
 					total: delTotal,
-					failed: 0,
+					failed: delFailed,
 				});
+			}
+			if (delFailed > 0) {
+				rlog().error(
+					"push",
+					`replace-remote: ${delFailed} of ${replaceExtras.ids.length} note deletes failed`,
+				);
+				this.replaceProblem ??= t(
+					"Engram Sync: {count} notes on the server could not be deleted. Run it again.",
+					{ count: delFailed },
+				);
 			}
 			// Attachment deletes go through the offline queue, not a fire-once
 			// loop: the drain batches them, and a 429/5xx/offline failure is
@@ -21184,7 +21313,7 @@ export class SyncEngine {
 			// server-only extras were enumerated from the manifest, which is this
 			// path's sync evidence.
 			for (const path of replaceExtras.attachments) {
-				if (ignoreListChanged()) break;
+				if (stopDeleting()) break;
 				await this.enqueueChange({
 					path,
 					action: "delete",
@@ -21198,7 +21327,7 @@ export class SyncEngine {
 					phase: "deleting",
 					current: ++delDone,
 					total: delTotal,
-					failed: 0,
+					failed: delFailed,
 					currentPath: path,
 				});
 			}
@@ -21216,7 +21345,7 @@ export class SyncEngine {
 			phase: "complete",
 			current: pushed,
 			total,
-			failed,
+			failed: failed + delFailed,
 			skipped: this.lastBatchSkipped,
 		});
 

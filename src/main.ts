@@ -1277,7 +1277,10 @@ export default class EngramSyncPlugin extends Plugin {
 				try {
 					new Notice(t("Engram sync: pulling all from server..."));
 					const count = await this.syncEngine.pullAll();
-					new Notice(t("Engram Sync: pulled {count} files from server", { count }));
+					new Notice(
+						this.syncEngine.pullProblem ??
+							t("Engram Sync: pulled {count} files from server", { count }),
+					);
 				} catch (e) {
 					this.handleSyncError("Pull all", e, { notice: true });
 				}
@@ -3817,14 +3820,19 @@ export default class EngramSyncPlugin extends Plugin {
 			case "pull-all-delete-local": {
 				await this.markSyncGateAccepted();
 				const pulled = await this.syncEngine.pullAll({ deleteLocalExtras: true });
-				new Notice(t("Engram Sync: pulled {pulled} (local extras deleted)", { pulled }));
+				new Notice(
+					this.syncEngine.pullProblem ??
+						t("Engram Sync: pulled {pulled} (local extras deleted)", { pulled }),
+				);
 				return true;
 			}
 
 			case "pull-all-keep-local": {
 				await this.markSyncGateAccepted();
 				const pulled = await this.syncEngine.pullAll({ deleteLocalExtras: false });
-				new Notice(t("Engram Sync: pulled {pulled}", { pulled }));
+				new Notice(
+					this.syncEngine.pullProblem ?? t("Engram Sync: pulled {pulled}", { pulled }),
+				);
 				return true;
 			}
 
@@ -3847,9 +3855,10 @@ export default class EngramSyncPlugin extends Plugin {
 						? t(
 								"Replacing the remote stopped early: the ignore list changed during sync. Some remote notes were not removed; run it again.",
 							)
-						: t("Engram Sync: replaced remote with local ({pushed} uploaded)", {
-								pushed,
-							}),
+						: (this.syncEngine.replaceProblem ??
+								t("Engram Sync: replaced remote with local ({pushed} uploaded)", {
+									pushed,
+								})),
 				);
 				return true;
 			}

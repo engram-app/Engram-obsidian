@@ -177,6 +177,11 @@ const de: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sync: heruntergeladen {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sync: heruntergeladen {pulled} (lokale Extras gelöscht)",
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		{
+			one: "Engram Synchronisierung: {pulled} heruntergeladen, aber {count} lokale Datei konnte nicht gelöscht werden. Öffne das Synchronisierungsprotokoll für Details.",
+			other: "Engram Synchronisierung: {pulled} heruntergeladen, aber {count} lokale Dateien konnten nicht gelöscht werden. Öffne das Synchronisierungsprotokoll für Details.",
+		},
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram-Synchronisierung: {pulled} heruntergeladen, {pushed} hochgeladen",
 	"Engram Sync: pushed {count} files": {
@@ -190,6 +195,10 @@ const de: Dict = {
 		"Engram Sync: Remote durch lokale Version ersetzt ({pushed} hochgeladen)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sync: Der Synchronisierungsstatus für "{name}" konnte nicht gelesen werden – es wird die lokale Kopie verwendet.',
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
+		one: "Engram Synchronisieren: {count} Notiz konnte auf dem Server nicht gelöscht werden. Versuche es erneut.",
+		other: "Engram Synchronisieren: {count} Notizen auf dem Server konnten nicht gelöscht werden. Starte es erneut.",
+	},
 	"Engram Sync: {details}": "Engram-Synchronisierung: {details}",
 	"Engram URL": "Engram-URL",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -444,6 +453,10 @@ const de: Dict = {
 		"Noch nichts zu synchronisieren – dieser Vault ist auf beiden Seiten leer. Starte die Synchronisierung, und alles, was du schreibst, erscheint auf deinen anderen Geräten.",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"Noch nichts zu synchronisieren: jede Datei hier steht auf deiner Ignorierliste. Starte die Synchronisierung, und alles, was du schreibst, erscheint auf deinen anderen Geräten.",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"Nichts wurde gelöscht: Eine weitere Synchronisierung läuft noch. Versuche es später erneut.",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"Nichts wurde gelöscht: Die vollständige Liste der Notizen konnte nicht vom Server gelesen werden. Versuche es erneut.",
 	"Nothing will be deleted.": "Nichts wird gelöscht.",
 	"Nothing will be removed from this device.": "Nichts wird von diesem Gerät entfernt.",
 	Open: "Öffnen",
@@ -476,10 +489,8 @@ const de: Dict = {
 	Plans: "Pläne",
 	"Privacy Policy": "Datenschutzrichtlinie",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"Abbrechen: Alle Notizen herunterladen (Extras löschen) fehlgeschlagen: konnte keinen exklusiven Server-Snapshot erhalten (Konflikt). Nichts wurde gelöscht.",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"Abbrechen: Alle Notizen herunterladen fehlgeschlagen: eine andere Synchronisierung läuft (Konflikt). Versuche es später erneut.",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"Der Download wurde abgebrochen: Eine weitere Synchronisierung läuft. Versuche es später erneut.",
 	"Pull all failed: {error}": "Fehler beim Herunterladen aller Notizen: {error}",
 	"Pull all from server (force overwrite)":
 		"Alles vom Server herunterladen (erzwungene Überschreibung)",
@@ -610,6 +621,8 @@ const de: Dict = {
 		"Der Server hat den Inhalt dieser Datei verloren und versucht, ihn wiederherzustellen. Auf diesem Gerät wurden keine Änderungen vorgenommen.",
 	"The server took too long to respond. Try again.":
 		"Der Server hat zu lange zum Antworten gebraucht. Versuche es erneut.",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"Die Synchronisierung wurde gestoppt, weil du zu einem anderen Vault gewechselt bist. Starte sie erneut, wenn du sie noch brauchst.",
 	"The vault changed while loading. Close this and try again.":
 		"Der Vault hat sich während des Ladens geändert. Schließe das Fenster und versuche es erneut.",
 	"These files are fine. Each card below says why they did not sync.":
@@ -715,6 +728,8 @@ const de: Dict = {
 		"Du hast den gesamten Speicherplatz für Anhänge in deinem Abonnement genutzt. Upgrade für mehr Speicher.",
 	"Your code:": "Dein Code:",
 	"Your feedback": "Dein Feedback",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"Deine Dateien wurden hochgeladen, aber nichts wurde auf dem Server gelöscht, da die vollständige Liste nicht gelesen werden konnte. Starte es erneut.",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"Dein Login ist abgelaufen. Melde dich erneut in den Engram-Einstellungen an, um fortzufahren.",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

@@ -31,6 +31,7 @@ import { ProviderRegistry } from "../src/crdt/provider-registry";
 import { encodeUpdateFrame, fromB64 } from "../src/crdt/wire";
 import { makeCrdtOpSend } from "../src/crdt-op-dispatch";
 import { CrdtOpQueue, MAX_ATTEMPTS, MAX_BACKOFF_MS } from "../src/crdt-op-queue";
+import { rlog } from "../src/remote-log";
 import { HELD_DELETE_MAX_AGE_MS, SyncEngine } from "../src/sync";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
@@ -350,6 +351,245 @@ describe("destructive sync choices — coalesced-replay whole-vault data-loss gu
 
 		expect(app.fileManager.trashFile).toHaveBeenCalledTimes(1);
 		expect(app.fileManager.trashFile).toHaveBeenCalledWith(stale);
+	});
+});
+
+describe("destructive sync choices wait for the running catch-up (#929)", () => {
+	const noteRow = (seq: number, id: string, path: string) => ({
+		type: "note",
+		seq,
+		id,
+		path,
+		deleted: false,
+		content: "",
+		content_hash: `h-${id}`,
+		mtime: 1,
+		updated_at: "2026-01-01T00:00:00Z",
+	});
+
+	/** A background catch-up holds the lock: its first page waits for `release`.
+	 *  Later walks answer `serverRows` at once. */
+	const contended = async (serverRows = [noteRow(1, "kept-id", "Kept.md")]) => {
+		const time = new ManualTimeProvider(1_000);
+		const stale = new TFile("Stale.md", 1);
+		const kept = new TFile("Kept.md", 1);
+		const files = [stale, kept];
+		const { engine, app } = makeEngine(files, {}, mockCrdt(), time);
+		const e = engine as any;
+		e.noteIdMap.set("Stale.md", "stale-id");
+		e.noteIdMap.set("Kept.md", "kept-id");
+		e.applySyncChange = mock(async () => false);
+		e.pushFile = mock().mockResolvedValue(true);
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		let calls = 0;
+		engine.setCrdtCatchupSince((async () => {
+			calls += 1;
+			if (calls === 1) await gate;
+			return { changes: serverRows, has_more: false, next_seq: null };
+		}) as any);
+		const background = engine.catchupViaSeqReplay();
+		return { engine, e, app, time, files, stale, kept, release, background };
+	};
+
+	/** Let pending promise work run, moving the engine clock `ms` in 1 s steps. */
+	const pass = async (time: ManualTimeProvider, ms: number) => {
+		for (let t = 0; t < ms; t += 1_000) {
+			time.advance(1_000);
+			await new Promise((r) => setTimeout(r, 0));
+		}
+	};
+
+	test("pull-all-delete waits out a catch-up longer than half a second, then deletes", async () => {
+		const { engine, app, time, stale, release, background } = await contended();
+		const pull = engine.pullAll({ deleteLocalExtras: true });
+		await pass(time, 60_000);
+		expect(app.fileManager.trashFile).not.toHaveBeenCalled();
+
+		release();
+		await background;
+		await pull;
+
+		expect(app.fileManager.trashFile).toHaveBeenCalledTimes(1);
+		expect(app.fileManager.trashFile).toHaveBeenCalledWith(stale);
+		expect(engine.pullProblem).toBeNull();
+	});
+
+	test("the wait has no fixed end while the catch-up still handles rows", async () => {
+		const { engine, e, app, time, release, background } = await contended();
+		const pull = engine.pullAll({ deleteLocalExtras: true });
+		for (let i = 0; i < 5; i++) {
+			await pass(time, e.replayStallMs - 10_000);
+			e.seqReplayRows += 1; // what every row of the running walk does
+		}
+		release();
+		await background;
+		await pull;
+		expect(app.fileManager.trashFile).toHaveBeenCalledTimes(1);
+	});
+
+	test("a stuck catch-up ends the wait: nothing deleted, and the reason is kept", async () => {
+		const { engine, e, app, time, release, background } = await contended();
+		const seen: any[] = [];
+		engine.onSyncProgress = (p) => seen.push(p);
+		const pull = engine.pullAll({ deleteLocalExtras: true });
+		await pass(time, e.replayStallMs + 5_000);
+
+		expect(await pull).toBe(0);
+		expect(app.fileManager.trashFile).not.toHaveBeenCalled();
+		expect(engine.pullProblem).toContain("Nothing was deleted");
+		// Settles the progress window, and never as "all synced".
+		expect(seen.at(-1)).toMatchObject({ phase: "complete", failed: 1 });
+		release();
+		await background;
+	});
+
+	test("a vault switch during the wait stops the pull before it deletes", async () => {
+		const { engine, app, time, release, background } = await contended();
+		const pull = engine.pullAll({ deleteLocalExtras: true });
+		await pass(time, 2_000);
+		await engine.resetForVaultChange();
+		release();
+		await background;
+		await pull;
+		expect(app.fileManager.trashFile).not.toHaveBeenCalled();
+		expect(engine.pullProblem).toContain("vault");
+	});
+
+	test("a new vault id alone counts as a switch, before any state was wiped", async () => {
+		const { engine, e, app, time, release, background } = await contended();
+		const pull = engine.pullAll({ deleteLocalExtras: true });
+		await pass(time, 2_000);
+		e.settings.vaultId = "another-vault";
+		release();
+		await background;
+		await pull;
+		expect(app.fileManager.trashFile).not.toHaveBeenCalled();
+		expect(engine.pullProblem).toContain("another vault");
+	});
+
+	test("a vault switch between two deletes stops the rest", async () => {
+		const { engine, e, app, files, release, background } = await contended();
+		release();
+		await background;
+		const second = new TFile("Stale2.md", 1);
+		files.push(second);
+		e.noteIdMap.set("Stale2.md", "stale2-id");
+		app.fileManager.trashFile = mock(async () => {
+			await engine.resetForVaultChange();
+		});
+		await engine.pullAll({ deleteLocalExtras: true });
+		expect(app.fileManager.trashFile).toHaveBeenCalledTimes(1);
+		expect(engine.pullProblem).toContain("vault");
+	});
+
+	test("a note written during the wait is not a local extra", async () => {
+		const { engine, app, time, files, stale, release, background } = await contended();
+		const pull = engine.pullAll({ deleteLocalExtras: true });
+		await pass(time, 2_000);
+		files.push(new TFile("Written while waiting.md", 1));
+		release();
+		await background;
+		await pull;
+		expect(app.fileManager.trashFile.mock.calls).toEqual([[stale]]);
+	});
+
+	test("a cut-short server list deletes nothing and says so", async () => {
+		const { engine, app, release, background } = await contended();
+		release();
+		await background;
+		engine.setCrdtCatchupSince(async () => {
+			throw new Error("socket dropped");
+		});
+		await engine.pullAll({ deleteLocalExtras: true });
+		expect(app.fileManager.trashFile).not.toHaveBeenCalled();
+		expect(engine.pullProblem).toContain("Nothing was deleted");
+	});
+
+	test("a failed local delete is counted in the reason", async () => {
+		const { engine, app, release, background } = await contended();
+		release();
+		await background;
+		app.fileManager.trashFile = mock().mockRejectedValue(new Error("EPERM"));
+		await engine.pullAll({ deleteLocalExtras: true });
+		expect(engine.pullProblem).toContain("1 local extra could not be deleted");
+
+		// The reason belongs to one run.
+		app.fileManager.trashFile = mock().mockResolvedValue(undefined);
+		await engine.pullAll({ deleteLocalExtras: true });
+		expect(engine.pullProblem).toBeNull();
+	});
+
+	test("push-all-replace waits too, then deletes the server extra", async () => {
+		const { engine, time, release, background } = await contended([
+			noteRow(1, "kept-id", "Kept.md"),
+			noteRow(2, "remote-id", "Remote.md"),
+		]);
+		const deleted: string[] = [];
+		engine.setCrdtPorts({
+			delete: async (id) => {
+				deleted.push(id);
+				return { doc_id: id };
+			},
+		});
+		const push = engine.pushAll({ replaceRemote: true });
+		await pass(time, 60_000);
+		release();
+		await background;
+		await push;
+		expect(deleted).toEqual(["remote-id"]);
+		expect(engine.replaceProblem).toBeNull();
+	});
+
+	test("push-all-replace stops before uploading into a vault picked during the wait", async () => {
+		const { engine, e, time, release, background } = await contended();
+		const push = engine.pushAll({ replaceRemote: true });
+		await pass(time, 2_000);
+		await engine.resetForVaultChange();
+		release();
+		await background;
+		expect(await push).toBe(0);
+		expect(e.pushFile).not.toHaveBeenCalled();
+		expect(engine.replaceProblem).toContain("vault");
+	});
+
+	test("a failed remote delete reaches the remote log without a path, and the reason", async () => {
+		const { engine, release, background } = await contended([
+			noteRow(1, "kept-id", "Kept.md"),
+			noteRow(2, "remote-id", "Private/Remote.md"),
+		]);
+		release();
+		await background;
+		engine.setCrdtPorts({
+			delete: async () => {
+				throw new Error("sendRequest timeout: crdt_delete");
+			},
+		});
+		const seen: any[] = [];
+		engine.onSyncProgress = (p) => seen.push(p);
+		const error = spyOn(rlog(), "error");
+		try {
+			await engine.pushAll({ replaceRemote: true });
+			const lines = error.mock.calls.map((c) => c.join(" ")).join("\n");
+			expect(lines).toContain("sendRequest timeout: crdt_delete");
+			expect(lines).toContain("remote-id");
+			expect(lines).not.toContain("Private");
+		} finally {
+			error.mockRestore();
+		}
+		expect(engine.replaceProblem).toContain("1 note on the server could not be deleted");
+		expect(seen.at(-1)).toMatchObject({ phase: "complete", failed: 1 });
+	});
+
+	test("a remote delete with no connection to send it on is a failure, not a success", async () => {
+		const { engine, release, background } = await contended([
+			noteRow(2, "remote-id", "Remote.md"),
+		]);
+		release();
+		await background;
+		engine.setCrdtPorts({ delete: null });
+		await engine.pushAll({ replaceRemote: true });
+		expect(engine.replaceProblem).toContain("could not be deleted");
 	});
 });
 

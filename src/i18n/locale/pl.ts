@@ -202,6 +202,13 @@ const pl: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Synchronizacja: pobrano {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Synchronizacja: pobrano {pulled} (lokalne dodatki usunięte)",
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		{
+			one: "Engram Synchronizacja: pobrano {pulled}, ale nie można usunąć {count} lokalnego pliku. Otwórz dziennik synchronizacji, aby zobaczyć szczegóły.",
+			few: "Engram Synchronizacja: pobrano {pulled}, ale {count} lokalnych załączników nie można usunąć. Otwórz dziennik synchronizacji, aby zobaczyć szczegóły.",
+			many: "Engram Synchronizacja: pobrano {pulled}, ale {count} lokalnych dodatkowych plików nie można usunąć. Otwórz dziennik synchronizacji, aby zobaczyć szczegóły.",
+			other: "Engram Synchronizacja: pobrano {pulled}, ale {count} lokalnych załączników nie można usunąć. Otwórz dziennik synchronizacji, aby zobaczyć szczegóły.",
+		},
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram Synchronizacja: pobrano {pulled}, wysłano {pushed}",
 	"Engram Sync: pushed {count} files": {
@@ -217,6 +224,12 @@ const pl: Dict = {
 		"Engram Synchronizacja: zastąpiono zdalną wersję lokalną ({pushed} przesłanych)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Synchronizacja: stan synchronizacji dla "{name}" był nieczytelny — użyto kopii z dysku.',
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
+		one: "Engram Synchronizacja: Nie można usunąć {count} notatki z serwera. Spróbuj ponownie.",
+		few: "Engram Synchronizacja: Nie można usunąć {count} notatek z serwera. Uruchom ponownie.",
+		many: "Engram Synchronizacja: Nie można usunąć {count} notatek z serwera. Uruchom ponownie.",
+		other: "Engram Synchronizacja: Nie można usunąć {count} notatek z serwera. Uruchom ponownie.",
+	},
 	"Engram Sync: {details}": "Engram Synchronizacja: {details}",
 	"Engram URL": "Engram adres URL",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -489,6 +502,10 @@ const pl: Dict = {
 		"Nie ma nic do zsynchronizowania – ten sejf jest pusty po obu stronach. Rozpocznij synchronizację, a wszystko, co napiszesz, pojawi się na twoich innych urządzeniach.",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"Nie ma nic do synchronizacji: każdy plik tutaj znajduje się na twojej liście ignorowanych. Rozpocznij synchronizację, a wszystko, co napiszesz, pojawi się na twoich innych urządzeniach.",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"Nic nie zostało usunięte: synchronizacja jest wciąż w toku. Spróbuj ponownie, gdy się zakończy.",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"Nic nie zostało usunięte: nie można było odczytać pełnej listy notatek z serwera. Spróbuj ponownie.",
 	"Nothing will be deleted.": "Nic nie zostanie usunięte.",
 	"Nothing will be removed from this device.": "Nic nie zostanie usunięte z tego urządzenia.",
 	Open: "Otwórz",
@@ -521,10 +538,8 @@ const pl: Dict = {
 	Plans: "Plany",
 	"Privacy Policy": "Polityka prywatności",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"Przerwanie pobierania wszystkich (usuwanie duplikatów): nie można uzyskać wyłącznego obrazu serwera (konflikt). Nic nie zostało usunięte.",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"Przerwanie pobierania wszystkich: inna synchronizacja jest w toku (konflikt). Spróbuj ponownie, gdy się zakończy.",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"Pobieranie zostało przerwane: synchronizacja jest w toku. Spróbuj ponownie, gdy się zakończy.",
 	"Pull all failed: {error}": "Błąd pobierania wszystkich: {error}",
 	"Pull all from server (force overwrite)": "Pobierz wszystko z serwera (wymuszone nadpisanie)",
 	Pulled: "Pobrano",
@@ -658,6 +673,8 @@ const pl: Dict = {
 		"Serwer utracił zawartość tego pliku i spróbuje go odzyskać. Na tym urządzeniu nic się nie zmieniło.",
 	"The server took too long to respond. Try again.":
 		"Serwer zbyt długo odpowiadał. Spróbuj ponownie.",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"Synchronizacja została zatrzymana, ponieważ przełączyłeś się na inny sejf. Uruchom ją ponownie, jeśli chcesz jej używać.",
 	"The vault changed while loading. Close this and try again.":
 		"Sejf został zmieniony podczas ładowania. Zamknij to okno i spróbuj ponownie.",
 	"These files are fine. Each card below says why they did not sync.":
@@ -772,6 +789,8 @@ const pl: Dict = {
 		"Wykorzystano całą przestrzeń na załączniki w Twoim planie. Zaktualizuj, aby uzyskać więcej miejsca.",
 	"Your code:": "Twój kod:",
 	"Your feedback": "Twoja opinia",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"Twoje pliki zostały przesłane, ale nic nie zostało usunięte na serwerze, ponieważ nie można było odczytać pełnej listy. Uruchom ją ponownie.",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"Twoje logowanie wygasło. Zaloguj się ponownie w ustawieniach Engram, aby kontynuować.",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":
