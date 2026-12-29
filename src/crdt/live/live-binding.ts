@@ -595,8 +595,10 @@ export class LiveBindingValue implements PluginValue, Pane {
 	private bindLoaded(noteId: string, text: Y.Text): void {
 		if (this.mustStandBy(text)) return;
 		const shown = this.editor.state.doc.toString();
+		// What was typed since is not the file's: `reconcileAndGoLive` forwards that.
+		const opened = this.dirtySinceAttach ? (this.preEditText ?? shown) : shown;
 		if (this.boundCoordinator?.isLoadUndecided?.(noteId)) this.waitUndecided(noteId, text);
-		else if (this.boundCoordinator?.holdsUnrecorded?.(noteId, shown)) this.resolveLoaded(text);
+		else if (this.boundCoordinator?.holdsUnrecorded?.(noteId, opened)) this.resolveLoaded(text);
 		else this.reconcileAndGoLive(text);
 	}
 
