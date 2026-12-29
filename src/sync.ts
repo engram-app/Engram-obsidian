@@ -18980,7 +18980,13 @@ export class SyncEngine {
 			}
 			if (existing.stat.size > 0 && this.isOwnOlderVersion(normalized, hash, serverHash)) {
 				if (stale()) return false;
+				// An upload on its way, or sent after this version, may still have
+				// landed. One sent before it is older: on the server again, it is
+				// another device's doing.
+				const sent = this.syncState.get(normalized)?.sentHashes ?? [];
+				const later = sent.slice(sent.indexOf(hash) + 1);
 				settle();
+				if (later.length) this.patchSyncedRow(normalized, { sentHashes: later });
 				rlog().info(
 					"pull",
 					`Attachment has a newer edit here, sending that: ${noteRef(change.path)}`,

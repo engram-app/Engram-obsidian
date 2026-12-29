@@ -503,7 +503,8 @@ export interface FileSyncState {
 	 *  responses / changes pages / broadcasts). Never computed locally. */
 	serverHash?: string;
 	/** An attachment's uploads that got no answer (`hash` form): the server may
-	 *  hold any of them. Gone with the next recorded `hash`. */
+	 *  hold any of them. Gone with the next recorded `hash`, except those sent
+	 *  after a version of our own that comes back down while newer bytes are here. */
 	sentHashes?: number[];
 	/** Heal pushes this device made for `rowHash` after a 410 blob_missing,
 	 *  and whether the outcome is final (healed, or refused for good). Bounds
