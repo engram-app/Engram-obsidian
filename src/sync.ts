@@ -18505,6 +18505,11 @@ export class SyncEngine {
 
 		// Create or update the file
 		const existing = this.app.vault.getFileByPath(normalized);
+		const unproven = content === "" && !confirmed && this.isCanvasPath(normalized);
+		const applyCurrent = async (): Promise<boolean> => {
+			const current = await this.readUnprovenEmpty(change);
+			return current ? this.applyChange(current, forceOverwrite, true) : false;
+		};
 		if (existing) {
 			// Legacy/oversized REST notes only (CRDT notes returned above): last
 			// write wins — skip if the disk already matches, otherwise overwrite.
@@ -18532,15 +18537,7 @@ export class SyncEngine {
 				return false;
 			}
 
-			if (
-				content === "" &&
-				!confirmed &&
-				this.isCanvasPath(normalized) &&
-				!this.holdsNoText(normalized, localContent)
-			) {
-				const current = await this.readUnprovenEmpty(change);
-				return current ? this.applyChange(current, forceOverwrite, true) : false;
-			}
+			if (unproven && !this.holdsNoText(normalized, localContent)) return applyCurrent();
 
 			// Apply remote change (no conflict, or keep-remote chosen)
 			devLog().log("pull", `applyChange OVERWRITE: ${change.path} (len=${content.length})`);
@@ -18575,6 +18572,8 @@ export class SyncEngine {
 			);
 			return true;
 		}
+		// Written as "", a board that has cards would be recorded as synced.
+		if (unproven) return applyCurrent();
 		// New file — create it
 		devLog().log("pull", `applyChange CREATE: ${normalized} (len=${content.length})`);
 		try {

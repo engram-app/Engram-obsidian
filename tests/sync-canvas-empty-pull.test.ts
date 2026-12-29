@@ -21,9 +21,12 @@ type Held = string | Error;
 const failed = (status?: number) =>
 	Object.assign(new Error(`Request failed, status ${status}`), { status });
 
-async function pullEmpty(held: Held, opts: { synced?: boolean; path?: string; local?: string }) {
+async function pullEmpty(
+	held: Held,
+	opts: { synced?: boolean; path?: string; local?: string | null },
+) {
 	const { synced = true, path = PATH, local = BOARD } = opts;
-	const disk = new Map<string, string>([[path, local]]);
+	const disk = new Map<string, string>(local === null ? [] : [[path, local]]);
 	const getNote = mock(async (p: string) => {
 		if (held instanceof Error) throw held;
 		return {
@@ -66,7 +69,8 @@ async function pullEmpty(held: Held, opts: { synced?: boolean; path?: string; lo
 		async () => {},
 	) as any;
 	e.setReady();
-	if (synced) e.stampSyncedRow(path, { hash: fnv1a(local), version: 1, seq: 4 });
+	if (synced && local !== null)
+		e.stampSyncedRow(path, { hash: fnv1a(local), version: 1, seq: 4 });
 	await e.applyChange({
 		path,
 		title: "Board",
@@ -132,4 +136,15 @@ test("an empty markdown note or an empty board here needs no second read", async
 	expect([md.text, md.reads]).toEqual(["", 0]);
 	expect(md.provesEmpty).toBe("hmac-of-empty");
 	expect((await pullEmpty(BOARD, { local: EMPTY })).reads).toBe(0);
+});
+
+test("a canvas this device does not have yet is asked for before it is recorded", async () => {
+	const board = await pullEmpty(NEWER, { local: null });
+	expect([board.text, board.reads]).toEqual([NEWER, 1]);
+	expect(board.row).toMatchObject({ hash: fnv1a(NEWER), serverHash: "h-now", seq: 9 });
+	const emptied = await pullEmpty("", { local: null });
+	expect([emptied.text, emptied.reads]).toEqual(["", 1]);
+	// Unknown: nothing is written or recorded, and the row comes again.
+	const unknown = await pullEmpty(failed(), { local: null });
+	expect([unknown.text, unknown.row, unknown.rewind]).toEqual([undefined, undefined, 8]);
 });
