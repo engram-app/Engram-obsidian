@@ -14,9 +14,9 @@
 // more editor changes the plugin forwards to Y.Text as ordinary deltas. Every
 // paint of doc content goes through `syncDispatch`, which keeps it out of CM6
 // history: otherwise Ctrl+Z undoes a REMOTE edit and forwards the inverse as a
-// local one, reverting it on every device (Engram#2480). The drift repair is
-// the one exception (unchanged, a known pre-existing issue): its re-adopt can
-// both undo remote text and erase dropped typing, so it needs its own fix.
+// local one, reverting it on every device (Engram#2480). That holds for the drift
+// repair too, so undo cannot bring back typing it takes away: that goes into a
+// copy first.
 //
 // Doc hydration is async (the anti-lag design): the plugin binds immediately
 // against the resident (possibly still-hydrating) Y.Text and does the initial
@@ -112,8 +112,7 @@ const ySyncAnnotation = Annotation.define<EditorView>();
  *  `syncDispatchAnnotations` (single-user history): the echo guard, plus
  *  `addToHistory: false` so the user's undo stack holds only their own edits
  *  (CM6 maps those through this change instead), plus `remote` to mark it as
- *  another actor's. Every paint of doc content uses it; only the drift
- *  repair's re-adopt does not (see the header). */
+ *  another actor's. Every paint of doc content uses it. */
 function syncDispatch(view: EditorView, changes: ChangeSpec): void {
 	view.dispatch({
 		changes,
@@ -154,6 +153,8 @@ export interface LiveBindingCoordinator {
 	editorSettled?(noteId: string, viewId: string, left?: boolean): void;
 	/** `SyncEngine.editorWaits`: a live editor no longer sends what is typed. */
 	editorWaits?(noteId: string, viewId: string): void;
+	/** `ProviderRegistry.editorShows`: the editor has this text now. */
+	editorShows?(noteId: string, text: string): void;
 	/** `SyncEngine.holdText`: keep trying until `text` is in a copy. */
 	holdText?(path: string, text: string): void;
 	/** Run `cb` once if the load gate opens on an empty server state
@@ -267,6 +268,8 @@ export class LiveBindingValue implements PluginValue, Pane {
 	/** `ready` of the resident doc has resolved for this attach. */
 	private hydrated = false;
 	private destroyed = false;
+	/** Counts attaches (`currentAttach`). */
+	private attachSeq = 0;
 	/** The permanent delta->editor observer, once live. */
 	private observer: ((event: Y.YTextEvent, tr: Y.Transaction) => void) | null = null;
 	/** One-shot observer waiting for an unseeded doc to receive its server seed. */
@@ -360,6 +363,10 @@ export class LiveBindingValue implements PluginValue, Pane {
 			return;
 		}
 		if (!u.docChanged) return;
+		// Obsidian's load, or its merge of the file into unsaved typing. We paint
+		// the body only.
+		const painted = (tr: Transaction) => tr.annotation(ySyncAnnotation) === this.editor;
+		if (!hasUserEdit(u) && !u.transactions.every(painted)) this.tellShown();
 		if (!this.ready || !this.ytext) {
 			// Typed before the doc finished hydrating: remember it so the reconcile
 			// FORWARDS these edits into the doc instead of reverting them. Only real
@@ -459,7 +466,17 @@ export class LiveBindingValue implements PluginValue, Pane {
 		this.editor = null as unknown as EditorView;
 	}
 
+	/** Is the attach that asks now still the current one? For every step that ends
+	 *  later: switching away and back attaches the SAME note and Y.Text again, so
+	 *  comparing those lets both attaches go live, and each remote edit is then
+	 *  painted twice (#561). */
+	private currentAttach(): () => boolean {
+		const seq = this.attachSeq;
+		return () => !this.destroyed && this.attachSeq === seq;
+	}
+
 	private attach(): void {
+		this.attachSeq++;
 		const path = editorPath(this.editor);
 		this.path = path;
 		this.noteId = null;
@@ -498,8 +515,18 @@ export class LiveBindingValue implements PluginValue, Pane {
 		NoteHold.of(text).join(this);
 		coordinator.enroll(noteId);
 		coordinator.onBind(path, this.viewId);
+		this.tellShown();
 		this.fileEdit = coordinator.keepFileEdit?.(noteId, this.viewId) ?? null;
-		void ready.then(() => this.onReady(noteId, text));
+		const current = this.currentAttach();
+		void ready.then(() => {
+			if (current()) this.onReady(noteId, text);
+		});
+	}
+
+	/** Which properties this editor shows decides what a save of it changed. */
+	private tellShown(): void {
+		if (this.noteId !== null && !this.awaitingFile)
+			this.boundCoordinator?.editorShows?.(this.noteId, this.editor.state.doc.toString());
 	}
 
 	/** The update this sends finds the id at `path`, and attaches. */
@@ -512,8 +539,6 @@ export class LiveBindingValue implements PluginValue, Pane {
 	}
 
 	private onReady(noteId: string, text: Y.Text): void {
-		// A newer attach (file switch / adopt) or destroy superseded this.
-		if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
 		if (this.fileEdit) this.keepFileEdit(noteId, text, this.fileEdit);
 		else this.hydrate(noteId, text);
 	}
@@ -531,8 +556,9 @@ export class LiveBindingValue implements PluginValue, Pane {
 		text: Y.Text,
 		asked: Promise<string | null | false>,
 	): void {
+		const current = this.currentAttach();
 		void asked.then((file) => {
-			if (this.destroyed || this.noteId !== noteId || this.ytext !== text) return;
+			if (!current()) return;
 			if (file === false) {
 				this.keepFileTimer = window.setTimeout(() => {
 					const again = this.boundCoordinator?.keepFileEdit?.(noteId, this.viewId);
@@ -563,10 +589,16 @@ export class LiveBindingValue implements PluginValue, Pane {
 	/** While this note is held, another pane's save was loaded over what was typed
 	 *  here. This editor was the only place that had it. */
 	private onTypingReplaced(typed: string, now: string): void {
-		if (this.path && !holdsAllOf(now, typed))
-			this.boundCoordinator?.holdText?.(this.path, typed);
+		this.holdUnlessIn(now, typed);
 		this.dirtySinceAttach = false;
 		this.preEditText = now;
+	}
+
+	/** `now` takes the place of `typed` in this editor, the only place that had it:
+	 *  keep what `now` lacks in a copy. `whole`: the text of that copy. */
+	private holdUnlessIn(now: string, typed: string, whole = typed): void {
+		if (this.path && !holdsAllOf(now, typed))
+			this.boundCoordinator?.holdText?.(this.path, whole);
 	}
 
 	/** `NoteHold`: what is typed from here on is merged from the text there is now,
@@ -588,9 +620,10 @@ export class LiveBindingValue implements PluginValue, Pane {
 		const text = this.ytext;
 		const noteId = this.noteId;
 		if (!text || !noteId || !this.standsBy) return;
+		const current = this.currentAttach();
 		// Not here: this can run inside an update of the other pane.
 		queueMicrotask(() => {
-			if (this.destroyed || this.ytext !== text || !this.standsBy) return;
+			if (!current() || !this.standsBy) return;
 			if (NoteHold.of(text).held) return; // resumed again after that
 			this.standsBy = false;
 			this.bindLoaded(noteId, text);
@@ -623,13 +656,15 @@ export class LiveBindingValue implements PluginValue, Pane {
 		this.loadedFile = editorOwner(this.editor)?.file ?? null;
 		this.dirtySinceAttach = false;
 		this.preEditText = this.editor.state.doc.toString();
+		this.tellShown();
 		const text = this.ytext;
 		const noteId = this.noteId;
 		if (!text || !noteId || !this.hydrated) return; // onReady binds
+		const current = this.currentAttach();
 		// Not here: CM6 refuses a dispatch from inside an update.
 		queueMicrotask(() => {
 			// A re-attach since then binds from its own `onReady`.
-			if (this.destroyed || this.ready || !this.hydrated || this.ytext !== text) return;
+			if (!current() || this.ready) return;
 			this.bindLoaded(noteId, text);
 		});
 	}
@@ -777,12 +812,12 @@ export class LiveBindingValue implements PluginValue, Pane {
 			this.reconcileAndGoLive(text);
 			return;
 		}
-		const stale = () => this.destroyed || this.ytext !== text;
+		const current = this.currentAttach();
 		void c
 			.loadMergeBase(path, noteId)
 			.catch(() => null)
 			.then((base) => {
-				if (stale()) return;
+				if (!current()) return;
 				// The file's older text could not be saved: the editor waits with it.
 				if (c.isLoadUndecided?.(noteId)) return this.waitUndecided(noteId, text);
 				healOnOpen(text, this);
@@ -885,7 +920,8 @@ export class LiveBindingValue implements PluginValue, Pane {
 	 *  dropped (a swallowed dispatch/transact error, a filtered transaction) they
 	 *  diverge; re-adopt the doc into the editor so the two never stay out of sync.
 	 *  The doc is authoritative for a live-bound synced note, so adopting toward it is
-	 *  the safe restore. Skipped during IME composition (a diff mid-composition would
+	 *  the safe restore. Typing the doc never got goes into a copy first: there is no
+	 *  common base to merge it from. Skipped during IME composition (a diff mid-composition would
 	 *  corrupt the input). Reschedules itself; cleared on detach. */
 	private scheduleDriftCheck(): void {
 		if (this.driftTimer !== null) window.clearTimeout(this.driftTimer);
@@ -914,14 +950,10 @@ export class LiveBindingValue implements PluginValue, Pane {
 				"crdt-live-binding",
 				`drift on ${noteRef(this.path)} (editor ${editorText.length} vs doc ${docText.length}) - re-adopting`,
 			);
+			this.holdUnlessIn(docText, editorText, fullText);
 			try {
-				this.editor.dispatch({
-					changes: shiftChanges(
-						textDiffToChangeSpec(editorText, docText),
-						fullText.slice(0, prefix),
-					),
-					annotations: [ySyncAnnotation.of(this.editor)],
-				});
+				const changes = textDiffToChangeSpec(editorText, docText);
+				syncDispatch(this.editor, shiftChanges(changes, fullText.slice(0, prefix)));
 			} catch (err) {
 				rlog().error(
 					"crdt-live-binding",

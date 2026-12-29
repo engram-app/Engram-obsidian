@@ -13,42 +13,14 @@
  * real `@codemirror/commands` undo. live-binding.ts is the real code under test.
  */
 import { afterEach, expect, test } from "bun:test";
-import { history, undo } from "@codemirror/commands";
-import { EditorState, type Transaction, type TransactionSpec } from "@codemirror/state";
 import * as Y from "yjs";
-import { LiveBindingValue, setLiveBindingCoordinator } from "../src/crdt/live/live-binding";
+import { setLiveBindingCoordinator } from "../src/crdt/live/live-binding";
+import { stateEditor, useCoordinator } from "./helpers/state-editor";
 
 const PATH = "Notes/Plan.md";
 const ID = "id-plan";
 const OLD = "# Note\n\n## Plan\nold section\n\n## Other\nkeep me\n";
 const NEW = "# Note\n\n## Plan\nnew section from MCP\n\n## Other\nkeep me\n";
-
-/** Enough of EditorView for live-binding: state, dispatch -> update(), composing. */
-function realStateEditor(initial: string) {
-	let binding: LiveBindingValue | null = null;
-	const ed: any = { composing: false };
-	const info = { file: { path: PATH }, editor: { cm: ed } };
-	let state = EditorState.create({ doc: initial, extensions: [history()] });
-	const wrap = (s: EditorState) =>
-		new Proxy(s, {
-			get: (t, k) => (k === "field" ? () => info : Reflect.get(t, k, t)),
-		});
-	Object.defineProperty(ed, "state", { get: () => wrap(state) });
-	ed.realState = () => state;
-	ed.dispatch = (spec: TransactionSpec | Transaction) => {
-		const tr =
-			"startState" in spec ? (spec as Transaction) : state.update(spec as TransactionSpec);
-		const startState = state;
-		state = tr.state;
-		binding?.update({
-			docChanged: tr.docChanged,
-			transactions: [tr],
-			state,
-			startState,
-		} as any);
-	};
-	return { ed, setBinding: (b: LiveBindingValue) => (binding = b) };
-}
 
 afterEach(() => setLiveBindingCoordinator(null));
 
@@ -60,20 +32,9 @@ test("repro 2480 A: Ctrl+Z after a remote MCP edit must not revert it on the ser
 	Y.applyUpdate(local, Y.encodeStateAsUpdate(server));
 	const text = local.getText("content");
 
-	setLiveBindingCoordinator({
-		resolveId: () => ID,
-		residentText: () => ({ text, ready: Promise.resolve() }),
-		enroll: () => {},
-		onBind: () => {},
-		onRelease: () => {},
-		awaitsServer: () => false,
-		onLoadGateOpen: () => () => {},
-		loadMergeBase: async () => null,
-		keepConflictCopy: async () => true,
-	});
-	const { ed, setBinding } = realStateEditor(OLD);
-	const binding = new LiveBindingValue(ed);
-	setBinding(binding);
+	useCoordinator(text, { resolveId: () => ID });
+	const ed = stateEditor({ path: PATH, doc: OLD, history: true });
+	const binding = ed.start();
 	await new Promise((r) => setTimeout(r, 5)); // ready -> reconcile noop -> live
 
 	// Outbound wire: what the provider would send for binding-origin edits.
@@ -91,10 +52,10 @@ test("repro 2480 A: Ctrl+Z after a remote MCP edit must not revert it on the ser
 		st.insert(at, "new section from MCP");
 	});
 	Y.applyUpdate(local, Y.encodeStateAsUpdate(server, Y.encodeStateVector(local)), "provider");
-	expect(ed.state.doc.toString()).toBe(NEW); // painted into the editor
+	expect(ed.shown()).toBe(NEW); // painted into the editor
 
 	// User presses Ctrl+Z (Obsidian's undo is CM6 history undo).
-	undo({ state: ed.realState(), dispatch: ed.dispatch });
+	ed.undo();
 
 	// Ship whatever the binding forwarded to the server.
 	for (const u of outbound) Y.applyUpdate(server, u, "client");
@@ -112,20 +73,9 @@ test("2480 A edge: the user's own edit stays undoable, and its undo keeps the re
 	const local = new Y.Doc();
 	Y.applyUpdate(local, Y.encodeStateAsUpdate(server));
 	const text = local.getText("content");
-	setLiveBindingCoordinator({
-		resolveId: () => ID,
-		residentText: () => ({ text, ready: Promise.resolve() }),
-		enroll: () => {},
-		onBind: () => {},
-		onRelease: () => {},
-		awaitsServer: () => false,
-		onLoadGateOpen: () => () => {},
-		loadMergeBase: async () => null,
-		keepConflictCopy: async () => true,
-	});
-	const { ed, setBinding } = realStateEditor(OLD);
-	const binding = new LiveBindingValue(ed);
-	setBinding(binding);
+	useCoordinator(text, { resolveId: () => ID });
+	const ed = stateEditor({ path: PATH, doc: OLD, history: true });
+	const binding = ed.start();
 	await new Promise((r) => setTimeout(r, 5));
 
 	// The user types at the top, then the MCP edit lands below it.
@@ -138,11 +88,11 @@ test("2480 A edge: the user's own edit stays undoable, and its undo keeps the re
 		st.insert(at, "new section from MCP");
 	});
 	Y.applyUpdate(local, Y.encodeStateAsUpdate(server, Y.encodeStateVector(local)), "provider");
-	expect(ed.state.doc.toString()).toBe(`typed\n${NEW}`);
+	expect(ed.shown()).toBe(`typed\n${NEW}`);
 
 	// Undo removes only the user's line; the remote section survives in both.
-	undo({ state: ed.realState(), dispatch: ed.dispatch });
-	expect(ed.state.doc.toString()).toBe(NEW);
+	ed.undo();
+	expect(ed.shown()).toBe(NEW);
 	expect(text.toJSON()).toBe(NEW);
 	binding.destroy();
 });

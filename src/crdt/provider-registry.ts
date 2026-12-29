@@ -32,8 +32,10 @@ import {
 	holdsRefusedProperties,
 	isValueEdit,
 	keepDiskFrontmatter,
+	parseFrontmatterBlock,
 	projectNote,
 	rawFrontmatterOf,
+	sameBesideRaws,
 	sameFrontmatterMeaning,
 	sameNoteMeaning,
 	splitFrontmatter,
@@ -47,10 +49,13 @@ import {
 	adoptHiddenKeys,
 	docHasAnyHistory,
 	docHasHistory,
+	type FileProperties,
 	hiddenKeys,
 	seedContentInto,
 	seedFrontmatterInto,
 } from "./note-seed";
+import { OverwrittenProperties } from "./overwritten-properties";
+import { readableBlock } from "./readable-properties";
 import { fromB64, MESSAGE_SYNC, toB64 } from "./wire";
 import { type DeleteRanges, dsCovers, svCovers } from "./yjs-covers";
 
@@ -263,14 +268,23 @@ interface Entry {
 	/** The frontmatter block as of the last flush, so the next one can say
 	 *  whether the frontmatter CHANGED. `null` means "no block". */
 	lastFlushedFm: string | null;
-	/** The last properties block the file had that the doc could read. The file's
-	 *  next edit of them is made from it, also when the merge base has a property
+	/** The last properties block the file had, as the doc read it: without a line it
+	 *  could not (`readableBlock`). The file's next edit of them is made from it, also when the merge base has a property
 	 *  still being typed. Undefined when unknown. Saved with the merge base. */
 	readFm?: string | null;
 	/** While a flush with new properties runs: the block it replaces in the file.
 	 *  An open editor still has that one, so a save with it is no edit of them.
 	 *  Undefined when no such flush runs. */
 	replacedFm: string | null | undefined;
+	/** What flushes changed under an open editor that may not show it yet: one with
+	 *  unsaved typing has the old values. */
+	overwritten: OverwrittenProperties;
+	/** The block an open editor started with, while no merge base says what the file
+	 *  has. */
+	shownFm?: string;
+	/** The properties of an open editor's last save, when they are not the merge
+	 *  base's: the doc has newer ones, or a line it could not read. */
+	savedFm?: FileProperties;
 	/** The properties whose value another device edited since the last flush. For
 	 *  these it takes the doc's 1.1 over the file's `1.10`: someone typed it, it is
 	 *  not what an older plugin stored for the file. Replaced, never changed. */
@@ -463,8 +477,11 @@ export interface ProviderRegistryOpts {
 	 *  (`SyncEngine.baselineDiffers`)? */
 	baselineDiffers?: (noteId: string, text: string) => boolean;
 	/** The text the note's file was made from, asked when the doc has no merge base
-	 *  (`SyncEngine.baseOfFile`). Null: not known. */
-	baseOfFile?: (noteId: string, docText: string) => string | null | undefined;
+	 *  (`SyncEngine.baseOfFile`). Null: not known, so both texts are kept. Always
+	 *  wired in the plugin; a registry on its own diffs the two. */
+	baseOfFile?: (noteId: string, docText: string) => string | null;
+	/** Is the note open in an editor? */
+	isOpen?: (noteId: string) => boolean;
 	/** The server holds this note. With an empty doc that means this device has
 	 *  not loaded the server's state yet, so local input must wait (see
 	 *  `awaitsServerState`). */
@@ -679,27 +696,65 @@ export class ProviderRegistry {
 	 *  finished its IndexedDB replay mints ops on an empty doc and forks the
 	 *  lineage, which is the trap the pre-handshake seed gate exists for.
 	 *
-	 *  `from`: the block the file had before this save (`knownProperties`). */
+	 *  `from`: the properties the file had before this save (`knownProperties`). */
 	async ingestFrontmatter(
 		noteId: string,
 		content: string,
-		from: string | null = null,
+		from: FileProperties | null = null,
 	): Promise<void> {
 		const e = await this.entry(noteId);
 		if (this.awaitsServerState(noteId)) return; // the binding's load resolves it
 		// Saved under the write of another device's change to the properties.
 		if (e.replacedFm !== undefined && splitFrontmatter(content).fmBlock === e.replacedFm)
 			return;
-		seedFrontmatterInto(e.doc, content, from);
+		const fmBlock = splitFrontmatter(toLf(content)).fmBlock ?? "";
+		const stale = e.overwritten.staleIn(fmBlock);
+		// The flush's own write is seen here too, and says nothing about the editor.
+		if (e.pendingFlush === null && !sameFrontmatterMeaning(fmBlock, e.lastFlushedFm))
+			e.overwritten.shows(fmBlock);
+		const behind = seedFrontmatterInto(e.doc, content, from, stale);
+		this.noteSaved(noteId, e, fmBlock, from);
+		if (!behind) return;
+		// The file has the old values now: write the doc's.
+		e.lastFlushedFm = fmBlock;
+		this.queueFlush(noteId, e);
 	}
 
-	/** The properties block the file had at the last baseline, for the next
-	 *  save's `ingestFrontmatter`. Take it before that save is recorded as the
-	 *  baseline. Null when there is none or it is not known. */
-	knownProperties(noteId: string): string | null {
+	/** An open editor saved `block`: what the next save is compared with, also
+	 *  after a restart. */
+	private noteSaved(noteId: string, e: Entry, block: string, from: FileProperties | null): void {
+		const known = this.knownProperties(noteId);
+		if (known?.block === block && !known.partial) return;
+		const partial = parseFrontmatterBlock(block).kind === "degraded";
+		const read = partial ? (readableBlock(from?.block ?? "", block) ?? "") : block;
+		const saved = { block: read, partial };
+		if (known?.block === read && known.partial === partial) return;
+		e.savedFm = saved;
+		this.persistMergeBase(noteId, e);
+	}
+
+	/** The properties the file had at the last baseline or save, for the next save's
+	 *  `ingestFrontmatter`. Take it before that save is recorded as the baseline.
+	 *  Null when they are not known. */
+	knownProperties(noteId: string): FileProperties | null {
 		const e = this.entries.get(noteId);
-		if (e?.readFm !== undefined) return e.readFm;
-		return e?.mergeBase ? splitFrontmatter(toLf(e.mergeBase)).fmBlock : null;
+		if (!e) return null;
+		if (e.savedFm) return e.savedFm;
+		const { mergeBase, readFm } = e;
+		const inFile = mergeBase ? splitFrontmatter(toLf(mergeBase)).fmBlock : null;
+		if (readFm !== undefined)
+			return { block: readFm ?? "", partial: inFile !== null && inFile !== readFm };
+		return mergeBase ? { block: inFile ?? "", partial: false } : null;
+	}
+
+	/** The note's open editor has this text now, by a load of the file or a change
+	 *  that is not typing. */
+	editorShows(noteId: string, text: string): void {
+		const e = this.entries.get(noteId);
+		if (!e?.lifetime.active || e.kind !== "note") return;
+		const block = splitFrontmatter(toLf(text)).fmBlock ?? "";
+		e.overwritten.shows(block);
+		if (this.knownProperties(noteId) === null) e.shownFm ??= block;
 	}
 
 	/** See `Entry.remoteEdits`. */
@@ -842,6 +897,7 @@ export class ProviderRegistry {
 			remoteSeq: 0,
 			lastFlushedFm: null,
 			replacedFm: undefined,
+			overwritten: new OverwrittenProperties(),
 			remoteEdits: new Set(),
 			localHead: null,
 			localHeadAt: 0,
@@ -993,6 +1049,11 @@ export class ProviderRegistry {
 			const before = entry.mergeBase ?? null;
 			const replaced = before ? splitFrontmatter(before).fmBlock : entry.lastFlushedFm;
 			entry.replacedFm = fmChanged ? replaced : undefined;
+			if (fmChanged) {
+				const old = this.knownProperties(noteId)?.block ?? entry.shownFm;
+				if (this.opts.isOpen?.(noteId) !== true) entry.overwritten.clear();
+				else if (old !== undefined) entry.overwritten.wrote(old, fmBlock ?? "");
+			}
 			entry.lastFlushedFm = fmBlock;
 			// Still open when the first load's own flush failed or hung: disk may
 			// hold the input it was resolving, so this one resolves it too.
@@ -1254,12 +1315,15 @@ export class ProviderRegistry {
 		let base = history ? (echo === "echo" ? diskContent : this.diskBaseFor(noteId, e)) : null;
 		// The server's text came in as the doc's first, while this edit was read
 		// from disk (#873): a two-way diff would delete the other device's lines.
-		if (history && base === null && e.filledByServer && e.kind === "note") {
+		const { baseOfFile } = this.opts;
+		if (history && base === null && e.filledByServer && e.kind === "note" && baseOfFile) {
 			const now = this.project(e);
-			const from = this.opts.baseOfFile?.(noteId, now);
-			if (from === null && !sameNoteMeaning(now, diskContent))
+			base = baseOfFile(noteId, now);
+			// A create whose reply was lost: the file only adds to what the server has,
+			// so no line of another device can be deleted by it.
+			if (base === null && holdsAllOf(toLf(diskContent), now)) base = now;
+			if (base === null && !sameNoteMeaning(now, diskContent))
 				return this.keepBoth(noteId, e, diskContent);
-			base = from ?? null;
 		}
 		if (base !== null && e.kind === "note") {
 			if (this.mergeDiskFrom(noteId, e, base, diskContent)) {
@@ -1342,8 +1406,8 @@ export class ProviderRegistry {
 		return true;
 	}
 
-	/** `base` as the doc took it in: a block it could not read gives way to the
-	 *  last one it could (`readFm`), or the finished property would clash with the
+	/** `base` as the doc took it in: a block with a line it could not read gives way
+	 *  to what it could (`readFm`), or the finished property would clash with the
 	 *  half-typed one. Not to the doc's own: the file may not have a remote change
 	 *  to them yet, and its old value would then read as the user's edit. */
 	private withReadProperties(e: Entry, base: string): string {
@@ -1362,7 +1426,10 @@ export class ProviderRegistry {
 		// The server may have changes this device has not seen: see `EarlyEdits`.
 		if (this.awaitsNews(noteId) && e.kind === "note" && docHasAnyHistory(e.doc, e.kind))
 			this.earlyEdits.start(noteId, e.doc);
-		e.doc.transact(() => seedContentInto(e.doc, e.text, content, lca, from), DISK);
+		// The last save of an editor that is gone: it never showed these.
+		const stale = e.overwritten.staleIn(splitFrontmatter(toLf(content)).fmBlock ?? "");
+		e.overwritten.clear();
+		e.doc.transact(() => seedContentInto(e.doc, e.text, content, lca, from, stale), DISK);
 	}
 
 	/** After a merge seeded the doc: if the doc kept work disk lacks (a failed
@@ -1528,9 +1595,13 @@ export class ProviderRegistry {
 			e.mergeBase === text &&
 			e.mergeBaseCleared === (text === null) &&
 			e.mergeBaseInvalid === wasInvalid;
-		if (unchanged && !newlyHeld) return;
-		if (text !== null && !this.refuses(e, text))
-			e.readFm = splitFrontmatter(toLf(text)).fmBlock;
+		if (unchanged && !newlyHeld && (text === null || !e.savedFm)) return;
+		if (text !== null) {
+			const block = splitFrontmatter(toLf(text)).fmBlock;
+			if (block === null || !this.refuses(e, text)) e.readFm = block;
+			else if (e.readFm !== undefined) e.readFm = readableBlock(e.readFm, block);
+			e.savedFm = undefined;
+		}
 		e.mergeBase = text;
 		e.mergeBaseCleared = text === null;
 		this.persistMergeBase(noteId, e);
@@ -1551,13 +1622,20 @@ export class ProviderRegistry {
 	private persistMergeBase(noteId: string, e: Entry): void {
 		const text = e.mergeBase;
 		const held = e.held;
-		const { readFm } = e;
+		const { readFm, savedFm } = e;
 		const rec =
 			text !== null
-				? { text, hash: fnv1a(text), held, readFm }
+				? { text, hash: fnv1a(text), held, readFm, savedFm }
 				: e.mergeBaseInvalid
-					? { text, invalid: true, held, readFm }
-					: { text, held, readFm, cleared: e.mergeBaseCleared, filled: e.filledByServer };
+					? { text, invalid: true, held, readFm, savedFm }
+					: {
+							text,
+							held,
+							readFm,
+							savedFm,
+							cleared: e.mergeBaseCleared,
+							filled: e.filledByServer,
+						};
 		const write = e.persistence
 			.set(MERGE_BASE_KEY, JSON.stringify(rec))
 			.then(() => undefined)
@@ -1684,8 +1762,11 @@ export class ProviderRegistry {
 				e.hadHistory = false;
 				return;
 			}
-			const { text, hash, readFm } = rec as Record<string, unknown>;
+			const { text, hash, readFm, savedFm } = rec as Record<string, unknown>;
 			if (typeof readFm === "string" || readFm === null) e.readFm = readFm;
+			const saved = (savedFm ?? {}) as Partial<FileProperties>;
+			if (typeof saved.block === "string")
+				e.savedFm = { block: saved.block, partial: saved.partial === true };
 			if (text === null) {
 				const was = rec as { invalid?: unknown; cleared?: unknown; filled?: unknown };
 				e.mergeBaseCleared = was.cleared !== false;
@@ -1827,12 +1908,15 @@ export class ProviderRegistry {
 	 *  Not after a remote change to the others: that has to reach the file. */
 	lacksOnlyRefused(noteId: string, disk: string): boolean {
 		const e = this.entries.get(noteId);
-		if (!e?.lifetime.active || e.kind !== "note" || e.readFm === undefined) return false;
-		const now = this.project(e);
-		return (
-			differsInRefusedProperties(now, disk, rawsOf(e)) &&
-			sameFrontmatterMeaning(splitFrontmatter(now).fmBlock, e.readFm)
-		);
+		if (!e?.lifetime.active || e.kind !== "note") return false;
+		const { readFm } = e;
+		if (readFm === undefined) return false;
+		const [now, raws] = [this.project(e), rawsOf(e)];
+		if (!differsInRefusedProperties(now, disk, raws)) return false;
+		const own = splitFrontmatter(now).fmBlock;
+		// Or it has just taken in what the file has: that is no news for it either.
+		const taken = readableBlock(readFm, splitFrontmatter(toLf(disk)).fmBlock ?? "");
+		return [readFm, taken].some((block) => sameBesideRaws(own, block, raws));
 	}
 
 	/** Is `disk` what the note's open editor saved? The doc then holds its body.
