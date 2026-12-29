@@ -5,6 +5,7 @@
 import { type App, getAllTags, prepareSimpleSearch, type TFile } from "obsidian";
 import type { EngramApi } from "./api";
 import { splitFrontmatter } from "./crdt/frontmatter-codec";
+import { LimitExceededError } from "./limit-error";
 import { queryTokenRanges } from "./search-highlight";
 import type { SearchMode, SearchResult, UnifiedSearchResult } from "./types";
 
@@ -32,6 +33,9 @@ export interface SearchOutcome {
 	/** True when the server leg failed and these results came from the local
 	 *  vault alone. Set by every mode, not just Both. */
 	degraded: boolean;
+	/** Set when the server leg failed because a plan limit refused it (402). The
+	 *  server was reachable, so the user must not be told otherwise. */
+	limit?: LimitExceededError;
 }
 
 const DEFAULT_LIMIT = 10;
@@ -105,6 +109,15 @@ const WIRE_MODE: Record<SearchMode, "keyword" | "vector" | "hybrid"> = {
 	hybrid: "hybrid",
 };
 
+/** The outcome when the server leg failed with `e`: local matches alone. */
+function localOnly(results: UnifiedSearchResult[], e: unknown): SearchOutcome {
+	return {
+		results,
+		degraded: true,
+		...(e instanceof LimitExceededError ? { limit: e } : {}),
+	};
+}
+
 /** One server leg, in the requested mode. */
 async function searchServer(
 	mode: SearchMode,
@@ -167,7 +180,7 @@ export async function searchEngram(
 		// biome-ignore lint/suspicious/noConsole: error boundary
 		console.error("Engram semantic search: server failed, using local keyword", e);
 		const local = await searchLocalKeyword(query, ctx, opts, fuzzy);
-		return { results: local.slice(0, opts.limit ?? DEFAULT_LIMIT), degraded: true };
+		return localOnly(local.slice(0, opts.limit ?? DEFAULT_LIMIT), e);
 	}
 }
 
@@ -347,11 +360,11 @@ async function searchFused(
 		);
 		return { results: rrf(localList, serverList, limit), degraded: false };
 	} catch (e) {
-		// Surface the real cause (auth 401, billing 402, rate-limit 429, 5xx) — the
-		// caller only shows a generic degraded notice, so without this the
-		// actionable error is invisible.
+		// Surface the real cause (auth 401, rate-limit 429, 5xx): except for a
+		// plan limit, the caller only shows a generic degraded notice, so
+		// without this the actionable error is invisible.
 		// biome-ignore lint/suspicious/noConsole: error boundary
 		console.error(`Engram ${serverMode} search: server leg failed, using local only`, e);
-		return { results: localList.slice(0, limit), degraded: true };
+		return localOnly(localList.slice(0, limit), e);
 	}
 }

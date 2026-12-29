@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { LimitExceededError } from "../src/limit-error";
 import { matchStrengths, searchEngram } from "../src/search-engine";
 import type { SearchResponse } from "../src/types";
 import { DEFAULT_SETTINGS } from "../src/types";
@@ -250,6 +251,33 @@ describe("searchEngram server modes", () => {
 			{ fuzzy: fakeFuzzy },
 		);
 		expect(degraded).toBe(false);
+	});
+
+	it("says which plan limit refused the search, on every mode", async () => {
+		const refusal = new LimitExceededError(
+			"ai_searches_per_day_exceeded",
+			null,
+			"ai_searches_per_day",
+			50,
+			50,
+		);
+		const api = {
+			search: async () => {
+				throw refusal;
+			},
+		} as any;
+		for (const mode of ["keyword", "semantic", "hybrid"] as const) {
+			const outcome = await searchEngram(
+				mode,
+				"omega",
+				{ api, app },
+				{},
+				{ fuzzy: fakeFuzzy },
+			);
+			expect(outcome.degraded).toBe(true);
+			expect(outcome.limit).toBe(refusal);
+			expect(outcome.results.length).toBeGreaterThan(0);
+		}
 	});
 
 	it("falls back to the local matcher when the server fails, on every mode", async () => {
