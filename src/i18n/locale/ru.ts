@@ -202,6 +202,20 @@ const ru: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sync: получено {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sync: получено {pulled} (локальные дополнительные файлы удалены)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		{
+			one: "Engram: Синхронизация: получено {pulled}, но {count} файл не удалось получить. Откройте журнал синхронизации для получения подробностей.",
+			few: "Engram: Синхронизация: получено {pulled}, но {count} файла не удалось получить. Откройте журнал синхронизации для получения подробностей.",
+			many: "Engram: Синхронизация: получено {pulled}, но {count} файлов не удалось синхронизировать. Откройте журнал синхронизации для получения подробностей.",
+			other: "Engram: Синхронизация: получено {pulled}, но {count} файла не удалось получить. Откройте журнал синхронизации для получения подробностей.",
+		},
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		{
+			one: "Engram: Синхронизация: получено {pulled}, но {count} локальный файл не удалось удалить. Откройте журнал синхронизации для получения подробностей.",
+			few: "Engram: Синхронизация: получено {pulled}, но {count} локальных дополнительных файла не удалось удалить. Откройте журнал синхронизации для получения подробностей.",
+			many: "Engram: Синхронизация: получено {pulled}, но {count} локальных дополнительных файлов не удалось удалить. Откройте журнал синхронизации для получения подробностей.",
+			other: "Engram: Синхронизация: получено {pulled}, но {count} локальных дополнительных файла не удалось удалить. Откройте журнал синхронизации для получения подробностей.",
+		},
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Синхронизация Engram: получено {pulled}, отправлено {pushed}",
 	"Engram Sync: pushed {count} files": {
@@ -217,6 +231,19 @@ const ru: Dict = {
 		"Engram Sync: удалённая версия заменена локальной ({pushed} загружено)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sync: состояние синхронизации для "{name}" не удалось прочитать — используется локальная копия.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		{
+			one: "Engram Синхронизация: {count} элемент на сервере были сохранены, так как они могли измениться на этом устройстве во время синхронизации. Удалите ненужные.",
+			few: "Engram Синхронизация: {count} элемента на сервере были сохранены, так как они могли измениться на этом устройстве во время синхронизации. Удалите ненужные.",
+			many: "Engram Синхронизация: {count} элементов на сервере были сохранены, так как они могли измениться на этом устройстве во время синхронизации. Удалите ненужные.",
+			other: "Engram Синхронизация: {count} элемента на сервере были сохранены, так как они могли измениться на этом устройстве во время синхронизации. Удалите ненужные.",
+		},
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
+		one: "Engram Синхронизация: {count} заметка на сервере не удалось удалить. Попробуйте снова.",
+		few: "Engram Синхронизация: {count} заметки на сервере не удалось удалить. Попробуйте снова.",
+		many: "Engram Синхронизация: {count} заметок на сервере не удалось удалить. Попробуйте снова.",
+		other: "Engram Синхронизация: {count} заметки на сервере не удалось удалить. Попробуйте снова.",
+	},
 	"Engram Sync: {details}": "Синхронизация с Engram: {details}",
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -490,8 +517,14 @@ const ru: Dict = {
 		"Пока нет данных для синхронизации — это хранилище пустое с обеих сторон. Начните синхронизацию, и всё, что вы напишете, появится на ваших других устройствах.",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"Пока ничего не синхронизируется: все файлы здесь находятся в вашем списке исключений. Начните синхронизацию, и всё, что вы пишете, появится на ваших других устройствах.",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"Ничего не было удалено: другая синхронизация ещё выполняется. Попробуйте снова, когда она завершится.",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"Ничего не было удалено: полный список заметок не удалось прочитать с сервера. Попробуйте снова.",
 	"Nothing will be deleted.": "Ничего не будет удалено.",
 	"Nothing will be removed from this device.": "Ничего не будет удалено с этого устройства.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Синхронизирована только часть хранилища: полный список не удалось прочитать с сервера. Попробуйте ещё раз.",
 	Open: "Открыть",
 	"Open Connection": "Открыть подключение",
 	"Open Engram": "Открыть Engram",
@@ -522,10 +555,8 @@ const ru: Dict = {
 	Plans: "Планы",
 	"Privacy Policy": "Политика конфиденциальности",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"Синхронизация всех (удаление дубликатов) прервана: не удалось получить эксклюзивный снимок сервера (конфликт доступа). Ничего не было удалено.",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"Синхронизация всех прервана: другая синхронизация выполняется (конфликт доступа). Попробуйте снова, когда она завершится.",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"Загрузка прервана: другая синхронизация выполняется. Попробуйте снова, когда она завершится.",
 	"Pull all failed: {error}": "Синхронизация всех не удалась: {error}",
 	"Pull all from server (force overwrite)": "Загрузить всё с сервера (принудительная перезапись)",
 	Pulled: "Получено",
@@ -660,6 +691,8 @@ const ru: Dict = {
 		"Сервер потерял содержимое этого файла и попытается его восстановить. На этом устройстве ничего не изменилось.",
 	"The server took too long to respond. Try again.":
 		"Сервер слишком долго отвечает. Попробуйте ещё раз.",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"Синхронизация остановлена, так как вы перешли в другое хранилище. Запустите её снова, если хотите продолжить.",
 	"The vault changed while loading. Close this and try again.":
 		"Хранилище изменилось во время загрузки. Закройте это окно и попробуйте снова.",
 	"These files are fine. Each card below says why they did not sync.":
@@ -775,6 +808,8 @@ const ru: Dict = {
 		"Вы использовали весь объём хранилища для вложений в рамках вашего тарифного плана. Обновите подписку для получения большего объёма.",
 	"Your code:": "Ваш код:",
 	"Your feedback": "Ваши отзывы",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"Ваши файлы были загружены, но ничего не было удалено на сервере, так как его полный список не удалось прочитать. Запустите её снова.",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"Ваш сеанс завершён. Войдите снова в настройках Engram, чтобы продолжить.",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

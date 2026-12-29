@@ -193,6 +193,18 @@ const ptBR: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Sincronização: recebeu {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Sincronização: recebeu {pulled} (extras locais excluídos)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		{
+			one: "Engram Sincronização: transferidos {pulled}, mas {count} arquivo não pôde ser transferido. Abra o registro de sincronização para detalhes.",
+			many: "Engram Sincronização: transferidos {pulled}, mas {count} arquivos não puderam ser transferidos. Abra o registro de sincronização para detalhes.",
+			other: "Engram Sincronização: transferidos {pulled}, mas {count} arquivos não puderam ser transferidos. Abra o registro de sincronização para detalhes.",
+		},
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		{
+			one: "Engram Sincronização: baixados {pulled}, mas {count} arquivo local não pôde ser excluído. Abra o registro de sincronização para detalhes.",
+			many: "Engram Sincronização: baixados {pulled}, mas {count} arquivos locais não puderam ser excluídos. Abra o registro de sincronização para detalhes.",
+			other: "Engram Sincronização: baixados {pulled}, mas {count} arquivos locais não puderam ser excluídos. Abra o registro de sincronização para detalhes.",
+		},
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram Sincronização: baixados {pulled}, enviados {pushed}",
 	"Engram Sync: pushed {count} files": {
@@ -207,6 +219,17 @@ const ptBR: Dict = {
 		"Engram Sincronização: substituiu a versão remota pela local ({pushed} enviados)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Sincronização: o estado de sincronização de "{name}" não pôde ser lido — usando a cópia no disco.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		{
+			one: "Engram Sincronização: {count} item no servidor foi mantido porque pode ter sido alterado neste dispositivo durante a sincronização. Exclua os que você não quer.",
+			many: "Engram Sincronização: {count} itens no servidor foram mantidos porque podem ter sido alterados neste dispositivo durante a sincronização. Exclua os que você não quer.",
+			other: "Engram Sincronização: {count} itens no servidor foram mantidos porque podem ter sido alterados neste dispositivo durante a sincronização. Exclua os que você não quer.",
+		},
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
+		one: "Engram Sincronização: {count} nota no servidor não pôde ser excluída. Tente novamente.",
+		many: "Engram Sincronização: {count} notas no servidor não puderam ser excluídas. Execute novamente.",
+		other: "Engram Sincronização: {count} notas no servidor não puderam ser excluídas. Execute novamente.",
+	},
 	"Engram Sync: {details}": "Engram: Sincronização: {details}",
 	"Engram URL": "URL do Engram",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -470,8 +493,14 @@ const ptBR: Dict = {
 		"Ainda não há nada para sincronizar — este cofre está vazio em ambos os lados. Comece a sincronizar e tudo o que você escreve aparecerá em seus outros dispositivos.",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"Ainda não há nada para sincronizar: todos os arquivos aqui estão na sua lista de ignorados. Comece a sincronizar e tudo o que você escreve aparecerá em seus outros dispositivos.",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"Nada foi excluído: outra sincronização ainda está em andamento. Tente novamente quando ela terminar.",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"Nada foi excluído: a lista completa de notas não pôde ser lida do servidor. Tente novamente.",
 	"Nothing will be deleted.": "Nada será excluído.",
 	"Nothing will be removed from this device.": "Nada será removido deste dispositivo.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Apenas parte do cofre foi sincronizada: a lista completa não pôde ser lida do servidor. Tente novamente.",
 	Open: "Abrir",
 	"Open Connection": "Abrir conexão",
 	"Open Engram": "Abrir Engram",
@@ -502,10 +531,8 @@ const ptBR: Dict = {
 	Plans: "Planos",
 	"Privacy Policy": "Política de Privacidade",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		'A operação "baixar tudo" (excluir duplicatas) foi interrompida: não foi possível obter um instantâneo exclusivo do servidor (conflito de replicação). Nada foi excluído.',
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		'A operação "baixar tudo" foi interrompida: outra sincronização está em andamento (conflito de replicação). Tente novamente quando ela terminar.',
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"A sincronização foi interrompida: outra sincronização está em andamento. Tente novamente quando ela terminar.",
 	"Pull all failed: {error}": 'A operação "baixar tudo" falhou: {error}',
 	"Pull all from server (force overwrite)": "Baixar tudo do servidor (substituir tudo)",
 	Pulled: "Recebido",
@@ -638,6 +665,8 @@ const ptBR: Dict = {
 		"O servidor perdeu o conteúdo armazenado deste arquivo e tentará restaurá-lo. Nada foi alterado neste dispositivo.",
 	"The server took too long to respond. Try again.":
 		"O servidor demorou muito para responder. Tente novamente.",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"A sincronização parou porque você mudou para outro cofre. Execute-a novamente se você ainda quiser.",
 	"The vault changed while loading. Close this and try again.":
 		"O cofre foi alterado durante o carregamento. Feche e tente novamente.",
 	"These files are fine. Each card below says why they did not sync.":
@@ -750,6 +779,8 @@ const ptBR: Dict = {
 		"Você usou todo o espaço de armazenamento de anexos do seu plano. Faça um upgrade para ter mais.",
 	"Your code:": "Seu código:",
 	"Your feedback": "Seu feedback",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"Seus arquivos foram enviados, mas nada foi excluído no servidor porque a lista completa não pôde ser lida. Execute-a novamente.",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"Sua sessão expirou. Faça login novamente nas configurações de Engram para continuar.",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

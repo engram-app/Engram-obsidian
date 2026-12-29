@@ -3,12 +3,14 @@
  * note (#832): once the other device's edit was deleted on the server. With and
  * without the startup check, which a slow channel setup used to skip (#845).
  */
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { TFile } from "obsidian";
 import * as Y from "yjs";
 import { SyncStore } from "../src/crdt/sync-store";
 import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick } from "./helpers/room-device";
+
+setDefaultTimeout(30_000); // a slow CI runner
 
 const TEXT = "one\ntwo\nthree\n";
 

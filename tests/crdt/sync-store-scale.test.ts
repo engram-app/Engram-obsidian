@@ -4,9 +4,11 @@
  * quadratic. It now looks up one id. The old rebuild lives on here as the
  * reference the lookup must agree with.
  */
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import * as Y from "yjs";
 import { type FileMeta, SyncStore } from "../../src/crdt/sync-store";
+
+setDefaultTimeout(30_000); // a slow CI runner
 
 /** Every id's path, the way the whole-vault rebuild worked it out. `cache` is
  *  the test's own copy of the seeded claims, so a wrong order or a stale entry

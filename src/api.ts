@@ -218,6 +218,11 @@ export class EngramApi {
 		this.chunkedAttachmentUpload = enabled;
 	}
 
+	/** Attachment transfer requests that ended, ever. A waiter reads its movement
+	 *  to tell a large file on its way from a transfer that hangs. A failed one
+	 *  counts: its fallback request gets a deadline of its own. */
+	transferSteps = 0;
+
 	/** Direct and chunked transfer over this client's auth and timeouts. */
 	readonly transfer = new AttachmentTransfer(
 		(method, path, body) => this.request(method, path, body),
@@ -249,6 +254,8 @@ export class EngramApi {
 			};
 		} catch (e) {
 			failure = redactSecrets(rawMessage(e));
+		} finally {
+			this.transferSteps += 1;
 		}
 		throw new Error(`Storage ${req.method} failed: ${failure}`);
 	};
@@ -599,6 +606,7 @@ export class EngramApi {
 			return await withTimeout(Promise.race([pending, abandoned]), timeoutMs);
 		} finally {
 			this.inflight.delete(entry);
+			if (attachmentTransfer) this.transferSteps += 1;
 			// Fire-and-forget: enqueue is O(1), touches no network on this path
 			// (the buffer batches/flushes on its own timer), and never blocks or
 			// fails the request above, including on the error path, so a failed
