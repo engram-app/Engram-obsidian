@@ -22,6 +22,7 @@ import {
 import { plaintextDigestHex } from "./attachment-transfer";
 import { expBackoff, rateLimitWaitMs, retryRateLimited } from "./backoff";
 import type { BaseStore } from "./base-store";
+import { CaseTwinError, hasCaseTwin } from "./case-twin";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
 import { fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
 import { sameCanvas } from "./crdt/canvas-codec";
@@ -152,6 +153,7 @@ import {
 import { attachmentCapabilityGained, type PlanState, samePlanState } from "./plan-state";
 import { formatBytes } from "./plan-usage";
 import { PreviewUnavailableError } from "./preview-error";
+import { RealPaths } from "./real-path";
 import { rlog } from "./remote-log";
 import { ReplacedNotes } from "./replaced-notes";
 import { Semaphore } from "./semaphore";
@@ -1639,7 +1641,7 @@ export class SyncEngine {
 		// it), and never move one out. Nothing of ours is at `src`, so true.
 		if (!isVaultPath(src)) return true;
 		if (!isVaultPath(dest)) return false;
-		const file = this.app.vault.getFileByPath?.(src);
+		let file = this.app.vault.getFileByPath?.(src);
 		if (!file) return true;
 		const noteId = mover ?? this.noteIdMap?.get(dest) ?? this.noteIdMap?.get(src) ?? undefined;
 		const gone = this.goneSinceNow(noteId);
@@ -1664,7 +1666,7 @@ export class SyncEngine {
 			this.files.mark(src, "remotelyRenamed", ECHO_COOLDOWN_MS);
 			this.files.mark(dest, "remotelyRenamed", ECHO_COOLDOWN_MS);
 			this.assertInboundPath(dest, "file");
-			await this.renameInVault(file, src, dest);
+			file = await this.renameInVault(file, src, dest);
 			// The move step: having moved the bytes, move the
 			// bookkeeping that was filed under the old path. Skipping it is not
 			// harmless — the rename echo guard below returns early precisely
@@ -1709,6 +1711,7 @@ export class SyncEngine {
 				"pull",
 				`Identity move could not follow on disk (${noteRef(src)} -> ${noteRef(dest)}): ${errMsg(e, dest)}`,
 			);
+			if (await hasCaseTwin(this.app.vault, dest)) await this.stuckAtTwin(src, noteId, dest);
 			return false;
 		}
 	}
@@ -6304,6 +6307,7 @@ export class SyncEngine {
 		 *  instead of sleeping through it. */
 		private time: TimeProvider = new DefaultTimeProvider(),
 	) {
+		this.realPaths = new RealPaths(app.vault);
 		this.replaced = new ReplacedNotes(app.vault, (path) => this.makeFolders(path));
 		this.queue.setActiveVault(() => this.settings.vaultId ?? undefined);
 		this.arrivals = new FileArrivals(this.time);
@@ -12871,15 +12875,78 @@ export class SyncEngine {
 		this.emitStatus();
 	}
 
+	/** `path` came from the server, and cannot be made here: the disk has it under
+	 *  another case (`hasCaseTwin`). Nothing is written, the user is told once, and
+	 *  the note comes with the next sync after one of the two is renamed. */
+	private parkCaseTwin(path: string): null {
+		const told = this.issues.get(path)?.category === "name_taken";
+		const message = t("A note with that name already exists: {path}", { path });
+		const now = Date.now();
+		this.issues.record({
+			path,
+			kind: this.isBinaryPath(path) ? "attachment" : "note",
+			category: "name_taken",
+			message,
+			firstFailedAt: now,
+			lastFailedAt: now,
+			attempts: 1,
+		});
+		if (told) return null;
+		new Notice(message, 10_000);
+		rlog().warn("pull", `Not made here, name differs only in case: ${noteRef(path)}`);
+		this.logEntry("pull", path, "error", "name_taken", "name_taken");
+		this.emitStatus();
+		return null;
+	}
+
+	/** The server moved a note to a name this disk has under another case. Its file
+	 *  stays where it is, and follows once the name is free (`stuckMoves`). */
+	private async stuckAtTwin(from: string, id: string | undefined, to: string): Promise<void> {
+		this.parkCaseTwin(to);
+		await this.noteStuck(from, id ?? null, to);
+	}
+
+	/** Make what `parkCaseTwin` could not, if its name is free now. The issue goes
+	 *  once the file is there, or nobody wants it any more. */
+	private async retryCaseTwin(issue: SyncIssue): Promise<void> {
+		const path = normalizePath(issue.path);
+		const id = this.noteIdMap?.get(path);
+		if (issue.kind === "note" && !id) return this.issues.clear(issue.path);
+		if (await hasCaseTwin(this.app.vault, path)) return;
+		try {
+			if (issue.kind === "attachment") await this.fetchAttachmentAgain(path);
+			else if (id) await this.makeFromServerDoc(id, path);
+		} catch (e) {
+			// Deleted on the server since.
+			if (isAlreadyGone(e)) return this.issues.clear(issue.path);
+			rlog().warn("pull", `Not made yet: ${noteRef(path)} | ${errMsg(e, path)}`);
+		}
+		if (this.app.vault.getFileByPath(path)) this.issues.clear(issue.path);
+	}
+
+	/** The file of a note that has none here, and whose row the feed is long past:
+	 *  its document, read anew. */
+	private async makeFromServerDoc(id: string, path: string): Promise<void> {
+		if (this.isSyncBlocked() || this.shouldIgnore(path)) return;
+		const switched = this.vaultFence();
+		const state = await this.readServerDocState(id, path);
+		if (switched() || !state || !this.crdt) return;
+		if (!(await this.crdt.applyRemoteUpdate(id, fromB64(state.b64), state.gen))) return;
+		if (switched()) return;
+		this.crdt.markSynced(id);
+		await this.materializeRelocated(path, id);
+	}
+
 	/** Server-side clearing event for `parkNameTaken`: re-send every parked
 	 *  note once. The server is the only one who knows whether the name is
 	 *  still held; a success clears the issue, a refusal re-parks it silently. */
 	private async recheckNameTaken(): Promise<void> {
+		await this.retryStuckMoves();
 		for (const issue of this.issues.all()) {
 			if (issue.category !== "name_taken") continue;
 			const file = this.app.vault.getFileByPath(normalizePath(issue.path));
 			if (!file) {
-				this.issues.clear(issue.path);
+				await this.retryCaseTwin(issue);
 				continue;
 			}
 			this.issues.unpark(issue.path);
@@ -13159,11 +13226,20 @@ export class SyncEngine {
 		);
 	}
 
+	private readonly realPaths: RealPaths;
+
 	/** Every engine rename: `vault.rename`, refusing to move anything into or
 	 *  out of a non-vault path (a file opened from outside the vault). `from` is
 	 *  where the caller found it: moved by the user since, it is not ours to move
-	 *  (#865). */
-	private async renameInVault(file: TAbstractFile, from: string, to: string): Promise<void> {
+	 *  (#865). Returns the file now at `to`: `file`, or a copy of one that is really
+	 *  outside the vault, which stays where it is (`letGoOutside`). */
+	private async renameInVault<T extends TAbstractFile>(
+		file: T,
+		from: string,
+		to: string,
+	): Promise<T | TFile> {
+		const loading = this.realPaths.loading();
+		if (loading) await loading;
 		// One at a time per file. No wait when none runs: that step alone let others in
 		// between the caller's checks and the move.
 		for (let run = this.renaming.get(file); run; run = this.renaming.get(file))
@@ -13171,6 +13247,15 @@ export class SyncEngine {
 		if (normalizePath(file.path) !== normalizePath(from)) throw new Error("moved meanwhile");
 		assertVaultPath(file.path, "move");
 		assertVaultPath(to, "move a file to");
+		if (this.realPaths.isInOutsideFolder(file.path)) {
+			// A folder's files are followed one by one when this throws.
+			if (!(file instanceof TFile)) throw new Error("the folder is outside the vault");
+			const bytes = await this.app.vault.readBinary(file);
+			this.markRecentlyFlushed(normalizePath(to));
+			const copy = await this.app.vault.createBinary(to, bytes);
+			this.letGoOutside(file, "rename");
+			return copy;
+		}
 		const folder = file instanceof TFolder ? normalizePath(file.path) : null;
 		if (folder !== null) this.movingFolders.set(folder, normalizePath(to));
 		const move = this.app.vault.rename(file, to);
@@ -13181,6 +13266,24 @@ export class SyncEngine {
 			if (folder !== null) this.movingFolders.delete(folder);
 			if (this.renaming.get(file) === move) this.renaming.delete(file);
 		}
+		return file;
+	}
+
+	/** Another device deleted or renamed a note or attachment whose file is really
+	 *  outside the vault, under a linked folder (#763). That file is the user's own,
+	 *  and other programs may use it, so it stays. It is on the ignored list from
+	 *  here on: neither sent again as a new note nor touched by one made there. The
+	 *  Sync Center shows it, and restoring it there syncs it again. */
+	private letGoOutside(file: TAbstractFile, action: "delete" | "rename"): void {
+		const path = normalizePath(file.path);
+		this.ignoredFiles.add(path);
+		this.issues.clear(path);
+		this.persistGateJournalSoon();
+		this.logEntry("skip", path, "skipped", undefined, `${action}: outside the vault`);
+		rlog().info(
+			"sync",
+			`Remote ${action} left a file outside the vault alone, now ignored: ${noteRef(path)}`,
+		);
 	}
 
 	private readonly renaming = new WeakMap<TAbstractFile, Promise<void>>();
@@ -13256,6 +13359,9 @@ export class SyncEngine {
 	 *  handleDelete — every sync-applied deletion must route through here, or
 	 *  its echo-push can tombstone a note recreated at the path since. */
 	private async trashRemotelyDeleted(file: TAbstractFile): Promise<void> {
+		const loading = this.realPaths.loading();
+		if (loading) await loading;
+		if (this.realPaths.isOutside(file.path)) return this.letGoOutside(file, "delete");
 		this.engineTrashing.set(file, file.path);
 		this.files.mark(file.path, "remotelyDeleted", ECHO_COOLDOWN_MS);
 		// Increment BEFORE the trash (Obsidian can dispatch the delete event
@@ -16026,6 +16132,8 @@ export class SyncEngine {
 						);
 						return;
 					}
+					// Nor will there be one: this is the note's only file here.
+					if (await hasCaseTwin(this.app.vault, normalizePath(relocatedPath))) return;
 				}
 				const switched = this.vaultFence();
 				const to = normalizePath(relocatedPath);
@@ -16806,7 +16914,7 @@ export class SyncEngine {
 		// leave the duplicate this fix exists to remove). rename() above keeps the
 		// RAW priorPath — it must match the byPath key exactly to re-key the id.
 		// The note's own file, which can still be on its way to there (#908).
-		const oldFile = this.fileToMove(id, normalizePath(priorPath));
+		let oldFile = this.fileToMove(id, normalizePath(priorPath));
 		if (oldFile) await this.foldersAtRest(oldFile);
 
 		// A remote rename is a RENAME. Ask Obsidian to move the file, so the file
@@ -16849,7 +16957,7 @@ export class SyncEngine {
 				this.files.mark(from, "remotelyRenamed", ECHO_COOLDOWN_MS);
 				this.files.mark(to, "remotelyRenamed", ECHO_COOLDOWN_MS);
 				this.assertInboundPath(to, "file");
-				await this.renameInVault(oldFile, from, to);
+				oldFile = await this.renameInVault(oldFile, from, to);
 				rlog().info(
 					"pull",
 					`Id-keyed move (true rename): ${noteRef(from)} -> ${noteRef(to)} (id=${id})`,
@@ -16893,7 +17001,11 @@ export class SyncEngine {
 				);
 				// Renamed back: the file is where it belongs. Or nowhere it may go.
 				if (next === from || this.refusesInboundFile(next)) return;
-				if (next === to) break;
+				if (next === to) {
+					if (!(await hasCaseTwin(this.app.vault, to))) break;
+					await this.stuckAtTwin(from, id, to);
+					return;
+				}
 				to = next;
 			} finally {
 				// Moved, or trashed below. Renamed again meanwhile: still on its way.
@@ -18537,6 +18649,7 @@ export class SyncEngine {
 				rlog().info("pull", `Attachment deleted: ${noteRef(change.path)}`);
 				return true;
 			}
+			this.clearNameTaken(normalized);
 			return false;
 		}
 
@@ -18634,7 +18747,8 @@ export class SyncEngine {
 			);
 			return true;
 		}
-		await this.createBinaryFileWithFolders(normalized, buffer);
+		if (!(await this.createBinaryFileWithFolders(normalized, buffer))) return false;
+		this.clearNameTaken(normalized);
 		settle();
 		rlog().info(
 			"pull",
@@ -18893,15 +19007,7 @@ export class SyncEngine {
 				continue;
 			left -= 1;
 			try {
-				await this.applyAttachmentChange({
-					path: issue.path,
-					mime_type: "",
-					size_bytes: 0,
-					mtime: 0,
-					updated_at: "",
-					deleted: false,
-					content_hash: issue.rowHash,
-				});
+				await this.fetchAttachmentAgain(issue.path, issue.rowHash);
 			} catch (e) {
 				rlog().warn(
 					"pull",
@@ -18909,6 +19015,19 @@ export class SyncEngine {
 				);
 			}
 		}
+	}
+
+	/** Download an attachment outside the feed: no row of it is at hand. */
+	private fetchAttachmentAgain(path: string, rowHash?: string): Promise<boolean> {
+		return this.applyAttachmentChange({
+			path,
+			mime_type: "",
+			size_bytes: 0,
+			mtime: 0,
+			updated_at: "",
+			deleted: false,
+			content_hash: rowHash,
+		});
 	}
 
 	/** Start a catch-up pass's budget of heal uploads. */
@@ -19128,8 +19247,14 @@ export class SyncEngine {
 		const folder = normalized.includes("/")
 			? normalized.substring(0, normalized.lastIndexOf("/"))
 			: "";
+		let folderTwin = false;
 		if (folder) {
-			await this.ensureFolder(folder);
+			try {
+				await this.ensureFolder(folder);
+			} catch (e) {
+				if (!(e instanceof CaseTwinError)) throw e;
+				folderTwin = true;
+			}
 		}
 		// Where did the note claiming this path come from? NOT asked of the map:
 		// the map has already been moved, so it answers `normalized` for this id
@@ -19184,6 +19309,7 @@ export class SyncEngine {
 			return { disk: text, synced: text };
 		});
 		if (followed !== undefined) return followed;
+		if (folderTwin) return gone() ? null : this.parkCaseTwin(normalized);
 		let late: { file: TFile; text: string } | undefined;
 		try {
 			const text = await this.textForWrite(content, latest, mark);
@@ -19236,6 +19362,7 @@ export class SyncEngine {
 				this.rememberFileFor(normalized);
 				return { disk: text, synced: text };
 			}
+			if (await hasCaseTwin(this.app.vault, normalized)) return this.parkCaseTwin(normalized);
 			throw e;
 		}
 		// Outside the `try`: when this fails, no create was lost to a race.
@@ -19243,26 +19370,32 @@ export class SyncEngine {
 		return null;
 	}
 
-	/** Create a binary file, ensuring parent folders exist. */
+	/** Create a binary file, ensuring parent folders exist. False: nothing written,
+	 *  its name is taken here (`parkCaseTwin`). */
 	private async createBinaryFileWithFolders(
 		normalized: string,
 		data: ArrayBuffer,
-	): Promise<void> {
+	): Promise<boolean> {
 		this.assertInboundPath(normalized, "file");
 		const moved = this.fileMovedByPendingOp(normalized);
 		if (moved) {
 			this.markRecentlyFlushed(moved.path);
 			await this.app.vault.modifyBinary(moved, data);
-			return;
+			return true;
 		}
 		const folder = normalized.includes("/")
 			? normalized.substring(0, normalized.lastIndexOf("/"))
 			: "";
-		if (folder) {
-			await this.ensureFolder(folder);
+		try {
+			if (folder) await this.ensureFolder(folder);
+			this.markRecentlyFlushed(normalized);
+			await this.app.vault.createBinary(normalized, data);
+			return true;
+		} catch (e) {
+			if (!(await hasCaseTwin(this.app.vault, normalized))) throw e;
+			this.parkCaseTwin(normalized);
+			return false;
 		}
-		this.markRecentlyFlushed(normalized);
-		await this.app.vault.createBinary(normalized, data);
 	}
 
 	/** The file a pending folder op of ours moved away from `path`, if any.
@@ -19331,7 +19464,10 @@ export class SyncEngine {
 			// missed the 30s delivery window). Losing the race means the folder
 			// IS there — the outcome we wanted — so swallow ONLY that case.
 			if (this.app.vault.getAbstractFileByPath(path)) return;
-			if (/already exists/i.test(errMsg(e))) return;
+			if (/already exists/i.test(errMsg(e))) {
+				if (await hasCaseTwin(this.app.vault, path)) throw new CaseTwinError();
+				return;
+			}
 			throw e;
 		}
 	}
@@ -19672,6 +19808,11 @@ export class SyncEngine {
 		}
 	}
 
+	private async isOutsideVault(path: string): Promise<boolean> {
+		await this.realPaths.loading();
+		return this.realPaths.isOutside(path);
+	}
+
 	/** Remove empty parent folders after a file deletion, walking up the tree.
 	 *  Stops on any folder marked explicit (kind='folder' on the server) — the
 	 *  user-intended empty stays. */
@@ -19685,7 +19826,8 @@ export class SyncEngine {
 			// Machine-made: kept, even one the user chose to sync.
 			if (
 				machineFolderOf(folder, (p) => this.hasFile(p)) ||
-				(await this.hasHiddenFiles(folder))
+				(await this.hasHiddenFiles(folder)) ||
+				(await this.isOutsideVault(folder))
 			) {
 				// Still here, gone on the server: the seed must not send it back.
 				this.droppedExplicitFolders.add(folder);
