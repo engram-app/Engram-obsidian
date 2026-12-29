@@ -344,6 +344,69 @@ describe("a version this device made or already had", () => {
 		await ends(d, server, "edit2");
 	});
 
+	test("a late row for the old version comes during an upload whose reply is lost", async () => {
+		const { d, server } = withServer("edit1");
+		server.arrive = async (t) => {
+			if (t === "edit1") await d.engine.applySyncChange(feedRow("v1"));
+		};
+		server.reply = async (t) => {
+			if (t === "edit1") throw lost();
+		};
+		await push(d);
+		server.arrive = async () => {};
+		d.disk.set(PIC, bytesOf("edit2"));
+		await push(d);
+		await ends(d, server, "edit2");
+	});
+
+	/** The upload of edit1 lands with its reply lost; meanwhile the edit was undone
+	 *  and a late row for v1 came. */
+	const undoneDuringUpload = async () => {
+		const { d, server } = withServer("edit1");
+		server.arrive = async (t) => {
+			if (t !== "edit1") return;
+			d.disk.set(PIC, bytesOf("v1"));
+			await d.engine.applySyncChange(feedRow("v1"));
+		};
+		server.reply = async (t) => {
+			if (t === "edit1") throw lost();
+		};
+		await push(d);
+		server.arrive = async () => {};
+		return { d, server };
+	};
+
+	test("an edit undone during its upload stays undone", async () => {
+		const { d, server } = await undoneDuringUpload();
+		await d.engine.applySyncChange(feedRow("edit1", 6));
+		await ends(d, server, "v1");
+	});
+
+	test("an edit undone during its upload, then another save", async () => {
+		const { d, server } = await undoneDuringUpload();
+		d.disk.set(PIC, bytesOf("edit2"));
+		await push(d);
+		await ends(d, server, "edit2");
+	});
+
+	test("an upload older than the version the server showed is no longer ours", async () => {
+		const { d, server } = withServer("edit1");
+		server.arrive = async () => {
+			throw lost();
+		};
+		await push(d);
+		d.disk.set(PIC, bytesOf("edit2"));
+		await push(d);
+		// edit2 did land. Then another device puts edit1's bytes back.
+		server.text = "edit2";
+		d.disk.set(PIC, bytesOf("edit3"));
+		await d.engine.applySyncChange(feedRow("edit2"));
+		server.text = "edit1";
+		await d.engine.applySyncChange(feedRow("edit1", 6));
+		server.arrive = async () => {};
+		await ends(d, server, "edit1", ["edit3"]);
+	});
+
 	test("the same, while 'download all' still waits for that catch-up", async () => {
 		const { d, server } = withServer("edit1");
 		server.reply = async (t) => {

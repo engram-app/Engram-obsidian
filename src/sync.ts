@@ -18958,7 +18958,17 @@ export class SyncEngine {
 		// a blob_missing issue is stale now, and not before: a failed write must
 		// leave it visible.
 		const settle = () => {
-			this.patchSyncedRow(normalized, rowPatch);
+			// An upload on its way, or sent after this version, may still have
+			// landed. One sent before it is older: on the server again, it is
+			// another device's doing.
+			const row = this.syncState.get(normalized);
+			const sent = row?.sentHashes ?? [];
+			const at = sent.indexOf(hash);
+			const later = at >= 0 || row?.hash === hash ? sent.slice(at + 1) : [];
+			this.patchSyncedRow(normalized, {
+				...rowPatch,
+				...(later.length ? { sentHashes: later } : {}),
+			});
 			this.dropListedHash(normalized, serverHash);
 			this.forgetPull(normalized);
 			if (this.issues.get(normalized)?.category === "blob_missing")

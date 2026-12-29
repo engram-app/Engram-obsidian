@@ -6,6 +6,7 @@
 import { getAllTags, Notice, prepareSimpleSearch, setIcon, type TFile } from "obsidian";
 import { FolderInputSuggest } from "./folder-suggest";
 import { t } from "./i18n";
+import { notifyLimitExceeded } from "./limit-toast";
 import { matchStrengths, type SearchContext, searchEngram } from "./search-engine";
 import { buildSegments, queryTokenRanges } from "./search-highlight";
 import { TagInputSuggest } from "./tag-suggest";
@@ -368,7 +369,10 @@ export class SearchPanel {
 			});
 			// A newer run() (or destroy) superseded us — discard this stale result.
 			if (gen !== this.runGeneration) return;
-			if (outcome.degraded) {
+			if (outcome.limit) {
+				// No Upgrade button: the panel does not know if this server sells plans.
+				notifyLimitExceeded(outcome.limit, false);
+			} else if (outcome.degraded) {
 				// Not "Semantic offline": every mode degrades now, including
 				// Keyword, which has no semantic leg to lose. Names what the user
 				// actually has in front of them rather than which leg failed.
