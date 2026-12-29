@@ -714,7 +714,8 @@ export class EngramApi {
 	 *
 	 *  Advisory only, per the endpoint's own docstring: `Billing.check_limit/3`
 	 *  and the plugs stay the authority, and a stale read here can never grant
-	 *  anything. Do NOT gate any client behaviour on it.
+	 *  anything. The one behaviour it steers is WHEN new notes are offered again
+	 *  (`NotesCapGate.checkNotesRoom`); whether they are accepted is the server's.
 	 *
 	 *  Separate from the plan state on the channel join, which carries the caps
 	 *  but no usage, and only refreshes on rejoin. Usage moves every time the
@@ -723,7 +724,10 @@ export class EngramApi {
 		const resp = await this.request("GET", "/billing/usage");
 		const body = resp.json as Partial<BillingUsage> | undefined;
 		if (!body || typeof body.usage !== "object" || body.usage === null) {
-			throw new Error("Malformed /billing/usage response: missing usage");
+			// With the status: the server answered, it was not unreachable.
+			throw Object.assign(new Error("Malformed /billing/usage response: missing usage"), {
+				status: resp.status,
+			});
 		}
 		return { tier: String(body.tier ?? "free"), usage: body.usage };
 	}

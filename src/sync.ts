@@ -150,7 +150,7 @@ import {
 	QueuePriority,
 } from "./offline-queue";
 import { attachmentCapabilityGained, type PlanState, samePlanState } from "./plan-state";
-import { formatBytes } from "./plan-usage";
+import { formatBytes, usageRoom } from "./plan-usage";
 import { PreviewUnavailableError } from "./preview-error";
 import { PullRetries, type PullRetry } from "./pull-retry";
 import { rlog } from "./remote-log";
@@ -175,6 +175,7 @@ import type {
 	AttachmentDetail,
 	EngramSyncSettings,
 	FileSyncState,
+	ManifestEntry,
 	ManifestResponse,
 	NoteChange,
 	NoteStreamEvent,
@@ -1355,6 +1356,10 @@ export class SyncEngine {
 			if (this.notesCapGate) {
 				this.notesCapGate.hasFolder = (folder) => this.serverHasFolder(folder);
 				this.notesCapGate.onFolderRefused = (folder) => this.markFolderRefused(folder);
+				this.notesCapGate.onNoteRefused = () => {
+					this.adoptable.clear();
+					this.lookedUp.clear();
+				};
 			}
 		}
 		if ("live" in ports) this.crdtLive = ports.live ?? null;
@@ -2572,13 +2577,9 @@ export class SyncEngine {
 	 *  A blocked untracked file stays untracked, so a sweep re-pushes it once
 	 *  the gate reopens. */
 	capBlocksCreate(path: string): boolean {
-		return this.createHeld(path, !!this.notesCapGate?.isClosed());
-	}
-
-	/** Whether a row-adding create for `path` waits: `closed`, or the folder cap
-	 *  holds the folder it is in. */
-	private createHeld(path: string, closed: boolean): boolean {
-		return (closed && !this.isTracked(path)) || this.folderHeld(path);
+		return (
+			this.capHoldsNote(path) || (!!this.notesCapGate?.isBackedOff() && !this.isTracked(path))
+		);
 	}
 
 	/** Whether the folder cap holds `path`, a note or a file: its folder would
@@ -2676,7 +2677,84 @@ export class SyncEngine {
 	 *  backoff's probe (its ack reopens bulk resends), and holding it let one
 	 *  bad note in the vault delay every new note for up to 10 min. */
 	private capHoldsNote(path: string): boolean {
-		return this.createHeld(path, !!this.notesCapGate?.isCapClosed());
+		const capped =
+			!!this.notesCapGate?.isCapClosed() &&
+			!this.isTracked(path) &&
+			!this.adoptable.has(normalizePath(path));
+		return capped || this.folderHeld(path);
+	}
+
+	/** New notes wait, and whether they fit is due to be asked. */
+	private notesRoomDue(): boolean {
+		if (!this.notesCapGate?.notesCheckDue()) return false;
+		if (this.waitingNotes().length > 0) return true;
+		this.notesCapGate.nothingWaits();
+		return false;
+	}
+
+	private waitingNotes(): TFile[] {
+		return this.app.vault
+			.getFiles()
+			.filter((f) => !this.isTracked(f.path) && !this.isBinaryFile(f) && this.isNewUpload(f));
+	}
+
+	/** Before a bulk push while new notes wait: learn whether they fit from the
+	 *  server's count, not by uploading one to see it refused. Must run before
+	 *  the file list is made: `pushCandidates` leaves out what the gate holds.
+	 *  False when the vault or the sync gate changed meanwhile: the push that
+	 *  asked must stop. */
+	private async askNotesRoom(): Promise<boolean> {
+		const switched = this.vaultFence();
+		await this.notesCapGate?.checkNotesRoom(async () => {
+			try {
+				const room = usageRoom((await this.api.getBillingUsage()).usage.notes);
+				if (room !== "full" || switched()) return room;
+				return (await this.learnAdoptable(switched)) ? "full" : "unknown";
+			} catch (e) {
+				rlog().warn("push", `note count check failed: ${errMsg(e)}`);
+				// The server answered, but with no count: the clock decides.
+				const status = statusOf(e);
+				if (status !== undefined && status !== 401 && status !== 429) return "unknown";
+				throw e;
+			}
+		});
+		return !switched() && !this.syncBlocked;
+	}
+
+	/** Waiting notes whose path the server already has. Their create adopts that
+	 *  row, so a full account still takes them (a reinstall, a copied vault).
+	 *  Any refusal forgets both sets: one of these may have been deleted on the
+	 *  server since. */
+	private readonly adoptable = this.track(["vault"], new Set<string>());
+	/** The waiting paths the server's list was last read for. */
+	private readonly lookedUp = this.track(["vault"], new Set<string>());
+
+	/** Reads the server's list only when a waiting path is new to it. False when
+	 *  the server has no list of its notes. */
+	private async learnAdoptable(switched: () => boolean): Promise<boolean> {
+		const waiting = new Set(this.waitingNotes().map((f) => normalizePath(f.path)));
+		if ([...waiting].every((p) => this.lookedUp.has(p))) return true;
+		let known: ManifestEntry[] | null;
+		try {
+			known = await this.serverNotesAt(waiting);
+		} catch (e) {
+			// Full is known: hold, and read the list again when the hold ends.
+			rlog().warn("push", `note list for a full account failed: ${errMsg(e)}`);
+			return true;
+		}
+		if (switched()) return true;
+		if (!known) return false;
+		this.adoptable.clear();
+		this.lookedUp.clear();
+		for (const p of waiting) this.lookedUp.add(p);
+		for (const n of known) this.adoptable.add(normalizePath(n.path));
+		return true;
+	}
+
+	/** The server's notes at any of `paths`; null when its answer has no list. */
+	private async serverNotesAt(paths: ReadonlySet<string>): Promise<ManifestEntry[] | null> {
+		const manifest = await this.api.getManifest();
+		return manifest?.notes?.filter((n) => paths.has(normalizePath(n.path))) ?? null;
 	}
 
 	/** Whether a BULK push (sweep, startup push) must hold `f`: the gate is
@@ -20496,6 +20574,14 @@ export class SyncEngine {
 		return this.pushModifiedInFlight;
 	}
 
+	/** Whether an untracked file is one to upload. Not when the server deleted
+	 *  this path after the row we held and the file was not touched since: that
+	 *  is a copy the delete failed to remove, never a new file, and uploading it
+	 *  re-creates what the server deleted. */
+	private isNewUpload(f: TFile): boolean {
+		return this.isSyncable(f) && !this.skipsUpload(f.path) && !this.isServerDeletedCopy(f);
+	}
+
 	/** Files a push sweep should visit: every never-synced (untracked) file,
 	 *  plus tracked files modified after `sinceMs`. An untracked note whose
 	 *  crdt_create is still pending in the op queue is left to the queue: the
@@ -20510,10 +20596,7 @@ export class SyncEngine {
 		const files = this.app.vault.getFiles().filter((f: TFile) => {
 			if (!this.isSyncable(f) || this.skipsUpload(f.path)) return false;
 			if (!this.isTracked(f.path)) {
-				// The server deleted this path after the row we held, and the file
-				// was not touched since: a copy the delete failed to remove, never a
-				// new file. Uploading it re-creates what the server deleted.
-				if (this.isServerDeletedCopy(f)) return false;
+				if (!this.isNewUpload(f)) return false;
 				// At a plan cap, or under the create backoff, an untracked file
 				// may be held (`bulkCreateHeld`): skip it here, before pushFile
 				// reads it.
@@ -20594,6 +20677,9 @@ export class SyncEngine {
 		const idle = { ran: false, candidates: 0, pushed: 0, failed: 0 };
 		if (this.selfHealBlocked()) return idle;
 		await this.redeliverUnackedDocs();
+		// A pull may also have started while the server was asked.
+		if (this.notesRoomDue() && (!(await this.askNotesRoom()) || this.selfHealBlocked()))
+			return idle;
 		const startedAt = this.time.now();
 		const candidates = this.pushCandidates(this.selfHealSince);
 		if (candidates.length === 0) {
@@ -20640,6 +20726,7 @@ export class SyncEngine {
 		const sinceMs = since ? new Date(since).getTime() : 0;
 		let pushed = 0;
 
+		if (this.notesRoomDue() && !(await this.askNotesRoom())) return { pushed: 0, failed: 0 };
 		const toSync = this.pushCandidates(sinceMs);
 		devLog().log("push", `pushModifiedFiles: ${toSync.length} files modified since ${since}`);
 		// warn, not info: client `info` never reaches Loki. A bulk sweep firing
@@ -20855,8 +20942,7 @@ export class SyncEngine {
 	 *  may have none here: without this the server's copy reads as an extra, is
 	 *  deleted, and nothing uploads it again. */
 	private async serverIdsAt(paths: ReadonlySet<string>): Promise<Set<string> | null> {
-		const manifest = await this.api.getManifest().catch(() => null);
-		const at = manifest?.notes?.filter((n) => paths.has(normalizePath(n.path)));
+		const at = await this.serverNotesAt(paths).catch(() => null);
 		if (!at || at.some((n) => !n.id)) {
 			rlog().warn("push", "replace-remote: no usable manifest; keeping server-only notes");
 			return null;
@@ -21029,6 +21115,8 @@ export class SyncEngine {
 			const snap = opts.localSnapshot;
 			toSync = toSync.filter((f: TFile) => snap.has(normalizePath(f.path)));
 		}
+
+		if (this.notesRoomDue() && !(await this.askNotesRoom())) return 0;
 
 		let pushed = 0;
 		let failed = 0;
