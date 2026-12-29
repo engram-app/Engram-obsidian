@@ -162,6 +162,8 @@ const zh: Dict = {
 	"Engram URL": "Engram 地址",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} 可用。{link}。",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram 无法检查该文件在您磁盘上的位置，因此未移动或删除它。",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		"Engram 发现 {count} 个文件，这些文件由于同步错误被导入到 {folders} 文件夹，现在已修复。",
 	"Engram is the backend that powers sync and semantic search.":
@@ -557,6 +559,8 @@ const zh: Dict = {
 		"此设备阻止了 Engram 同步所需的存储空间。在 iPhone 和 iPad 上，安全模式会执行此操作：关闭安全模式，然后重启 Obsidian。",
 	"This device's vault is empty. Download {what} from the server?":
 		"此设备的仓库为空。从服务器下载 {what} 吗？",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"该文件不在您的仓库内，因此 Engram 未重命名它。请您自行将其重命名为 {path}，以便再次同步。",
 	"This file type isn't accepted by this server.": "此文件类型不受服务器支持。",
 	"This note could not be processed and was skipped.": "无法处理此笔记，已跳过。",
 	"This note differs from the one on the server, and saving a copy of your version failed. Nothing was overwritten. Free up some space or shorten the note's name, then sync again.":
@@ -667,6 +671,12 @@ const zh: Dict = {
 	'{count} failed. Run "{command}" for details.': '{count}次失败。详情请查看 "{command}"。',
 	"{count} files": "{count} 个文件",
 	"{count} files already up to date": "{count} 文件已是最新的",
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.":
+		"{count}个文件不在您的仓库内，因此 Engram 未重命名它们。请查看同步中心。",
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		"{count} 个文件不在您的仓库内，因此它们仅保存在此设备上，不再同步。您可以在同步中心恢复它们。",
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		"{count} 文件无法放置于此：此设备已存在同名文件（忽略大小写）。请查看同步中心。",
 	"{count} files not included in your plan": "{count} 文件未包含在您的计划中",
 	"{count} files queued": "{count}个文件排队中",
 	"{count} ignored": "已忽略 {count} 个",
@@ -681,6 +691,8 @@ const zh: Dict = {
 	"{formatted} per day": "{formatted} 条/天",
 	"{label} ({count} queued)": "{label} (队列中{count}个)",
 	"{n} of 5": "5 中的 {n}",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} 不在您的仓库内，因此它会保留在当前设备上，不再同步。您可以在同步中心恢复它。",
 	"▶ Watch on YouTube": "▶ 在YouTube观看",
 	"⚙️ Advanced": "⚙️ 高级设置",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ 发现: {label}/({formatted} 文件)",

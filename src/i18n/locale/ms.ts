@@ -179,6 +179,8 @@ const ms: Dict = {
 	"Engram URL": "URL Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} tersedia. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram tidak dapat menyemak di mana fail ini berada pada cakera anda, jadi ia tidak memindahkannya atau memadamnya.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		"Engram menemui {count} fail yang diimport dari luar peti nota anda ke folder {folders} oleh ralat sync, yang kini telah diperbaiki.",
 	"Engram is the backend that powers sync and semantic search.":
@@ -597,6 +599,8 @@ const ms: Dict = {
 		"Peranti ini menyekat penyimpanan yang diperlukan oleh Engram untuk disegerakkan. Pada iPhone dan iPad, Mod Kunci (Lockdown Mode) melakukan ini: matikannya untuk Obsidian, kemudian mula semula Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Peti nota peranti ini kosong. Adakah anda ingin memuat turun {what} dari server?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Fail ini berada di luar peti nota anda, jadi Engram tidak menamakannya semula. Namakan semula ia kepada {path} sendiri dan ia akan disegerakkan semula.",
 	"This file type isn't accepted by this server.":
 		"Jenis fail ini tidak diterima oleh pelayan ini.",
 	"This note could not be processed and was skipped.":
@@ -715,6 +719,12 @@ const ms: Dict = {
 		'{count} gagal. Jalankan "{command}" untuk butiran.',
 	"{count} files": "{count} fail",
 	"{count} files already up to date": "{count} fail sudah dikemas kini",
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.":
+		"{count} fail berada di luar peti nota anda, jadi Engram tidak menamakan semula fail tersebut. Lihat Pusat Sync.",
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		"{count} fail berada di luar peti nota anda, jadi ia kekal pada peranti ini dan tidak lagi disegerakkan. Anda boleh memulihkannya di Pusat Sync.",
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		"{count} fail tidak dapat diletakkan di sini: peranti ini sudah mempunyai fail dengan nama yang sama, kecuali huruf besar dan kecil. Lihat Pusat Sync.",
 	"{count} files not included in your plan": "{count} fail tidak termasuk dalam pelan anda",
 	"{count} files queued": "{count} fail dalam senarai tunggu",
 	"{count} ignored": "{count} pengecualian",
@@ -729,6 +739,8 @@ const ms: Dict = {
 	"{formatted} per day": "{formatted} sehari",
 	"{label} ({count} queued)": "{label} ({count} dalam senarai)",
 	"{n} of 5": "{n} daripada 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} berada di luar peti nota anda, jadi ia kekal pada peranti ini dan tidak lagi disegerakkan. Anda boleh memulihkannya di Pusat Sync.",
 	"▶ Watch on YouTube": "▶ Tonton di YouTube",
 	"⚙️ Advanced": "⚙️ Lanjutan",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Dikesan: {label} ({formatted} fail)",

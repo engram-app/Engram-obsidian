@@ -234,6 +234,8 @@ const it: Dict = {
 	"Engram URL": "URL di Engram",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version} disponibile. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram non è riuscito a verificare dove si trova questo file sul tuo disco, quindi non l'ha spostato né eliminato.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		{
 			one: "Engram ha trovato {count} file importato da fuori dal tuo Vault nella cartella {folders} a causa di un bug di sincronizzazione, ora corretto.",
@@ -689,6 +691,8 @@ const it: Dict = {
 		"Questo dispositivo blocca lo spazio di archiviazione necessario a Engram per la sincronizzazione. Su iPhone e iPad, la modalità Lockdown lo fa: disattivala per Obsidian, poi riavvia Obsidian.",
 	"This device's vault is empty. Download {what} from the server?":
 		"Il Vault di questo dispositivo è vuoto. Vuoi scaricare {what} dal server?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"Questo file è al di fuori del tuo Vault, quindi Engram non l'ha rinominato. Rinominarlo tu stesso con {path} e si sincronizzerà di nuovo.",
 	"This file type isn't accepted by this server.":
 		"Questo tipo di file non è accettato da questo server.",
 	"This note could not be processed and was skipped.":
@@ -858,6 +862,23 @@ const it: Dict = {
 		many: "{count} file già aggiornati",
 		other: "{count} file già aggiornati",
 	},
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.": {
+		one: "{count} file è al di fuori del tuo Vault, quindi Engram non l'ha rinominato. Vedi il Centro di sincronizzazione.",
+		many: "{count} file sono al di fuori del tuo Vault, quindi Engram non li ha rinominati. Vedi il Centro di sincronizzazione.",
+		other: "{count} file sono al di fuori del tuo Vault, quindi Engram non li ha rinominati. Vedi il Centro di sincronizzazione.",
+	},
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		{
+			one: "{count} file è al di fuori del tuo Vault, quindi rimane su questo dispositivo e non viene più sincronizzato. Puoi ripristinarlo nel Centro di sincronizzazione.",
+			many: "{count} file sono al di fuori del tuo Vault, quindi rimangono su questo dispositivo e non vengono più sincronizzati. Puoi ripristinarli nel Centro di sincronizzazione.",
+			other: "{count} file sono al di fuori del tuo Vault, quindi rimangono su questo dispositivo e non vengono più sincronizzati. Puoi ripristinarli nel Centro di sincronizzazione.",
+		},
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		{
+			one: "Un file non può essere salvato qui: questo dispositivo ha già un file con lo stesso nome (ma con lettere maiuscole/minuscole diverse). Vedi il Centro di sincronizzazione.",
+			many: "{count} file non possono essere salvati qui: questo dispositivo ha già file con lo stesso nome (ma con lettere maiuscole o minuscole diverse). Vedi il Centro di sincronizzazione.",
+			other: "{count} file non possono essere salvati qui: questo dispositivo ha già file con lo stesso nome (ma con lettere maiuscole/minuscole diverse). Vedi il Centro di sincronizzazione.",
+		},
 	"{count} files not included in your plan": {
 		one: "{count} file non incluso nel tuo piano",
 		many: "{count} file non inclusi nel tuo piano",
@@ -908,6 +929,8 @@ const it: Dict = {
 		other: "{label} ({count} in coda)",
 	},
 	"{n} of 5": "{n} su 5",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path} è al di fuori del tuo Vault, quindi rimane su questo dispositivo e non si sincronizza più. Puoi ripristinarlo nel Centro di sincronizzazione.",
 	"▶ Watch on YouTube": "▶ Guarda su YouTube",
 	"⚙️ Advanced": "⚙️ Avanzate",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ Rilevato: {label} ({formatted} file)",

@@ -177,6 +177,8 @@ const ko: Dict = {
 	"Engram URL": "Engram URL",
 	"Engram Vault Sync {version} is available. {link}.":
 		"Engram Vault Sync {version}이 사용 가능합니다. {link}.",
+	"Engram could not check where this file is on your disk, so it did not move or delete it.":
+		"Engram에서 이 파일이 디스크의 어디에 있는지 확인할 수 없었으므로, 이동하거나 삭제하지 않았습니다.",
 	"Engram found {count} files that were imported from outside your vault into the {folders} folder by a sync bug, now fixed.":
 		"Engram에서 {folders} 폴더로 동기화 오류로 인해 외부에서 가져온 {count}개의 파일이 발견되었습니다. 이제 해당 오류는 수정되었습니다.",
 	"Engram is the backend that powers sync and semantic search.":
@@ -587,6 +589,8 @@ const ko: Dict = {
 		"이 장치는 Engram의 동기화에 필요한 저장 공간을 차단합니다. iPhone 및 iPad의 경우, Lockdown Mode가 이 기능을 수행합니다. Lockdown Mode를 끄고 Obsidian을 재시동하세요.",
 	"This device's vault is empty. Download {what} from the server?":
 		"이 기기의 보관함이 비어 있습니다. 서버에서 {what}을 다운로드하시겠습니까?",
+	"This file is outside your vault, so Engram did not rename it. Rename it to {path} yourself and it will sync again.":
+		"이 파일은 보관함 밖에 위치하여 Engram에서 이름을 변경하지 않았습니다. 직접 {path}로 이름을 변경하면 다시 동기화됩니다.",
 	"This file type isn't accepted by this server.": "이 파일 형식은 서버에서 지원하지 않습니다.",
 	"This note could not be processed and was skipped.":
 		"이 노트를 처리할 수 없었으며, 건너뜁니다.",
@@ -703,6 +707,12 @@ const ko: Dict = {
 		'{count}건 실패했습니다. 자세한 내용은 "{command}"을 확인하세요.',
 	"{count} files": "{count} 개의 파일",
 	"{count} files already up to date": "{count} 파일은 이미 최신 상태입니다",
+	"{count} files are outside your vault, so Engram did not rename them. See the Sync Center.":
+		"{count}개의 파일은 보관함 밖에 있으므로, Engram에서 이름을 변경하지 않았습니다. 동기화 센터를 확인하세요.",
+	"{count} files are outside your vault, so they stay on this device and no longer sync. You can restore them in the Sync Center.":
+		"{count}개의 파일은 보관함 밖에 있으므로, 이 장치에만 저장되며 더 이상 동기화되지 않습니다. 동기화 센터에서 복원할 수 있습니다.",
+	"{count} files could not be placed here: this device already has files with the same names, apart from upper and lower case letters. See the Sync Center.":
+		"{count}개의 파일은 이곳에 저장할 수 없습니다. 이 장치에는 이미 동일한 이름의 파일이 존재합니다 (대소문자 구분). 동기화 센터를 확인하세요.",
 	"{count} files not included in your plan": "{count} 파일은 구독 플랜에 포함되지 않습니다",
 	"{count} files queued": "{count}개의 파일 대기 중",
 	"{count} ignored": "{count}개 제외됨",
@@ -717,6 +727,8 @@ const ko: Dict = {
 	"{formatted} per day": "{formatted}개/일",
 	"{label} ({count} queued)": "{label} ({count}개 대기 중)",
 	"{n} of 5": "5개 중 {n}개",
+	"{path} is outside your vault, so it stays on this device and no longer syncs. You can restore it in the Sync Center.":
+		"{path}은 보관함 밖에 위치하므로, 이 장치에 남아 동기화되지 않습니다. 동기화 센터에서 복원할 수 있습니다.",
 	"▶ Watch on YouTube": "▶ 유튜브에서 보기",
 	"⚙️ Advanced": "⚙️ 고급 설정",
 	"⚠ Detected: {label}/ ({formatted} files)": "⚠ 감지됨: {label}개 ({formatted} 파일)",

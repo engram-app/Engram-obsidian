@@ -214,6 +214,8 @@ export async function movingDevice(
 	server: Server,
 	delay: (what: "read" | "write" | "event") => number,
 	kept?: Kept,
+	/** Before the engine starts: a disk put on later missed what it does then. */
+	prepare?: (d: { app: any; engine: any }) => void,
 ) {
 	const prefix = kept?.prefix ?? [...server.notes.keys()].join();
 	const disk =
@@ -483,6 +485,7 @@ export async function movingDevice(
 		}),
 		now: () => Date.now(),
 	});
+	prepare?.({ app, engine });
 	engine.setDeviceId("me");
 	engine.setCrdtManager(reg);
 	engine.setCrdtEnrollment(wiring.enrollment);
@@ -603,7 +606,7 @@ export async function movingDevice(
 		},
 		/** Quit and start again, offline: Obsidian's startup check, then its push.
 		 *  `crash`: what the plugin had saved is older than its documents. */
-		restart: async (crash: boolean) => {
+		restart: async (crash: boolean, prepareNext = prepare) => {
 			const data = (): Kept["data"] =>
 				structuredClone({
 					syncState: engine.exportSyncState(),
@@ -627,7 +630,7 @@ export async function movingDevice(
 				data: crash ? early : data(),
 			};
 			engine.destroy();
-			return movingDevice(server, delay, next);
+			return movingDevice(server, delay, next, prepareNext);
 		},
 		startupCheck: async () => {
 			for (const [path, text] of [...disk]) {
