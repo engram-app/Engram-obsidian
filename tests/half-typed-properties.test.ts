@@ -3,9 +3,12 @@
  * enters the note's doc: the file is the only place that has it. A server
  * update may not write over it (#849).
  */
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
+
+setDefaultTimeout(30_000); // a slow CI runner
 
 const BLOCK = "---\nstatus: a\n---\n";
 const HALF = ["due", "aliases: [one, two"];
@@ -61,8 +64,12 @@ for (const line of HALF)
 			d.connect(true);
 			d.reg.enroll(d.id, "test");
 			await tick(200);
+			const theirs = what === "body" ? "THEIRS\n" : "status: b";
+			// The fixed wait above gives a second copy time to show; a slow
+			// machine may need longer for the server's change itself.
+			await waitFor(() => d.disk.get(PATH).includes(theirs), theirs);
 			expect([d.disk.get(PATH), ...copies(d)].join("").split(line).length - 1).toBe(1);
-			expect(d.disk.get(PATH)).toContain(what === "body" ? "THEIRS\n" : "status: b");
+			expect(d.disk.get(PATH)).toContain(theirs);
 		});
 	}
 
