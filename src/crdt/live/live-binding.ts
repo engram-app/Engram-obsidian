@@ -704,9 +704,12 @@ export class LiveBindingValue implements PluginValue, Pane {
 		const action = decide(editorText, docText, this.dirtySinceAttach, base);
 		if (action.kind === "defer") {
 			// Not unseeded: the text was deleted, and the file did not follow (#265).
-			// No seed will come. What only this editor has is kept by the gate's merge.
+			// No seed will come. What only this editor has is kept by the gate's merge,
+			// or in a copy when it shows another note: that text has no base here, and
+			// `resolveLoaded` would send it straight back.
 			if (bodyWasEmptied(text)) {
-				this.resolveLoaded(text);
+				if (this.showsOtherNote()) this.keepBoth(text);
+				else this.resolveLoaded(text);
 				return;
 			}
 			// The load gate: a server-known note waits for the server's state like
