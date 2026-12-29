@@ -175,6 +175,7 @@ import type {
 	AttachmentDetail,
 	EngramSyncSettings,
 	FileSyncState,
+	ManifestEntry,
 	ManifestResponse,
 	NoteChange,
 	NoteStreamEvent,
@@ -1357,7 +1358,7 @@ export class SyncEngine {
 				this.notesCapGate.onFolderRefused = (folder) => this.markFolderRefused(folder);
 				this.notesCapGate.onNoteRefused = () => {
 					this.adoptable.clear();
-					this.adoptableFor = null;
+					this.lookedUp.clear();
 				};
 			}
 		}
@@ -2722,26 +2723,38 @@ export class SyncEngine {
 
 	/** Waiting notes whose path the server already has. Their create adopts that
 	 *  row, so a full account still takes them (a reinstall, a copied vault).
-	 *  Read once per vault, and again after any refusal: one of these may have
-	 *  been deleted on the server since. */
+	 *  Any refusal forgets both sets: one of these may have been deleted on the
+	 *  server since. */
 	private readonly adoptable = this.track(["vault"], new Set<string>());
-	/** The `vaultGeneration` `adoptable` was read for. */
-	private adoptableFor: number | null = null;
+	/** The waiting paths the server's list was last read for. */
+	private readonly lookedUp = this.track(["vault"], new Set<string>());
 
-	/** False when the server cannot list its notes. */
+	/** Reads the server's list only when a waiting path is new to it. False when
+	 *  the server has no list of its notes. */
 	private async learnAdoptable(switched: () => boolean): Promise<boolean> {
-		if (this.adoptableFor === this.vaultGeneration) return true;
-		const manifest = await this.api.getManifest();
-		if (!manifest?.notes) return false;
-		if (switched()) return true;
 		const waiting = new Set(this.waitingNotes().map((f) => normalizePath(f.path)));
-		this.adoptable.clear();
-		for (const n of manifest.notes) {
-			const path = normalizePath(n.path);
-			if (waiting.has(path)) this.adoptable.add(path);
+		if ([...waiting].every((p) => this.lookedUp.has(p))) return true;
+		let known: ManifestEntry[] | null;
+		try {
+			known = await this.serverNotesAt(waiting);
+		} catch (e) {
+			// Full is known: hold, and read the list again when the hold ends.
+			rlog().warn("push", `note list for a full account failed: ${errMsg(e)}`);
+			return true;
 		}
-		this.adoptableFor = this.vaultGeneration;
+		if (switched()) return true;
+		if (!known) return false;
+		this.adoptable.clear();
+		this.lookedUp.clear();
+		for (const p of waiting) this.lookedUp.add(p);
+		for (const n of known) this.adoptable.add(normalizePath(n.path));
 		return true;
+	}
+
+	/** The server's notes at any of `paths`; null when its answer has no list. */
+	private async serverNotesAt(paths: ReadonlySet<string>): Promise<ManifestEntry[] | null> {
+		const manifest = await this.api.getManifest();
+		return manifest?.notes?.filter((n) => paths.has(normalizePath(n.path))) ?? null;
 	}
 
 	/** Whether a BULK push (sweep, startup push) must hold `f`: the gate is
@@ -20929,8 +20942,7 @@ export class SyncEngine {
 	 *  may have none here: without this the server's copy reads as an extra, is
 	 *  deleted, and nothing uploads it again. */
 	private async serverIdsAt(paths: ReadonlySet<string>): Promise<Set<string> | null> {
-		const manifest = await this.api.getManifest().catch(() => null);
-		const at = manifest?.notes?.filter((n) => paths.has(normalizePath(n.path)));
+		const at = await this.serverNotesAt(paths).catch(() => null);
 		if (!at || at.some((n) => !n.id)) {
 			rlog().warn("push", "replace-remote: no usable manifest; keeping server-only notes");
 			return null;

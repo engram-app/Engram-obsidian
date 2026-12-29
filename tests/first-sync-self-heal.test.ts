@@ -707,9 +707,56 @@ describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 			expect(h.server.paths().has("Notes/new.md")).toBe(true);
 		});
 
+		for (const status of [500, 429, undefined]) {
+			test(`a full account uploads nothing while the note list fails (${status})`, async () => {
+				const h = await capped(async () => usage(2, 2));
+				(h.engine as any).api.getManifest = mock(async () => {
+					throw Object.assign(new Error("x"), { status });
+				});
+				await h.engine.pushModifiedFiles();
+				for (let i = 0; i < 20; i++) {
+					h.clock.now += NOTES_CAP_HOLD_MS;
+					await h.engine.selfHealSweep();
+				}
+				expect(h.server.state.createCalls).toBe(0);
+			});
+		}
+
+		test("a known note that starts waiting after the list was read is sent", async () => {
+			const h = await capped(async () => usage(2, 2), 1);
+			const offered: string[] = [];
+			h.server.channel.crdtCreate = async (_id, path) => {
+				offered.push(path);
+				return { docId: "srv-0", seeded: false, genesisOutcome: null };
+			};
+			(h.engine as any).api.getManifest = mock(async () => ({
+				notes: [{ id: "srv-0", path: "Old/a.md" }],
+				attachments: [],
+			}));
+			await h.engine.pushModifiedFiles();
+			h.files.set("Old/a.md", new TFile("Old/a.md", 1000));
+			h.clock.now += NOTES_CAP_HOLD_MS;
+			await h.engine.selfHealSweep();
+			expect(offered).toEqual(["Old/a.md"]);
+		});
+
+		test("a count that starts failing after it said full falls back to the clock", async () => {
+			let failing = false;
+			const h = await capped(async () => {
+				if (failing) throw Object.assign(new Error("x"), { status: 500 });
+				return usage(2, 2);
+			});
+			await h.engine.pushModifiedFiles();
+			failing = true;
+			h.server.raiseCap(100);
+			h.clock.now += NOTES_CAP_HOLD_MS;
+			await h.engine.selfHealSweep();
+			expect(h.server.created.size).toBe(5);
+		});
+
 		describe("notes the full server already has", () => {
 			/** Both of `onServer` are listed; `gone` ones were deleted since. */
-			const reinstalled = async (gone = false) => {
+			const reinstalled = async (gone = new Set<string>()) => {
 				const clock = { now: 0 };
 				const onServer = ["Notes/n0.md", "Notes/n1.md"];
 				const getManifest = mock(async () => ({
@@ -726,7 +773,7 @@ describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 				h.server.channel.crdtCreate = async (id, path, b64) => {
 					offered.push(path);
 					const i = onServer.indexOf(path);
-					if (i < 0 || gone) return refuse(id, path, b64);
+					if (i < 0 || gone.has(path)) return refuse(id, path, b64);
 					return { docId: `srv-${i}`, seeded: false, genesisOutcome: null };
 				};
 				await h.join();
@@ -740,7 +787,7 @@ describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 			});
 
 			test("are offered once more at most when the server lost them", async () => {
-				const h = await reinstalled(true);
+				const h = await reinstalled(new Set(["Notes/n0.md", "Notes/n1.md"]));
 				await h.engine.pushModifiedFiles();
 				const sent = h.offered.length;
 				h.onServer.length = 0; // the next list no longer has them
@@ -749,6 +796,17 @@ describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 					await h.engine.selfHealSweep();
 				}
 				expect(h.offered.length).toBe(sent);
+			});
+
+			test("the list is read again after a refusal", async () => {
+				const h = await reinstalled(new Set(["Notes/n0.md"]));
+				h.onServer.splice(0, 2, "Notes/n0.md");
+				await h.engine.pushModifiedFiles();
+				expect(new Set(h.offered)).toEqual(new Set(["Notes/n0.md"]));
+				h.onServer.splice(0, 1, "Notes/n1.md");
+				h.clock.now += NOTES_CAP_HOLD_MS;
+				await h.engine.selfHealSweep();
+				expect(h.offered).toContain("Notes/n1.md");
 			});
 
 			test("the list is read once, not on every count", async () => {
