@@ -37,6 +37,13 @@ afterEach(async () => {
 	}
 });
 
+const dropDatabase = (name: string) =>
+	new Promise<void>((done, failed) => {
+		const ask = indexedDB.deleteDatabase(name);
+		ask.onsuccess = () => done();
+		ask.onerror = () => failed(ask.error);
+	});
+
 let runs = 0;
 
 /** The state a server holds for a note created with `text`. */
@@ -73,6 +80,9 @@ export async function device(
 		peer?: { id: string; server: Y.Doc };
 		readMs?: number;
 		path?: string;
+		/** Nothing came in yet: no file, row or id. Whether the server holds the
+		 *  note is the engine's own answer then, as in main.ts. */
+		unseen?: boolean;
 	} = {},
 ) {
 	const run = ++runs;
@@ -81,7 +91,7 @@ export async function device(
 	const server = opts.peer?.server ?? new Y.Doc();
 	const serverText = server.getText(CONTENT_KEY);
 	if (!opts.peer) Y.applyUpdate(server, genesisOf(base));
-	const disk = new Map(opts.discovered ? [] : [[at, base]]);
+	const disk = new Map(opts.discovered || opts.unseen ? [] : [[at, base]]);
 	const files = new Map<string, TFile>();
 	const find = (p: string) => {
 		if (!disk.has(p)) return null;
@@ -154,7 +164,7 @@ export async function device(
 	/** An open editor takes this over (./open-editor.ts). */
 	const live = { isBound: (_path: string) => false };
 	const map = new NoteIdMap();
-	map.set(at, id);
+	if (!opts.unseen) map.set(at, id);
 	engine = new SyncEngine(
 		app,
 		{} as unknown as EngramApi,
@@ -163,10 +173,10 @@ export async function device(
 	);
 	const wiring = createCrdtWiring({
 		ackScope: () => "s",
-		dbPrefix: `room-device-${run}`,
+		dbPrefix: `room-device-${run}-`,
 		noteIdMap: map,
 		syncEngine: engine,
-		canSendLive: () => true,
+		canSendLive: (n: string) => !opts.unseen || engine.hasServerNote(n),
 		isBound: (p: string) => live.isBound(p),
 		onBoundUpdate: () => {},
 		sendCrdt: (docId: string, b64: string, _gen: number, onStored: () => void) => {
@@ -203,7 +213,7 @@ export async function device(
 			updated_at: "",
 		} as any);
 	if (opts.discovered) await row(base, "s1", 1);
-	else {
+	else if (!opts.unseen) {
 		await reg.applyRemoteUpdate(id, Y.encodeStateAsUpdate(server));
 		await tick(10);
 		engine.importSyncState({
@@ -230,10 +240,16 @@ export async function device(
 		/** The file part of a folder's move: the caller tells the engine. */
 		carry,
 		row,
-		/** Obsidian closed: what is only in memory is gone, the stores and rows stay. */
-		restart: async () => {
-			const rows = structuredClone(engine.exportSyncState());
+		/** Obsidian closed: what is only in memory is gone, the stores and rows stay.
+		 *  `rows`: other rows than now, as after a crash before they were saved.
+		 *  `docs`: "gone" when the browser storage was cleared. */
+		restart: async (left: { rows?: Record<string, any>; docs?: "gone" } = {}) => {
+			const rows = left.rows ?? structuredClone(engine.exportSyncState());
 			await reg.destroyAll();
+			if (left.docs === "gone")
+				for (const { name } of await indexedDB.databases())
+					if (name?.startsWith(`room-device-${run}-`)) await dropDatabase(name);
+			(engine as any).syncState.clear();
 			engine.importSyncState(rows);
 			(engine as any).pendingConvergence.clear();
 			(engine as any).copiedDisk.clear();
