@@ -443,9 +443,21 @@ describe("the system call for a real path fails", () => {
 	});
 });
 
-for (const typed of ["", "my edit\n"]) {
-	test(`its note is renamed there and back, then the file ${typed && "with an edit "}is restored: it syncs at once`, async () => {
+/** When `path`'s file was made: before this session, or in it by the first sync. */
+const madeAt = (x: Awaited<ReturnType<typeof device>>, path: string, when: string) => {
+	const file = x.d.app.vault.getFileByPath(path);
+	file.stat.ctime = when === "earlier" ? 1 : Date.now() + 1000;
+};
+
+for (const [typed, when] of [
+	["", "earlier"],
+	["", "this session"],
+	["my edit\n", "earlier"],
+	["my edit\n", "this session"],
+]) {
+	test(`its note is renamed there and back, then the file ${typed && "with an edit "}is restored, made ${when}: it syncs at once`, async () => {
 		const x = await device({ "linked/a.md": MINE, "b.md": OTHER });
+		madeAt(x, "linked/a.md", when);
 		const note = x.at("linked/a.md");
 		x.server.renameNote(note, "new.md", true);
 		await settledAll(x.d);
@@ -465,6 +477,27 @@ for (const typed of ["", "my edit\n"]) {
 		await settledAll(x.d);
 		expect(x.server.text(note)).toBe(`${server}typed later\n`);
 		expect(alive(x.server).filter((p) => p.startsWith("linked/"))).toEqual(["linked/a.md"]);
+		await x.d.end();
+	});
+}
+
+for (const when of ["earlier", "this session"]) {
+	test(`the restored file, made ${when}, reads as its note does: no copy, and the next edit is sent`, async () => {
+		const x = await device({ "linked/a.md": MINE, "b.md": OTHER });
+		madeAt(x, "linked/a.md", when);
+		const note = x.at("linked/a.md");
+		x.server.renameNote(note, "new.md", true);
+		await settledAll(x.d);
+		x.server.renameNote(note, "linked/a.md", true);
+		await settledAll(x.d);
+		await x.d.engine.syncAgain("linked/a.md");
+		await settledAll(x.d);
+		expect(linkedNow(x)).toEqual({ "a.md": MINE });
+		x.d.save("linked/a.md", `${MINE}typed later\n`);
+		await settledAll(x.d);
+		expect(x.server.text(note)).toBe(`${MINE}typed later\n`);
+		expect(linkedNow(x)).toEqual({ "a.md": `${MINE}typed later\n` });
+		expect([...x.d.disk.keys()].filter((p) => p.startsWith("Engram replaced"))).toEqual([]);
 		await x.d.end();
 	});
 }

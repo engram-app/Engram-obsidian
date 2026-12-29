@@ -13721,6 +13721,9 @@ export class SyncEngine {
 		const noteId = this.noteIdMap?.get(normalized);
 		if (!letGo || !file || !noteId || !this.isCrdtEligiblePath(normalized)) return;
 		this.dropPath(normalized);
+		// An older text, whenever its file was made: one the first sync wrote counts
+		// as made this session, and got a conflict copy in the user's own folder.
+		this.waitForSave(file, noteId);
 		try {
 			// Its earlier file was put away as deleted when the note came back to this
 			// path. The map has it here, so it lives.
