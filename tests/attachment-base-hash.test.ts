@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { REPLACED_NOTES_FOLDER } from "../src/replaced-notes-path";
-import { attachmentDevice, bytesOf, httpError, SERVER } from "./helpers/attachment-device";
+import { attachmentDevice, bytesOf, httpError, row, SERVER } from "./helpers/attachment-device";
 
 type Device = ReturnType<typeof attachmentDevice>;
 const devices: Device[] = [];
@@ -206,5 +206,248 @@ describe("a newer version on the server", () => {
 		expect(d.gets).toEqual([]);
 		expect(d.disk.get(PIC)).toEqual(EDIT);
 		expect(d.engine.issues.get(PIC)).toBeDefined();
+	});
+});
+
+describe("a version this device made or already had", () => {
+	const text = (b?: ArrayBuffer) => (b ? new TextDecoder().decode(b) : undefined);
+	const hashOf = (t: string) => `H(${t})`;
+	const lost = () => new Error("net::ERR_CONNECTION_RESET");
+
+	/** The device against a server that compares `base_hash` as the real one does. */
+	const withServer = (local: string, from?: Device) => {
+		const d = track(from ?? attachmentDevice([], { [PIC]: bytesOf("v1") }));
+		if (!from) {
+			d.synced(PIC, bytesOf("v1"));
+			d.engine.patchSyncedRow(PIC, { serverHash: hashOf("v1") });
+		}
+		d.disk.set(PIC, bytesOf(local));
+		const server = {
+			text: "v1",
+			/** Every upload that arrived, and whether it was taken. */
+			log: [] as string[],
+			/** Before the server sees the upload; a throw means it never does. */
+			arrive: async (_t: string) => {},
+			/** The upload is in, its reply is not. */
+			reply: async (_t: string) => {},
+		};
+		d.engine.api.pushAttachment = async (...args: unknown[]) => {
+			const content = args[1] as string | (() => string);
+			const sent = atob(typeof content === "function" ? content() : content);
+			const base = args[6];
+			await server.arrive(sent);
+			if (base && base !== hashOf(server.text) && sent !== server.text) {
+				server.log.push(`refused ${sent}`);
+				throw httpError(409, {
+					error: "version_conflict",
+					server_attachment: { content_hash: hashOf(server.text) },
+				});
+			}
+			server.text = sent;
+			server.log.push(`took ${sent}`);
+			await server.reply(sent);
+			return { attachment: { content_hash: hashOf(sent) } };
+		};
+		d.engine.api.getAttachment = async (path: string) => ({
+			path,
+			bytes: bytesOf(server.text),
+			content_hash: hashOf(server.text),
+		});
+		return { d, server };
+	};
+	/** Save, as the editor does: the file changes and its event follows. */
+	const save = (d: Device, t: string) => {
+		d.disk.set(PIC, bytesOf(t));
+		d.engine.handleModify(d.file(PIC));
+	};
+	const feedRow = (t: string, seq = 5) => row(PIC, { seq, content_hash: hashOf(t) });
+	/** Run every timer that comes due, far longer than any wait. */
+	const settle = async (d: Device) => {
+		for (let i = 0; i < 12; i++) {
+			d.time.advance(60_000);
+			await flush();
+		}
+	};
+	const ends = async (d: Device, server: { text: string }, t: string, kept: string[] = []) => {
+		await settle(d);
+		expect(text(d.disk.get(PIC))).toBe(t);
+		expect(server.text).toBe(t);
+		expect(copies(d).map(text)).toEqual(kept);
+		expect(d.engine.syncState.get(PIC).serverHash).toBe(hashOf(t));
+		expect(d.engine.syncState.get(PIC).sentHashes).toBeUndefined();
+		expect(d.engine.queue.size).toBe(0);
+		expect(d.engine.pullOwed(PIC)).toBe(false);
+	};
+
+	test("a save while the queue uploads the one before it is sent after it", async () => {
+		const { d, server } = withServer("edit1");
+		await queue(d);
+		server.reply = async (t) => {
+			if (t !== "edit1") return;
+			save(d, "edit2");
+			d.time.advance(10);
+			await flush();
+		};
+		await d.engine.flushQueue();
+		await ends(d, server, "edit2");
+		expect(server.log).toEqual(["took edit1", "took edit2"]);
+	});
+
+	test("a queued upload waits for the live one of the same file", async () => {
+		const { d, server } = withServer("edit1");
+		server.reply = async (t) => {
+			if (t !== "edit1") return;
+			d.disk.set(PIC, bytesOf("edit2"));
+			await queue(d);
+			await d.engine.flushQueue();
+		};
+		await push(d);
+		await ends(d, server, "edit2");
+		expect(server.log).toEqual(["took edit1", "took edit2"]);
+	});
+
+	test("its row arrives before the reply, with a newer save on disk", async () => {
+		const { d, server } = withServer("edit1");
+		server.reply = async (t) => {
+			if (t !== "edit1") return;
+			d.disk.set(PIC, bytesOf("edit2"));
+			await d.engine.applySyncChange(feedRow("edit1"));
+			// The next try comes due while this upload still runs.
+			d.time.advance(10);
+			await flush();
+		};
+		await push(d);
+		await ends(d, server, "edit2");
+	});
+
+	test("the reply is lost, then another save", async () => {
+		const { d, server } = withServer("edit1");
+		server.reply = async (t) => {
+			if (t === "edit1") throw lost();
+		};
+		await push(d);
+		d.disk.set(PIC, bytesOf("edit2"));
+		await push(d);
+		await ends(d, server, "edit2");
+		expect(server.log).toEqual(["took edit1", "refused edit2", "took edit2"]);
+	});
+
+	test("the reply is lost, and catch-up brings that upload back first", async () => {
+		const { d, server } = withServer("edit1");
+		server.reply = async (t) => {
+			if (t === "edit1") throw lost();
+		};
+		await push(d);
+		d.disk.set(PIC, bytesOf("edit2"));
+		await d.engine.applySyncChange(feedRow("edit1"));
+		expect(text(d.disk.get(PIC))).toBe("edit2");
+		await ends(d, server, "edit2");
+	});
+
+	test("several replies in a row are lost, and only the first upload arrived", async () => {
+		const { d, server } = withServer("edit1");
+		server.reply = async (t) => {
+			if (t === "edit1") throw lost();
+		};
+		server.arrive = async (t) => {
+			if (t === "edit2" || t === "edit3") throw lost();
+		};
+		for (const t of ["edit1", "edit2", "edit3", "edit4"]) {
+			d.disk.set(PIC, bytesOf(t));
+			await push(d);
+		}
+		await ends(d, server, "edit4");
+	});
+
+	test("the reply is lost, then a restart and another save", async () => {
+		const first = withServer("edit1");
+		first.server.reply = async () => {
+			throw lost();
+		};
+		await push(first.d);
+		await first.d.engine.saveData({});
+		const { d, server } = withServer("edit2", first.d.restart());
+		server.text = "edit1";
+		await push(d);
+		await ends(d, server, "edit2");
+	});
+
+	test("the reply is lost, but another device replaced that upload: its file wins", async () => {
+		const { d, server } = withServer("edit1");
+		server.reply = async (t) => {
+			if (t === "edit1") throw lost();
+		};
+		await push(d);
+		server.text = "from B";
+		d.disk.set(PIC, bytesOf("edit2"));
+		await push(d);
+		await ends(d, server, "from B", ["edit2"]);
+		expect(server.log).toEqual(["took edit1", "refused edit2"]);
+	});
+
+	test("'upload all' held by a rate limit, and a newer file is edited meanwhile", async () => {
+		const { d, server } = withServer("mine");
+		server.arrive = async () => {
+			throw httpError(429, { error: "rate_limited" });
+		};
+		await push(d, true, false, new Map([[PIC, hashOf("v1")]]));
+		server.arrive = async () => {};
+		server.text = "v2";
+		await d.engine.applySyncChange(feedRow("v2"));
+		expect(text(d.disk.get(PIC))).toBe("v2");
+		d.disk.set(PIC, bytesOf("v2 and my edit"));
+		await push(d);
+		await ends(d, server, "v2 and my edit", ["mine"]);
+		expect(server.log).toEqual(["took v2 and my edit"]);
+	});
+
+	test("'upload all' with a listing from before the version edited here", async () => {
+		const { d, server } = withServer("v1");
+		server.text = "v2";
+		await d.engine.applySyncChange(feedRow("v2"));
+		d.disk.set(PIC, bytesOf("v2 and my edit"));
+		await push(d, true, false, new Map([[PIC, hashOf("v1")]]));
+		await ends(d, server, "v2 and my edit");
+		expect(server.log).toEqual(["refused v2 and my edit", "took v2 and my edit"]);
+	});
+
+	test("bytes an old queue entry carries never replace a newer file", async () => {
+		const { d, server } = withServer("v1");
+		await queue(d, { contentBase64: btoa("queued long ago"), mimeType: "image/png" });
+		server.text = "from B";
+		await d.engine.applySyncChange(feedRow("from B"));
+		await d.engine.flushQueue();
+		await ends(d, server, "from B", ["queued long ago"]);
+		expect(server.log).toEqual([]);
+	});
+
+	test("the server's hash of the same bytes changed: the edit still wins", async () => {
+		const { d, server } = withServer("edit1");
+		d.engine.patchSyncedRow(PIC, { serverHash: "under the old key" });
+		await push(d);
+		await ends(d, server, "edit1");
+	});
+
+	test("a server that refuses its own hash is not asked forever", async () => {
+		const { d, server } = withServer("edit1");
+		d.engine.patchSyncedRow(PIC, { serverHash: "under the old key" });
+		let refused = 0;
+		d.engine.api.pushAttachment = async () => {
+			refused++;
+			throw httpError(409, { error: "version_conflict" });
+		};
+		await push(d);
+		await settle(d);
+		expect(refused).toBe(2);
+		expect(text(d.disk.get(PIC))).toBe(server.text);
+		expect(copies(d).map(text)).toEqual(["edit1"]);
+	});
+
+	test("'download all' still replaces an edit, and keeps a copy", async () => {
+		const { d } = withServer("edit1");
+		d.feed.push(feedRow("v1"));
+		await d.engine.pullAll();
+		expect(text(d.disk.get(PIC))).toBe("v1");
+		expect(copies(d).map(text)).toEqual(["edit1"]);
 	});
 });

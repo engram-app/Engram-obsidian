@@ -649,6 +649,8 @@ const PUSH_BATCH_SIZE = 10;
  *  failure up to OFFLINE_RETRY_MAX_MS. A failing entry waits out its backoff
  *  while the drain moves on to the entries behind it. */
 export const OFFLINE_RETRY_BASE_MS = 5_000;
+/** Uploads of one file with no reply that are remembered (`sentHashes`). */
+const SENT_HASHES_MAX = 20;
 export const OFFLINE_RETRY_MAX_MS = 5 * 60_000;
 /** Between tries of an owed download that is listed as failed. */
 const PULL_RETRY_SLOW_MS = 60 * 60_000;
@@ -4534,6 +4536,8 @@ export class SyncEngine {
 			// Every reopen of a closed gate sweeps for unsent edits.
 			if (switched() || this.syncBlocked) return;
 			if (this.gateHolds()) this.handleModify(file);
+			// A push of this path is running, and `pushFile` would skip it.
+			else if (this.pushing.has(file.path)) this.pushAgainIn(file, OFFLINE_RETRY_BASE_MS);
 			else void this.pushFile(file);
 		}, ms);
 		this.pushAgainTimers.set(file, timer);
@@ -5020,6 +5024,8 @@ export class SyncEngine {
 				hash: 0,
 				...row,
 				...(ends ? { unbanked: undefined, oldText: undefined } : {}),
+				// Disk and server are known to agree again.
+				...(row?.sentHashes && patch.hash !== undefined ? { sentHashes: undefined } : {}),
 				...patch,
 			}),
 		);
@@ -15632,6 +15638,9 @@ export class SyncEngine {
 		}
 	}
 
+	/** "Download all" runs: the user asked for the server's files over their own. */
+	private replacingLocal = false;
+
 	/** Force-pull every note + attachment from the server.
 	 *
 	 *  @param opts.deleteLocalExtras — if true, wipe local files that have no
@@ -15659,6 +15668,7 @@ export class SyncEngine {
 
 		this.syncLog?.clear();
 		this.pulling = true;
+		this.replacingLocal = true;
 		this.lastError = "";
 		this.emitStatus();
 
@@ -15835,6 +15845,7 @@ export class SyncEngine {
 			return 0;
 		} finally {
 			this.pulling = false;
+			this.replacingLocal = false;
 			this.suppressDeletes = false;
 			this.emitStatus();
 			await this.flushPostPullPushes();
@@ -18841,6 +18852,7 @@ export class SyncEngine {
 		// leave it visible.
 		const settle = () => {
 			this.patchSyncedRow(normalized, rowPatch);
+			this.dropListedHash(normalized, serverHash);
 			this.forgetPull(normalized);
 			if (this.issues.get(normalized)?.category === "blob_missing")
 				this.issues.clear(normalized);
@@ -18858,6 +18870,16 @@ export class SyncEngine {
 					);
 					return false;
 				}
+			}
+			if (existing.stat.size > 0 && this.isOwnOlderVersion(normalized, hash, serverHash)) {
+				if (stale()) return false;
+				settle();
+				rlog().info(
+					"pull",
+					`Attachment has a newer edit here, sending that: ${noteRef(change.path)}`,
+				);
+				this.pushAgainIn(existing, 0);
+				return false;
 			}
 			await this.saveReplacedAttachment(normalized, existing, buffer);
 			if (stale()) return false;
@@ -18878,6 +18900,25 @@ export class SyncEngine {
 			`Attachment created: ${noteRef(change.path)} | bytes=${buffer.byteLength}`,
 		);
 		return true;
+	}
+
+	/** The server's version is one this device already had or sent itself, so the
+	 *  different file here is a later edit of it, not something to replace. */
+	private isOwnOlderVersion(path: string, hash: number, serverHash?: string): boolean {
+		if (this.replacingLocal || !serverHash) return false;
+		// The server refused an upload that named this very version: sending it
+		// once more would go round forever.
+		if (this.pullRetries.get(path)?.refusedBase === serverHash) return false;
+		const row = this.syncState.get(path);
+		return row?.hash === hash || row?.sentHashes?.includes(hash) === true;
+	}
+
+	/** A newer version came down, so a waiting "upload all" replaces that one, not
+	 *  the one its listing showed. */
+	private dropListedHash(path: string, serverHash: string | undefined): void {
+		const queued = this.queue.get(path, this.settings.vaultId ?? undefined);
+		if (queued?.listedHash && queued.listedHash !== serverHash)
+			void this.queue.enqueue({ ...queued, listedHash: undefined });
 	}
 
 	/** `pushFile`, with its outcome spelled out instead of folded into a
@@ -21645,6 +21686,7 @@ export class SyncEngine {
 		switched: () => boolean,
 	): Promise<boolean> {
 		const np = normalizePath(up.path);
+		this.noteSentHash(np, up.hash);
 		let resp: AttachmentResponse | null;
 		try {
 			resp = await this.api.pushAttachment(
@@ -21661,7 +21703,7 @@ export class SyncEngine {
 			if (switched()) return false;
 			rlog().info("push", `Newer version on the server, downloading it: ${noteRef(np)}`);
 			this.issues.clear(np); // an earlier try's: this answer replaces it
-			await this.oweNewerVersion(np, serverVersionOf(e));
+			await this.oweNewerVersion(np, serverVersionOf(e), up.lastSeen);
 			return false;
 		}
 		if (switched()) return false;
@@ -21678,14 +21720,30 @@ export class SyncEngine {
 		return true;
 	}
 
-	/** The server holds a version of this file that this device has not seen. */
-	private async oweNewerVersion(path: string, contentHash?: string): Promise<void> {
+	/** Before an upload goes out: its reply may never come, and then the server may
+	 *  hold these bytes. Not through `patchSyncedRow`: nothing is synced yet. A
+	 *  file with no row names no base, so no upload of it is refused. */
+	private noteSentHash(path: string, hash: number): void {
+		const row = this.syncState.get(path);
+		if (!row || row.hash === hash || row.sentHashes?.includes(hash)) return;
+		const sentHashes = [...(row.sentHashes ?? []), hash].slice(-SENT_HASHES_MAX);
+		this.syncState.set(path, { ...row, sentHashes });
+	}
+
+	/** The server holds a version of this file that this device has not recorded.
+	 *  `refusedBase`: the version a refused upload named. */
+	private async oweNewerVersion(
+		path: string,
+		contentHash?: string,
+		refusedBase?: string,
+	): Promise<void> {
 		this.pullRetries.put({
 			path,
 			...(contentHash ? { contentHash } : {}),
 			attempts: 0,
 			nextAttemptAt: this.time.now(),
 			newer: true,
+			...(refusedBase ? { refusedBase } : {}),
 		});
 		await this.saveData({}).catch((e) => {
 			rlog().warn("push", `Owed download not saved: ${errMsg(e, path)}`);
@@ -22185,6 +22243,24 @@ export class SyncEngine {
 		return true;
 	}
 
+	/** An entry from an old version carries its file's bytes. The file here is as
+	 *  new or newer, so that is sent and these are kept as a copy. False: nothing
+	 *  to unpack, or no file, and then these bytes are the only ones. */
+	private async unpackQueuedBytes(entry: QueueEntry, switched: () => boolean): Promise<boolean> {
+		const file = entry.contentBase64 ? this.app.vault.getFileByPath(entry.path) : null;
+		if (!file || !entry.contentBase64) return false;
+		const queued = base64ToArrayBuffer(entry.contentBase64);
+		if (!buffersEqual(queued, await this.app.vault.readBinary(file))) {
+			if (switched()) return false;
+			await this.replaced.save(normalizePath(entry.path), queued);
+			this.armReplacedNotice();
+		}
+		// A new generation: the drain's next pass takes it as any other entry.
+		if (!switched() && this.queue.has(entry))
+			await this.queue.enqueue({ ...entry, contentBase64: undefined, qid: undefined });
+		return true;
+	}
+
 	private async runFlushQueue(): Promise<number> {
 		const entries = this.queue.all();
 		if (entries.length === 0) return 0;
@@ -22292,6 +22368,7 @@ export class SyncEngine {
 				continue;
 			}
 
+			let claimed: string | null = null;
 			try {
 				if (entry.action === "delete") {
 					// FENCE (#416 review finding 0): the drain is a delete-push path
@@ -22332,6 +22409,23 @@ export class SyncEngine {
 					}
 				} else if (entry.kind === "attachment") {
 					if (this.waitsForPull(entry)) continue;
+					if (await this.unpackQueuedBytes(entry, switched)) {
+						flushed++;
+						continue;
+					}
+					if (switched()) break;
+					// One upload of a file at a time, as in `pushFile`: beside another
+					// one, both name the same version and the later save is refused.
+					if (this.pushing.has(entry.path)) {
+						if (this.queue.has(entry))
+							await this.queue.enqueue({
+								...entry,
+								nextAttemptAt: this.time.now() + OFFLINE_RETRY_BASE_MS,
+							});
+						continue;
+					}
+					claimed = entry.path;
+					this.pushing.add(claimed);
 					// Legacy entries may have content inline (kept as-is, JSON only);
 					// new entries are content-free and re-read the bytes from disk.
 					let content: string | (() => string) | undefined = entry.contentBase64;
@@ -22675,6 +22769,8 @@ export class SyncEngine {
 				if (isHttpStatus(e, 409) && this.holdAfterStaleRelease(entry)) continue;
 				await this.handleFlushFailure(entry, e);
 				if (this.offline) break;
+			} finally {
+				if (claimed !== null) this.pushing.delete(claimed);
 			}
 		}
 

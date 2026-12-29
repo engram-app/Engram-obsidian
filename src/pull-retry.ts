@@ -18,6 +18,8 @@ export interface PullRetry {
 	listedAs?: SyncIssueCategory;
 	/** The server refused this device's upload for this version. */
 	newer?: boolean;
+	/** With `newer`: the version that refused upload named as its base. */
+	refusedBase?: string;
 }
 
 export class PullRetries {

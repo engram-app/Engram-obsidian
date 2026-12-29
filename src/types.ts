@@ -502,6 +502,9 @@ export interface FileSyncState {
 	/** Last server content_hash seen for this path (opaque HMAC, from push
 	 *  responses / changes pages / broadcasts). Never computed locally. */
 	serverHash?: string;
+	/** An attachment's uploads that got no answer (`hash` form): the server may
+	 *  hold any of them. Gone with the next recorded `hash`. */
+	sentHashes?: number[];
 	/** Heal pushes this device made for `rowHash` after a 410 blob_missing,
 	 *  and whether the outcome is final (healed, or refused for good). Bounds
 	 *  re-uploads of a lost blob per row hash; see SyncEngine.handleBlobMissing. */

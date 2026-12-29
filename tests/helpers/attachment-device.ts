@@ -7,7 +7,7 @@ import { NoteIdMap } from "../../src/crdt/note-id-map";
 import type { PullRetry } from "../../src/pull-retry";
 import { SyncEngine } from "../../src/sync";
 import { ManualTimeProvider } from "../../src/time-provider";
-import { DEFAULT_SETTINGS, type SyncChange } from "../../src/types";
+import { DEFAULT_SETTINGS, type FileSyncState, type SyncChange } from "../../src/types";
 
 export const bytesOf = (text: string): ArrayBuffer =>
 	new Uint8Array(new TextEncoder().encode(text)).buffer;
@@ -39,6 +39,7 @@ interface Saved {
 	seq: number;
 	id: string | null;
 	pulls: PullRetry[];
+	rows: Record<string, FileSyncState>;
 }
 
 export function attachmentDevice(
@@ -130,7 +131,7 @@ export function attachmentDevice(
 		},
 		workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [] },
 	};
-	const saved: Saved = from?.saved ?? { seq: 0, id: null, pulls: [] };
+	const saved: Saved = from?.saved ?? { seq: 0, id: null, pulls: [], rows: {} };
 	const engine: any = new SyncEngine(
 		app as never,
 		api,
@@ -140,12 +141,14 @@ export function attachmentDevice(
 			saved.seq = engine.getCatchupSeq();
 			saved.id = engine.getCatchupId();
 			saved.pulls = JSON.parse(JSON.stringify(engine.pullRetries.serialize()));
+			saved.rows = JSON.parse(JSON.stringify(engine.exportSyncState()));
 		},
 		time,
 	);
 	engine.setCatchupSeq(saved.seq);
 	engine.setCatchupId(saved.id);
 	engine.pullRetries.hydrate(saved.pulls);
+	engine.importSyncState(saved.rows);
 	engine.setCrdtManager({
 		hasHistory: async () => false,
 		projectedText: async () => "",
