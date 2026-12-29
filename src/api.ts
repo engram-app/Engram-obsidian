@@ -714,7 +714,8 @@ export class EngramApi {
 	 *
 	 *  Advisory only, per the endpoint's own docstring: `Billing.check_limit/3`
 	 *  and the plugs stay the authority, and a stale read here can never grant
-	 *  anything. Do NOT gate any client behaviour on it.
+	 *  anything. The one behaviour it steers is WHEN new notes are offered again
+	 *  (`NotesCapGate.checkNotesRoom`); whether they are accepted is the server's.
 	 *
 	 *  Separate from the plan state on the channel join, which carries the caps
 	 *  but no usage, and only refreshes on rejoin. Usage moves every time the

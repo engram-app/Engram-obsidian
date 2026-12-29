@@ -150,7 +150,7 @@ import {
 	QueuePriority,
 } from "./offline-queue";
 import { attachmentCapabilityGained, type PlanState, samePlanState } from "./plan-state";
-import { formatBytes } from "./plan-usage";
+import { formatBytes, usageRoom } from "./plan-usage";
 import { PreviewUnavailableError } from "./preview-error";
 import { rlog } from "./remote-log";
 import { ReplacedNotes } from "./replaced-notes";
@@ -2665,6 +2665,33 @@ export class SyncEngine {
 	 *  bad note in the vault delay every new note for up to 10 min. */
 	private capHoldsNote(path: string): boolean {
 		return this.createHeld(path, !!this.notesCapGate?.isCapClosed());
+	}
+
+	/** New notes wait, and whether they fit is due to be asked. */
+	private notesRoomUnknown(): boolean {
+		return (
+			!!this.notesCapGate?.notesCheckDue() &&
+			this.app.vault
+				.getFiles()
+				.some(
+					(f) => !this.isTracked(f.path) && !this.isBinaryFile(f) && this.isNewUpload(f),
+				)
+		);
+	}
+
+	/** Before a bulk push while new notes wait: learn whether they fit from the
+	 *  server's count, not by uploading one to see it refused. Must run before
+	 *  the file list is made: `pushCandidates` leaves out what the gate holds. */
+	private async checkNotesRoom(): Promise<void> {
+		await this.notesCapGate?.checkNotesRoom(async () => {
+			try {
+				return usageRoom((await this.api.getBillingUsage()).usage.notes);
+			} catch (e) {
+				if (isHttpStatus(e, 404)) return "unknown";
+				rlog().warn("push", `note count check failed: ${errMsg(e)}`);
+				throw e;
+			}
+		});
 	}
 
 	/** Whether a BULK push (sweep, startup push) must hold `f`: the gate is
@@ -20139,6 +20166,14 @@ export class SyncEngine {
 		return this.pushModifiedInFlight;
 	}
 
+	/** Whether an untracked file is one to upload. Not when the server deleted
+	 *  this path after the row we held and the file was not touched since: that
+	 *  is a copy the delete failed to remove, never a new file, and uploading it
+	 *  re-creates what the server deleted. */
+	private isNewUpload(f: TFile): boolean {
+		return this.isSyncable(f) && !this.skipsUpload(f.path) && !this.isServerDeletedCopy(f);
+	}
+
 	/** Files a push sweep should visit: every never-synced (untracked) file,
 	 *  plus tracked files modified after `sinceMs`. An untracked note whose
 	 *  crdt_create is still pending in the op queue is left to the queue: the
@@ -20153,10 +20188,7 @@ export class SyncEngine {
 		const files = this.app.vault.getFiles().filter((f: TFile) => {
 			if (!this.isSyncable(f) || this.skipsUpload(f.path)) return false;
 			if (!this.isTracked(f.path)) {
-				// The server deleted this path after the row we held, and the file
-				// was not touched since: a copy the delete failed to remove, never a
-				// new file. Uploading it re-creates what the server deleted.
-				if (this.isServerDeletedCopy(f)) return false;
+				if (!this.isNewUpload(f)) return false;
 				// At a plan cap, or under the create backoff, an untracked file
 				// may be held (`bulkCreateHeld`): skip it here, before pushFile
 				// reads it.
@@ -20237,6 +20269,7 @@ export class SyncEngine {
 		const idle = { ran: false, candidates: 0, pushed: 0, failed: 0 };
 		if (this.selfHealBlocked()) return idle;
 		await this.redeliverUnackedDocs();
+		if (this.notesRoomUnknown()) await this.checkNotesRoom();
 		const startedAt = this.time.now();
 		const candidates = this.pushCandidates(this.selfHealSince);
 		if (candidates.length === 0) {
@@ -20283,6 +20316,7 @@ export class SyncEngine {
 		const sinceMs = since ? new Date(since).getTime() : 0;
 		let pushed = 0;
 
+		if (this.notesRoomUnknown()) await this.checkNotesRoom();
 		const toSync = this.pushCandidates(sinceMs);
 		devLog().log("push", `pushModifiedFiles: ${toSync.length} files modified since ${since}`);
 		// warn, not info: client `info` never reaches Loki. A bulk sweep firing
@@ -20682,6 +20716,7 @@ export class SyncEngine {
 		rlog().warn("push", `PushAll started — ${total} files`);
 
 		this.emitPushing(0, total, 0);
+		if (this.notesRoomUnknown()) await this.checkNotesRoom();
 
 		// Only worth a round trip if this sweep actually carries attachments —
 		// a notes-only vault should not pay a whole-vault manifest fetch for a

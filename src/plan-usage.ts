@@ -8,6 +8,7 @@
  * The point of the panel is that a Free user should be able to see where they
  * stand BEFORE anything refuses them.
  */
+import type { NotesRoom } from "./crdt-op-dispatch";
 import { t } from "./i18n";
 
 /** One `{used, limit}` pair off the wire. `limit: null` == unlimited. */
@@ -35,6 +36,15 @@ export interface UsageRow {
  *  and must never read as a literal limit. Mirrors `Billing.@no_cap`. */
 export function isUnlimited(limit: number | null): boolean {
 	return limit === null || limit < 0;
+}
+
+/** Whether `used` leaves room under `limit`. An absent or unreadable entry is
+ *  "unknown", never full. */
+export function usageRoom(entry: UsageEntry | undefined): NotesRoom {
+	if (!entry || entry.limit === undefined) return "unknown";
+	if (entry.limit === null || isUnlimited(entry.limit)) return "room";
+	if (typeof entry.used !== "number") return "unknown";
+	return entry.used < entry.limit ? "room" : "full";
 }
 
 function count(n: number): string {

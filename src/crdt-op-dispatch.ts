@@ -93,6 +93,10 @@ export function planLimitOf(reason: string | null | undefined): PlanLimit | unde
 /** How long one plan-limit reject holds what it refused. */
 export const NOTES_CAP_HOLD_MS = 10 * 60 * 1000;
 
+/** Whether the account has room for another note. "unknown": the server does
+ *  not publish its count. */
+export type NotesRoom = "room" | "full" | "unknown";
+
 /** First hold after a failed create (create_failed, rate_limited, timeout,
  *  transport). Doubles per failed probe up to CREATE_BACKOFF_MAX_MS. */
 export const CREATE_BACKOFF_BASE_MS = 30 * 1000;
@@ -103,6 +107,8 @@ export const CREATE_BACKOFF_MAX_MS = 10 * 60 * 1000;
 class LimitHold {
 	private until = 0;
 	told = false;
+	/** Refused, and not known to be over: outlives the clock. */
+	held = false;
 
 	constructor(
 		private readonly now: () => number,
@@ -116,6 +122,7 @@ class LimitHold {
 	/** Start (or restart) the hold. True when the user was not told yet. */
 	trip(): boolean {
 		this.until = this.now() + this.holdMs;
+		this.held = true;
 		const first = !this.told;
 		this.told = true;
 		return first;
@@ -124,11 +131,12 @@ class LimitHold {
 	/** Over, but a fresh refusal is no news. */
 	end(): void {
 		this.until = 0;
+		this.held = false;
 	}
 
 	/** Over, and a fresh refusal is told again. */
 	forget(): void {
-		this.until = 0;
+		this.end();
 		this.told = false;
 	}
 }
@@ -140,14 +148,15 @@ class LimitHold {
  * its own and retried it, so a vault over the cap hammered the server for as long
  * as Obsidian stayed open (prod 2026-10-17: a 10k+ note first sync pinned web).
  *
- * Closes on a cap reject. Reopens on a delete ack (a note was freed) or after
- * `holdMs`, which covers a delete on another device: the next create is the
- * probe, and a fresh reject closes it again. `reset()` (plan change, vault
- * switch, auth swap) reopens it at once.
+ * Closes on a cap reject. Reopens on a delete ack (a note was freed), on
+ * `reset()` (plan change, vault switch, auth swap), or when the server's own
+ * note count says there is room, which covers a delete on another device.
+ * `checkNotesRoom` asks for that count, at most once per `holdMs`, so a full
+ * account uploads nothing to find out. A server without the count is still
+ * probed with one create per `holdMs`.
  *
  * The user is told when the cap is first hit and again after notes were freed
- * (`open`/`reset`), but not on the expiry probe: the self-heal sweep probes
- * every few minutes for as long as the vault stays over the cap.
+ * (`open`/`reset`), but not when a later check or probe finds it still full.
  *
  * It is also the vault-wide CREATE BACKOFF (`backoff` / `createAcked`). A
  * failing server fails every create, not one: prod 2026-10-22 (vault f4cd93e6)
@@ -169,6 +178,11 @@ export class NotesCapGate {
 	private readonly notes: LimitHold;
 	private readonly folders: LimitHold;
 	private readonly emptyFolders: LimitHold;
+	/** The server can say whether notes fit, so the clock alone never reopens. */
+	private notesCounted = false;
+	private notesAsked = false;
+	/** Bumped when the note hold changes: an answer from before is stale. */
+	private notesEpoch = 0;
 	private backoffUntil = 0;
 	private backoffMs = 0;
 	private windowStart = 0;
@@ -210,7 +224,32 @@ export class NotesCapGate {
 
 	/** Closed by the plan note cap alone. What a single user push checks. */
 	isCapClosed(): boolean {
-		return this.notes.active();
+		return this.notes.active() || (this.notesCounted && this.notes.held);
+	}
+
+	/** Never asked, or full and a hold has passed since. */
+	notesCheckDue(): boolean {
+		return !this.notes.active() && (!this.notesAsked || this.notes.held);
+	}
+
+	/** Before a bulk push of new notes: ask the server whether notes fit, the
+	 *  first time and then once per hold while full. `ask` answers "unknown" for
+	 *  a server that has no count, and rejects when it could not be reached:
+	 *  that keeps a running hold. Never rejects. */
+	async checkNotesRoom(ask: () => Promise<NotesRoom>): Promise<void> {
+		if (!this.notesCheckDue()) return;
+		const epoch = this.notesEpoch;
+		let room: NotesRoom | null = null;
+		try {
+			room = await ask();
+		} catch {
+			// Not reached: the next bulk push asks again.
+		}
+		if (epoch !== this.notesEpoch) return;
+		this.notesAsked = room !== null;
+		this.notesCounted = room !== "unknown";
+		if (room === "full") this.trip("notes_cap_reached");
+		else if (room === "room") this.notes.end();
 	}
 
 	/** `noteId`'s create was refused by the server for a retryable reason.
@@ -273,7 +312,8 @@ export class NotesCapGate {
 	trip(reason: string, folder = ""): void {
 		const limit = planLimitOf(reason);
 		if (!limit) return;
-		if (limit !== "notes" && folder) this.onFolderRefused(folder);
+		if (limit === "notes") this.notesEpoch++;
+		else if (folder) this.onFolderRefused(folder);
 		const first = this[limit].trip();
 		// "Notes and files in new folders" was said already: it covers this.
 		if (first && !(limit === "emptyFolders" && this.folders.told)) this.onTrip?.(reason);
@@ -281,6 +321,9 @@ export class NotesCapGate {
 
 	/** A note was freed. The server keeps the folder it was in. */
 	open(): void {
+		this.notesEpoch++;
+		// Room for one is not room for all that waits: the next bulk push asks.
+		if (this.notes.held) this.notesAsked = false;
 		this.notes.forget();
 	}
 
@@ -308,6 +351,7 @@ export class NotesCapGate {
 
 	reset(): void {
 		this.open();
+		this.notesAsked = false;
 		this.resetFolders();
 		this.createAcked();
 	}
