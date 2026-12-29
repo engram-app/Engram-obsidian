@@ -53,6 +53,7 @@ import { keepShownText, type OwnCopy, retryUntilKept, type WaitingEditor } from 
 import {
 	classifyEditSpan,
 	decideLoadedReconcile,
+	decideOtherNote,
 	decideReconcile,
 	type EditorOwnerInfo,
 	fmCreationBodyDiff,
@@ -268,6 +269,10 @@ export class LiveBindingValue implements PluginValue, Pane {
 	 *  still answer with the note that had the name before, or mint an id (#894). */
 	private movedId: string | null = null;
 	private movedTimer: number | null = null;
+	/** The note whose text this editor shows. Another one than `noteId` until it is
+	 *  live there: a create was answered with the note another device made at this
+	 *  path, and the text here was not made from that one (#923). */
+	private textOf: string | null = null;
 	/** `ready` of the resident doc has resolved for this attach. */
 	private hydrated = false;
 	private destroyed = false;
@@ -341,6 +346,7 @@ export class LiveBindingValue implements PluginValue, Pane {
 			const held = sameFile && !this.ready && this.dirtySinceAttach;
 			const heldBase = this.preEditText;
 			this.detach();
+			if (!sameFile) this.textOf = null;
 			this.movedId = movedId;
 			this.attach();
 			if (this.awaitingFile) {
@@ -518,6 +524,7 @@ export class LiveBindingValue implements PluginValue, Pane {
 		}
 		const { text, ready } = resident;
 		this.noteId = noteId;
+		this.textOf ??= noteId;
 		this.gen = coordinator.generation?.(noteId) ?? 0;
 		this.ytext = text;
 		NoteHold.of(text).join(this);
@@ -695,7 +702,8 @@ export class LiveBindingValue implements PluginValue, Pane {
 			this.preEditText === null
 				? null
 				: this.preEditText.slice(frontmatterPrefixLen(this.preEditText));
-		const action = decideReconcile(editorText, docText, this.dirtySinceAttach, base);
+		const decide = this.showsOtherNote() ? decideOtherNote : decideReconcile;
+		const action = decide(editorText, docText, this.dirtySinceAttach, base);
 		if (action.kind === "defer") {
 			// The load gate: a server-known note waits for the server's state like
 			// any empty doc, but resolves it with the gate's own merge on arrival.
@@ -817,7 +825,8 @@ export class LiveBindingValue implements PluginValue, Pane {
 		const c = this.boundCoordinator;
 		const path = this.path;
 		const noteId = this.noteId;
-		if (!c || !path || !noteId) {
+		// The file has the other note's text too, so it is no base either.
+		if (!c || !path || !noteId || this.showsOtherNote()) {
 			this.reconcileAndGoLive(text);
 			return;
 		}
@@ -878,8 +887,13 @@ export class LiveBindingValue implements PluginValue, Pane {
 		};
 	}
 
+	private showsOtherNote(): boolean {
+		return this.textOf !== null && this.textOf !== this.noteId;
+	}
+
 	private goLive(text: Y.Text): void {
 		if (this.mustStandBy(text)) return;
+		this.textOf = this.noteId;
 		this.observer = (event, tr) => {
 			if (this.destroyed || tr.origin === this) return;
 			// Y.Text (not Y.XmlText) deltas only ever carry string inserts; the shared

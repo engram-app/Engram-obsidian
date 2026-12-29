@@ -240,6 +240,30 @@ export function decideLoadedReconcile(
 	};
 }
 
+/** `decideReconcile` for an editor that shows another note's text: this device made
+ *  a note, and the server answered with the one another device made at that path.
+ *  Neither text comes from the other, so none replaces the other unless it has all
+ *  of it. `base` counts only when the doc has all of that too (the text made here
+ *  was taken over into it). */
+export function decideOtherNote(
+	editorText: string,
+	docText: string,
+	dirty: boolean,
+	base: string | null,
+): ReconcileAction {
+	if (docText.length === 0 && editorText.length > 0) return { kind: "defer" };
+	if (dirty && base !== null && holdsAllOf(docText, base)) {
+		const merged = decideLoadedReconcile(editorText, docText, base);
+		if (merged.kind !== "conflict") return merged;
+	}
+	if (editorText === docText) return { kind: "noop" };
+	if (holdsAllOf(docText, editorText))
+		return { kind: "adopt", changes: textDiffToChangeSpec(editorText, docText) };
+	if (holdsAllOf(editorText, docText))
+		return { kind: "forward", changes: textDiffToChangeSpec(docText, editorText) };
+	return { kind: "conflict" };
+}
+
 /** What `holdsAllOf` may spend on a diff, on the main thread. */
 const HOLDS_DIFF_LIMIT_MS = 100;
 

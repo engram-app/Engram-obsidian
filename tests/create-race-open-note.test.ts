@@ -118,3 +118,83 @@ describe("a new note open here, answered with the server's note", () => {
 		});
 	});
 });
+
+/** A note open here whose create is answered with another device's note (#923). */
+describe("typing around the answer", () => {
+	async function typed(steps: { before?: string; after: string }) {
+		const d = fmVault({ [PATH]: MINE }, Date.now() + 60_000);
+		const id = `create-race-typed-${++n}`;
+		const server = new Y.Doc();
+		seedContentInto(server, server.getText("content"), THEIRS, false);
+		const { open, end } = openEditors(d);
+		ends.push(async () => {
+			end();
+			await d.reg.destroyAll();
+			d.engine.destroy();
+		});
+		// The server's note is loaded when the editor moves to it.
+		await d.reg.applyRemoteUpdate(id, Y.encodeStateAsUpdate(server), 0);
+		const pane = open(PATH);
+		await wait(20);
+		if (steps.before) pane.type(MINE.length, steps.before);
+		d.map.set(PATH, id);
+		pane.poke();
+		pane.type(pane.text().length, steps.after);
+		await wait(100);
+		return { editor: pane.text(), copies: d.copies };
+	}
+
+	test("typed after it: the text made here goes into the copy too", async () => {
+		expect(await typed({ after: "after\n" })).toEqual({
+			editor: THEIRS,
+			copies: [`${MINE}after\n`],
+		});
+	});
+
+	test("typed before it: in the copy, also after a second attach", async () => {
+		expect(await typed({ before: "before\n", after: "" })).toEqual({
+			editor: THEIRS,
+			copies: [`${MINE}before\n`],
+		});
+	});
+});
+
+describe("a file without the newest text never takes text out of the doc (#923)", () => {
+	async function doc() {
+		const ID = `create-race-stale-file-${++n}`;
+		const d = fmVault({ [PATH]: "" });
+		d.map.set(PATH, ID);
+		d.live.isBound = () => true; // open here, so not written to its file
+		ends.push(async () => {
+			await d.reg.destroyAll();
+			d.engine.destroy();
+		});
+		const { text, ready } = d.reg.residentText(ID);
+		await ready;
+		return { d, text, ID };
+	}
+
+	test("typed in the note, then the server's text came: the file is still empty", async () => {
+		const { d, text, ID } = await doc();
+		text.insert(0, "mine\n");
+		const server = new Y.Doc();
+		seedContentInto(server, server.getText("content"), THEIRS, false);
+		await d.reg.applyRemoteUpdate(ID, Y.encodeStateAsUpdate(server), 0);
+		const before = text.toJSON();
+		await d.reg.applyLocalEdit(ID, "");
+		expect(before).toContain("api-content");
+		expect(before).toContain("mine");
+		expect(text.toJSON()).toBe(before);
+		expect(d.copies).toEqual([]);
+	});
+
+	test("typed on after a save whose text the doc has", async () => {
+		const { d, text, ID } = await doc();
+		text.insert(0, THEIRS);
+		text.insert(text.length, "typed on\n");
+		d.reg.setMergeBase(ID, null, THEIRS);
+		await d.reg.applyLocalEdit(ID, THEIRS);
+		expect(text.toJSON()).toBe(`${THEIRS}typed on\n`);
+		expect(d.copies).toEqual([]);
+	});
+});

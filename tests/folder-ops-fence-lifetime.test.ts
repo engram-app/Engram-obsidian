@@ -141,6 +141,10 @@ test("MEDIUM-2: a replay held under an unsendable op is bounded: per-file fallba
 		expect(e.folderOps.hasPending("f1")).toBe(false); // abandoned to the per-file fallback
 		await e.flushQueue();
 		expect(api.pushAttachment).toHaveBeenCalled(); // the held upload went out
+		// The fallback was sending the image itself, so the queue's copy steps back 5 s.
+		advance(HOLD_MAX_MS + 3 * 60 * 1000 + 6000);
+		await e.flushQueue();
+		expect(api.pushAttachment).toHaveBeenCalledTimes(1);
 		expect(e.queue.all().some((q) => q.path === "Done/img.png" && q.action === "upsert")).toBe(
 			false,
 		);
