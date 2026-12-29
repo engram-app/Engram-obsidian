@@ -786,7 +786,11 @@ export class LiveBindingValue implements PluginValue, Pane {
 	private deferSeed(text: Y.Text, gated = false): void {
 		const doc = text.doc;
 		if (!doc) return;
+		// Yjs and the gate each call a copy of their listeners, so one that is
+		// already removed can still run: another pane's seed ends this wait midway.
+		let waiting = true;
 		const onUpdate = () => {
+			if (!waiting) return;
 			if (text.length === 0 && !bodyWasEmptied(text)) return; // still unseeded
 			this.stopSeedWait();
 			if (gated) this.resolveLoaded(text);
@@ -798,6 +802,7 @@ export class LiveBindingValue implements PluginValue, Pane {
 		const gateUnsub =
 			gated && this.noteId
 				? this.boundCoordinator?.onLoadGateOpen(this.noteId, () => {
+						if (!waiting) return;
 						this.stopSeedWait();
 						const fullText = this.editor.state.doc.toString();
 						const prefix = frontmatterPrefixLen(fullText);
@@ -809,6 +814,7 @@ export class LiveBindingValue implements PluginValue, Pane {
 					})
 				: undefined;
 		this.seedWaitStop = () => {
+			waiting = false;
 			doc.off("update", onUpdate);
 			gateUnsub?.();
 		};
