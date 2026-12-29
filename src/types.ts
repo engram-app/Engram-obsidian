@@ -325,6 +325,9 @@ export interface QueueEntry {
 	/** The queued push was FORCED (push-all reconcile, blob-heal re-upload): a
 	 *  repair that must reach the server even when disk equals the synced hash. */
 	forced?: boolean;
+	/** An "upload all" attachment: the server's hash its listing showed, which is
+	 *  the version the user chose to replace. */
+	listedHash?: string;
 	/** Generation id assigned by OfflineQueue; copies of the same queued change
 	 *  (backoff re-enqueue) keep it, a new edit gets a fresh one. */
 	qid?: number;

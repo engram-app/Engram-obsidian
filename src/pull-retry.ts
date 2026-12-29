@@ -16,6 +16,8 @@ export interface PullRetry {
 	nextAttemptAt: number;
 	/** The Sync Center issue recorded after the quick tries. */
 	listedAs?: SyncIssueCategory;
+	/** The server refused this device's upload for this version. */
+	newer?: boolean;
 }
 
 export class PullRetries {

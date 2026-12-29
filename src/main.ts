@@ -3163,6 +3163,7 @@ export default class EngramSyncPlugin extends Plugin {
 					this.api.setRawAttachmentDownload(f.rawAttachmentDownload);
 					this.api.setAttachmentBatchDelete(f.attachmentBatchDeleteOrigin);
 					this.api.setAttachmentHashMatch(f.attachmentHashMatch);
+					this.api.setAttachmentBaseHash(f.attachmentBaseHash);
 					this.api.setDirectAttachments(f.directAttachments);
 					this.api.setAttachmentFormats(f.attachmentFormats);
 					this.api.setChunkedAttachmentUpload(f.chunkedAttachmentUpload);

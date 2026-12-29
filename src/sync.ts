@@ -130,8 +130,10 @@ import {
 	isBlobMissing,
 	issueDisposition,
 	isVerifyPending,
+	isVersionConflict,
 	parseStatusToIssue,
 	recordDeleteRetrying,
+	serverVersionOf,
 	shouldGoOffline,
 	shouldRetryAfterFailure,
 } from "./issue-store";
@@ -173,6 +175,7 @@ import { DefaultTimeProvider, type TimeProvider } from "./time-provider";
 import type {
 	AttachmentChange,
 	AttachmentDetail,
+	AttachmentResponse,
 	EngramSyncSettings,
 	FileSyncState,
 	ManifestResponse,
@@ -11774,6 +11777,10 @@ export class SyncEngine {
 	): Promise<boolean> {
 		if (this.holdsBeside(file)) return false;
 		if (this.pushing.has(file.path)) return false;
+		// "Upload all" replaces the version its listing showed, not one written since.
+		const listedHash = force
+			? serverAttachmentHashes?.get(normalizePath(file.path))
+			: undefined;
 		// Every id, row and file decision below is the active vault's. A switch
 		// while the push awaits (a slot, the create ack, the REST reply) drops
 		// the reply: the new vault's own sync decides this file.
@@ -11964,6 +11971,11 @@ export class SyncEngine {
 			const mtime = msToSeconds(file.stat.mtime); // Obsidian uses ms, Engram uses seconds
 			if (isBinary) {
 				if (!force && this.uploadsHeld()) return await this.holdUpload(file);
+				const np = normalizePath(file.path);
+				// Before the bytes are read: a download that lands in between makes
+				// this version too old, which the server refuses. The other way
+				// round, older bytes would pass for an edit of the newer file.
+				const lastSeen = listedHash ?? this.syncState.get(np)?.serverHash;
 				const buffer = await this.app.vault.readBinary(file);
 				// Track attachments in syncState the same way notes are. Without
 				// this, pushModifiedFiles sees every attachment as untracked and
@@ -11971,7 +11983,6 @@ export class SyncEngine {
 				// fnv1aBase64 == fnv1a(arrayBufferToBase64(buffer)) without building
 				// the string; the base64 is built lazily, only if JSON is sent.
 				const hash = fnv1aBase64(buffer);
-				const np = normalizePath(file.path);
 				const existing = this.syncState.get(np);
 				const unchangedLocally = existing !== undefined && hash === existing.hash;
 				// A forced push distrusts the LOCAL stamp — rightly, since the
@@ -12000,17 +12011,23 @@ export class SyncEngine {
 				}
 				if (switched()) return false;
 				if (this.uploadsHeld())
-					return route === "server" ? false : await this.holdUpload(file, force);
-				const mimeType = this.getMimeType(file);
-				const attResp = await this.api.pushAttachment(
-					file.path,
-					() => arrayBufferToBase64(buffer),
-					mimeType,
-					mtime,
-					buffer,
-					route,
+					return route === "server"
+						? false
+						: await this.holdUpload(file, force, listedHash);
+				const sent = await this.uploadAttachment(
+					{
+						path: file.path,
+						content: () => arrayBufferToBase64(buffer),
+						mimeType: this.getMimeType(file),
+						mtime,
+						bytes: buffer,
+						hash,
+						lastSeen,
+						route,
+					},
+					switched,
 				);
-				if (switched()) return false;
+				if (!sent) return false;
 				// A file the server never had fit, so there is room again.
 				if (
 					existing === undefined &&
@@ -12018,16 +12035,6 @@ export class SyncEngine {
 					this.storageFullFor(file)
 				)
 					this.storageFull = null;
-				// MERGE: a bare `set` here dropped the serverHash this path needs
-				// on the NEXT forced push, which is what kept force permanently
-				// unable to prove convergence.
-				this.forgetPull(np);
-				this.patchSyncedRow(np, {
-					hash,
-					...(attResp?.attachment?.content_hash
-						? { serverHash: attResp.attachment.content_hash }
-						: {}),
-				});
 			} else {
 				// RE-READ after the slot. The pre-slot read (#426) exists only to
 				// bail on echoes cheaply; it must not be the body we transmit.
@@ -12767,7 +12774,7 @@ export class SyncEngine {
 			// this content-free entry would overwrite.
 			if (classified.rateLimited && isBinary) {
 				rlog().warn("push", `Push rate limited, re-queued: ${noteRef(file.path)}`);
-				await this.deferRateLimited(this.uploadEntry(file, force), classified);
+				await this.deferRateLimited(this.uploadEntry(file, force, listedHash), classified);
 				return false;
 			}
 			// Plan-limit 402s (needs_pro, quota) are expected Free-tier outcomes,
@@ -12829,6 +12836,7 @@ export class SyncEngine {
 					timestamp: Date.now(),
 					vaultId: this.settings.vaultId ?? undefined,
 					...(force ? { forced: true } : {}),
+					...(listedHash ? { listedHash } : {}),
 				});
 			} else if (!classified.terminal) {
 				// Transient, but past RETRY_CAP: no queue entry is written. The file
@@ -18662,8 +18670,18 @@ export class SyncEngine {
 					return false;
 				}
 				if (!isBlobMissing(e)) throw e;
+				const owed = this.pullRetries.get(normalized);
 				await this.handleBlobMissing(normalized, change.content_hash, e);
-				if (!stale()) this.releasePull(normalized);
+				// Another entry: a heal just found a newer version.
+				if (stale() || this.pullRetries.get(normalized) !== owed) return false;
+				// The server refused the local file for this version, and would again.
+				// It comes once the server has its bytes back.
+				if (owed?.newer)
+					this.pullRetries.put({
+						...owed,
+						nextAttemptAt: this.time.now() + PULL_RETRY_SLOW_MS,
+					});
+				else this.releasePull(normalized);
 				return false;
 			}
 			if (stale()) return false;
@@ -21476,7 +21494,73 @@ export class SyncEngine {
 		this.tallyIssue("quota", full.issue.message);
 	}
 
-	private uploadEntry(file: TFile, force = false): QueueEntry {
+	/** Every attachment upload: sent with the version this device last saw, then
+	 *  recorded. False: nothing to record, because the vault changed meanwhile or
+	 *  the server holds a newer version. That one is then owed as a download,
+	 *  which keeps a copy of the unsent bytes here (`saveReplacedAttachment`). */
+	private async uploadAttachment(
+		up: {
+			path: string;
+			content: string | (() => string);
+			mimeType: string;
+			mtime: number;
+			bytes?: ArrayBuffer;
+			hash: number;
+			lastSeen: string | undefined;
+			route?: "any" | "server";
+		},
+		switched: () => boolean,
+	): Promise<boolean> {
+		const np = normalizePath(up.path);
+		let resp: AttachmentResponse | null;
+		try {
+			resp = await this.api.pushAttachment(
+				up.path,
+				up.content,
+				up.mimeType,
+				up.mtime,
+				up.bytes,
+				up.route,
+				up.lastSeen,
+			);
+		} catch (e) {
+			if (!isVersionConflict(e)) throw e;
+			if (switched()) return false;
+			rlog().info("push", `Newer version on the server, downloading it: ${noteRef(np)}`);
+			this.issues.clear(np); // an earlier try's: this answer replaces it
+			await this.oweNewerVersion(np, serverVersionOf(e));
+			return false;
+		}
+		if (switched()) return false;
+		// MERGE: a bare `set` here dropped the serverHash this path needs on the
+		// NEXT push, which is what kept force permanently unable to prove
+		// convergence.
+		this.forgetPull(np);
+		this.patchSyncedRow(np, {
+			hash: up.hash,
+			...(resp?.attachment?.content_hash ? { serverHash: resp.attachment.content_hash } : {}),
+		});
+		// It landed, and a later write replaced it before the reply came.
+		if (resp === null && this.api.sendsAttachmentBase?.()) await this.oweNewerVersion(np);
+		return true;
+	}
+
+	/** The server holds a version of this file that this device has not seen. */
+	private async oweNewerVersion(path: string, contentHash?: string): Promise<void> {
+		this.pullRetries.put({
+			path,
+			...(contentHash ? { contentHash } : {}),
+			attempts: 0,
+			nextAttemptAt: this.time.now(),
+			newer: true,
+		});
+		await this.saveData({}).catch((e) => {
+			rlog().warn("push", `Owed download not saved: ${errMsg(e, path)}`);
+		});
+		this.startPullRetries();
+	}
+
+	private uploadEntry(file: TFile, force = false, listedHash?: string): QueueEntry {
 		return {
 			path: file.path,
 			action: "upsert",
@@ -21485,6 +21569,7 @@ export class SyncEngine {
 			timestamp: Date.now(),
 			vaultId: this.settings.vaultId ?? undefined,
 			...(force ? { forced: true } : {}),
+			...(listedHash ? { listedHash } : {}),
 		};
 	}
 
@@ -21493,12 +21578,10 @@ export class SyncEngine {
 	}
 
 	/** Queue `file` unread for when the hold ends. False: not pushed. */
-	private async holdUpload(file: TFile, force = false): Promise<false> {
+	private async holdUpload(file: TFile, force = false, listedHash?: string): Promise<false> {
+		const queued = this.queue.get(file.path, this.settings.vaultId ?? undefined);
 		await this.queue.enqueue({
-			...this.uploadEntry(
-				file,
-				force || this.queue.get(file.path, this.settings.vaultId ?? undefined)?.forced,
-			),
+			...this.uploadEntry(file, force || queued?.forced, listedHash ?? queued?.listedHash),
 			priority: this.priorityForPath(file.path),
 			nextAttemptAt: this.uploadHoldUntil,
 		});
@@ -22123,6 +22206,9 @@ export class SyncEngine {
 					let mimeType = entry.mimeType;
 					let mtime = entry.mtime;
 					let bytes: ArrayBuffer | undefined;
+					// Before the bytes are read, as in the live push.
+					const queuedNp = normalizePath(entry.path);
+					const lastSeen = entry.listedHash ?? this.syncState.get(queuedNp)?.serverHash;
 					if (!content) {
 						const file = this.app.vault.getFileByPath(entry.path);
 						if (!file) {
@@ -22164,7 +22250,6 @@ export class SyncEngine {
 					// failed to settle re-uploaded the same bytes on every flush —
 					// one of the two paths behind the 2026-08-21 loop that held
 					// prod at ~30% CPU. Mirror the live path's echo skip.
-					const queuedNp = normalizePath(entry.path);
 					const queuedRow = this.syncState.get(queuedNp);
 					// Read or answered across a vault switch: this vault decides nothing
 					// for the next one. The entry stays queued under its own vault.
@@ -22178,25 +22263,32 @@ export class SyncEngine {
 							`Echo skip (attachment): ${noteRef(entry.path)} | hash=${queuedHash}`,
 						);
 					} else {
-						const attResp = await this.api.pushAttachment(
-							entry.path,
-							content,
-							mimeType!,
-							mtime!,
-							bytes,
+						const sent = await this.uploadAttachment(
+							{
+								path: entry.path,
+								content,
+								mimeType: mimeType!,
+								mtime: mtime!,
+								bytes,
+								hash: queuedHash,
+								lastSeen,
+							},
+							switched,
 						);
 						if (switched()) break;
-						// MERGE, don't replace (review finding 6 wanted the evidence
-						// stamp; a bare `set` also wiped any serverHash already
-						// recorded for the path, which is the one fact a later force
-						// push needs).
-						this.forgetPull(queuedNp);
-						this.patchSyncedRow(queuedNp, {
-							hash: queuedHash,
-							...(attResp?.attachment?.content_hash
-								? { serverHash: attResp.attachment.content_hash }
-								: {}),
-						});
+						if (!sent) {
+							// Only this entry holds these bytes, and it goes.
+							if (entry.contentBase64) {
+								await this.replaced.save(
+									queuedNp,
+									base64ToArrayBuffer(entry.contentBase64),
+								);
+								this.armReplacedNotice();
+							}
+							await this.queue.dequeue(entry);
+							flushed++;
+							continue;
+						}
 					}
 				} else {
 					// Durable CRDT delivery (Phase E3 — REST /updates deleted): the

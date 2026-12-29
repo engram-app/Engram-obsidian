@@ -151,6 +151,67 @@ describe("upload routing", () => {
 	});
 });
 
+describe("the version an upload replaces (Engram-obsidian#662)", () => {
+	const push = (size: number, route: "any" | "server" = "any") =>
+		api.pushAttachment("a.png", "eA==", "image/png", 1, raw(size), route, "SEEN");
+	const last = () => mockRequestUrl.mock.calls.at(-1)![0] as { url: string; body: unknown };
+	const refuseRaw = () =>
+		mockRequestUrl.mockImplementationOnce(async () => {
+			throw Object.assign(new Error("Request failed, status 415"), { status: 415 });
+		});
+
+	test("goes with a direct upload", async () => {
+		api.setAttachmentBaseHash(true);
+		api.setDirectAttachments(true);
+		await push(10);
+		expect(upload.mock.calls[0]![4]).toBe("SEEN");
+	});
+
+	test("goes with a chunked upload, also after a direct fallback", async () => {
+		api.setAttachmentBaseHash(true);
+		api.setDirectAttachments(true);
+		api.setChunkedAttachmentUpload(true);
+		upload.mockImplementation(async () => {
+			throw new DirectFallback("complete status=none");
+		});
+		await push(12 * MB);
+		expect(chunked.mock.calls[0]![4]).toBe("SEEN");
+	});
+
+	test("goes in the query of a raw upload, a heal included", async () => {
+		api.setAttachmentBaseHash(true);
+		await push(10, "server");
+		expect(new URL(last().url).searchParams.get("base_hash")).toBe("SEEN");
+	});
+
+	test("goes in the JSON body, also when a refused raw upload is sent again as JSON", async () => {
+		api.setAttachmentBaseHash(true);
+		refuseRaw();
+		await push(10);
+		expect(mockRequestUrl).toHaveBeenCalledTimes(2);
+		expect(JSON.parse(String(last().body))).toMatchObject({ base_hash: "SEEN" });
+	});
+
+	test("a server that does not compare gets none on any route", async () => {
+		await push(10);
+		expect(last().url).not.toContain("base_hash");
+		api.setRawAttachmentUpload(false);
+		await push(10);
+		expect(JSON.parse(String(last().body))).not.toHaveProperty("base_hash");
+		api.setDirectAttachments(true);
+		await push(10);
+		expect(upload.mock.calls[0]![4]).toBeUndefined();
+	});
+
+	test("another server starts without it until its join reply", async () => {
+		api.setAttachmentBaseHash(true);
+		api.updateConfig("http://other:8000", "engram_testkey");
+		api.setRawAttachmentUpload(true);
+		await push(10);
+		expect(last().url).not.toContain("base_hash");
+	});
+});
+
 describe("download routing", () => {
 	test("direct advertised: download-targets, opened locally", async () => {
 		api.setDirectAttachments(true);

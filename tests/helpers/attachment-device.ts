@@ -54,6 +54,8 @@ export function attachmentDevice(
 	const refuse = new Map<string, Error>();
 	const gets: string[] = [];
 	const uploads: string[] = [];
+	/** Every upload with the version it says it replaces. */
+	const sent: { path: string; bytes?: ArrayBuffer; base?: string }[] = [];
 	const time = new ManualTimeProvider(1_000_000);
 	const fileAt = (p: string): TFile | null => {
 		const bytes = disk.get(p);
@@ -73,10 +75,21 @@ export function attachmentDevice(
 			await device.onGet(path);
 			return { path, bytes: SERVER, content_hash: `server-${path}` };
 		},
-		pushAttachment: async (path: string) => {
+		pushAttachment: async (
+			path: string,
+			_content: unknown,
+			_mime: string,
+			_mtime: number,
+			bytes?: ArrayBuffer,
+			_route?: string,
+			base?: string,
+		) => {
 			uploads.push(path);
+			sent.push({ path, bytes, base });
+			if (await device.onPush(path)) return null;
 			return { attachment: { content_hash: `pushed-${path}` } };
 		},
+		sendsAttachmentBase: () => true,
 		canMatchAttachmentDigests: async () => false,
 		ping: async () => ({ ok: true }),
 		health: async () => device.online,
@@ -154,11 +167,14 @@ export function attachmentDevice(
 		refuse,
 		gets,
 		uploads,
+		sent,
 		saved,
 		online: true,
 		onCreate: (_p: string): void => {},
 		/** Runs while a download is on its way. */
 		onGet: async (_p: string): Promise<void> => {},
+		/** Runs while an upload is on its way; true: it landed and was replaced since. */
+		onPush: async (_p: string): Promise<boolean> => false,
 		file: (p: string) => fileAt(p),
 		synced: (p: string, bytes: ArrayBuffer) =>
 			engine.patchSyncedRow(p, { hash: fnv1aBase64(bytes), serverHash: `old-${p}` }),
