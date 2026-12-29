@@ -64,7 +64,7 @@ function harness(dbPrefix: string) {
 	e.setReady();
 	const map = new NoteIdMap();
 	e.setNoteIdMap(map);
-	return { e, mgr, disk, map, created };
+	return { e, mgr, disk, map, created, app };
 }
 
 const ev = (over: Partial<NoteStreamEvent>): NoteStreamEvent => ({
@@ -323,6 +323,7 @@ describe("server delete of a just-synced attachment", () => {
 		// Disk read as TEXT never hashes like the base64 baseline a push records,
 		// so the text drift proxy always reads a synced attachment as drifted.
 		h.disk.set("img.png", new TextDecoder().decode(bytes));
+		h.app.vault.readBinary = async () => bytes.buffer;
 		h.e.importSyncState({ "img.png": { hash: fnv1aBase64(bytes.buffer) } });
 
 		await h.e.handleStreamEvent(

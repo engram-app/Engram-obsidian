@@ -285,6 +285,12 @@ const pt: Dict = {
 		"Engram: o servidor aceitou novamente este dispositivo. A sincronização está a ser retomada.",
 	"Engram: the server answered for a different account, so sync is paused. Your sign-in was kept. To fix this, sign out and sign in again in Engram settings.":
 		"Engram: o servidor respondeu para outra conta, por isso a sincronização está em pausa. A sua sessão foi mantida. Para corrigir, termine a sessão e inicie-a novamente nas definições de Engram.",
+	'Engram: the server had a different version of {count} files. Your versions are in "{folder}".':
+		{
+			one: 'Engram: o servidor tinha uma versão diferente de {count} ficheiro. As versões do utilizador estão em "{folder}".',
+			many: 'Engram: o servidor tinha uma versão diferente de {count} de ficheiros. As versões do utilizador estão em "{folder}".',
+			other: 'Engram: o servidor tem uma versão diferente de {count} ficheiros. As versões do utilizador estão em "{folder}".',
+		},
 	'Engram: the server had a different version of {count} notes. Your versions are in "{folder}".':
 		{
 			one: 'Engram: o servidor tinha uma versão diferente de {count} nota. As versões estão em "{folder}".',
@@ -608,6 +614,8 @@ const pt: Dict = {
 		"O servidor Engram já não aceita esta versão do plugin, pelo que as notas não estão a ser enviadas ou recebidas. As alterações feitas neste dispositivo permanecem aqui até que faça uma atualização.",
 	"The Engram server no longer accepts this plugin version. {versions} Changes made on this device stay here until you update.":
 		"O servidor Engram já não aceita esta versão do plugin. {versions} As alterações feitas neste dispositivo permanecem aqui até que faça uma atualização.",
+	"The download failed. Edits to this file stay on this device until it works.":
+		"A transferência falhou. As alterações a este ficheiro permanecem neste dispositivo até que funcione.",
 	"The file is over the server's size limit. Compress or split it, then it will sync.":
 		"O ficheiro excede o limite de tamanho do servidor. Comprima ou divida-o, e então ele será sincronizado.",
 	"The file is too large for the server.": "O ficheiro é demasiado grande para o servidor.",

@@ -197,15 +197,17 @@ test.each([
 	await d.reg.destroyAll();
 });
 
-// The file has the only copy of an older note's typed characters.
+// The file has the only copy of an older note's typed characters. The key is
+// not `n`: the wasm emitter quotes that one (YAML 1.1 reads it as false) and the
+// JS fallback does not, and which of them runs depends on the files before this.
 test.each([
-	["n: 3", "n", "4", "n: 4"],
-	["n: 1.10", "n", '"1.10"', "n: 1.10"],
-	["n: 1.10", "n", "1.2", "n: 1.2"],
+	["num: 3", "num", "4", "num: 4"],
+	["num: 1.10", "num", '"1.10"', "num: 1.10"],
+	["num: 1.10", "num", "1.2", "num: 1.2"],
 ])("another device's edit of %j to %j=%s leaves the other numbers", async (n, key, value, now) => {
 	const fm = (x: string) =>
 		`zip: 01234 # home\n${x}\nids:\n  - 007\n  - 8\nsub:\n  a: 1.10\n1.50: 4.50`;
-	const old = { zip: "1234", n: n === "n: 3" ? "3" : "1.1", ids: "[7,8]", sub: '{"a":1.1}' };
+	const old = { zip: "1234", num: n === "num: 3" ? "3" : "1.1", ids: "[7,8]", sub: '{"a":1.1}' };
 	const d = await syncedNote(docWith({ ...old, "1.50": "4.5" }), file(fm(n)));
 	await remoteSet(d, key, value);
 	expect(d.disk.get(d.PATH)).toBe(file(fm(now)));
@@ -226,9 +228,9 @@ test.each([
 });
 
 test("a value that is not JSON does not stop another device's change", async () => {
-	const d = await syncedNote(docWith({ v: "not json", n: "3" }), file("v: x\nn: 3"));
-	expect(await remoteSet(d, "v", '"y"')).toBe(true);
-	expect(d.disk.get(d.PATH)).toBe(file("v: y\nn: 3"));
+	const d = await syncedNote(docWith({ v: "not json", num: "3" }), file("v: x\nnum: 3"));
+	expect(await remoteSet(d, "v", '"new"')).toBe(true);
+	expect(d.disk.get(d.PATH)).toBe(file("v: new\nnum: 3"));
 	await d.reg.destroyAll();
 });
 

@@ -24,18 +24,21 @@ test("saved offline while Obsidian runs: the edit is in a copy", async () => {
 
 /** Renames that crossed: the row went to the new path, and a late feed row then
  *  put the id back on the old one, where the file still is. */
-async function crossed(edit: string | null) {
+async function crossed(edit: string | null, slowMs = 3) {
 	const path = "dir/a.md";
 	const later = "dir/b.md";
-	const server = makeServer("cross", { [path]: BASE });
-	const d = await movingDevice(server, () => 3);
+	const server = makeServer(`cross${slowMs}${edit}`, { [path]: BASE });
+	let ms = 3;
+	const d = await movingDevice(server, () => ms);
 	const note = [...server.notes.values()][0]!;
 	if (edit) d.save(path, edit, false); // Obsidian has not told the plugin yet
 	d.engine.renamePath(path, later, "remote");
 	d.map.set(path, note.id);
 	expect(d.engine.syncState.has(path)).toBe(false);
+	ms = slowMs;
 	server.remove(note, true);
-	await tick(100);
+	await d.settled(); // the delete is done, however long it took
+	await tick(100); // and no copy comes after it
 	const left = [...d.disk.entries()];
 	await d.end();
 	return { left, path };
@@ -49,6 +52,11 @@ test("the row is at another path after crossing renames: the edit is in a copy",
 
 test("the same without an edit: no copy", async () => {
 	expect((await crossed(null)).left).toEqual([]);
+});
+
+test("the same on a busy machine: the edit is in a copy, and without one there is none", async () => {
+	expect((await crossed(EDITED, 40)).left.map(([, text]) => text)).toEqual([EDITED]);
+	expect((await crossed(null, 40)).left).toEqual([]);
 });
 
 test("a row saved with the older mark `unsent` reads as unconfirmed", async () => {

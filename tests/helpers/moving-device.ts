@@ -436,12 +436,27 @@ export async function movingDevice(
 				if (alive && net.up && mine === line) fn();
 			});
 	};
+	/** What the engine still does for messages that have arrived. */
+	const handling = new Set<Promise<unknown>>();
+	const handle = (work: Promise<unknown>) => {
+		const done: Promise<unknown> = work.catch(quiet).finally(() => handling.delete(done));
+		handling.add(done);
+	};
 	server.listen({
-		event: (e) => inOrder(() => void engine.handleStreamEvent(e as any).catch(quiet)),
-		folder: (c) => inOrder(() => void engine.onFolderChanged(c).catch(quiet)),
-		update: (id, u) =>
-			inOrder(() => void engine.applyPushedNoteUpdate(id, u, "h").catch(quiet)),
+		event: (e) => inOrder(() => handle(engine.handleStreamEvent(e as any))),
+		folder: (c) => inOrder(() => handle(engine.onFolderChanged(c))),
+		update: (id, u) => inOrder(() => handle(engine.applyPushedNoteUpdate(id, u, "h"))),
 	});
+	/** Every message the server has sent is here and fully handled, disk calls
+	 *  included. A fixed sleep is overrun on a busy machine. */
+	const settled = async () => {
+		let seen: Promise<void>;
+		do {
+			seen = last;
+			await seen;
+			await Promise.all(handling);
+		} while (seen !== last || handling.size > 0);
+	};
 	const reg = wiring.manager as ProviderRegistry;
 	const create = async (id: string, path: string, b64?: string) => {
 		refuse();
@@ -575,6 +590,7 @@ export async function movingDevice(
 		notFound,
 		connect,
 		catchUp,
+		settled,
 		/** Another program's save. `seen`: Obsidian tells the plugin. */
 		save: (path: string, text: string, seen = true) => put(file(path) as TFile, text, seen),
 		/** The user's rename in Obsidian. False: the target is taken. */
