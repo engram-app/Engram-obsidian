@@ -747,9 +747,14 @@ export class EngramApi {
 	 *
 	 *  Separate from the plan state on the channel join, which carries the caps
 	 *  but no usage, and only refreshes on rejoin. Usage moves every time the
-	 *  user writes a note, so it is fetched when the panel renders. */
-	async getBillingUsage(): Promise<BillingUsage> {
-		const resp = await this.request("GET", "/billing/usage");
+	 *  user writes a note, so it is fetched when the panel renders.
+	 *
+	 *  `"notes"` asks for the note count alone, which the server reads without
+	 *  computing the rest. A server older than the parameter ignores it and
+	 *  answers in full, so read only `usage.notes` from such a call. */
+	async getBillingUsage(fields?: "notes"): Promise<BillingUsage> {
+		const query = fields ? `?fields=${fields}` : "";
+		const resp = await this.request("GET", `/billing/usage${query}`);
 		const body = resp.json as Partial<BillingUsage> | undefined;
 		if (!body || typeof body.usage !== "object" || body.usage === null) {
 			// With the status: the server answered, it was not unreachable.

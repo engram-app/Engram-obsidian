@@ -2832,7 +2832,7 @@ export class SyncEngine {
 		const switched = this.vaultFence();
 		await this.notesCapGate?.checkNotesRoom(async () => {
 			try {
-				const room = usageRoom((await this.api.getBillingUsage()).usage.notes);
+				const room = usageRoom((await this.api.getBillingUsage("notes")).usage.notes);
 				if (room !== "full" || switched()) return room;
 				return (await this.learnAdoptable(switched)) ? "full" : "unknown";
 			} catch (e) {
