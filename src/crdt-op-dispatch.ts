@@ -195,6 +195,8 @@ export class NotesCapGate {
 	hasFolder: (folder: string) => boolean = () => false;
 	/** The server refused to make `folder`. Set by the engine. */
 	onFolderRefused: (folder: string) => void = () => {};
+	/** The server refused a note at the cap. Set by the engine. */
+	onNoteRefused: () => void = () => {};
 
 	constructor(
 		private readonly now: () => number,
@@ -208,8 +210,13 @@ export class NotesCapGate {
 
 	/** Closed for BULK creates: the cap, or the create backoff. */
 	isClosed(): boolean {
+		return this.isCapClosed() || this.isBackedOff();
+	}
+
+	/** Closed by the create backoff or a server-named wait, not the cap. */
+	isBackedOff(): boolean {
 		const now = this.now();
-		return this.isCapClosed() || now < this.backoffUntil || now < this.namedUntil;
+		return now < this.backoffUntil || now < this.namedUntil;
 	}
 
 	/** How long bulk creates stay held when ONLY a server-named rate limit holds
@@ -247,9 +254,16 @@ export class NotesCapGate {
 		}
 		if (epoch !== this.notesEpoch) return;
 		this.notesAsked = room !== null;
+		if (room === null) return;
 		this.notesCounted = room !== "unknown";
-		if (room === "full") this.trip("notes_cap_reached");
-		else if (room === "room") this.notes.end();
+		if (room === "full" && this.notes.trip()) this.onTrip?.("notes_cap_reached");
+		if (room === "room") this.notes.end();
+	}
+
+	/** No new note waits, so nothing would ask: let the next one go at once.
+	 *  If the account is still full, its refusal closes the gate again. */
+	nothingWaits(): void {
+		if (this.notesCheckDue()) this.notes.end();
 	}
 
 	/** `noteId`'s create was refused by the server for a retryable reason.
@@ -312,8 +326,10 @@ export class NotesCapGate {
 	trip(reason: string, folder = ""): void {
 		const limit = planLimitOf(reason);
 		if (!limit) return;
-		if (limit === "notes") this.notesEpoch++;
-		else if (folder) this.onFolderRefused(folder);
+		if (limit === "notes") {
+			this.notesEpoch++;
+			this.onNoteRefused();
+		} else if (folder) this.onFolderRefused(folder);
 		const first = this[limit].trip();
 		// "Notes and files in new folders" was said already: it covers this.
 		if (first && !(limit === "emptyFolders" && this.folders.told)) this.onTrip?.(reason);

@@ -515,7 +515,10 @@ describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 			const h = harness(notes(n), {
 				notesCap: 2,
 				capGate: gate,
-				api: makeApi({ getBillingUsage }),
+				api: makeApi({
+					getBillingUsage,
+					getManifest: mock(async () => ({ notes: [], attachments: [] })),
+				}),
 			});
 			await h.join();
 			return { ...h, gate, clock, getBillingUsage };
@@ -587,6 +590,135 @@ describe("vault over the plan note cap (prod 2026-10-17 retry storm)", () => {
 			await h.engine.selfHealSweep();
 			expect(h.server.state.createCalls).toBeGreaterThan(sent);
 			expect(h.server.created.size).toBe(5);
+		});
+
+		test.each([
+			["the sweep", (e: SyncEngine) => e.selfHealSweep()],
+			["a modified-files push", (e: SyncEngine) => e.pushModifiedFiles()],
+			["push all", (e: SyncEngine) => e.pushAll()],
+		])("a vault switch while the count is asked stops %s", async (_, push) => {
+			let answer: (v: unknown) => void = () => {};
+			let asks = 0;
+			const h = await capped(() =>
+				++asks > 1 ? Promise.resolve(usage(0, 100)) : new Promise((r) => (answer = r)),
+			);
+			const run = push(h.engine);
+			await new Promise((r) => setTimeout(r, 20));
+			expect(asks).toBe(1);
+			h.engine.setSyncBlocked(true, "vault_switch");
+			await h.engine.resetForVaultChange();
+			answer(usage(0, 100));
+			await run;
+			expect(h.server.state.createCalls).toBe(0);
+		});
+
+		test("a pull that starts while the count is asked stops the sweep", async () => {
+			let answer: (v: unknown) => void = () => {};
+			const h = await capped(() => new Promise((r) => (answer = r)));
+			const run = h.engine.selfHealSweep();
+			await new Promise((r) => setTimeout(r, 20));
+			(h.engine as any).pulling = true;
+			answer(usage(0, 100));
+			expect((await run).ran).toBe(false);
+			expect(h.server.state.createCalls).toBe(0);
+		});
+
+		test.each([500, 403, 200])(
+			"a count answered with %d and no number falls back to the clock",
+			async (status) => {
+				const h = await capped(async () => {
+					throw Object.assign(new Error("x"), { status });
+				});
+				await h.engine.pushModifiedFiles();
+				h.server.raiseCap(100);
+				h.clock.now += NOTES_CAP_HOLD_MS;
+				await h.engine.selfHealSweep();
+				expect(h.server.created.size).toBe(5);
+			},
+		);
+
+		test("one lost request does not close the gate on a server without the count", async () => {
+			let status: number | undefined = 404;
+			const h = await capped(async () => {
+				throw Object.assign(new Error("x"), { status });
+			});
+			await h.engine.pushModifiedFiles();
+			h.server.raiseCap(100);
+			h.clock.now += NOTES_CAP_HOLD_MS;
+			await h.engine.selfHealSweep();
+			h.files.set("Notes/new.md", new TFile("Notes/new.md", 1000));
+			status = undefined;
+			await h.engine.selfHealSweep();
+			expect(h.server.created.size).toBe(6);
+		});
+
+		test("with nothing waiting, a note made after the hold goes at once", async () => {
+			let used = 0;
+			const h = await capped(async () => usage(used, 2), 3);
+			await h.engine.pushModifiedFiles();
+			used = 2;
+			for (const f of [...h.files.keys()]) if (!h.server.paths().has(f)) h.files.delete(f);
+			h.server.raiseCap(100);
+			h.clock.now += NOTES_CAP_HOLD_MS;
+			await h.engine.selfHealSweep();
+			const f = new TFile("Notes/new.md", 1000);
+			h.files.set(f.path, f);
+			await h.engine.pushFile(f);
+			expect(h.server.paths().has("Notes/new.md")).toBe(true);
+		});
+
+		describe("notes the full server already has", () => {
+			/** Both of `onServer` are listed; `gone` ones were deleted since. */
+			const reinstalled = async (gone = false) => {
+				const clock = { now: 0 };
+				const onServer = ["Notes/n0.md", "Notes/n1.md"];
+				const getManifest = mock(async () => ({
+					notes: onServer.map((path, i) => ({ id: `srv-${i}`, path })),
+					attachments: [],
+				}));
+				const h = harness(notes(4), {
+					notesCap: 0,
+					capGate: new NotesCapGate(() => clock.now),
+					api: makeApi({ getBillingUsage: mock(async () => usage(2, 2)), getManifest }),
+				});
+				const refuse = h.server.channel.crdtCreate;
+				const offered: string[] = [];
+				h.server.channel.crdtCreate = async (id, path, b64) => {
+					offered.push(path);
+					const i = onServer.indexOf(path);
+					if (i < 0 || gone) return refuse(id, path, b64);
+					return { docId: `srv-${i}`, seeded: false, genesisOutcome: null };
+				};
+				await h.join();
+				return { ...h, clock, onServer, offered, getManifest };
+			};
+
+			test("are still sent, and the new ones are not", async () => {
+				const h = await reinstalled();
+				await h.engine.pushAll();
+				expect(h.offered.sort()).toEqual(h.onServer);
+			});
+
+			test("are offered once more at most when the server lost them", async () => {
+				const h = await reinstalled(true);
+				await h.engine.pushModifiedFiles();
+				const sent = h.offered.length;
+				h.onServer.length = 0; // the next list no longer has them
+				for (let i = 0; i < 20; i++) {
+					h.clock.now += NOTES_CAP_HOLD_MS;
+					await h.engine.selfHealSweep();
+				}
+				expect(h.offered.length).toBe(sent);
+			});
+
+			test("the list is read once, not on every count", async () => {
+				const h = await reinstalled();
+				for (let i = 0; i < 20; i++) {
+					await h.engine.selfHealSweep();
+					h.clock.now += NOTES_CAP_HOLD_MS;
+				}
+				expect(h.getManifest).toHaveBeenCalledTimes(1);
+			});
 		});
 
 		test("an answer from before a vault or account switch is ignored", async () => {

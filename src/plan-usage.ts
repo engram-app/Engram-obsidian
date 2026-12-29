@@ -42,9 +42,14 @@ export function isUnlimited(limit: number | null): boolean {
  *  "unknown", never full. */
 export function usageRoom(entry: UsageEntry | undefined): NotesRoom {
 	if (!entry || entry.limit === undefined) return "unknown";
-	if (entry.limit === null || isUnlimited(entry.limit)) return "room";
+	if (isUnlimited(entry.limit)) return "room";
 	if (typeof entry.used !== "number") return "unknown";
-	return entry.used < entry.limit ? "room" : "full";
+	return atLimit(entry.used, entry.limit as number) ? "full" : "room";
+}
+
+/** The server refuses one more at `used` of `cap`. */
+function atLimit(used: number, cap: number): boolean {
+	return used >= cap;
 }
 
 function count(n: number): string {
@@ -107,7 +112,7 @@ export function buildRow(
 		label,
 		value: `${prefix}${fmt(used)} / ${fmt(cap)}`,
 		fraction: cap === 0 ? 1 : Math.min(1, used / cap),
-		atLimit: used >= cap,
+		atLimit: atLimit(used, cap),
 	};
 }
 

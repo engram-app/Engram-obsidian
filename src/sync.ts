@@ -1355,6 +1355,10 @@ export class SyncEngine {
 			if (this.notesCapGate) {
 				this.notesCapGate.hasFolder = (folder) => this.serverHasFolder(folder);
 				this.notesCapGate.onFolderRefused = (folder) => this.markFolderRefused(folder);
+				this.notesCapGate.onNoteRefused = () => {
+					this.adoptable.clear();
+					this.adoptableFor = null;
+				};
 			}
 		}
 		if ("live" in ports) this.crdtLive = ports.live ?? null;
@@ -2572,13 +2576,9 @@ export class SyncEngine {
 	 *  A blocked untracked file stays untracked, so a sweep re-pushes it once
 	 *  the gate reopens. */
 	capBlocksCreate(path: string): boolean {
-		return this.createHeld(path, !!this.notesCapGate?.isClosed());
-	}
-
-	/** Whether a row-adding create for `path` waits: `closed`, or the folder cap
-	 *  holds the folder it is in. */
-	private createHeld(path: string, closed: boolean): boolean {
-		return (closed && !this.isTracked(path)) || this.folderHeld(path);
+		return (
+			this.capHoldsNote(path) || (!!this.notesCapGate?.isBackedOff() && !this.isTracked(path))
+		);
 	}
 
 	/** Whether the folder cap holds `path`, a note or a file: its folder would
@@ -2676,34 +2676,72 @@ export class SyncEngine {
 	 *  backoff's probe (its ack reopens bulk resends), and holding it let one
 	 *  bad note in the vault delay every new note for up to 10 min. */
 	private capHoldsNote(path: string): boolean {
-		return this.createHeld(path, !!this.notesCapGate?.isCapClosed());
+		const capped =
+			!!this.notesCapGate?.isCapClosed() &&
+			!this.isTracked(path) &&
+			!this.adoptable.has(normalizePath(path));
+		return capped || this.folderHeld(path);
 	}
 
 	/** New notes wait, and whether they fit is due to be asked. */
-	private notesRoomUnknown(): boolean {
-		return (
-			!!this.notesCapGate?.notesCheckDue() &&
-			this.app.vault
-				.getFiles()
-				.some(
-					(f) => !this.isTracked(f.path) && !this.isBinaryFile(f) && this.isNewUpload(f),
-				)
-		);
+	private notesRoomDue(): boolean {
+		if (!this.notesCapGate?.notesCheckDue()) return false;
+		if (this.waitingNotes().length > 0) return true;
+		this.notesCapGate.nothingWaits();
+		return false;
+	}
+
+	private waitingNotes(): TFile[] {
+		return this.app.vault
+			.getFiles()
+			.filter((f) => !this.isTracked(f.path) && !this.isBinaryFile(f) && this.isNewUpload(f));
 	}
 
 	/** Before a bulk push while new notes wait: learn whether they fit from the
 	 *  server's count, not by uploading one to see it refused. Must run before
-	 *  the file list is made: `pushCandidates` leaves out what the gate holds. */
-	private async checkNotesRoom(): Promise<void> {
+	 *  the file list is made: `pushCandidates` leaves out what the gate holds.
+	 *  False when the vault or the sync gate changed meanwhile: the push that
+	 *  asked must stop. */
+	private async askNotesRoom(): Promise<boolean> {
+		const switched = this.vaultFence();
 		await this.notesCapGate?.checkNotesRoom(async () => {
 			try {
-				return usageRoom((await this.api.getBillingUsage()).usage.notes);
+				const room = usageRoom((await this.api.getBillingUsage()).usage.notes);
+				if (room !== "full" || switched()) return room;
+				return (await this.learnAdoptable(switched)) ? "full" : "unknown";
 			} catch (e) {
-				if (isHttpStatus(e, 404)) return "unknown";
 				rlog().warn("push", `note count check failed: ${errMsg(e)}`);
+				// The server answered, but with no count: the clock decides.
+				const status = statusOf(e);
+				if (status !== undefined && status !== 401 && status !== 429) return "unknown";
 				throw e;
 			}
 		});
+		return !switched() && !this.syncBlocked;
+	}
+
+	/** Waiting notes whose path the server already has. Their create adopts that
+	 *  row, so a full account still takes them (a reinstall, a copied vault).
+	 *  Read once per vault, and again after any refusal: one of these may have
+	 *  been deleted on the server since. */
+	private readonly adoptable = this.track(["vault"], new Set<string>());
+	/** The `vaultGeneration` `adoptable` was read for. */
+	private adoptableFor: number | null = null;
+
+	/** False when the server cannot list its notes. */
+	private async learnAdoptable(switched: () => boolean): Promise<boolean> {
+		if (this.adoptableFor === this.vaultGeneration) return true;
+		const manifest = await this.api.getManifest();
+		if (!manifest?.notes) return false;
+		if (switched()) return true;
+		const waiting = new Set(this.waitingNotes().map((f) => normalizePath(f.path)));
+		this.adoptable.clear();
+		for (const n of manifest.notes) {
+			const path = normalizePath(n.path);
+			if (waiting.has(path)) this.adoptable.add(path);
+		}
+		this.adoptableFor = this.vaultGeneration;
+		return true;
 	}
 
 	/** Whether a BULK push (sweep, startup push) must hold `f`: the gate is
@@ -20626,7 +20664,9 @@ export class SyncEngine {
 		const idle = { ran: false, candidates: 0, pushed: 0, failed: 0 };
 		if (this.selfHealBlocked()) return idle;
 		await this.redeliverUnackedDocs();
-		if (this.notesRoomUnknown()) await this.checkNotesRoom();
+		// A pull may also have started while the server was asked.
+		if (this.notesRoomDue() && (!(await this.askNotesRoom()) || this.selfHealBlocked()))
+			return idle;
 		const startedAt = this.time.now();
 		const candidates = this.pushCandidates(this.selfHealSince);
 		if (candidates.length === 0) {
@@ -20673,7 +20713,7 @@ export class SyncEngine {
 		const sinceMs = since ? new Date(since).getTime() : 0;
 		let pushed = 0;
 
-		if (this.notesRoomUnknown()) await this.checkNotesRoom();
+		if (this.notesRoomDue() && !(await this.askNotesRoom())) return { pushed: 0, failed: 0 };
 		const toSync = this.pushCandidates(sinceMs);
 		devLog().log("push", `pushModifiedFiles: ${toSync.length} files modified since ${since}`);
 		// warn, not info: client `info` never reaches Loki. A bulk sweep firing
@@ -21064,6 +21104,8 @@ export class SyncEngine {
 			toSync = toSync.filter((f: TFile) => snap.has(normalizePath(f.path)));
 		}
 
+		if (this.notesRoomDue() && !(await this.askNotesRoom())) return 0;
+
 		let pushed = 0;
 		let failed = 0;
 		const total = toSync.length;
@@ -21073,7 +21115,6 @@ export class SyncEngine {
 		rlog().warn("push", `PushAll started — ${total} files`);
 
 		this.emitPushing(0, total, 0);
-		if (this.notesRoomUnknown()) await this.checkNotesRoom();
 
 		// Only worth a round trip if this sweep actually carries attachments —
 		// a notes-only vault should not pay a whole-vault manifest fetch for a
