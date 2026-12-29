@@ -213,7 +213,7 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 }
 
 /** The Yjs update inside a sync frame. */
-function updateOf(b64: string): Uint8Array {
+export function updateOf(b64: string): Uint8Array {
 	const dec = decoding.createDecoder(fromB64(b64));
 	decoding.readVarUint(dec);
 	decoding.readVarUint(dec);

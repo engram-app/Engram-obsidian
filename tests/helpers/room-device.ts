@@ -108,6 +108,8 @@ export async function device(
 	const server = opts.peer?.server ?? new Y.Doc();
 	const serverText = server.getText(CONTENT_KEY);
 	if (!opts.peer) Y.applyUpdate(server, genesisOf(base));
+	/** The server's notes by id. A test adds those the device makes itself. */
+	const rooms = new Map([[id, server]]);
 	const disk = new Map(opts.discovered || opts.unseen ? [] : [[at, base]]);
 	const files = new Map<string, TFile>();
 	const find = (p: string) => {
@@ -199,9 +201,10 @@ export async function device(
 		sendCrdt: (docId: string, b64: string, _gen: number, onStored: () => void) => {
 			if (!net.up) return false;
 			setTimeout(() => net.up && onStored(), 1); // the reply to the frame itself
-			if (docId !== id) return true;
-			for (const out of roomReplies(server, b64))
-				setTimeout(() => net.up && wiring.onCrdtMessage(id, out, 0), 1);
+			const room = rooms.get(docId);
+			if (!room) return true;
+			for (const out of roomReplies(room, b64))
+				setTimeout(() => net.up && wiring.onCrdtMessage(docId, out, 0), 1);
 			return true;
 		},
 	} as any);
@@ -233,6 +236,7 @@ export async function device(
 		disk,
 		reads,
 		server,
+		rooms,
 		connect: (up: boolean) => {
 			net.up = up;
 			reg.setConnected(up);

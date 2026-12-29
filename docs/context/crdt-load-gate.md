@@ -1,6 +1,6 @@
 # Context Doc: the load gate (no local input before the server state loads)
 
-_Last verified: 2026-10-25 (supersedes PR #619's lineage-adopt design)_
+_Last verified: 2026-12-29 (supersedes PR #619's lineage-adopt design)_
 
 **Trigger:** a note's server copy holds its old body followed by the edited
 body; a frontmatter block comes back with every key twice; an edit to a note
@@ -25,7 +25,9 @@ A note the server holds, whose doc has no history on this device, accepts NO
 local input until it has loaded the server's state. One predicate decides it:
 `ProviderRegistry.awaitsServerState(noteId)` = resident doc,
 `!docHasAnyHistory`, and `serverHolds` (`SyncEngine.serverHoldsNote`: the note's
-row has a server head).
+row has a server head, or its id was not minted here or was acked since). The id
+counts because the rows can be lost while the ids are kept: the gate was open
+then, and the file's text was seeded beside the server's (#953).
 
 `hasServerNote`, which the create-ack gate reads, is narrower: it also says no
 while a local rename waits for its create (`relocating` on the row), because the
@@ -71,6 +73,17 @@ server state lands, by ANY route (fan-out, `crdt_doc_state`, room STEP2):
 |---|---|---|
 | closed | the disk-drift interlock in `flushFromCrdt` (`resolveDriftOnLoad`) | disk, read at the write |
 | open | the live binding's `resolveLoaded` (`decideLoadedReconcile`) | editor buffer: file as opened + queued keystrokes |
+
+**An editor asks before it binds (#953).** The editor shows the file, and binding
+paints the doc's text over it. `keepFileEdit` asks first, but the doc can fill
+between that and the bind, so `bindLoaded` asks again (`holdsUnrecorded`). Text
+that no row, doc or copy has is merged or saved first (`loadMergeBase`). An upload
+that waits or runs is no reason to skip this: it reads the file when the server
+answers, and by then the editor has saved the doc's text. For the same reason
+`commitCrdtConvergence` records nothing while a create runs and the file differs
+(`takeInUnrecorded`): the create's answer would take the file's edit for text the
+server has. The look into a stored doc before a create (`hasAnyHistoryTransient`)
+leaves the doc loaded when an editor asked for it meanwhile.
 
 **The interlock (Relay's `acceptsRemoteEnrollment`, `MergeHSM.ts:1306`).** The
 registry marks the flush of a doc's FIRST server state (`firstLoad`: the doc
