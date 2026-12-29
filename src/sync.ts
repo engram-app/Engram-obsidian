@@ -18958,7 +18958,17 @@ export class SyncEngine {
 		// a blob_missing issue is stale now, and not before: a failed write must
 		// leave it visible.
 		const settle = () => {
-			this.patchSyncedRow(normalized, rowPatch);
+			// An upload on its way, or sent after this version, may still have
+			// landed. One sent before it is older: on the server again, it is
+			// another device's doing.
+			const row = this.syncState.get(normalized);
+			const sent = row?.sentHashes ?? [];
+			const at = sent.indexOf(hash);
+			const later = at >= 0 || row?.hash === hash ? sent.slice(at + 1) : [];
+			this.patchSyncedRow(normalized, {
+				...rowPatch,
+				...(later.length ? { sentHashes: later } : {}),
+			});
 			this.dropListedHash(normalized, serverHash);
 			this.forgetPull(normalized);
 			if (this.issues.get(normalized)?.category === "blob_missing")
@@ -18980,13 +18990,7 @@ export class SyncEngine {
 			}
 			if (existing.stat.size > 0 && this.isOwnOlderVersion(normalized, hash, serverHash)) {
 				if (stale()) return false;
-				// An upload on its way, or sent after this version, may still have
-				// landed. One sent before it is older: on the server again, it is
-				// another device's doing.
-				const sent = this.syncState.get(normalized)?.sentHashes ?? [];
-				const later = sent.slice(sent.indexOf(hash) + 1);
 				settle();
-				if (later.length) this.patchSyncedRow(normalized, { sentHashes: later });
 				rlog().info(
 					"pull",
 					`Attachment has a newer edit here, sending that: ${noteRef(change.path)}`,
