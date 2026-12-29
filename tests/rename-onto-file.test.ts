@@ -1,7 +1,7 @@
 /** Another device renames a note, and on this one a file already has that name,
  *  put there by another program (#862). The note keeps its synced text, there and
  *  after a restart; the text that stood there is kept in a copy. */
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { holdsAllOf } from "../src/crdt/live/live-binding-decisions";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { openEditors } from "./helpers/open-editor";
@@ -143,14 +143,77 @@ for (const when of ["before connecting", "while connecting"])
 		expect(server.notes.size).toBe(1);
 	});
 
-test("the file at the new name holds the note's text and more: an edit, not another program's", async () => {
-	const server = makeServer(`moved-first${++runs}`, { [PATH]: OLD });
-	const d: any = await movingDevice(server, () => 1);
-	await tick(60);
-	const note = [...server.notes.values()][0] as any;
-	await put(d, NEW, `${OLD}MINE\n`);
-	expect(await d.engine.foreignFileAt(NEW, note.id)).toBeNull();
-	await d.app.vault.modify(d.app.vault.getFileByPath(NEW), "# Other\n");
-	expect(await d.engine.foreignFileAt(NEW, note.id)).not.toBeNull();
-	await d.end();
+test("an old copy is put away: the note's text and more at the new name is an edit, other text is not", async () => {
+	for (const [text, marked] of [
+		[`${OLD}MINE\n`, 0],
+		["# Other\n", 1],
+	] as const) {
+		const server = makeServer(`moved-first${++runs}`, { [PATH]: OLD });
+		const d: any = await movingDevice(server, () => 1);
+		await tick(60);
+		const note = [...server.notes.values()][0] as any;
+		await put(d, NEW, text);
+		const old = d.app.vault.getFileByPath(PATH);
+		const mark = spyOn(d.engine, "waitForSave");
+		const at = { path: NEW, noteId: note.id };
+		await d.engine.putAwayOldCopy(
+			PATH,
+			old,
+			at,
+			() => false,
+			async () => {},
+		);
+		expect(mark).toHaveBeenCalledTimes(marked);
+		await d.end();
+	}
 });
+
+for (const how of ["live", "offline"] as const)
+	test(`text deleted elsewhere stays deleted when an older copy has the new name, ${how}`, async () => {
+		const cut = "Pack the tent.\n";
+		const server = makeServer(`deleted${++runs}`, { [PATH]: OLD });
+		const d: any = await movingDevice(server, () => 1);
+		await tick(60);
+		await d.connect(true);
+		const note = [...server.notes.values()][0] as any;
+		note.doc.getText("content").delete(OLD.indexOf(cut), cut.length);
+		const now = OLD.replace(cut, "");
+		await waitFor(() => d.disk.get(PATH) === now, "the deletion is synced", 3000);
+		if (how === "offline") await d.connect(false);
+		await put(d, NEW, OLD);
+		server.renameNote(note, NEW, how === "live");
+		if (how === "offline") await d.connect(true);
+		await tick(300);
+		await d.catchUp();
+		await waitFor(() => d.disk.get(NEW) === now, "the note is at its new name", 8000).catch(
+			() => {},
+		);
+		await d.end();
+		expect(server.text(note)).toBe(now);
+		expect(d.disk.get(NEW)).toBe(now);
+	});
+
+// A new file the plugin has not sent yet has the name: its text is no edit of the note.
+for (const seen of [true, false])
+	for (const gap of [0, 5, 40])
+		test(`a rename lands on a file not sent yet (${seen ? "seen" : "not seen"}, ${gap} ms before)`, async () => {
+			const fresh = "# New\n\nBuy a map.\n";
+			const server = makeServer(`unsent${++runs}`, { [PATH]: OLD });
+			const d: any = await movingDevice(server, () => 2);
+			await tick(120);
+			await d.connect(true);
+			const note = [...server.notes.values()][0] as any;
+			if (seen) await d.app.vault.create(NEW, fresh);
+			else await put(d, NEW, fresh);
+			await tick(gap);
+			server.renameNote(note, NEW, true);
+			await tick(300);
+			for (let i = 0; i < 3; i++) {
+				await d.catchUp();
+				await tick(80);
+			}
+			const sent = [...server.notes.values()].map((x: any) => server.text(x));
+			await d.end();
+			expect(server.text(note)).toBe(OLD);
+			expect([...d.disk.values(), ...sent].join("\n")).toContain("Buy a map.");
+		});

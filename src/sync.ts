@@ -1948,8 +1948,6 @@ export class SyncEngine {
 		const disk = await this.app.vault.read(file);
 		const text = await this.crdt.projectedText(noteId);
 		if (disk.trim() === "" || this.holdsNoText(at, text)) return null;
-		// The note's text with typing added is an edit of it.
-		if (holdsAllOf(toLf(disk), toLf(text))) return null;
 		return this.reallyDiffers(at, disk, text) ? file : null;
 	}
 
@@ -1973,8 +1971,17 @@ export class SyncEngine {
 			if (normalizePath(file.path) !== from) return true;
 			if (text !== null) {
 				const foreign = await this.foreignFileAt(note.path, note.noteId);
+				// After a restart the note's own file can hold typing not sent yet: the
+				// note's text with more in it is an edit of it. Not asked when the note
+				// moves: an older copy holds more too, and would bring deleted text back.
+				const isEdit =
+					foreign !== null &&
+					holdsAllOf(
+						toLf(await this.app.vault.read(foreign)),
+						toLf((await this.crdt?.projectedText(note.noteId)) ?? ""),
+					);
 				if (switched()) return false;
-				if (foreign) this.waitForSave(foreign, note.noteId);
+				if (foreign && !isEdit) this.waitForSave(foreign, note.noteId);
 				await trash(text);
 				if (switched()) return false;
 				// False: the mark stays, and whoever needs the note next tries again.
