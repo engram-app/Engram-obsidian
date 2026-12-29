@@ -4,15 +4,15 @@
  * of them decides, never two.
  */
 import { expect, test } from "bun:test";
-import { EditorState, type TransactionSpec } from "@codemirror/state";
 import * as Y from "yjs";
-import { LiveBindingValue, setLiveBindingCoordinator } from "../src/crdt/live/live-binding";
+import { setLiveBindingCoordinator } from "../src/crdt/live/live-binding";
 import { seedContentInto } from "../src/crdt/note-seed";
 import { toB64 } from "../src/crdt/wire";
 import type { UndecidedEditor } from "../src/sync";
 import { fnv1a } from "../src/sync";
 import { fmVault } from "./helpers/first-sync-fm";
 import { device, tick } from "./helpers/room-device";
+import { stateEditor, useCoordinator } from "./helpers/state-editor";
 
 const P = "Race/Guard.md";
 const MINE = "# Raced\n\nplugin-content\n";
@@ -144,58 +144,28 @@ test("an editor that gets its file late does not go live on an undecided note", 
 	const text = doc.getText("content");
 	seedContentInto(doc, text, "their text\n", false);
 	const waiting: UndecidedEditor[] = [];
-	setLiveBindingCoordinator({
+	useCoordinator(text, {
 		resolveId: () => "id",
-		residentText: () => ({ text, ready: Promise.resolve() }),
-		enroll: () => {},
-		onBind: () => {},
-		onRelease: () => {},
-		awaitsServer: () => false,
 		isLoadUndecided: () => true,
 		openUndecided: (_id, editor) => {
 			waiting.push(editor);
 			return () => {};
 		},
-		onLoadGateOpen: () => () => {},
-		loadMergeBase: async () => null,
-		keepConflictCopy: async () => true,
 	});
-	const ed: any = { composing: false };
-	const info: any = { file: { path: P }, editor: { cm: ed }, data: null };
-	let state = EditorState.create({ doc: "" });
-	Object.defineProperty(ed, "state", {
-		get: () =>
-			new Proxy(state, {
-				get: (t, k) => (k === "field" ? () => info : Reflect.get(t, k, t)),
-			}),
-	});
-	let binding: LiveBindingValue | null = null;
-	ed.dispatch = (spec: TransactionSpec) => {
-		const tr = state.update(spec);
-		const startState = state;
-		state = tr.state;
-		binding?.update({
-			view: ed,
-			docChanged: tr.docChanged,
-			transactions: [tr],
-			state,
-			startState,
-		} as any);
-	};
-	binding = new LiveBindingValue(ed);
+	const ed = stateEditor({ path: P, data: null });
+	const binding = ed.start();
 	await tick(5);
 	expect(waiting).toHaveLength(0);
 
-	info.data = "my text\n";
-	ed.dispatch({ changes: { from: 0, insert: "my text\n" } });
+	ed.load("my text\n");
 	await tick(5);
-	expect(state.doc.toString()).toBe("my text\n");
+	expect(ed.shown()).toBe("my text\n");
 	expect(text.toJSON()).toBe("their text\n");
 	expect(waiting.map((w) => w.read())).toEqual(["my text\n"]);
 
 	waiting[0]?.show("their text\n");
-	expect(state.doc.toString()).toBe("their text\n");
-	ed.dispatch({ changes: { from: 11, insert: "typed\n" }, userEvent: "input" });
+	expect(ed.shown()).toBe("their text\n");
+	ed.type(11, "typed\n");
 	expect(text.toJSON()).toBe("their text\ntyped\n");
 	binding.destroy();
 	setLiveBindingCoordinator(null);

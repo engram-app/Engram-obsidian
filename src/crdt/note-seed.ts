@@ -14,6 +14,7 @@ import {
 	FRONTMATTER_KEY,
 	type FrontmatterParse,
 	ORDER_KEY,
+	type ParsedBlock,
 	parseFrontmatterBlock,
 	RAW_FRONTMATTER_KEY,
 	sameValue,
@@ -21,6 +22,7 @@ import {
 	uniqueKeyOrder,
 } from "./frontmatter-codec";
 import { toLf } from "./line-endings";
+import { placeAfter, readableEdit } from "./readable-properties";
 
 /** True when a body Y.Text already carries CRDT history (non-empty after IDB
  *  rehydration). A history-less doc must adopt server state, never seed disk
@@ -64,8 +66,8 @@ export function docHasAnyHistory(doc: Y.Doc, kind: "note" | "canvas"): boolean {
  *  (`1.5`) that plugins up to 1.45.0 wrote: renaming it here would make every
  *  synced note's file and doc disagree, and the merge would then drop the
  *  property or undo an edit beside it. */
-function inDocNames(doc: Y.Doc, parsed: FrontmatterParse): FrontmatterParse {
-	if (parsed.kind !== "ok" || Object.keys(parsed.spellings).length === 0) return parsed;
+function inDocNames(doc: Y.Doc, parsed: ParsedBlock): ParsedBlock {
+	if (Object.keys(parsed.spellings).length === 0) return parsed;
 	const map = doc.getMap<string>(FRONTMATTER_KEY);
 	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
 	const holds = (k: string) => map.has(k) || raws.has(k);
@@ -85,7 +87,8 @@ function inDocNames(doc: Y.Doc, parsed: FrontmatterParse): FrontmatterParse {
 
 /** A block read for `doc`: every ingest goes through here. */
 function parseForDoc(doc: Y.Doc, fmBlock: string): FrontmatterParse {
-	return inDocNames(doc, parseFrontmatterBlock(fmBlock));
+	const parsed = parseFrontmatterBlock(fmBlock);
+	return parsed.kind === "ok" ? inDocNames(doc, parsed) : parsed;
 }
 
 /** `parsed` with the doc's own value for each property that is as it was in
@@ -173,6 +176,35 @@ export function applyFrontmatterInto(
 	});
 }
 
+/** Take in what can be read of `fmBlock`, a block with a line in it that is no
+ *  YAML: only what was changed since `from`. The bad line stays in the file, and
+ *  the doc keeps its own value of that property (`readableEdit`). */
+function applyReadableInto(
+	doc: Y.Doc,
+	fmBlock: string,
+	from: string,
+	stale?: ReadonlySet<string>,
+): void {
+	const edit = readableEdit(from, fmBlock, (block) => inDocNames(doc, block), stale);
+	if (!edit) return;
+	const map = doc.getMap<string>(FRONTMATTER_KEY);
+	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
+	const arr = doc.getArray<string>(ORDER_KEY);
+	doc.transact(() => {
+		const shown = arr.toArray();
+		for (const [key, value] of edit.set) {
+			if (map.get(key) !== value) map.set(key, value);
+			if (raws.has(key)) raws.delete(key);
+		}
+		for (const key of edit.gone) if (shown.includes(key) && map.has(key)) map.delete(key);
+		for (let i = shown.length - 1; i >= 0; i--) if (edit.gone.has(shown[i]!)) arr.delete(i, 1);
+		const now = arr.toArray();
+		edit.place(shown).forEach((key, i) => {
+			if (!now.includes(key)) arr.insert(i, [key]);
+		});
+	});
+}
+
 /** Keys whose value is in the doc but which no reader shows: in neither the
  *  order nor the raws. The shape plugins 1.10.0 to 1.45.0 left behind when they
  *  dropped a quoted key from the order. */
@@ -200,13 +232,11 @@ export function adoptHiddenKeys(
 	if (parsed?.kind !== "ok") return;
 	const hidden = hiddenKeys(doc);
 	const arr = doc.getArray<string>(ORDER_KEY);
+	const file = parsed.order.map((key) => [key]);
 	doc.transact(() => {
 		parsed.order.forEach((key, i) => {
 			if (!keys.has(key) || !hidden.has(key)) return;
-			const order = arr.toArray();
-			const before = parsed.order.slice(0, i).reverse();
-			const prev = before.find((k) => order.includes(k));
-			arr.insert(prev === undefined ? 0 : order.indexOf(prev) + 1, [key]);
+			arr.insert(placeAfter(arr.toArray(), file, i), [key]);
 		});
 	}, origin);
 }
@@ -223,13 +253,14 @@ export function seedContentInto(
 	raw: string,
 	lca: boolean,
 	from?: string,
+	stale: ReadonlySet<string> = new Set(),
 ): void {
 	// Where markdown enters the doc: LF only from here on (line-endings.ts).
 	const content = toLf(raw);
 	const { fmBlock, body: splitBody } = splitFrontmatter(content);
 	const read: FrontmatterParse = fmBlock === null ? { kind: "empty" } : parseForDoc(doc, fmBlock);
-	const parsed =
-		from === undefined ? read : keepUnedited(doc, read, splitFrontmatter(toLf(from)).fmBlock);
+	const base = from === undefined ? null : (splitFrontmatter(toLf(from)).fmBlock ?? "");
+	const parsed = keepUnedited(doc, read, base);
 
 	// Three cases, and the first fix for #483 defect 2 collapsed two of them.
 	//
@@ -239,17 +270,14 @@ export function seedContentInto(
 	//   ok                 apply it.
 	//   degraded           YAML we cannot model. Clearing would destroy the
 	//                      user's properties over a block they are still typing.
+	//                      What was changed in the lines that can be read goes in
+	//                      (`applyReadableInto`), if the text before it is known.
 	//
 	// Originally ALL of these cleared, so one unparseable block wiped the lot.
 	// The first fix made all three inert instead, which fixed the wipe and broke
 	// removal: `---\n\n---` — how you empty a properties block in Source mode —
 	// parses to nothing, so every key came back on the next flush, forever.
 	// `parseFrontmatterBlock` separates "holds no mapping" from "cannot be read".
-	//
-	// The server has never had this problem: `Frontmatter.parse_for_ingest`
-	// keeps the good keys and preserves the unreadable one verbatim in the raws
-	// map. Matching that PER-KEY still needs a degraded client parser (#483 step
-	// 4); this is the whole-block approximation of it.
 	//
 	// On a degraded block the raw text has to survive somewhere. If the doc
 	// already holds frontmatter, that is the last good version and the block
@@ -262,8 +290,11 @@ export function seedContentInto(
 	const body = degraded && !hasFrontmatter(doc) ? content : splitBody;
 
 	doc.transact(() => {
-		if (parsed.kind === "ok") applyFrontmatterInto(doc, parsed.order, parsed.values);
-		else if (parsed.kind === "empty") applyFrontmatterInto(doc, [], {});
+		if (parsed.kind !== "degraded") {
+			const { order, values } = withDocsOwn(doc, parsed, null, stale);
+			applyFrontmatterInto(doc, order, values);
+		} else if (body === splitBody && fmBlock !== null && base !== null)
+			applyReadableInto(doc, fmBlock, base, stale);
 		if (!seedOnce(text, body, lca)) diffIntoYText(text, body);
 	});
 }
@@ -289,18 +320,80 @@ function hasFrontmatter(doc: Y.Doc): boolean {
  *  ownership explicit at the call site instead of implicit in a flag.
  *
  *  Same three-way split as above, and it matters MORE here: this runs on every
- *  autosave while the user is mid-keystroke, so a degraded block must be inert
- *  — and an emptied one must still clear, or properties could never be deleted
- *  from an open note.
+ *  autosave while the user is mid-keystroke, so a line still being typed must be
+ *  inert, and an emptied block must still clear, or properties could never be
+ *  deleted from an open note.
  *
- *  `from`: the block the file had before this save, if known. See `keepUnedited`. */
-export function seedFrontmatterInto(doc: Y.Doc, content: string, from: string | null = null): void {
+ *  `from`: the block the file had before this save, null if not known. See
+ *  `keepUnedited` and `applyReadableInto`. `stale`: the properties this save has as
+ *  they were before a write the user has not seen: the doc keeps its own.
+ *  True when the doc kept something of its own that a readable block lacks, so
+ *  the file is behind. */
+export function seedFrontmatterInto(
+	doc: Y.Doc,
+	content: string,
+	from: FileProperties | null = null,
+	stale: ReadonlySet<string> = new Set(),
+): boolean {
 	const { fmBlock } = splitFrontmatter(toLf(content));
 	const parsed: FrontmatterParse =
-		fmBlock === null ? { kind: "empty" } : keepUnedited(doc, parseForDoc(doc, fmBlock), from);
-	if (parsed.kind === "degraded") return;
-	if (parsed.kind === "empty") applyFrontmatterInto(doc, [], {});
-	else applyFrontmatterInto(doc, parsed.order, parsed.values);
+		fmBlock === null
+			? { kind: "empty" }
+			: keepUnedited(doc, parseForDoc(doc, fmBlock), from?.block ?? null);
+	if (parsed.kind === "degraded") {
+		if (fmBlock !== null && from !== null && !holdsBlockInBody(doc))
+			applyReadableInto(doc, fmBlock, from.block, stale);
+		return false;
+	}
+	const { order, values, kept } = withDocsOwn(doc, parsed, from, stale);
+	applyFrontmatterInto(doc, order, values);
+	return kept;
+}
+
+/** The properties of a note's file. `partial`: it also has a line that is no YAML,
+ *  which `block` lacks. */
+export interface FileProperties {
+	block: string;
+	partial: boolean;
+}
+
+/** `parsed` with the doc's own for each property the user did not change: one in
+ *  `stale`, or, once a line that was no YAML is repaired, one that is as it was
+ *  beside that line. The doc may have a newer value of it, which could not be
+ *  written to the file without taking the line away. */
+function withDocsOwn(
+	doc: Y.Doc,
+	parsed: Exclude<FrontmatterParse, { kind: "degraded" }>,
+	from: FileProperties | null,
+	stale: ReadonlySet<string>,
+): { order: string[]; values: Record<string, string>; kept: boolean } {
+	const now = parsed.kind === "ok" ? parsed : { order: [], values: {} as Record<string, string> };
+	const base = from?.partial ? parseForDoc(doc, from.block) : null;
+	const was = base?.kind === "ok" ? base.values : {};
+	const own = doc.getMap<string>(FRONTMATTER_KEY).toJSON() as Record<string, string>;
+	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
+	const shown = uniqueKeyOrder(doc.getArray<string>(ORDER_KEY).toArray());
+	const keep = (k: string) =>
+		stale.has(k) || (base !== null && !raws.has(k) && was[k] === now.values[k]);
+	const order = now.order.filter((k) => !keep(k) || shown.includes(k));
+	const lines = shown.map((k) => [k]);
+	for (const [i, k] of shown.entries())
+		if (!order.includes(k) && keep(k)) order.splice(placeAfter(order, lines, i), 0, k);
+	const values: Record<string, string> = {};
+	for (const k of order) {
+		const value = keep(k) ? own[k] : now.values[k];
+		if (value !== undefined) values[k] = value;
+	}
+	const kept =
+		order.length !== now.order.length || order.some((k) => values[k] !== now.values[k]);
+	return { order, values, kept };
+}
+
+/** Did the block go into the body, because the doc had no properties when it was
+ *  first read (`seedContentInto`)? Its lines are in the doc already then. */
+function holdsBlockInBody(doc: Y.Doc): boolean {
+	if (hasFrontmatter(doc)) return false;
+	return splitFrontmatter(doc.getText(CONTENT_KEY).toJSON()).fmBlock !== null;
 }
 
 /** Heal a doc whose body Y.Text starts with a frontmatter fence (the shape an
