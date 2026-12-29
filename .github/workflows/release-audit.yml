@@ -39,7 +39,14 @@ jobs:
             COUNT=$(echo "$RES" | jq 'length')
             [ "$COUNT" = "0" ] && break
 
-            while IFS=$'\t' read -r TAG PRERELEASE DRAFT ASSETS; do
+            while IFS=$'\t' read -r TAG PRERELEASE DRAFT ASSETS AGE; do
+              # release-please.yml publishes first, then builds and attaches the
+              # files (about 12 min). A push to main in between is no mistake;
+              # the next push or the weekly run checks this release.
+              if [ "$AGE" -lt 3600 ]; then
+                echo "::notice::${TAG} is under an hour old, not checked yet"
+                continue
+              fi
               # Stable: x.y.z (no suffix). Must be prerelease=false.
               if [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
                 if [ "$PRERELEASE" != "false" ]; then
@@ -76,7 +83,7 @@ jobs:
               else
                 echo "::warning::Non-conforming tag ${TAG} (prerelease=${PRERELEASE}, draft=${DRAFT})"
               fi
-            done < <(echo "$RES" | jq -r '.[] | "\(.tag_name)\t\(.prerelease)\t\(.draft)\t\([.assets[].name]|join(","))"')
+            done < <(echo "$RES" | jq -r '.[] | "\(.tag_name)\t\(.prerelease)\t\(.draft)\t\([.assets[].name]|join(",") | if . == "" then "none" else . end)\t\(now - (.published_at // .created_at | fromdate) | floor)"')
 
             [ "$COUNT" -lt 100 ] && break
             PAGE=$((PAGE + 1))

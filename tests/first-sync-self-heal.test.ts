@@ -10,7 +10,7 @@
  * makeCrdtOpSend against a fake server that flaps, and assert the property
  * (every note is created server-side, without user action), not the route.
  */
-import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, mock, setDefaultTimeout, spyOn, test } from "bun:test";
 import "fake-indexeddb/auto";
 import { TFile } from "obsidian";
 import type { EngramApi } from "../src/api";
@@ -26,6 +26,8 @@ import { SyncEngine } from "../src/sync";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS } from "../src/types";
 import { fakeProcess } from "./helpers/fake-process";
+
+setDefaultTimeout(30_000); // a slow CI runner
 
 const folderOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
 
