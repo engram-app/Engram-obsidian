@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
-import { EarlyEdits } from "../../src/crdt/early-edits";
+import { EarlyEdits, MAX_OURS } from "../../src/crdt/early-edits";
+import { projectNoteDoc, shownProperties } from "../../src/crdt/frontmatter-codec";
 import { mergeSure } from "../../src/crdt/lca-merge";
 import { seedContentInto } from "../../src/crdt/note-seed";
 import { mulberry32 } from "../sim/prng";
@@ -114,6 +115,185 @@ for (const [what, mine, theirs, clash] of [
 			if (!clash) expect(kept).toBe(true);
 		}
 	});
+
+test("two properties, one lost by each side, and a line kept word for word: all in the copy", () => {
+	for (const ids of [
+		[1, 2],
+		[2, 1],
+	]) {
+		const { doc, other, early, send } = pair();
+		early.drop("n");
+		const set = (d: Y.Doc, fm: string) =>
+			seedContentInto(d, d.getText("content"), `---\n${fm}\n---\none\n`, true);
+		set(doc, "a: v\nb: v\nc: v");
+		Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+		[doc.clientID, other.clientID] = ids as [number, number];
+		early.start("n", doc);
+		set(doc, "a: mine\nb: mine\nc: v");
+		other.getMap("frontmatter").set("a", '"theirs"');
+		other.getMap("frontmatter").delete("b");
+		other.getMap("frontmatter_raw").set("b", "b: Foo: Bar\n");
+		send(other, doc);
+		const copy = early.mixed("n");
+		expect(copy).not.toBeNull();
+		const texts = projectNoteDoc(doc) + projectNoteDoc(copy as Y.Doc);
+		for (const line of ["a: mine\n", "a: theirs\n", "b: mine\n", "b: Foo: Bar\n"])
+			expect(texts).toContain(line);
+	}
+});
+
+/** Two devices at `count: 1`, offline to each other. `ids`: the higher one wins. */
+function apart(ids: [number, number]) {
+	const { doc, other, early } = pair();
+	early.drop("n");
+	const save = (d: Y.Doc, ...fm: string[]) =>
+		seedContentInto(d, d.getText("content"), `---\n${fm.join("\n")}\n---\none\n`, true);
+	save(doc, "count: 1");
+	Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+	[doc.clientID, other.clientID] = ids;
+	early.start("n", doc);
+	/** All that `from` has, as a server without our edit, or with it, sends it. */
+	const receive = (from = other) => {
+		const update = Y.encodeStateAsUpdate(from);
+		early.receive("n", update);
+		Y.applyUpdate(doc, update, "remote");
+	};
+	const texts = () => {
+		const copy = early.mixed("n");
+		return { note: projectNoteDoc(doc), copy: copy && projectNoteDoc(copy) };
+	};
+	return { doc, other, early, save, receive, texts };
+}
+
+for (const [winner, ids] of [
+	["ours", [2, 1]],
+	["theirs", [1, 2]],
+] as const)
+	test(`both devices add one new property and ${winner} wins: the copy has the other`, () => {
+		const { doc, other, save, receive, texts } = apart([...ids]);
+		save(doc, "count: 1", "status: mine");
+		save(other, "count: 1", "status: theirs");
+		receive();
+		const [won, lost] = winner === "ours" ? ["mine", "theirs"] : ["theirs", "mine"];
+		expect(texts().note).toContain(`status: ${won}`);
+		expect(texts().copy).toContain(`status: ${lost}`);
+	});
+
+test("the server took both edits before the first check: the copy has the value that lost", () => {
+	const { doc, other, save, receive, texts } = apart([2, 1]);
+	save(doc, "count: 1", "status: mine");
+	save(other, "count: 1", "status: theirs");
+	receive();
+	Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+	receive();
+	expect(texts().note).toContain("status: mine");
+	expect(texts().copy).toContain("status: theirs");
+});
+
+test("the server took their value and that we took it out: the copy has the value", () => {
+	const { doc, other, save, receive, texts } = apart([2, 1]);
+	save(doc, "due: 1");
+	save(other, "count: 2");
+	Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+	receive();
+	expect(texts().note).not.toContain("count");
+	expect(texts().copy).toContain("count: 2");
+});
+
+test("a copy that failed takes their newer value, and never one in place of ours", () => {
+	const { doc, other, save, receive, texts } = apart([2, 1]);
+	save(doc, "count: 1", "status: mine");
+	save(other, "count: 1", "status: first");
+	receive();
+	expect(texts().copy).toContain("status: first");
+	save(other, "count: 1", "status: second");
+	receive();
+	expect(texts().copy).toContain("status: second");
+	save(other, "count: 1");
+	receive();
+	const { note, copy } = texts();
+	expect([note, copy].join()).toContain("status: mine");
+});
+
+test("theirs ends as a line kept word for word: the copy keeps ours", () => {
+	const { doc, other, save, receive, texts } = apart([1, 2]);
+	save(doc, "count: 1", "title: mine");
+	save(other, "count: 1", "title: Foo");
+	other.getMap("frontmatter_raw").set("title", "title: Foo: Bar\n");
+	receive();
+	const { note, copy } = texts();
+	expect(note).toContain("title: Foo: Bar");
+	expect(copy).toContain("title: mine");
+});
+
+test("until the copy is written it is asked for again, whatever comes in", () => {
+	const { doc, other, early, save, receive, texts } = apart([2, 1]);
+	save(doc, "count: 1", "status: mine");
+	save(other, "count: 1", "status: theirs");
+	receive();
+	expect(texts().copy).toContain("status: theirs");
+	Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+	other.getText("content").insert(0, "more ");
+	receive();
+	early.keepOnly(() => false);
+	expect(texts().copy).toContain("status: theirs");
+	early.drop("n");
+	expect(texts().copy).toBeNull();
+});
+
+/** What the other device did itself is no loss. */
+for (const [what, then] of [
+	["replaced", ["count: 1", "status: mine", "due: 2"]],
+	["took out again", ["count: 1", "status: mine"]],
+] as const)
+	test(`a value the other device ${what}: no copy with it`, () => {
+		const { doc, other, save, receive, texts } = apart([2, 1]);
+		save(doc, "count: 1", "status: mine", "due: 2");
+		save(other, "count: 1", "status: mine", "due: 1");
+		receive();
+		save(other, ...then);
+		receive();
+		expect(texts().copy ?? "").not.toContain("due: 1");
+	});
+
+test("a value the other device set on top of ours, and we on top of theirs: no copy", () => {
+	const { doc, other, save, receive, texts } = apart([2, 1]);
+	save(doc, "count: 1", "status: mine");
+	Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+	save(other, "count: 1", "status: theirs");
+	receive();
+	expect(texts()).toEqual({ note: expect.stringContaining("status: theirs"), copy: null });
+	save(doc, "count: 1", "status: again");
+	Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+	receive();
+	expect(texts()).toEqual({ note: expect.stringContaining("status: again"), copy: null });
+});
+
+test("a long offline session keeps few updates, and they are the same edit", () => {
+	const { doc, other, early, save, receive, texts } = apart([2, 1]);
+	const ours = () => (early as any).edits.get("n").ours.length;
+	save(doc, "count: 1", "status: mine");
+	let most = 0;
+	for (let n = 0; n < 5 * MAX_OURS; n++) {
+		doc.getText("content").insert(n, "x");
+		most = Math.max(most, ours());
+	}
+	expect(most).toBeLessThan(MAX_OURS);
+	save(other, "count: 1", "status: theirs");
+	receive();
+	expect(texts().copy).toContain("status: theirs");
+	expect(texts().copy).toContain("x".repeat(5 * MAX_OURS));
+});
+
+test("a property named like an Object member is one", () => {
+	const { doc, other, save, receive, texts } = apart([2, 1]);
+	expect(shownProperties(doc).get("constructor")).toBeUndefined();
+	save(doc, "count: 1", "constructor: mine", "toString: a");
+	expect(shownProperties(doc).get("constructor")).toEqual({ raw: false, text: '"mine"' });
+	save(other, "count: 1", "constructor: theirs");
+	receive();
+	expect(texts().copy).toContain("constructor: theirs");
+});
 
 /** The server has our edit already: its whole state, or what the doc lacks of it. */
 for (const [what, mine, theirs, now] of [

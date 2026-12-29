@@ -89,9 +89,12 @@ test("a property that is broken for a while keeps its synced value, then takes t
 	expect(copies(d)).toEqual([]);
 });
 
-test("the file's old value does not undo a change from another device", async () => {
+test.each([
+	["not merged", false],
+	["badly merged", true],
+])("the file's old value does not undo a change from another device (%s)", async (_, merges) => {
 	const d = await synced("status: a", "tags: [x]");
-	const { open, end } = openEditors(d);
+	const { open, end } = openEditors(d, { merges });
 	const pane = open(PATH);
 	await tick(60);
 	pane.type("---\n".length, "due\n");
@@ -101,11 +104,14 @@ test("the file's old value does not undo a change from another device", async ()
 	await arrives(d, (s) => s.getMap("frontmatter").set("status", '"theirs"'));
 	pane.save();
 	await tick(100);
-	expect(props(d).status).toBe('"theirs"');
+	// The fuzzy merge breaks the block here (`atheirs`, no closing fence).
+	if (merges) expect([...d.disk.values()].join("")).toContain("status: theirs\n");
+	else expect(props(d).status).toBe('"theirs"');
 	pane.close();
 	end();
 	await tick(80);
-	expect([...d.disk.values()].join("")).toContain("duex");
+	if (merges) expect([...d.disk.values()].join("")).toContain("status: theirs\n");
+	else expect([...d.disk.values()].join("")).toContain("duex");
 });
 
 test("lines after an open quote may be part of it: nothing is read", async () => {

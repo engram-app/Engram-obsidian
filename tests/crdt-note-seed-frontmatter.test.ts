@@ -16,6 +16,7 @@ import {
 	frontmatterOf,
 	parseFrontmatterBlock,
 	projectNote,
+	projectNoteDoc,
 	rawFrontmatterOf,
 	splitFrontmatter,
 } from "../src/crdt/frontmatter-codec";
@@ -377,5 +378,58 @@ describe("every parsed key reaches the order, however it is spelled", () => {
 			order: ["yes", "title"],
 			values: { yes: "1", title: '"T"' },
 		});
+	});
+});
+
+/** A property whose line the server could not read is in the raws only. */
+describe("a removed property takes its unreadable line with it", () => {
+	const withRaw = () => {
+		const doc = seed("---\na: 1\nz: 2\n---\nbody\n");
+		doc.getMap<string>("frontmatter_raw").set("title", "title: Foo: Bar\n");
+		doc.getArray<string>("frontmatter_order").push(["title"]);
+		return doc;
+	};
+	/** Another device then adds the property anew. */
+	const addedAgain = (doc: Y.Doc) => {
+		doc.getMap<string>("frontmatter").set("title", '"new"');
+		doc.getArray<string>("frontmatter_order").push(["title"]);
+		return projectNoteDoc(doc);
+	};
+
+	test.each([
+		["the note is closed", (d: Y.Doc) => void seed("---\na: 1\nz: 2\n---\nbody\n", d, true)],
+		[
+			"the note is open",
+			(d: Y.Doc) => void seedFrontmatterInto(d, "---\na: 1\nz: 2\n---\nbody\n"),
+		],
+		["all are removed", (d: Y.Doc) => void seed("body\n", d, true)],
+		[
+			"another line is no YAML",
+			(d: Y.Doc) =>
+				void seedFrontmatterInto(d, "---\na: 1\nz: 2\nw: Foo: Bar\n---\nbody\n", {
+					block: "a: 1\nz: 2\ntitle: Foo\n",
+					partial: false,
+				}),
+		],
+	])("%s", (_what, remove) => {
+		const doc = withRaw();
+		remove(doc);
+		expect(rawFrontmatterOf(doc)).toEqual({});
+		const text = addedAgain(doc);
+		expect(text).toContain("title: new\n");
+		expect(text).not.toContain("Foo: Bar");
+	});
+
+	it("one that no text ever showed is kept", () => {
+		const doc = seed("---\na: 1\n---\nbody\n");
+		doc.getMap<string>("frontmatter_raw").set("title", "title: Foo: Bar\n");
+		seed("---\na: 2\n---\nbody\n", doc, true);
+		expect(rawFrontmatterOf(doc)).toEqual({ title: "title: Foo: Bar\n" });
+	});
+
+	it("one that the save shows as it was before another device's change is kept", () => {
+		const doc = withRaw();
+		seedFrontmatterInto(doc, "---\na: 5\nz: 2\n---\nbody\n", null, new Set(["title"]));
+		expect(projectNoteDoc(doc)).toContain("title: Foo: Bar\n");
 	});
 });

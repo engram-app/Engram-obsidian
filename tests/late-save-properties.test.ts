@@ -21,7 +21,8 @@ async function openNote() {
 	await tick(150);
 	await d.restart();
 	await online();
-	const { open, end } = openEditors(d);
+	// The save under test has the old value, so the file was not merged into it.
+	const { open, end } = openEditors(d, { merges: false });
 	const pane = open(PATH);
 	await tick(60);
 	return {

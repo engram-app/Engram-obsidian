@@ -28,21 +28,22 @@ import {
 	CONTENT_KEY,
 	differsInRefusedProperties,
 	FRONTMATTER_KEY,
-	frontmatterOf,
 	holdsRefusedProperties,
 	isValueEdit,
 	keepDiskFrontmatter,
 	parseFrontmatterBlock,
-	projectNote,
-	rawFrontmatterOf,
+	projectNoteDoc,
 	sameBesideRaws,
 	sameFrontmatterMeaning,
 	sameNoteMeaning,
+	sameShown,
+	shownProperties,
 	splitFrontmatter,
 	withFrontmatter,
 } from "./frontmatter-codec";
 import { diskOnlyText, merge3, mergeDiskOntoDoc, mergeSure } from "./lca-merge";
 import { toLf } from "./line-endings";
+import { retryUntilKept } from "./live/keep-shown-text";
 import { holdsAllOf } from "./live/live-binding-decisions";
 import { type FrameKind, NoteProvider } from "./note-provider";
 import {
@@ -69,24 +70,13 @@ const REMOTE = Symbol("remote");
 /** Origin of a disk ingest's seed: a local change, but not an editor's, so
  *  it never arms the editor-echo window (`localHead`). */
 const DISK = Symbol("disk");
-/** A note doc as its file's text. LF even while the doc still holds CRs the room
- *  has not healed yet (line-endings.ts): every merge guard and disk flush reads
- *  this. */
-function projectNoteDoc(doc: Y.Doc): string {
-	const { order, values } = frontmatterOf(doc);
-	return projectNote(
-		order,
-		values,
-		toLf(doc.getText(CONTENT_KEY).toJSON()),
-		rawFrontmatterOf(doc),
-	);
-}
-
 /** IndexedDB key, in the doc's own store, of the note's merge base. */
 const MERGE_BASE_KEY = "merge-base";
 /** IndexedDB key, same store: the doc's state from before a file edit that is not
  *  yet checked against the server's changes (`EarlyEdits`). */
 const EARLY_EDIT_KEY = "early-edit";
+/** Same store, beside it: set when only the properties are to be checked. */
+const EARLY_PROPERTIES_KEY = "early-edit-properties";
 /** The note's lineage generation (`notes.crdt_generation`, wire `gen`), kept
  *  in the doc's own IndexedDB database so it is cleared together with the doc
  *  state and can never outlive it (docs/context/crdt-lineage-generation.md).
@@ -129,7 +119,10 @@ function editStored(dbName: string, change: (store: IDBObjectStore) => void): Pr
 	});
 }
 
-const forgetEarlyEdit = (store: IDBObjectStore) => void store.delete(EARLY_EDIT_KEY);
+const forgetEarlyEdit = (store: IDBObjectStore) => {
+	store.delete(EARLY_EDIT_KEY);
+	store.delete(EARLY_PROPERTIES_KEY);
+};
 
 /** Mark a non-resident note's stored base invalid when it does not hash to
  *  `hash`, in one IndexedDB transaction on y-indexeddb's `custom` store,
@@ -384,6 +377,8 @@ interface Entry {
 	/** In-flight disk-flush from the last remote merge; applyRemoteUpdate awaits
 	 *  it so a write failure can leave crdtHead unadvanced (#235). */
 	pendingFlush: Promise<void> | null;
+	/** `flushUntilCopied` runs. */
+	awaitsCopy?: boolean;
 	/** A flush is waiting behind the running one (`queueFlush`). */
 	flushWaiting: boolean;
 	/** The first server state is not on disk yet: the next flush must still
@@ -512,6 +507,9 @@ export interface ProviderRegistryOpts {
 	 *  text as a conflict copy beside the note. True when the copy was written;
 	 *  the doc then keeps its text and is written back to disk. */
 	onMergeConflict?: (noteId: string, diskText: string) => Promise<boolean>;
+	/** `SyncEngine.holdText`: keep trying until `text`, which is nowhere else, is in
+	 *  a conflict copy. */
+	holdText?: (noteId: string, text: string) => Promise<void>;
 	/** Write `text` (the doc after a disk merge) over disk ONLY if disk still
 	 *  holds `expectedDisk`, through the engine's single guarded write
 	 *  (`SyncEngine.writeNoteIfDiskStill`). Returns the bytes written, their
@@ -709,10 +707,14 @@ export class ProviderRegistry {
 			return;
 		const fmBlock = splitFrontmatter(toLf(content)).fmBlock ?? "";
 		const stale = e.overwritten.staleIn(fmBlock);
+		const unseen = e.overwritten.names();
 		// The flush's own write is seen here too, and says nothing about the editor.
 		if (e.pendingFlush === null && !sameFrontmatterMeaning(fmBlock, e.lastFlushedFm))
 			e.overwritten.shows(fmBlock);
-		const behind = seedFrontmatterInto(e.doc, content, from, stale);
+		this.startEarlyEdit(noteId, e, true);
+		const behind = this.keepUnseen(noteId, e, unseen, () =>
+			seedFrontmatterInto(e.doc, content, from, stale),
+		);
 		this.noteSaved(noteId, e, fmBlock, from);
 		if (!behind) return;
 		// The file has the old values now: write the doc's.
@@ -748,13 +750,25 @@ export class ProviderRegistry {
 	}
 
 	/** The note's open editor has this text now, by a load of the file or a change
-	 *  that is not typing. */
-	editorShows(noteId: string, text: string): void {
+	 *  that is not typing. `before`: what it had. When that is a merge of the file, it
+	 *  can take away a value that was typed and not saved: that goes to a copy. */
+	editorShows(noteId: string, text: string, before?: string): void {
 		const e = this.entries.get(noteId);
 		if (!e?.lifetime.active || e.kind !== "note") return;
-		const block = splitFrontmatter(toLf(text)).fmBlock ?? "";
-		e.overwritten.shows(block);
+		const [was, block] = [before, text].map((t) =>
+			t === undefined ? null : (splitFrontmatter(toLf(t)).fmBlock ?? ""),
+		) as [string | null, string];
+		if (e.overwritten.took(was, block, shownProperties(e.doc)) && before !== undefined)
+			this.holdText(noteId, before);
 		if (this.knownProperties(noteId) === null) e.shownFm ??= block;
+	}
+
+	/** The user types in the note's open editor, which had the text `shown`. */
+	editorTypes(noteId: string, shown: () => string): void {
+		const e = this.entries.get(noteId);
+		if (!e?.lifetime.active || e.kind !== "note") return;
+		const block = () => splitFrontmatter(toLf(shown())).fmBlock ?? "";
+		e.overwritten.typedOver(block, e.lastFlushedFm ?? "");
 	}
 
 	/** See `Entry.remoteEdits`. */
@@ -1031,8 +1045,10 @@ export class ProviderRegistry {
 			// Before the file is written: it may be the only place that text is.
 			const mine = this.earlyEdits.mixed(noteId);
 			if (mine !== null) {
-				if ((await this.opts.onMergeConflict?.(noteId, projectNoteDoc(mine))) !== true)
+				if ((await this.opts.onMergeConflict?.(noteId, projectNoteDoc(mine))) !== true) {
+					this.flushUntilCopied(noteId, entry);
 					throw new Error(`no copy for the mixed-up edit of ${noteId}`);
+				}
 				this.earlyEdits.drop(noteId);
 				return write(); // the doc may have moved on meanwhile
 			}
@@ -1121,6 +1137,21 @@ export class ProviderRegistry {
 			.finally(() => {
 				if (entry.pendingFlush === flush) entry.pendingFlush = null;
 			});
+	}
+
+	/** The copy of a mixed-up edit failed, so nothing was written. The next change may
+	 *  never come: flush again until the copy is there. */
+	private flushUntilCopied(noteId: string, entry: Entry): void {
+		if (entry.awaitsCopy) return;
+		entry.awaitsCopy = true;
+		retryUntilKept(async () => {
+			if (entry.lifetime.active && this.earlyEdits.has(noteId)) {
+				this.queueFlush(noteId, entry);
+				await entry.pendingFlush;
+			}
+			entry.awaitsCopy = false;
+			return true;
+		});
 	}
 
 	/** Sync handle for the live-editor ViewPlugin: the resident Y.Text now (empty
@@ -1423,13 +1454,41 @@ export class ProviderRegistry {
 		lca: boolean,
 		from?: string,
 	): void {
-		// The server may have changes this device has not seen: see `EarlyEdits`.
-		if (this.awaitsNews(noteId) && e.kind === "note" && docHasAnyHistory(e.doc, e.kind))
-			this.earlyEdits.start(noteId, e.doc);
+		this.startEarlyEdit(noteId, e, false);
 		// The last save of an editor that is gone: it never showed these.
 		const stale = e.overwritten.staleIn(splitFrontmatter(toLf(content)).fmBlock ?? "");
+		const unseen = e.overwritten.names();
 		e.overwritten.clear();
-		e.doc.transact(() => seedContentInto(e.doc, e.text, content, lca, from, stale), DISK);
+		this.keepUnseen(noteId, e, unseen, () =>
+			e.doc.transact(() => seedContentInto(e.doc, e.text, content, lca, from, stale), DISK),
+		);
+	}
+
+	/** The server may have changes this device has not seen: see `EarlyEdits`. */
+	private startEarlyEdit(noteId: string, e: Entry, propertiesOnly: boolean): void {
+		if (this.awaitsNews(noteId) && e.kind === "note" && docHasAnyHistory(e.doc, e.kind))
+			this.earlyEdits.start(noteId, e.doc, propertiesOnly);
+	}
+
+	/** Take in a save (`seed`) of an editor that was not showing another device's
+	 *  values of `unseen`. One that the save replaces was replaced by a user who did
+	 *  not know of it, so the note as it was goes to a conflict copy (#909). */
+	private keepUnseen<T>(noteId: string, e: Entry, unseen: string[], seed: () => T): T {
+		if (unseen.length === 0) return seed();
+		const [was, text] = [shownProperties(e.doc), this.project(e)];
+		const done = seed();
+		const now = shownProperties(e.doc);
+		if (unseen.some((key) => was.has(key) && !sameShown(was.get(key), now.get(key))))
+			this.holdText(noteId, text);
+		return done;
+	}
+
+	private holdText(noteId: string, text: string): void {
+		void this.opts
+			.holdText?.(noteId, text)
+			.catch((err) =>
+				rlog().warn("crdt", `conflict copy failed for ${noteId}: ${errMsg(err)}`),
+			);
 	}
 
 	/** After a merge seeded the doc: if the doc kept work disk lacks (a failed
@@ -2693,18 +2752,21 @@ export class ProviderRegistry {
 	}
 
 	/** File edits taken in before this device had the server's changes. */
-	private readonly earlyEdits = new EarlyEdits((noteId, before) => {
+	private readonly earlyEdits = new EarlyEdits((noteId, before, propertiesOnly) => {
 		const e = this.entries.get(noteId);
 		if (!e) {
 			if (!before) void editStored(this.storeName(noteId), forgetEarlyEdit);
 			return;
 		}
 		// A failed write: a restart then does not check this edit, as before.
-		const write = (
+		const write = Promise.all([
+			propertiesOnly
+				? e.persistence.set(EARLY_PROPERTIES_KEY, 1)
+				: e.persistence.del(EARLY_PROPERTIES_KEY),
 			before
 				? e.persistence.set(EARLY_EDIT_KEY, before.slice().buffer)
-				: e.persistence.del(EARLY_EDIT_KEY)
-		).then(
+				: e.persistence.del(EARLY_EDIT_KEY),
+		]).then(
 			() => undefined,
 			(err: unknown) => this.opts.onPersistError?.(noteId, err),
 		);
@@ -2719,7 +2781,10 @@ export class ProviderRegistry {
 		try {
 			const saved: unknown = await e.persistence.get(EARLY_EDIT_KEY);
 			if (!(saved instanceof ArrayBuffer) || !e.lifetime.active) return;
-			if (e.localSinceAck) this.earlyEdits.resume(noteId, new Uint8Array(saved), e.doc);
+			const propertiesOnly = (await e.persistence.get(EARLY_PROPERTIES_KEY)) !== undefined;
+			if (!e.lifetime.active) return;
+			if (e.localSinceAck)
+				this.earlyEdits.resume(noteId, new Uint8Array(saved), e.doc, propertiesOnly);
 			else await e.persistence.del(EARLY_EDIT_KEY);
 		} catch (err) {
 			this.opts.onPersistError?.(noteId, err);

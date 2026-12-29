@@ -185,9 +185,13 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 		this.deps.editorWaits?.(noteId, viewId);
 	}
 
-	editorShows(noteId: string, text: string): void {
+	editorShows(noteId: string, text: string, before?: string): void {
 		// Optional-chained for test doubles, as in `generation`.
-		this.deps.manager.editorShows?.(noteId, text);
+		this.deps.manager.editorShows?.(noteId, text, before);
+	}
+
+	editorTypes(noteId: string, shown: () => string): void {
+		this.deps.manager.editorTypes?.(noteId, shown);
 	}
 
 	holdText(path: string, text: string): void {
