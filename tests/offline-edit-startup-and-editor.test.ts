@@ -543,13 +543,15 @@ test("a doc that is being loaded is not freed under whoever asked for it", async
 	expect(await text).toBe(L);
 });
 
-test("both sides set one property: one copy", async () => {
+test("both sides set one property: one copy, with the value the note lacks", async () => {
 	const fm = (due: string) => `---\ndue: ${due}\n---\n${L}`;
 	const t = await two(fm("1"), fm("2"), fm("3"));
 	await t.startup();
 	await t.update();
 	await t.meet();
-	expect(t.copies()).toEqual([fm("2")]);
+	const note = t.a.disk.get(PATH) as string;
+	expect([fm("2"), fm("3")]).toContain(note);
+	expect(t.copies()).toEqual([note === fm("2") ? fm("3") : fm("2")]);
 });
 
 /** `merge3` is clean here, but has "p1" twice: both sides moved it. */

@@ -55,6 +55,40 @@ export function rawFrontmatterOf(doc: Y.Doc): Record<string, string> {
 	return doc.getMap<string>(RAW_FRONTMATTER_KEY).toJSON();
 }
 
+/** One property as a reader sees it: its JSON value, or the line kept word for
+ *  word (`raw`), which hides a value. */
+export interface ShownProperty {
+	raw: boolean;
+	text: string;
+}
+
+export const sameShown = (a: ShownProperty | undefined, b: ShownProperty | undefined): boolean =>
+	a?.raw === b?.raw && (a?.text === b?.text || (!a?.raw && !isValueEdit(a!.text, b!.text)));
+
+/** The properties the note's text shows: those in the order (`emitFrontmatter`). */
+export function shownProperties(doc: Y.Doc): Map<string, ShownProperty> {
+	const { order, values } = frontmatterOf(doc);
+	const raws = rawFrontmatterOf(doc);
+	const shown = new Map<string, ShownProperty>();
+	for (const key of order) {
+		const text = raws[key] ?? values[key];
+		if (text !== undefined) shown.set(key, { raw: raws[key] !== undefined, text });
+	}
+	return shown;
+}
+
+/** Make the note's text show `property`. */
+export function showProperty(doc: Y.Doc, key: string, { raw, text }: ShownProperty): void {
+	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
+	const order = doc.getArray<string>(ORDER_KEY);
+	if (raw) raws.set(key, text);
+	else {
+		raws.delete(key);
+		doc.getMap<string>(FRONTMATTER_KEY).set(key, text);
+	}
+	if (!order.toArray().includes(key)) order.push([key]);
+}
+
 const FENCE = "---";
 // Matches a closing fence line: --- with optional trailing spaces/tabs + optional CR.
 const CLOSE_MID = /\n---[ \t]*\r?\n/;

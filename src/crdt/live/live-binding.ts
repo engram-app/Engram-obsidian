@@ -155,6 +155,8 @@ export interface LiveBindingCoordinator {
 	editorWaits?(noteId: string, viewId: string): void;
 	/** `ProviderRegistry.editorShows`: the editor has this text now. */
 	editorShows?(noteId: string, text: string): void;
+	/** `ProviderRegistry.editorTypes`: the user edits what the editor showed. */
+	editorTypes?(noteId: string, shown: () => string): void;
 	/** `SyncEngine.holdText`: keep trying until `text` is in a copy. */
 	holdText?(path: string, text: string): void;
 	/** Run `cb` once if the load gate opens on an empty server state
@@ -366,7 +368,12 @@ export class LiveBindingValue implements PluginValue, Pane {
 		// Obsidian's load, or its merge of the file into unsaved typing. We paint
 		// the body only.
 		const painted = (tr: Transaction) => tr.annotation(ySyncAnnotation) === this.editor;
-		if (!hasUserEdit(u) && !u.transactions.every(painted)) this.tellShown();
+		if (hasUserEdit(u)) {
+			if (this.noteId !== null)
+				this.boundCoordinator?.editorTypes?.(this.noteId, () =>
+					u.startState.doc.toString(),
+				);
+		} else if (!u.transactions.every(painted)) this.tellShown();
 		if (!this.ready || !this.ytext) {
 			// Typed before the doc finished hydrating: remember it so the reconcile
 			// FORWARDS these edits into the doc instead of reverting them. Only real

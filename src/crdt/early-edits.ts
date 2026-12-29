@@ -7,13 +7,20 @@
  * concurrent change, and where both sides moved paragraphs, Yjs mixes the two
  * into a text neither device had. So the note's state from just before the edit
  * is kept until the device has caught up, and each server change is checked: did
- * the two sides mix (`mixed`)? Then the local text gets a copy.
+ * the two sides mix (`mixed`)? Then the local text gets a copy. A property that both
+ * changed keeps one value, from either side: the copy has the other one (#909).
  *
  * That state is saved beside the doc (`save`), so an edit from an earlier session
  * is checked too: the doc has it, and its row may read as synced (#818).
  */
 import * as Y from "yjs";
-import { CONTENT_KEY, frontmatterOf, rawFrontmatterOf } from "./frontmatter-codec";
+import {
+	CONTENT_KEY,
+	type ShownProperty,
+	sameShown,
+	shownProperties,
+	showProperty,
+} from "./frontmatter-codec";
 import { keptBothSides } from "./lca-merge";
 import { toLf } from "./line-endings";
 import { type DeleteRanges, dsCovers } from "./yjs-covers";
@@ -29,6 +36,9 @@ interface EarlyEdit {
 	before: Uint8Array;
 	ours: Uint8Array[];
 	theirs: ServerUpdate[];
+	/** Made in an open editor: its body went into the doc as it was typed, beside
+	 *  the other device's, so only the properties are judged. */
+	propertiesOnly: boolean;
 }
 
 /** The note as `updates` make it. What builds on changes that are not among them
@@ -92,18 +102,30 @@ function keptOf(base: Y.Doc, mine: Y.Doc): string {
 	return toLf(text);
 }
 
-/** Does `now` have another value of a property, or of the unreadable block, than
- *  the two sides' changes make? The doc keeps one of two values, and the one it
- *  keeps can be a value that a side only put back. */
+/** Does the text of `now` show another value of a property than the two sides'
+ *  changes make? The doc keeps one of two values, and the one it keeps can be a
+ *  value that a side only put back, or one that the other side's delete hides. */
 function propertiesClash(base: Y.Doc, mine: Y.Doc, theirs: Y.Doc, now: Y.Doc): boolean {
-	const clash = (read: (doc: Y.Doc) => Record<string, string>) => {
-		const [b, m, t, n] = [read(base), read(mine), read(theirs), read(now)];
-		return Object.keys({ ...b, ...m, ...t, ...n }).some((k) => {
-			const both = m[k] !== b[k] && t[k] !== b[k] && m[k] !== t[k];
-			return both || n[k] !== (m[k] === b[k] ? t[k] : m[k]);
-		});
-	};
-	return clash((d) => frontmatterOf(d).values) || clash(rawFrontmatterOf);
+	const [b, m] = [shownProperties(base), shownProperties(mine)];
+	const [t, n] = [shownProperties(theirs), shownProperties(now)];
+	return [...new Set([b, m, t, n].flatMap((side) => [...side.keys()]))].some((k) => {
+		const [weDid, theyDid] = [m, t].map((side) => !sameShown(side.get(k), b.get(k)));
+		const both = weDid && theyDid && !sameShown(m.get(k), t.get(k));
+		return both || !sameShown(n.get(k), (weDid ? m : t).get(k));
+	});
+}
+
+/** Put into `mine` each value the other device set that `now` does not show. Then
+ *  `mine` has whatever lost: the note itself shows the value that won. `theirs`:
+ *  their side as it is known, then as it came, for what lost to ours at once. */
+function addLostValues(base: Y.Doc, mine: Y.Doc, theirs: Y.Doc[], now: Y.Doc): void {
+	const [b, m, n] = [shownProperties(base), shownProperties(mine), shownProperties(now)];
+	const lost = new Map<string, ShownProperty>();
+	for (const doc of theirs)
+		for (const [key, value] of shownProperties(doc))
+			if (!lost.has(key) && [b, m, n].every((side) => !sameShown(side.get(key), value)))
+				lost.set(key, value);
+	for (const [key, value] of lost) showProperty(mine, key, value);
 }
 
 /** What `doc` has that `before`, an older state of it, does not. Through a doc's
@@ -122,21 +144,29 @@ export class EarlyEdits {
 
 	/** `save`: keep a note's `before` across a restart; null forgets it. */
 	constructor(
-		private readonly save: (noteId: string, before: Uint8Array | null) => void = () => {},
+		private readonly save: (
+			noteId: string,
+			before: Uint8Array | null,
+			propertiesOnly: boolean,
+		) => void = () => {},
 	) {}
 
 	/** The doc was loaded from its store, with a `before` that was saved for it. */
-	resume(noteId: string, before: Uint8Array, doc: Y.Doc): void {
+	resume(noteId: string, before: Uint8Array, doc: Y.Doc, propertiesOnly = false): void {
 		if (this.edits.has(noteId)) return;
-		this.edits.set(noteId, { before, ours: madeSince(before, doc), theirs: [] });
+		const ours = madeSince(before, doc);
+		this.edits.set(noteId, { before, ours, theirs: [], propertiesOnly });
 	}
 
-	/** Call right before a file edit goes into `doc`. */
-	start(noteId: string, doc: Y.Doc): void {
-		if (this.edits.has(noteId)) return; // this one is checked together with the last
-		const before = Y.encodeStateAsUpdate(doc);
-		this.edits.set(noteId, { before, ours: [], theirs: [] });
-		this.save(noteId, before);
+	/** Call right before a file edit goes into `doc`, or an open editor's properties
+	 *  (`propertiesOnly`). */
+	start(noteId: string, doc: Y.Doc, propertiesOnly = false): void {
+		const last = this.edits.get(noteId);
+		// This one is checked together with the last.
+		if (last && (propertiesOnly || !last.propertiesOnly)) return;
+		const edit = last ?? { before: Y.encodeStateAsUpdate(doc), ours: [], theirs: [] };
+		this.edits.set(noteId, { ...edit, propertiesOnly });
+		this.save(noteId, edit.before, propertiesOnly);
 	}
 
 	has(noteId: string): boolean {
@@ -170,8 +200,9 @@ export class EarlyEdits {
 		if (last) last.news = news;
 	}
 
-	/** Did the server's changes and the local ones mix in the doc? Returns a doc of
-	 *  the local side alone, whose text needs a copy; null when all is well.
+	/** Did the server's changes and the local ones mix in the doc? Returns a doc whose
+	 *  text needs a copy: the local side alone, with each value of the other side
+	 *  that the note does not show (`addLostValues`). Null when all is well.
 	 *  Only what the two sides did beside each other is judged: what was made on
 	 *  top of both is not in either (`docOf`). */
 	mixed(noteId: string): Y.Doc | null {
@@ -192,29 +223,33 @@ export class EarlyEdits {
 			docOf([edit.before, ...edit.theirs.map((u) => u.raw)]),
 		];
 		const now = docOf([mine, theirs].map((d) => Y.encodeStateAsUpdate(d)));
-		if (
+		const bodiesMixed = () =>
 			(guessed && changedWhereWeDeleted(base, asSent, ours)) ||
-			// A value that lost to ours counts as deleted in `theirs`, and one that we
-			// replaced does in `asSent`: only what both show is their doing.
-			(propertiesClash(base, mine, theirs, now) &&
-				propertiesClash(base, mine, asSent, now)) ||
 			!keptBothSides(
 				bodyOf(base),
 				bodyOf(mine),
 				bodyOf(theirs),
 				bodyOf(now),
 				guessed ? keptOf(base, mine) : null,
-			)
-		)
+			);
+		if (
+			// A value that lost to ours counts as deleted in `theirs`, and one that we
+			// replaced does in `asSent`: only what both show is their doing.
+			(propertiesClash(base, mine, theirs, now) &&
+				propertiesClash(base, mine, asSent, now)) ||
+			(!edit.propertiesOnly && bodiesMixed())
+		) {
+			addLostValues(base, mine, [theirs, asSent], now);
 			return mine;
+		}
 		// More may come in another part: it is checked on top of this one.
 		Object.assign(edit, { before: known, theirs: [] });
-		this.save(noteId, known);
+		this.save(noteId, known, edit.propertiesOnly);
 		return null;
 	}
 
 	drop(noteId: string): void {
-		if (this.edits.delete(noteId)) this.save(noteId, null);
+		if (this.edits.delete(noteId)) this.save(noteId, null, false);
 	}
 
 	/** The docs are unloaded; what was saved stays. */

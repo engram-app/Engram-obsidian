@@ -44,6 +44,23 @@ export class OverwrittenProperties {
 		}
 	}
 
+	/** The user starts to type over `block`, and the file has `file`: a property with
+	 *  one value in both was shown. `shows` cannot be asked: half-typed text says
+	 *  nothing about what was seen. */
+	typedOver(block: () => string, file: string): void {
+		if (this.old.size === 0) return;
+		const [a, b] = [readValues(block()), readValues(file)];
+		if (!a || !b) return;
+		for (const key of this.old.keys())
+			if (canTell(a, key) && canTell(b, key) && a.values.get(key) === b.values.get(key))
+				this.old.delete(key);
+	}
+
+	/** The names of the properties the editor may show an old value of. */
+	names(): string[] {
+		return [...this.old.values()].flatMap(({ names }) => [...names]);
+	}
+
 	/** The names of the properties that `block` has as they were before a write. */
 	staleIn(block: string): ReadonlySet<string> {
 		const now = this.old.size === 0 ? null : readValues(block);

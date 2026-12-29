@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { EarlyEdits } from "../../src/crdt/early-edits";
+import { projectNoteDoc } from "../../src/crdt/frontmatter-codec";
 import { mergeSure } from "../../src/crdt/lca-merge";
 import { seedContentInto } from "../../src/crdt/note-seed";
 import { mulberry32 } from "../sim/prng";
@@ -114,6 +115,32 @@ for (const [what, mine, theirs, clash] of [
 			if (!clash) expect(kept).toBe(true);
 		}
 	});
+
+test("two properties, one lost by each side, and a line kept word for word: all in the copy", () => {
+	for (const ids of [
+		[1, 2],
+		[2, 1],
+	]) {
+		const { doc, other, early, send } = pair();
+		early.drop("n");
+		const set = (d: Y.Doc, fm: string) =>
+			seedContentInto(d, d.getText("content"), `---\n${fm}\n---\none\n`, true);
+		set(doc, "a: v\nb: v\nc: v");
+		Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+		[doc.clientID, other.clientID] = ids as [number, number];
+		early.start("n", doc);
+		set(doc, "a: mine\nb: mine\nc: v");
+		other.getMap("frontmatter").set("a", '"theirs"');
+		other.getMap("frontmatter").delete("b");
+		other.getMap("frontmatter_raw").set("b", "b: Foo: Bar\n");
+		send(other, doc);
+		const copy = early.mixed("n");
+		expect(copy).not.toBeNull();
+		const texts = projectNoteDoc(doc) + projectNoteDoc(copy as Y.Doc);
+		for (const line of ["a: mine\n", "a: theirs\n", "b: mine\n", "b: Foo: Bar\n"])
+			expect(texts).toContain(line);
+	}
+});
 
 /** The server has our edit already: its whole state, or what the doc lacks of it. */
 for (const [what, mine, theirs, now] of [

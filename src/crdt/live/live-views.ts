@@ -190,6 +190,10 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 		this.deps.manager.editorShows?.(noteId, text);
 	}
 
+	editorTypes(noteId: string, shown: () => string): void {
+		this.deps.manager.editorTypes?.(noteId, shown);
+	}
+
 	holdText(path: string, text: string): void {
 		this.deps.holdText?.(path, text);
 	}
