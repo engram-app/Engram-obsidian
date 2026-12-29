@@ -140,6 +140,10 @@ const zhTW: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram 同步：已下載 {pulled}",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram 同步：已下載 {pulled} (已刪除本地額外檔案)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		"Engram 同步：已同步 {pulled}，但 {count} 個檔案同步失敗。點擊查看同步記錄以了解詳細資訊。",
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		"Engram 同步：已同步 {pulled}，但 {count} 本地額外資料無法刪除。點擊同步記錄查看詳細資訊。",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram 同步：已讀取 {pulled}，已推送 {pushed}",
 	"Engram Sync: pushed {count} files": "Engram 同步：已推送 {count} 個檔案",
@@ -150,6 +154,10 @@ const zhTW: Dict = {
 		"Engram 同步：已用本地檔案取代遠端檔案 ({pushed} 已上傳)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram 同步：無法讀取 "{name}" 的同步狀態，正在使用本地副本。',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		"Engram 同步：伺服器上 {count} 筆資料被保留，因為它們可能在同步期間在本裝置上被修改。刪除您不需要的資料。",
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
+		"Engram 同步：伺服器上 {count} 筆記無法刪除。請再次執行。",
 	"Engram Sync: {details}": "Engram 同步：{details}",
 	"Engram URL": "Engram 位址",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -375,8 +383,14 @@ const zhTW: Dict = {
 		"目前沒有任何內容需要同步 — 此儲存庫在兩端都是空的。開始同步，您寫下的所有內容都會顯示在其他裝置上。",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"尚未有任何內容可同步：這裡的所有檔案都在您的忽略列表中。開始同步，您寫下的所有內容都會顯示在其他裝置上。",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"沒有刪除任何內容：另一個同步正在進行中。完成後再試。",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"沒有刪除任何內容：無法從伺服器讀取所有筆記的完整列表。請再次嘗試。",
 	"Nothing will be deleted.": "不會刪除任何內容。",
 	"Nothing will be removed from this device.": "此裝置上的內容不會被刪除。",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"僅同步了部分儲存庫：無法從伺服器讀取完整清單。請再試一次。",
 	Open: "開啟",
 	"Open Connection": "開啟連線",
 	"Open Engram": "開啟 Engram",
@@ -403,10 +417,8 @@ const zhTW: Dict = {
 	Plans: "方案",
 	"Privacy Policy": "隱私權政策",
 	Pro: "Pro 版",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"全部同步（刪除重複）已取消：無法取得獨佔伺服器快照（重播衝突）。沒有任何資料被刪除。",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"全部同步已取消：另一個同步正在進行（重播衝突）。完成後再試。",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"讀取失敗：另一個同步正在進行中。完成後再試。",
 	"Pull all failed: {error}": "全部同步失敗：{error}",
 	"Pull all from server (force overwrite)": "從伺服器拉取所有內容 (強制覆蓋)",
 	Pulled: "已拉取",
@@ -527,6 +539,8 @@ const zhTW: Dict = {
 	"The server lost this file's stored content and will try to restore it. Nothing on this device was changed.":
 		"伺服器已遺失此檔案的內容，將嘗試恢復。此設備上的內容未變更。",
 	"The server took too long to respond. Try again.": "伺服器回應時間過長。請重試。",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"同步已停止，因為您切換了儲存庫。如果仍想使用，請再次執行。",
 	"The vault changed while loading. Close this and try again.":
 		"載入期間，儲存庫發生變更。請關閉並重新嘗試。",
 	"These files are fine. Each card below says why they did not sync.":
@@ -616,6 +630,8 @@ const zhTW: Dict = {
 		"您已用完方案中的所有附件儲存空間。升級以獲得更多空間。",
 	"Your code:": "您的驗證碼：",
 	"Your feedback": "您的回饋",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"您的檔案已上傳，但伺服器上沒有刪除任何內容，因為無法讀取完整列表。請再次執行。",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"您的登入已過期。請在 Engram 設定中重新登入以繼續。",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

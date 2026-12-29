@@ -158,6 +158,10 @@ const ja: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram 同期: {pulled} を取得しました",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram 同期: {pulled} を取得しました (ローカルの追加ファイルを削除)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		"Engram 同期: {pulled} 件を同期しましたが、{count} 件は同期できませんでした。詳細については、同期ログをご確認ください。",
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		"Engram 同期: {pulled} を取得しました。ただし、{count} 個のローカル追加ファイルは削除できませんでした。詳細については、同期ログを開いてください。",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram 同期: {pulled} を取得、{pushed} を送信",
 	"Engram Sync: pushed {count} files": "Engram 同期: {count}つのファイルを送信しました",
@@ -168,6 +172,10 @@ const ja: Dict = {
 		"Engram 同期: リモートをローカルで置き換えました ({pushed} をアップロード)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram 同期: "{name}" の同期状態が読み込めませんでした。ディスク上のコピーを使用しています。',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		"Engram 同期: サーバー上の{count}個の項目は、同期中にこのデバイスで変更された可能性があるため、保持されています。不要なものは削除してください。",
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
+		"Engram 同期: サーバー上の {count} ノートを削除できませんでした。再実行してください。",
 	"Engram Sync: {details}": "Engram 同期: {details}",
 	"Engram URL": "EngramのURL",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -399,8 +407,14 @@ const ja: Dict = {
 		"まだ同期するものがありません。この保管庫は両方で空です。同期を開始すると、書いたものが他のデバイスにも表示されます。",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"まだ同期するものがありません：ここに表示されているファイルはすべて除外リストに含まれています。同期を開始すると、書いたものが他のデバイスにも表示されます。",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"データは削除されませんでした：別の同期が実行中です。完了後に再度お試しください。",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"データは削除されませんでした：サーバーからノートの一覧を読み込めませんでした。再度お試しください。",
 	"Nothing will be deleted.": "データは削除されません。",
 	"Nothing will be removed from this device.": "このデバイスからファイルは削除されません。",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"保管庫の一部しか同期されませんでした。サーバーから完全なリストを読み込めませんでした。再試行してください。",
 	Open: "開く",
 	"Open Connection": "接続を開く",
 	"Open Engram": "Engramを開く",
@@ -429,10 +443,8 @@ const ja: Dict = {
 	Plans: "料金プラン",
 	"Privacy Policy": "プライバシーポリシー",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"全件取得（重複削除）が中断されました：専用サーバーのスナップショットを取得できませんでした（競合）。データは削除されていません。",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"全件取得が中断されました：別の同期処理中です（競合）。完了後に再度お試しください。",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"ダウンロードが中断されました：別の同期が実行中です。完了後に再度お試しください。",
 	"Pull all failed: {error}": "全件取得に失敗しました：{error}",
 	"Pull all from server (force overwrite)": "サーバーから全てをダウンロード (強制上書き)",
 	Pulled: "取得",
@@ -560,6 +572,8 @@ const ja: Dict = {
 		"サーバーがこのファイルのデータを失い、復元を試みます。このデバイスの内容は変更されていません。",
 	"The server took too long to respond. Try again.":
 		"サーバーの応答が遅すぎます。もう一度お試しください。",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"同期が停止しました。別の保管庫に切り替えたためです。再度実行して、同期を再開してください。",
 	"The vault changed while loading. Close this and try again.":
 		"保管庫が読み込み中に変更されました。閉じ、再度お試しください。",
 	"These files are fine. Each card below says why they did not sync.":
@@ -654,6 +668,8 @@ const ja: Dict = {
 		"プランの添付ファイル保存容量上限に達しました。より多くの容量が必要な場合は、アップグレードしてください。",
 	"Your code:": "コード：",
 	"Your feedback": "お客様からのフィードバック",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"ファイルはアップロードされましたが、サーバーの一覧を読み込めなかったため、データは削除されませんでした。再度お試しください。",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"ログインが期限切れです。Engramの設定で再度ログインしてください。",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

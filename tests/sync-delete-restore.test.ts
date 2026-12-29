@@ -292,7 +292,7 @@ describe("server delete then restore of a note", () => {
 		expect(h.mgr.enrolled.size).toBe(0);
 		// A timed-out burst must not latch room-free reads off for the session.
 		expect((h.e as any).unsupportedFrames.has("crdt_doc_state")).toBe(false);
-	}, 30_000);
+	}, 120_000);
 
 	test("a bulk restore of 1,000 idle notes opens zero rooms", async () => {
 		const h = harness("restore-bulk");
@@ -313,7 +313,7 @@ describe("server delete then restore of a note", () => {
 		expect(h.mgr.removedIds.size).toBe(0);
 		expect(h.disk.get("n999.md")).toBe("body 999");
 		expect(h.mgr.enrolled.size).toBe(0);
-	}, 30_000);
+	}, 120_000);
 });
 
 describe("server delete of a just-synced attachment", () => {

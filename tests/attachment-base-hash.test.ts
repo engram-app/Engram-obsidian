@@ -344,6 +344,26 @@ describe("a version this device made or already had", () => {
 		await ends(d, server, "edit2");
 	});
 
+	test("the same, while 'download all' still waits for that catch-up", async () => {
+		const { d, server } = withServer("edit1");
+		server.reply = async (t) => {
+			if (t === "edit1") throw lost();
+		};
+		await push(d);
+		d.disk.set(PIC, bytesOf("edit2"));
+		let release = () => {};
+		d.engine.seqReplayResult = new Promise<void>((r) => {
+			release = r;
+		});
+		d.engine.seqReplayRunning = true;
+		const pull = d.engine.pullAll();
+		await d.engine.applySyncChange(feedRow("edit1"));
+		expect(text(d.disk.get(PIC))).toBe("edit2");
+		d.engine.seqReplayRunning = false;
+		release();
+		await pull;
+	});
+
 	test("several replies in a row are lost, and only the first upload arrived", async () => {
 		const { d, server } = withServer("edit1");
 		server.reply = async (t) => {

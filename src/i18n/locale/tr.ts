@@ -176,6 +176,16 @@ const tr: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram Senkronizasyonu: {pulled} indirildi",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram Senkronizasyonu: {pulled} indirildi (yerel ekler silindi)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		{
+			one: "Engram Senkronizasyon: {pulled} indirildi, ancak {count} dosya indirilemedi. Detaylar için senkronizasyon günlüğünü açın.",
+			other: "Engram Senkronizasyon: {pulled} indirildi, ancak {count} dosya indirilemedi. Detaylar için senkronizasyon günlüğünü açın.",
+		},
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		{
+			one: "Engram Senkronizasyon: {pulled} indirildi, ancak {count} yerel dosya silinemedi. Detaylar için senkronizasyon günlüğünü açın.",
+			other: "Engram Senkronizasyon: {pulled} indirildi, ancak {count} yerel ek dosyası silinemedi. Detaylar için senkronizasyon günlüğünü açın.",
+		},
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram Senkronizasyon: {pulled} indirildi, {pushed} gönderildi",
 	"Engram Sync: pushed {count} files": {
@@ -189,6 +199,15 @@ const tr: Dict = {
 		"Engram Senkronizasyonu: Uzak kopyayı yerel ile değiştirdi ({pushed} yüklendi)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram Senkronizasyon: "{name}" için senkronizasyon durumu okunamadı — diskteki kopyası kullanılıyor.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		{
+			one: "Engram Senkronizasyon: Sunucudaki {count} öğe, senkronizasyon sırasında bu cihazda değişmiş olabileceği için saklandı. İstemiyorsanız silin.",
+			other: "Engram Senkronizasyon: Sunucudaki {count} öğe, senkronizasyon sırasında bu cihazda değişmiş olabilecekleri için saklandı. İstemediğiniz öğeleri silin.",
+		},
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
+		one: "Engram Senkronizasyon: Sunucudaki {count} not silinemedi. Lütfen tekrar deneyin.",
+		other: "Engram Senkronizasyon: Sunucudaki {count} not silinemedi. Lütfen tekrar deneyin.",
+	},
 	"Engram Sync: {details}": "Engram Senkronizasyon: {details}",
 	"Engram URL": "Engram URL'si",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -443,8 +462,14 @@ const tr: Dict = {
 		"Henüz senkronize edilecek bir şey yok — bu kasa her iki tarafta da boş. Senkronizasyonu başlatın ve yazdığınız her şey diğer cihazlarınızda görünecek.",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"Henüz senkronize edilecek veri yok: Buradaki tüm dosyalar yoksayma listenizde. Senkronizasyonu başlatın ve yazdığınız her şey diğer cihazlarınızda görünecek.",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"Hiçbir şey silinmedi: başka bir senkronizasyon devam ediyor. Tamamlandığında tekrar deneyin.",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"Hiçbir şey silinmedi: notların tam listesi sunucudan okunamadı. Tekrar deneyin.",
 	"Nothing will be deleted.": "Herhangi bir veri silinmeyecek.",
 	"Nothing will be removed from this device.": "Bu cihazdan hiçbir şey silinmeyecek.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"Sadece kasadan bir bölüm çekildi: sunucudan tam liste okunamadı. Lütfen tekrar deneyin.",
 	Open: "Aç",
 	"Open Connection": "Bağlantıyı Aç",
 	"Open Engram": "Engram uygulamasını açın",
@@ -473,10 +498,8 @@ const tr: Dict = {
 	Plans: "Planlar",
 	"Privacy Policy": "Gizlilik Politikası",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"Tüm notları çekme işlemi iptal edildi: özel bir sunucu kopyası alınamadı (çakışma). Hiçbir şey silinmedi.",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"Tüm notları çekme işlemi iptal edildi: başka bir senkronizasyon çalışıyor (çakışma). İşlemin bitmesini bekleyin ve tekrar deneyin.",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"Tüm indirme işlemi durduruldu: başka bir senkronizasyon çalışıyor. Tamamlandığında tekrar deneyin.",
 	"Pull all failed: {error}": "Tüm notları çekme işlemi başarısız oldu: {error}",
 	"Pull all from server (force overwrite)": "Sunucudan her şeyi indir (zorla üzerine yaz)",
 	Pulled: "Alındı",
@@ -609,6 +632,8 @@ const tr: Dict = {
 		"Sunucu bu dosyanın içeriğini kaybetti ve geri yüklemeyi deneyecek. Bu cihazda hiçbir değişiklik yapılmadı.",
 	"The server took too long to respond. Try again.":
 		"Sunucu yanıt vermekte çok yavaş. Lütfen tekrar deneyin.",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"Senkronizasyon, başka bir kasaya geçtiğiniz için durdu. Hala isterseniz tekrar başlatın.",
 	"The vault changed while loading. Close this and try again.":
 		"Kasa yüklenirken değişti. Bu pencereyi kapatın ve tekrar deneyin.",
 	"These files are fine. Each card below says why they did not sync.":
@@ -712,6 +737,8 @@ const tr: Dict = {
 		"Planınızdaki tüm ek depolama alanını kullandınız. Daha fazla için yükseltin.",
 	"Your code:": "Kodunuz:",
 	"Your feedback": "Geri bildiriminiz",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"Dosyalarınız yüklendi, ancak sunucunun tam listesi okunamadığı için hiçbir şey silinmedi. Tekrar başlatın.",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"Girişiniz sona erdi. Devam etmek için Engram ayarlarından tekrar giriş yapın.",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":

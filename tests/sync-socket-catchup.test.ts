@@ -456,6 +456,7 @@ describe("catchupViaSeqReplay", () => {
 			serverIds: new Set(),
 			serverAttachmentPaths: new Set(),
 			ignoredLive: new Set(),
+			notePaths: new Map(),
 			ran: true,
 			// NOT complete: the walk never happened, so the empty sets describe our
 			// ignorance, not the server. A destructive caller reading these as
@@ -1133,7 +1134,8 @@ describe("op-log pager — contract shared by replay + enumerate", () => {
 		expect(calls).toBe(2);
 	});
 
-	test("enumerate stops when a page fails to advance the composite cursor", async () => {
+	// A plan from that short list would promise the wrong uploads and deletes.
+	test("enumerate refuses a feed whose cursor stops advancing", async () => {
 		const engine = makeEnumerableEngine();
 		let calls = 0;
 		engine.setCrdtCatchupSince(async () => {
@@ -1147,7 +1149,10 @@ describe("op-log pager — contract shared by replay + enumerate", () => {
 			};
 		});
 
-		await (engine as any).enumerateServerState();
+		await expect((engine as any).enumerateServerState()).rejects.toMatchObject({
+			name: "PreviewUnavailableError",
+			reason: "incomplete",
+		});
 
 		expect(calls).toBe(2);
 	});
@@ -1174,6 +1179,23 @@ describe("op-log pager — contract shared by replay + enumerate", () => {
 			}
 			throw new Error("socket dropped");
 		});
+
+		const res = await (engine as any).catchupViaSeqReplayExclusive({ fromZero: true });
+
+		expect(res).toBeNull();
+	});
+
+	test("an exclusive replay refuses a feed that stands still with more to come", async () => {
+		// Nothing throws here: the server keeps saying there is more and serves the
+		// same page. The rows after it were never seen, so they look like extras.
+		const engine = makeEngineWithCrdt({ closeDoc: () => {} });
+		(engine as any).applySyncChange = mock(async () => true);
+		engine.setCrdtCatchupSince(async () => ({
+			changes: [noteRow(5, "id-a", "Notes/a.md")],
+			has_more: true,
+			next_seq: 5,
+			next_id: "id-a",
+		}));
 
 		const res = await (engine as any).catchupViaSeqReplayExclusive({ fromZero: true });
 

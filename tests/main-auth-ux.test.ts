@@ -430,7 +430,7 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 					fullSync: async () => ({ pulled: 0, pushed: 0 }),
 					pullAll: async () => 0,
 					pushAll: async () => 0,
-					snapshotLocalPaths: () => new Set<string>(),
+					beginReplaceRemote: () => new Set<string>(),
 					ignoreRevision: () => 0,
 				},
 			});
@@ -453,7 +453,7 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 				async markSyncGateAccepted() {},
 				syncEngine: {
 					pushAll: async () => 3,
-					snapshotLocalPaths: () => new Set<string>(),
+					beginReplaceRemote: () => new Set<string>(),
 					ignoreRevision: () => 0,
 					replaceStopped: stopped,
 				},
@@ -463,6 +463,37 @@ describe("opening the sync gate re-runs the catch-up (#425)", () => {
 			const said = messages.join("\n");
 			expect(said.includes("Replacing the remote stopped early")).toBe(stopped);
 			expect(said.includes("replaced remote with local")).toBe(!stopped);
+		}
+	});
+
+	test("a pull or replace that did not do its job says why, never that it deleted (#929)", async () => {
+		const { __noticeCapture } = await import("obsidian");
+		for (const [choice, success] of [
+			["pull-all-delete-local", "local extras deleted"],
+			["pull-all-keep-local", "pulled 0"],
+			["push-all-delete-remote", "replaced remote with local"],
+		] as const) {
+			for (const problem of ["The reason.", null]) {
+				__noticeCapture.notices.length = 0;
+				const fake = Object.assign(Object.create(EngramSyncPlugin.prototype), {
+					async markSyncGateAccepted() {},
+					syncEngine: {
+						pullAll: async () => 0,
+						pushAll: async () => 0,
+						beginReplaceRemote: () => new Set<string>(),
+						ignoreRevision: () => 0,
+						replaceStopped: false,
+						pullProblem: problem,
+						replaceProblem: problem,
+					},
+				});
+				await fake.runSyncFromChoice(choice);
+				const said = __noticeCapture.notices
+					.map((n: { message: string }) => n.message)
+					.join("\n");
+				expect(said.includes("The reason.")).toBe(problem !== null);
+				expect(said.includes(success)).toBe(problem === null);
+			}
 		}
 	});
 
