@@ -570,6 +570,7 @@ describe("the app closes before the copy is written", () => {
 		d.engine.writeDriftConflictCopy = keep;
 		await act(d, pane);
 		await waitFor(() => pane.isLive() && d.disk.get(P) === API, "the note to go live");
+		await settle();
 		expect([pane.isLive(), pane.text(), d.disk.get(P)]).toEqual([true, API, API]);
 		expect(d.engine.isLoadUndecided(d.id)).toBe(false);
 		expect(d.copies).toEqual([typed + MINE]);

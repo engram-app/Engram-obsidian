@@ -11,7 +11,7 @@
  * room-free ports really fail. So "rooms open at once" is measured, not
  * asserted from call counts.
  */
-import { describe, expect, mock, spyOn, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import "fake-indexeddb/auto";
 import type { EngramApi } from "../src/api";
 import { NoteIdMap } from "../src/crdt/note-id-map";
@@ -20,6 +20,7 @@ import { rlog } from "../src/remote-log";
 import { IDLE_HEAL_ROOMS, SyncEngine } from "../src/sync";
 import { ManualTimeProvider } from "../src/time-provider";
 import { DEFAULT_SETTINGS, type SyncNoteChange } from "../src/types";
+import { fallbackReports } from "./helpers/fallback-reports";
 
 // Pooling is a per-slot invariant: N only has to outrun the pool
 // (IDLE_HEAL_ROOMS) and the 20-starts-per-minute budget several times over to
@@ -165,23 +166,6 @@ function harness(
 		}
 	};
 	return { engine, rooms, time, settle, deliverTrailing };
-}
-
-/** The `heal_room_fallback` lines `engine` itself ships from here on. `rlog()`
- *  is one per process, so an engine an earlier test file left behind can report
- *  into the same window; only calls made inside this engine's flush count. */
-function fallbackReports(engine: SyncEngine) {
-	const anomaly = spyOn(rlog(), "anomaly");
-	const flush = engine.flushHealRoomCounts.bind(engine);
-	const calls: (typeof anomaly.mock.calls)[number][] = [];
-	engine.flushHealRoomCounts = () => {
-		const from = anomaly.mock.calls.length;
-		flush();
-		calls.push(...anomaly.mock.calls.slice(from).filter((c) => c[1] === "heal_room_fallback"));
-	};
-	const total = (key: string) =>
-		calls.reduce((n, c) => n + Number((c[2] as Record<string, number>)[key] ?? 0), 0);
-	return { calls, total, restore: () => anomaly.mockRestore() };
 }
 
 /** Most room starts in any 60 s window. */
@@ -493,6 +477,14 @@ describe("idle heal rooms: the start budget and the lost-reply paths (Engram#224
 		reports.restore();
 		return reports.total;
 	}
+
+	test("a line sent outside a flush is still counted", () => {
+		const { engine } = harness();
+		const reports = fallbackReports(engine);
+		rlog().anomaly("crdt", "heal_room_fallback", { gap: 1 });
+		reports.restore();
+		expect(reports.total("gap")).toBe(1);
+	});
 
 	test("another engine's report in the same window is not counted", async () => {
 		const { engine } = harness();
