@@ -1,6 +1,6 @@
 /** A folder in the vault that is a link to one outside it: what another device
  *  deletes or renames must leave the user's real files there alone (#763). */
-import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,8 @@ import { FileSystemAdapter, Platform, TFile } from "obsidian";
 import { fnv1aBase64 } from "../src/content-hash";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { __noticeCapture } from "./__mocks__/obsidian";
+import { onCaseInsensitiveDisk } from "./helpers/case-insensitive-disk";
 import { makeServer, movingDevice, type Server } from "./helpers/moving-device";
 import { tick } from "./helpers/room-device";
 
@@ -255,3 +257,214 @@ test("on mobile the delete goes through, and no real path is asked for", async (
 	real.mockRestore();
 	engine.destroy();
 });
+
+/** The linked folder with the texts Obsidian shows. The files must be there too. */
+const linkedNow = (x: Awaited<ReturnType<typeof device>>, d: any = x.d) => {
+	const files = Object.fromEntries(
+		[...d.disk]
+			.filter(([p]: [string, string]) => p.startsWith("linked/"))
+			.map(([p, text]: [string, string]) => [p.slice("linked/".length), text]),
+	);
+	expect(Object.keys(x.outsideNow()).sort()).toEqual(Object.keys(files).sort());
+	return files;
+};
+const later = async (d: any) => {
+	for (let i = 0; i < 3; i++) await d.catchUp();
+	await d.engine.recheckNameTaken();
+	await tick(200);
+};
+const settledAll = async (d: any) => {
+	await tick(400);
+	await later(d);
+};
+/** The state `main.ts` saves with the rest, for a restart on the same disk. */
+const onSameDisk = (x: Awaited<ReturnType<typeof device>>, more = (_d: any) => {}) => {
+	const ignored = x.d.engine.ignoredFiles.serialize();
+	return (d: any) => {
+		putOnDisk(d, x.base);
+		more(d);
+		d.engine.ignoredFiles.hydrate(ignored);
+	};
+};
+
+describe("a change of case only, in a linked folder on a disk that ignores case", () => {
+	const renamed = async () => {
+		const x = await device({ "linked/a.md": MINE, "b.md": OTHER });
+		onCaseInsensitiveDisk(x.d);
+		__noticeCapture.notices.length = 0;
+		x.server.renameNote(x.at("linked/a.md"), "linked/A.md", true);
+		await settledAll(x.d);
+		return x;
+	};
+
+	test("the file stays, the user is told why, and nothing is sent twice", async () => {
+		const x = await renamed();
+		x.server.edit(x.at("linked/A.md"), 0, " EDIT");
+		await settledAll(x.d);
+		await tick(1_600);
+		expect(x.outsideNow()).toEqual({ "a.md": MINE });
+		expect(alive(x.server)).toEqual(["b.md", "linked/A.md"]);
+		const { message, category } = x.d.engine.issues.get("linked/A.md");
+		expect(category).toBe("name_taken");
+		expect(message).toContain("outside your vault");
+		expect(__noticeCapture.notices.map((n) => n.message)).toEqual([message]);
+		await x.d.end();
+	});
+
+	test("the user renames the file too: it is that note again, with every edit", async () => {
+		const x = await renamed();
+		x.server.edit(x.at("linked/A.md"), 0, " EDIT");
+		await tick(200);
+		x.d.save("linked/a.md", `${MINE}my edit\n`);
+		await tick(200);
+		x.d.rename("linked/a.md", "linked/A.md");
+		await settledAll(x.d);
+		const text = `${MINE.replace("# Mine", "# Mine EDIT")}my edit\n`;
+		expect([...x.d.disk].sort()).toEqual([
+			["b.md", OTHER],
+			["linked/A.md", text],
+		]);
+		expect(alive(x.server)).toEqual(["b.md", "linked/A.md"]);
+		expect(x.server.text(x.at("linked/A.md"))).toBe(text);
+		expect(x.d.engine.issues.all()).toEqual([]);
+		await x.d.end();
+	});
+
+	test("the note is deleted elsewhere after that: the file stays, and is let go", async () => {
+		const x = await renamed();
+		x.server.remove(x.at("linked/A.md"), true);
+		await settledAll(x.d);
+		expect(x.outsideNow()).toEqual({ "a.md": MINE });
+		expect(alive(x.server)).toEqual(["b.md"]);
+		expect(x.d.engine.ignoredFiles.all()).toEqual(["linked/a.md"]);
+		expect(x.d.engine.issues.all()).toEqual([]);
+		await x.d.end();
+	});
+});
+
+describe("notes in a linked folder that take each other's names elsewhere", () => {
+	const swap = (x: Awaited<ReturnType<typeof device>>) => {
+		const [a, b] = [x.at("linked/a.md"), x.at("linked/b.md")];
+		x.server.renameNote(a, "linked/t.md", false);
+		x.server.renameNote(b, "linked/a.md", false);
+		x.server.renameNote(a, "linked/b.md", false);
+	};
+	const chain = (x: Awaited<ReturnType<typeof device>>) => {
+		x.server.renameNote(x.at("linked/b.md"), "linked/c.md", false);
+		x.server.renameNote(x.at("linked/a.md"), "linked/b.md", false);
+	};
+	for (const [name, act] of [
+		["swap", swap],
+		["chain", chain],
+	] as const) {
+		test(`a ${name}: the user's files stay as they are, and no new names appear`, async () => {
+			const x = await device({ "linked/a.md": MINE, "linked/b.md": OTHER, "x.md": OTHER });
+			__noticeCapture.notices.length = 0;
+			await x.d.connect(false);
+			act(x);
+			await x.d.connect(true);
+			await settledAll(x.d);
+			const files =
+				name === "swap"
+					? { "a.md": MINE, "b.md": OTHER }
+					: { "a.md": MINE, "b.md": OTHER, "c.md": OTHER };
+			const onServer = alive(x.server);
+			expect(linkedNow(x)).toEqual(files);
+			expect(x.d.engine.ignoredFiles.all()).toEqual(["linked/a.md", "linked/b.md"]);
+			await tick(1_700);
+			expect(__noticeCapture.notices.map((n) => n.message)).toEqual([
+				expect.stringContaining("2 files are outside your vault"),
+			]);
+			// A later edit elsewhere is not written over a file that was let go.
+			x.server.edit(x.at("linked/b.md"), 0, " LATER");
+			await settledAll(x.d);
+			expect(linkedNow(x)).toEqual(files);
+			const next: any = await x.d.restart(false, onSameDisk(x));
+			await next.connect(true);
+			await settledAll(next);
+			expect(linkedNow(x, next)).toEqual(files);
+			expect(alive(x.server)).toEqual(onServer);
+			await next.end();
+		});
+	}
+});
+
+test("what was let go of for one vault syncs in the next, the user's own choice does not", async () => {
+	const x = await device({ "linked/a.md": MINE, "b.md": OTHER });
+	x.d.engine.ignoredFiles.add("mine.pdf");
+	x.server.remove(x.at("linked/a.md"), true);
+	await settledAll(x.d);
+	const saved = x.d.engine.ignoredFiles.serialize();
+	expect(x.d.engine.ignoredFiles.all()).toEqual(["linked/a.md", "mine.pdf"]);
+	x.d.engine.wipePerVaultState();
+	expect(x.d.engine.ignoredFiles.all()).toEqual(["mine.pdf"]);
+	x.d.engine.ignoredFiles.hydrate(saved);
+	x.d.engine.wipePerVaultState();
+	expect(x.d.engine.ignoredFiles.all()).toEqual(["mine.pdf"]);
+	await x.d.end();
+});
+
+describe("the system call for a real path fails", () => {
+	const eisdir = () => {
+		throw Object.assign(new Error("EISDIR: illegal operation"), { code: "EISDIR" });
+	};
+	const act = async () => {
+		const x = await device({ "a.md": MINE, "b.md": OTHER, "linked/c.md": MINE });
+		x.server.remove(x.at("a.md"), true);
+		x.server.renameNote(x.at("b.md"), "new.md", true);
+		x.server.remove(x.at("linked/c.md"), true);
+		await settledAll(x.d);
+		return x;
+	};
+
+	test("Node's own way is used, and tells inside from outside", async () => {
+		const native = spyOn(fs.realpathSync, "native").mockImplementation(eisdir as any);
+		const x = await act();
+		native.mockRestore();
+		expect(fs.readdirSync(x.base).sort()).toEqual(["linked", "new.md"]);
+		expect(linkedNow(x)).toEqual({ "c.md": MINE });
+		expect(x.d.engine.issues.all()).toEqual([]);
+		await x.d.end();
+	});
+
+	test("that fails too: every file stays, and the Sync Center says so", async () => {
+		const own = fs.realpathSync;
+		const failing = Object.assign(eisdir, { native: eisdir });
+		const both = spyOn(fs, "realpathSync").mockImplementation(failing as any);
+		(fs.realpathSync as any).native = eisdir;
+		const x = await act();
+		both.mockRestore();
+		expect(fs.realpathSync).toBe(own);
+		expect(fs.readFileSync(join(x.base, "a.md"), "utf8")).toBe(MINE);
+		expect(linkedNow(x)).toEqual({ "c.md": MINE });
+		expect(x.d.engine.issues.get("a.md").message).toContain("could not check");
+		expect(x.d.engine.issues.get("linked/c.md").message).toContain("could not check");
+		await x.d.end();
+	});
+});
+
+for (const typed of ["", "my edit\n"]) {
+	test(`its note is renamed there and back, then the file ${typed && "with an edit "}is restored: it syncs at once`, async () => {
+		const x = await device({ "linked/a.md": MINE, "b.md": OTHER });
+		const note = x.at("linked/a.md");
+		x.server.renameNote(note, "new.md", true);
+		await settledAll(x.d);
+		if (typed) x.d.save("linked/a.md", `${MINE}${typed}`);
+		x.server.edit(note, 0, " EDIT");
+		await settledAll(x.d);
+		x.server.renameNote(note, "linked/a.md", true);
+		await settledAll(x.d);
+		expect(linkedNow(x)).toEqual({ "a.md": `${MINE}${typed}` });
+		await x.d.engine.syncAgain("linked/a.md");
+		await settledAll(x.d);
+		const server = MINE.replace("# Mine", "# Mine EDIT");
+		expect(linkedNow(x)).toEqual({ "a.md": server });
+		const kept = [...x.d.disk].filter(([p]) => p.startsWith("Engram replaced notes/"));
+		expect(kept.map(([, text]) => text)).toEqual([`${MINE}${typed}`]);
+		x.d.save("linked/a.md", `${server}typed later\n`);
+		await settledAll(x.d);
+		expect(x.server.text(note)).toBe(`${server}typed later\n`);
+		expect(alive(x.server).filter((p) => p.startsWith("linked/"))).toEqual(["linked/a.md"]);
+		await x.d.end();
+	});
+}

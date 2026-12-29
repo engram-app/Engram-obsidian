@@ -4,6 +4,9 @@ import { parentFolder } from "./folder-ops";
 type NodeFs = Pick<typeof import("node:fs"), "realpathSync">;
 type NodePath = Pick<typeof import("node:path"), "join" | "relative" | "isAbsolute" | "sep">;
 
+const isGone = (e: unknown): boolean =>
+	["ENOENT", "ENOTDIR"].includes((e as { code?: string }).code ?? "");
+
 /** Where a vault path really is. A folder in the vault can be a link to one
  *  outside it, and a file in there is the user's own, in use by who knows what:
  *  a delete or rename from another device must not touch it (#763). `isVaultPath`
@@ -41,17 +44,25 @@ export class RealPaths {
 		if (base === null) return false;
 		if (!this.node) throw new Error("real paths are not loaded");
 		const { fs, path: p } = this.node;
-		let real: string;
+		const at = p.join(base, path);
+		const leaves = (real: (path: string) => string): boolean => {
+			const rel = p.relative(real(base), real(at));
+			return rel === ".." || rel.startsWith(`..${p.sep}`) || p.isAbsolute(rel);
+		};
 		try {
-			real = fs.realpathSync.native(p.join(base, path));
+			try {
+				return leaves(fs.realpathSync.native);
+			} catch (e) {
+				if (isGone(e)) return false;
+				// The system call fails on some virtual drives. Node's own walk does
+				// without it, for both paths: the two can spell a drive differently.
+				return leaves(fs.realpathSync);
+			}
 		} catch (e) {
 			// Gone: nothing there to protect. Any other failure stops the caller.
-			const { code } = e as { code?: string };
-			if (code === "ENOENT" || code === "ENOTDIR") return false;
+			if (isGone(e)) return false;
 			throw e;
 		}
-		const rel = p.relative(fs.realpathSync.native(base), real);
-		return rel === ".." || rel.startsWith(`..${p.sep}`) || p.isAbsolute(rel);
 	}
 
 	/** Would renaming `path` move something outside the vault? Renaming a link moves

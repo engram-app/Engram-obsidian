@@ -24,6 +24,12 @@ export async function hasCaseTwin(vault: Vault, path: string): Promise<boolean> 
 	}
 }
 
+/** Are these one name on a disk that ignores case? */
+export function sameIgnoringCase(a: string, b: string): boolean {
+	const fold = (path: string) => path.normalize("NFC").toLowerCase();
+	return fold(a) === fold(b);
+}
+
 /** A folder cannot be made: it is there under another case (`hasCaseTwin`). */
 export class CaseTwinError extends Error {
 	constructor() {

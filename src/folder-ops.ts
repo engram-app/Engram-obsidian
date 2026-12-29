@@ -96,6 +96,8 @@ export type StuckMove = {
 	hash: number;
 	tries: number;
 	since: number;
+	/** It waits for a name this disk has under another case. */
+	twin?: true;
 };
 
 /** The folder index as last applied to disk, for plugin data. */

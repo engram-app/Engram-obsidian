@@ -1,10 +1,12 @@
 /** Two paths that differ only in case are two notes on the server and one file
  *  on macOS and Windows (#764). */
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { TFile, TFolder } from "obsidian";
+import { fnv1aBase64 } from "../src/content-hash";
 import { encodeUpdateFrame } from "../src/crdt/wire";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { __noticeCapture } from "./__mocks__/obsidian";
 import { onCaseInsensitiveDisk } from "./helpers/case-insensitive-disk";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { genesisOf, tick } from "./helpers/room-device";
@@ -160,22 +162,30 @@ for (const how of ["live", "at the next connect"] as const) {
 	});
 }
 
-test("an attachment that differs only in case is not written over the first", async () => {
+/** An engine with `files` of attachments, on such a disk. */
+const withAttachments = (files: string[]) => {
+	const folders = new Set(files.map((p) => p.slice(0, p.lastIndexOf("/"))));
 	const tree = new Map<string, any>([
-		["Pics", new TFolder("Pics", [])],
-		["Pics/A.png", new TFile("Pics/A.png")],
+		...[...folders].map((p) => [p, new TFolder(p, [])] as [string, any]),
+		...files.map((p) => [p, new TFile(p)] as [string, any]),
 	]);
 	const bytes = new TextEncoder().encode("PNG").buffer as ArrayBuffer;
+	const trashed: string[] = [];
 	const vault: any = {
 		configDir: ".obsidian",
 		adapter: {},
 		getAbstractFileByPath: (p: string) => tree.get(p) ?? null,
-		getFileByPath: (p: string) => tree.get(p) ?? null,
+		getFileByPath: (p: string) => (tree.get(p) instanceof TFile ? tree.get(p) : null),
 		getAllLoadedFiles: () => [...tree.values()],
 		getName: () => "Test Vault",
+		readBinary: async () => bytes,
 		create: async () => {},
 		createFolder: async () => {},
-		rename: async () => {},
+		rename: async (file: any, to: string) => {
+			tree.delete(file.path);
+			file.path = to;
+			tree.set(to, file);
+		},
 	};
 	onCaseInsensitiveDisk({ app: { vault } });
 	vault.createBinary = async (p: string) => {
@@ -183,7 +193,16 @@ test("an attachment that differs only in case is not written over the first", as
 		tree.set(p, new TFile(p));
 	};
 	const engine: any = new SyncEngine(
-		{ vault, workspace: { getLeavesOfType: () => [] } } as any,
+		{
+			vault,
+			workspace: { getLeavesOfType: () => [] },
+			fileManager: {
+				trashFile: async (file: any) => {
+					trashed.push(file.path);
+					tree.delete(file.path);
+				},
+			},
+		} as any,
 		{ getAttachment: async () => ({ bytes, content_hash: "h" }) } as any,
 		{ ...DEFAULT_SETTINGS, vaultId: "v1" },
 		async () => {},
@@ -191,7 +210,11 @@ test("an attachment that differs only in case is not written over the first", as
 	const change = { mime_type: "image/png", size_bytes: 3, mtime: 0, updated_at: "" };
 	const inbound = (path: string, deleted = false) =>
 		engine.applyAttachmentChange({ ...change, path, deleted });
+	return { tree, engine, inbound, trashed, bytes };
+};
 
+test("an attachment that differs only in case is not written over the first", async () => {
+	const { tree, engine, inbound } = withAttachments(["Pics/A.png"]);
 	expect(await inbound("Pics/a.png")).toBe(false);
 	expect(await inbound("pics/b.png")).toBe(false);
 	expect([...tree.keys()]).toEqual(["Pics", "Pics/A.png"]);
@@ -207,4 +230,251 @@ test("an attachment that differs only in case is not written over the first", as
 	expect([...tree.keys()]).toEqual(["Pics", "Pics/a.png"]);
 	expect(engine.issues.all()).toEqual([]);
 	engine.destroy();
+});
+
+const stuckNote = async () => {
+	const x = await device({ "Notes/Idea.md": MINE, "b.md": TWIN });
+	x.server.renameNote(x.at("b.md"), "Notes/idea.md", true);
+	await tick(400);
+	return x;
+};
+const again = async (d: any) => {
+	for (let i = 0; i < 3; i++) {
+		await d.catchUp();
+		await d.engine.recheckNameTaken();
+		await tick(200);
+	}
+};
+
+test("a note stuck at a twin stays put after a day without a retry", async () => {
+	const x = await stuckNote();
+	for (const r of x.d.engine.stuckMoves.values()) r.since -= 25 * 3_600_000;
+	await again(x.d);
+	expect([...x.d.disk.keys()].sort()).toEqual(["Notes/Idea.md", "b.md"]);
+	expect(x.alive().map(([p]) => p)).toEqual(["Notes/Idea.md", "Notes/idea.md"]);
+	await x.d.end();
+});
+
+test("a note stuck at a twin and edited while off is not sent as a new note", async () => {
+	const x = await stuckNote();
+	x.d.save("b.md", `${TWIN}my edit\n`);
+	for (const r of x.d.engine.stuckMoves.values()) r.restored = true; // as after a restart
+	await again(x.d);
+	expect(x.alive().map(([p]) => p)).toEqual(["Notes/Idea.md", "Notes/idea.md"]);
+	await x.d.end();
+});
+
+test("a note stuck at a twin and deleted elsewhere does not come back", async () => {
+	const x = await stuckNote();
+	x.server.remove(x.at("Notes/idea.md"), true);
+	await tick(300);
+	await again(x.d);
+	expect(x.alive().map(([p]) => p)).toEqual(["Notes/Idea.md"]);
+	await x.d.end();
+});
+
+test("a stuck note gets the server's text and loses its issue once the name is free", async () => {
+	const x = await stuckNote();
+	x.server.edit(x.at("Notes/idea.md"), 2, " EDIT");
+	await tick(300);
+	x.d.rename("Notes/Idea.md", "Notes/First.md");
+	await tick(300);
+	await again(x.d);
+	expect(x.d.disk.get("Notes/idea.md")).toContain(" EDIT");
+	expect(x.d.engine.issues.get("Notes/idea.md")).toBeUndefined();
+	await x.d.end();
+});
+
+/** Quit and start again, on the same kind of disk from the first moment. */
+const restarted = async (x: Awaited<ReturnType<typeof device>>, whileOff = () => {}) => {
+	const next: any = await x.d.restart(false, (d: any) => {
+		onCaseInsensitiveDisk(d);
+	});
+	whileOff();
+	await next.startupCheck();
+	await next.connect(true);
+	await tick(300);
+	await again(next);
+	return next;
+};
+
+for (const freed of [false, true]) {
+	test(`an edit of a stuck note and a restart, the name ${freed ? "free by then" : "still taken"}`, async () => {
+		const x = await stuckNote();
+		x.d.save("b.md", `${TWIN}my edit\n`, false);
+		x.server.edit(x.at("Notes/idea.md"), 0, " EDIT");
+		await tick(300);
+		if (freed) x.d.rename("Notes/Idea.md", "First.md");
+		const d = await restarted(x);
+		const mine = `${TWIN.replace("# idea", "# idea EDIT")}my edit\n`;
+		if (!freed) {
+			expect(d.disk.get("b.md")).toBe(`${TWIN}my edit\n`);
+			expect(x.alive().map(([p]) => p)).toEqual(["Notes/Idea.md", "Notes/idea.md"]);
+			d.rename("Notes/Idea.md", "First.md");
+			await tick(300);
+			await again(d);
+		}
+		expect([...d.disk].sort()).toEqual([
+			["First.md", MINE],
+			["Notes/idea.md", mine],
+		]);
+		expect(x.alive()).toEqual([...d.disk].sort() as [string, string][]);
+		expect(d.engine.issues.all()).toEqual([]);
+		await d.end();
+	});
+}
+
+for (const how of ["live", "at the next connect", "during a restart"] as const) {
+	for (const edited of [false, true]) {
+		test(`a stuck note ${edited ? "with an edit " : ""}is deleted elsewhere, ${how}`, async () => {
+			const x = await stuckNote();
+			const mine = `${TWIN}my edit\n`;
+			if (edited) x.d.save("b.md", mine);
+			await tick(100);
+			let { d } = x;
+			if (how === "live") x.server.remove(x.at("Notes/idea.md"), true);
+			else {
+				await d.connect(false);
+				x.server.remove(x.at("Notes/idea.md"), false);
+				if (how === "during a restart") d = await restarted(x);
+				else await d.connect(true);
+			}
+			await tick(400);
+			await again(d);
+			expect(d.disk.has("b.md")).toBe(false);
+			expect(d.disk.get("Notes/Idea.md")).toBe(MINE);
+			const others = [...d.disk].filter(([p]) => p !== "Notes/Idea.md");
+			expect(others.map(([, text]) => text)).toEqual(edited ? [mine] : []);
+			for (const [p] of others) expect(p).toContain("(conflict");
+			expect(x.at("Notes/idea.md").deleted).toBe(true);
+			expect(d.engine.stuckMoves.size).toBe(0);
+			expect(d.engine.issues.all()).toEqual([]);
+			await d.end();
+		});
+	}
+}
+
+for (const edited of [false, true]) {
+	const mine = edited ? `${TWIN}my edit\n` : TWIN;
+
+	test(`the user renames a stuck note${edited ? " with an edit" : ""}: it stays one note`, async () => {
+		const x = await stuckNote();
+		if (edited) x.d.save("b.md", mine);
+		await tick(100);
+		x.d.rename("b.md", "c.md");
+		await tick(400);
+		await again(x.d);
+		expect([...x.d.disk].sort()).toEqual([
+			["Notes/Idea.md", MINE],
+			["c.md", mine],
+		]);
+		expect(x.alive()).toEqual([...x.d.disk].sort() as [string, string][]);
+		expect(x.d.engine.issues.all()).toEqual([]);
+		await x.d.end();
+	});
+
+	test(`a stuck note${edited ? " with an edit" : ""} is renamed elsewhere to a free name`, async () => {
+		const x = await stuckNote();
+		if (edited) x.d.save("b.md", mine);
+		await tick(100);
+		x.server.renameNote(x.at("Notes/idea.md"), "c.md", true);
+		await tick(400);
+		await again(x.d);
+		expect([...x.d.disk].sort()).toEqual([
+			["Notes/Idea.md", MINE],
+			["c.md", mine],
+		]);
+		expect(x.alive()).toEqual([...x.d.disk].sort() as [string, string][]);
+		expect(x.d.engine.issues.all()).toEqual([]);
+		await x.d.end();
+	});
+}
+
+test("many names taken at once give one notice", async () => {
+	const x = await device({ "Notes/Idea.md": MINE });
+	__noticeCapture.notices.length = 0;
+	for (let i = 0; i < 40; i++)
+		x.server.create(`many${i}`, `notes/n${i}.md`, encodeUpdateFrame(genesisOf(`${TWIN}${i}`)));
+	await tick(400);
+	await again(x.d);
+	await tick(1_700);
+	expect(x.d.engine.issues.all()).toHaveLength(40);
+	expect(__noticeCapture.notices.map((n) => n.message)).toEqual([
+		expect.stringContaining("40 files"),
+	]);
+	await x.d.end();
+});
+
+test("the folder of a stuck note is renamed, here or elsewhere: it stays one note", async () => {
+	for (const here of [true, false]) {
+		const x = await device({ "Notes/Idea.md": MINE, "Old/b.md": TWIN, "Old/c.md": TWIN });
+		x.server.renameNote(x.at("Old/b.md"), "Notes/idea.md", true);
+		await tick(400);
+		if (here) x.d.rename("Old", "New");
+		else x.server.renameFolder("Old", "New", true);
+		await tick(400);
+		await again(x.d);
+		expect([...x.d.disk.keys()].sort()).toEqual(["New/b.md", "New/c.md", "Notes/Idea.md"]);
+		// This server does not answer the folder move of the device itself.
+		const at = here ? "New/b.md" : "Notes/idea.md";
+		expect(x.d.map.pathForId(x.at("Notes/idea.md").id)).toBe(at);
+		expect(x.server.notes.size).toBe(3);
+		await x.d.end();
+	}
+});
+
+test("the user gives a stuck note the name it waited for", async () => {
+	const x = await stuckNote();
+	x.d.save("b.md", `${TWIN}my edit\n`);
+	x.server.edit(x.at("Notes/idea.md"), 0, " EDIT");
+	await tick(300);
+	x.d.rename("Notes/Idea.md", "First.md");
+	x.d.rename("b.md", "Notes/idea.md");
+	await tick(400);
+	await again(x.d);
+	expect([...x.d.disk].sort()).toEqual([
+		["First.md", MINE],
+		["Notes/idea.md", `${TWIN.replace("# idea", "# idea EDIT")}my edit\n`],
+	]);
+	expect(x.alive()).toEqual([...x.d.disk].sort() as [string, string][]);
+	expect(x.d.engine.issues.all()).toEqual([]);
+	await x.d.end();
+});
+
+describe("an attachment whose folder move stopped at a twin", () => {
+	const stuckAttachment = async () => {
+		const x = withAttachments(["Pics/A.png", "Old/a.png"]);
+		const row = { hash: fnv1aBase64(x.bytes), serverHash: "h" };
+		x.engine.syncState.set("Pics/a.png", { ...row });
+		await x.engine.renameFollowingIdentity("Old/a.png", "Pics/a.png");
+		expect([...x.engine.stuckMoves.keys()]).toEqual(["Old/a.png"]);
+		return x;
+	};
+
+	test("it waits for days, also over a restart, and moves once the name is free", async () => {
+		const x = await stuckAttachment();
+		const rec = x.engine.stuckMoves.get("Old/a.png");
+		Object.assign(rec, { since: rec.since - 3 * 86_400_000, tries: 99 });
+		x.engine.restoreFolderIndex(x.engine.exportFolderIndex());
+		expect(x.engine.stuckMoves.get("Old/a.png").restored).toBe(true);
+		await x.engine.retryStuckMoves();
+		expect([...x.tree.keys()]).toEqual(["Pics", "Old", "Pics/A.png", "Old/a.png"]);
+		x.tree.delete("Pics/A.png");
+		await x.engine.recheckNameTaken();
+		await tick(50);
+		expect([...x.tree.keys()].filter((p) => p.endsWith(".png"))).toEqual(["Pics/a.png"]);
+		expect(x.engine.stuckMoves.size).toBe(0);
+		expect(x.engine.issues.all()).toEqual([]);
+		x.engine.destroy();
+	});
+
+	test("it is deleted elsewhere: the waiting file goes, the other one stays", async () => {
+		const x = await stuckAttachment();
+		await x.inbound("Pics/a.png", true);
+		expect(x.trashed).toEqual(["Old/a.png"]);
+		expect(x.tree.has("Pics/A.png")).toBe(true);
+		expect(x.engine.stuckMoves.size).toBe(0);
+		expect(x.engine.issues.all()).toEqual([]);
+		x.engine.destroy();
+	});
 });
