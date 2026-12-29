@@ -563,6 +563,13 @@ function renderFileRow(
 	parts.push(formatRelative(issue.lastFailedAt));
 	meta.setText(parts.join(" · "));
 
+	if (plugin.syncEngine.pullOwed(issue.path)) {
+		main.createDiv({
+			cls: "engram-sync-center-issue-reason",
+			text: t("The download failed. Edits to this file stay on this device until it works."),
+		});
+	}
+
 	if (issue.parseReason) {
 		const reason = main.createDiv({ cls: "engram-sync-center-issue-reason" });
 		reason.createSpan({ text: parseReasonMessage(issue.parseReason) });

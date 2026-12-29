@@ -206,6 +206,7 @@ function makeMockPlugin(issues: SyncIssue[], planState?: unknown): any {
 			},
 			ignoredFiles: { all: () => [], size: () => 0 },
 			queue: { size: 0 },
+			pullOwed: () => false,
 			isSyncable: () => false,
 			shouldIgnore: () => false,
 			isBinaryFile: () => false,
@@ -418,6 +419,18 @@ describe("renderSyncCenter — Needs attention cards", () => {
 		expect(text).toContain("Temporary errors");
 		// No actionable card for a transient failure.
 		expect(findAllByCls(parent, "engram-sync-center-card")).toHaveLength(0);
+	});
+
+	test("a file whose download is owed says that its edits are not sent", () => {
+		const plugin = makeMockPlugin([
+			makeIssue({ path: "a.png", kind: "attachment", category: "server", status: 502 }),
+			makeIssue({ path: "b.png", kind: "attachment", category: "server", status: 502 }),
+		]);
+		plugin.syncEngine.pullOwed = (path: string) => path === "a.png";
+		renderSyncCenter(parent as unknown as HTMLElement, plugin, () => {});
+
+		const told = allText(parent).split("Edits to this file stay on this device").length - 1;
+		expect(told).toBe(1);
 	});
 
 	test("a file held at the folder limit says so, not that the server had an error", () => {

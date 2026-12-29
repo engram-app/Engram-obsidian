@@ -109,6 +109,7 @@ function makeEngine(feed: SyncChange[], opts: Opts = {}) {
 			getFiles: mock(() => [...local.values()].map((l) => l.file)),
 			getMarkdownFiles: mock().mockReturnValue([]),
 			getName: mock().mockReturnValue("Test Vault"),
+			getRoot: () => ({ children: [] }),
 		},
 		fileManager: { trashFile: mock().mockResolvedValue(undefined) },
 		workspace: { getActiveViewOfType: mock().mockReturnValue(null) },
@@ -175,18 +176,24 @@ describe("replay skips downloading attachments the vault already holds", () => {
 		expect(res.files).toBe(1);
 	});
 
-	test("a local file whose size differs from the row is neither read nor asked about", async () => {
+	test("a local file whose size differs from the row is not asked about", async () => {
 		// A remote edit in a steady-state poll: the size alone proves it
-		// changed, so reading and hashing the whole local file first is waste.
+		// changed. It is read only right before it is replaced (#882).
 		const t = makeEngine([att("img/a.png", { size_bytes: 50 })], {
 			localFiles: { "img/a.png": LOCAL },
 			serverHolds: new Map([["img/a.png", "server-img/a.png"]]),
 		});
 
+		const readFirst: number[] = [];
+		t.getAttachment.mockImplementationOnce(async (path: string) => {
+			readFirst.push(t.app.vault.readBinary.mock.calls.length);
+			return { path, bytes: OTHER, content_hash: `server-${path}` } as never;
+		});
+
 		await t.engine.catchUp();
 
 		expect(t.matchAttachmentDigests).not.toHaveBeenCalled();
-		expect(t.app.vault.readBinary).not.toHaveBeenCalled();
+		expect(readFirst).toEqual([0]);
 		expect(t.getAttachment).toHaveBeenCalledTimes(1);
 	});
 

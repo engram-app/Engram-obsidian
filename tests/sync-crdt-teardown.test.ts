@@ -13,6 +13,7 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { TFile } from "obsidian";
 import type { EngramApi } from "../src/api";
+import { fnv1aBase64 } from "../src/content-hash";
 import { NoteIdMap } from "../src/crdt/note-id-map";
 import { SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
@@ -349,6 +350,9 @@ describe("handleStreamEvent remote-delete — md branch calls removeDoc + enroll
 
 		const existingFile = new TFile("Assets/img.png");
 		(mockApp.vault.getFileByPath as any).mockReturnValue(existingFile);
+		const synced = new Uint8Array([1, 2, 3]).buffer;
+		(mockApp.vault.readBinary as any).mockResolvedValue(synced);
+		engine.importSyncState({ "Assets/img.png": { hash: fnv1aBase64(synced) } });
 
 		await engine.handleStreamEvent({
 			event_type: "delete",

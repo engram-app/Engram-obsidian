@@ -69,3 +69,14 @@ export async function sha256Hex(input: string): Promise<string> {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
 	return bytesToHex(new Uint8Array(digest));
 }
+
+/** Whether two buffers hold the same bytes. */
+export function buffersEqual(a: ArrayBuffer, b: ArrayBuffer): boolean {
+	if (a.byteLength !== b.byteLength) return false;
+	const va = new Uint8Array(a);
+	const vb = new Uint8Array(b);
+	for (let i = 0; i < va.length; i++) {
+		if (va[i] !== vb[i]) return false;
+	}
+	return true;
+}
