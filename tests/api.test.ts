@@ -2048,6 +2048,36 @@ describe("wedge probe shielding + single-flight", () => {
 	});
 });
 
+// "Pull all" tells a large file on its way from a hang by this counter (#934).
+describe("transferSteps", () => {
+	const storage = (a: EngramApi) =>
+		(a as any).storageFetch({ url: "https://s3.example/x", method: "GET", headers: {} });
+
+	test("counts each finished storage request and attachment transfer, failed ones too", async () => {
+		const a = new EngramApi("http://host", "key");
+		a.attachmentTimeoutMs = 20;
+		mockRequestUrl.mockResolvedValue({ status: 200, arrayBuffer: new ArrayBuffer(1) } as any);
+		await storage(a);
+		expect(a.transferSteps).toBe(1);
+		mockRequestUrl.mockImplementation(() => new Promise<never>(() => {}));
+		await expect(storage(a)).rejects.toThrow("Storage GET failed");
+		expect(a.transferSteps).toBe(2);
+		await expect(a.getAttachment("x.png")).rejects.toThrow();
+		expect(a.transferSteps).toBeGreaterThan(2);
+	});
+
+	test("does not move while a transfer hangs, nor for note traffic", async () => {
+		const a = new EngramApi("http://host", "key");
+		mockRequestUrl.mockImplementation(() => new Promise<never>(() => {}));
+		void storage(a).catch(() => {});
+		await Bun.sleep(10);
+		expect(a.transferSteps).toBe(0);
+		mockRequestUrl.mockResolvedValue({ status: 200, json: { user: { id: "u" } } } as any);
+		await a.getMe();
+		expect(a.transferSteps).toBe(0);
+	});
+});
+
 describe("deadline classification", () => {
 	test("an attachment literally named changes.pdf gets the transfer deadline", async () => {
 		mockRequestUrl.mockImplementation(() => new Promise<never>(() => {}));

@@ -1277,7 +1277,10 @@ export default class EngramSyncPlugin extends Plugin {
 				try {
 					new Notice(t("Engram sync: pulling all from server..."));
 					const count = await this.syncEngine.pullAll();
-					new Notice(t("Engram Sync: pulled {count} files from server", { count }));
+					new Notice(
+						this.syncEngine.pullProblem ??
+							t("Engram Sync: pulled {count} files from server", { count }),
+					);
 				} catch (e) {
 					this.handleSyncError("Pull all", e, { notice: true });
 				}
@@ -3818,14 +3821,19 @@ export default class EngramSyncPlugin extends Plugin {
 			case "pull-all-delete-local": {
 				await this.markSyncGateAccepted();
 				const pulled = await this.syncEngine.pullAll({ deleteLocalExtras: true });
-				new Notice(t("Engram Sync: pulled {pulled} (local extras deleted)", { pulled }));
+				new Notice(
+					this.syncEngine.pullProblem ??
+						t("Engram Sync: pulled {pulled} (local extras deleted)", { pulled }),
+				);
 				return true;
 			}
 
 			case "pull-all-keep-local": {
 				await this.markSyncGateAccepted();
 				const pulled = await this.syncEngine.pullAll({ deleteLocalExtras: false });
-				new Notice(t("Engram Sync: pulled {pulled}", { pulled }));
+				new Notice(
+					this.syncEngine.pullProblem ?? t("Engram Sync: pulled {pulled}", { pulled }),
+				);
 				return true;
 			}
 
@@ -3834,8 +3842,8 @@ export default class EngramSyncPlugin extends Plugin {
 				// lets queued live WS events into the vault, and a race-delivered
 				// remote note would otherwise look "local" to the replace-remote
 				// push and dodge the server-only delete (test_86 gate-open race).
-				// See SyncEngine.snapshotLocalPaths.
-				const localSnapshot = this.syncEngine.snapshotLocalPaths();
+				// See SyncEngine.beginReplaceRemote.
+				const localSnapshot = this.syncEngine.beginReplaceRemote();
 				const ignoreRevision = this.syncEngine.ignoreRevision();
 				await this.markSyncGateAccepted();
 				const pushed = await this.syncEngine.pushAll({
@@ -3848,9 +3856,10 @@ export default class EngramSyncPlugin extends Plugin {
 						? t(
 								"Replacing the remote stopped early: the ignore list changed during sync. Some remote notes were not removed; run it again.",
 							)
-						: t("Engram Sync: replaced remote with local ({pushed} uploaded)", {
-								pushed,
-							}),
+						: (this.syncEngine.replaceProblem ??
+								t("Engram Sync: replaced remote with local ({pushed} uploaded)", {
+									pushed,
+								})),
 				);
 				return true;
 			}

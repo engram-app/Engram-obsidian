@@ -155,6 +155,10 @@ const ko: Dict = {
 	"Engram Sync: pulled {pulled}": "Engram 동기화: {pulled} 가져오기 완료",
 	"Engram Sync: pulled {pulled} (local extras deleted)":
 		"Engram 동기화: {pulled} 가져오기 완료 (로컬 추가 파일 삭제)",
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		"Engram 동기화: {pulled}개의 파일은 동기화되었지만, {count}개의 파일은 동기화되지 않았습니다. 자세한 내용은 동기화 로그를 확인하세요.",
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		"Engram 동기화: {pulled}개 가져왔지만, {count}개의 로컬 추가 파일은 삭제할 수 없습니다. 자세한 내용은 동기화 로그를 확인하세요.",
 	"Engram Sync: pulled {pulled}, pushed {pushed}":
 		"Engram 동기화: {pulled} 다운로드, {pushed} 업로드",
 	"Engram Sync: pushed {count} files": "Engram 동기화: {count}개의 파일 전송 완료",
@@ -165,6 +169,10 @@ const ko: Dict = {
 		"Engram 동기화: 원격 파일을 로컬 파일로 대체 ({pushed} 업로드됨)",
 	'Engram Sync: sync state for "{name}" was unreadable — using the on-disk copy.':
 		'Engram 동기화: "{name}"의 동기화 상태를 읽을 수 없음 - 디스크 복사본 사용.',
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		"Engram 동기화: 서버에 {count}개의 항목이 보관되었습니다. 이는 동기화 과정에서 이 장치에서 변경되었을 수 있기 때문입니다. 원치 않는 항목은 삭제하세요.",
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.":
+		"Engram 동기화: 서버에 있는 {count} 노트 삭제에 실패했습니다. 다시 실행해 주세요.",
 	"Engram Sync: {details}": "Engram 동기화: {details}",
 	"Engram URL": "Engram URL",
 	"Engram Vault Sync {version} is available. {link}.":
@@ -395,8 +403,14 @@ const ko: Dict = {
 		"아직 동기화할 내용이 없습니다. 이 보관함은 양쪽 모두 비어 있습니다. 동기화를 시작하면 작성하는 모든 내용이 다른 기기에 표시됩니다.",
 	"Nothing to sync yet: every file here is on your ignore list. Start syncing and everything you write appears on your other devices.":
 		"아직 동기화할 내용이 없습니다: 여기의 모든 파일은 제외 목록에 있습니다. 동기화를 시작하면 작성하신 모든 내용이 다른 기기에 표시됩니다.",
+	"Nothing was deleted: another sync is still running. Try again when it finishes.":
+		"삭제된 항목 없음: 다른 동기화가 진행 중입니다. 완료되면 다시 시도하세요.",
+	"Nothing was deleted: the full list of notes could not be read from the server. Try again.":
+		"삭제된 항목 없음: 서버에서 노트 목록을 읽을 수 없습니다. 다시 시도하세요.",
 	"Nothing will be deleted.": "삭제되는 항목은 없습니다.",
 	"Nothing will be removed from this device.": "이 기기에서 파일은 삭제되지 않습니다.",
+	"Only part of the vault was pulled: the full list could not be read from the server. Try again.":
+		"보관함의 일부만 동기화되었습니다. 서버에서 전체 목록을 읽을 수 없었습니다. 다시 시도해 주세요.",
 	Open: "열기",
 	"Open Connection": "연결 열기",
 	"Open Engram": "Engram 열기",
@@ -424,10 +438,8 @@ const ko: Dict = {
 	Plans: "요금제",
 	"Privacy Policy": "개인정보 처리방침",
 	Pro: "Pro",
-	"Pull all (delete extras) aborted: could not obtain an exclusive server snapshot (replay contention). Nothing was trashed.":
-		"모든 항목 가져오기 실패: 서버 스냅샷을 확보하지 못했습니다 (충돌). 삭제된 항목은 없습니다.",
-	"Pull all aborted: another sync is running (replay contention). Try again when it finishes.":
-		"모든 항목 가져오기 실패: 다른 동기화가 진행 중입니다 (충돌). 완료되면 다시 시도하세요.",
+	"Pull all aborted: another sync is running. Try again when it finishes.":
+		"다운로드 중단: 다른 동기화가 진행 중입니다. 완료되면 다시 시도하세요.",
 	"Pull all failed: {error}": "모든 항목 가져오기 실패: {error}",
 	"Pull all from server (force overwrite)": "서버에서 모든 내용 가져오기 (강제 덮어쓰기)",
 	Pulled: "풀됨",
@@ -553,6 +565,8 @@ const ko: Dict = {
 		"서버에서 해당 파일의 내용이 삭제되었으며, 복구를 시도합니다. 이 장치에는 변경 사항이 없습니다.",
 	"The server took too long to respond. Try again.":
 		"서버 응답 시간이 너무 오래 걸렸습니다. 다시 시도해 주세요.",
+	"The sync stopped because you switched to another vault. Run it again if you still want it.":
+		"동기화가 중단되었습니다. 다른 보관함으로 전환했기 때문입니다. 원하시면 다시 실행하세요.",
 	"The vault changed while loading. Close this and try again.":
 		"로드 중 보관함이 변경되었습니다. 닫고 다시 시도하세요.",
 	"These files are fine. Each card below says why they did not sync.":
@@ -646,6 +660,8 @@ const ko: Dict = {
 		"플랜에서 제공하는 첨부 파일 저장 공간을 모두 사용하셨습니다. 더 많은 저장 공간을 원하시면 업그레이드하세요.",
 	"Your code:": "코드:",
 	"Your feedback": "사용자 의견",
+	"Your files were uploaded, but nothing was deleted on the server because its full list could not be read. Run it again.":
+		"파일은 업로드되었지만, 서버에서 노트 목록을 읽을 수 없으므로 삭제된 항목은 없습니다. 다시 실행하세요.",
 	"Your login expired. Sign in again in Engram settings to continue.":
 		"로그인 세션이 만료되었습니다. Engram 설정에서 다시 로그인하여 계속하세요.",
 	"Your plan's file limit is {limit}. Compress or split the file, then it will sync.":
