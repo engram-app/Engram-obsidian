@@ -67,12 +67,14 @@ export const sameShown = (a: ShownProperty | undefined, b: ShownProperty | undef
 
 /** The properties the note's text shows: those in the order (`emitFrontmatter`). */
 export function shownProperties(doc: Y.Doc): Map<string, ShownProperty> {
-	const { order, values } = frontmatterOf(doc);
-	const raws = rawFrontmatterOf(doc);
+	// From the maps: a plain object also has a `constructor`, which is no property.
+	const values = doc.getMap<string>(FRONTMATTER_KEY);
+	const raws = doc.getMap<string>(RAW_FRONTMATTER_KEY);
 	const shown = new Map<string, ShownProperty>();
-	for (const key of order) {
-		const text = raws[key] ?? values[key];
-		if (text !== undefined) shown.set(key, { raw: raws[key] !== undefined, text });
+	for (const key of uniqueKeyOrder(doc.getArray<string>(ORDER_KEY).toArray())) {
+		const raw = raws.get(key);
+		const text = raw ?? values.get(key);
+		if (text !== undefined) shown.set(key, { raw: raw !== undefined, text });
 	}
 	return shown;
 }
