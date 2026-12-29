@@ -495,6 +495,8 @@ describe("coalesce semantics are opt-in (#422 review round 1)", () => {
 		// A coalesced pull-all never replays from zero — reporting the running
 		// incremental session's counts would claim a full-vault restore that
 		// did not happen.
+		// It waits for the running one, so shorten how long that may be stuck.
+		(engine as unknown as { replayStallMs: number }).replayStallMs = 50;
 		const pulled = await engine.pullAll({ deleteLocalExtras: false });
 		expect(pulled).toBe(0);
 		expect(engine.getStatus().error ?? "").toMatch(/another sync|contention|aborted/i);

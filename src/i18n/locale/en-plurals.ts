@@ -15,6 +15,21 @@ const enPlurals: Dict = {
 	"{count} files already up to date": {
 		one: "{count} file already up to date",
 	},
+	"Engram Sync: pulled {pulled}, but {count} local extras could not be deleted. Open the sync log for details.":
+		{
+			one: "Engram Sync: pulled {pulled}, but {count} local extra could not be deleted. Open the sync log for details.",
+		},
+	"Engram Sync: {count} notes on the server could not be deleted. Run it again.": {
+		one: "Engram Sync: {count} note on the server could not be deleted. Run it again.",
+	},
+	"Engram Sync: {count} items on the server were kept because they may have changed on this device during the sync. Delete the ones you do not want.":
+		{
+			one: "Engram Sync: {count} item on the server was kept because it may have changed on this device during the sync. Delete it if you do not want it.",
+		},
+	"Engram Sync: pulled {pulled}, but {count} files could not be pulled. Open the sync log for details.":
+		{
+			one: "Engram Sync: pulled {pulled}, but {count} file could not be pulled. Open the sync log for details.",
+		},
 	"Engram Sync: pushed {count} files": {
 		one: "Engram Sync: pushed {count} file",
 	},
