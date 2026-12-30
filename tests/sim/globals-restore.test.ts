@@ -48,3 +48,25 @@ test("Replica.restoreGlobals() undoes boot()'s global patches", async () => {
 		fs.rmSync(rootDir, { recursive: true, force: true });
 	}
 });
+
+test("a timer an earlier test file left does not fire into the simulator", async () => {
+	const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "globals-restore-"));
+	try {
+		let fired = 0;
+		setTimeout(() => fired++, 5);
+		const clock = new SimClock();
+		const scheduler = new Scheduler(1, clock);
+		await Replica.boot({
+			id: "A",
+			server: new ModelServer({ scheduler }),
+			scheduler,
+			clock,
+			rootDir,
+		});
+		await Bun.sleep(30);
+		expect(fired).toBe(0);
+	} finally {
+		Replica.restoreGlobals();
+		fs.rmSync(rootDir, { recursive: true, force: true });
+	}
+});

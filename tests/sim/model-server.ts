@@ -138,7 +138,8 @@ export class ModelServer {
 	manifestFolders: boolean;
 	/** The real backend's REST write: identity is the PATH. A write to a path
 	 *  with no row creates one (a fork if the note moved), and one carrying a
-	 *  `base_hash` for a path with no row is a 409 `stale_base`. Off = the
+	 *  `base_hash` for a path with no row, or one that is not the row's present
+	 *  text, is a 409 `stale_base`. Off = the
 	 *  legacy id-first lookup the older tests rely on. */
 	strictRestPath: boolean;
 	/** Where a folder op's attachment legs (delete(old) + upsert(new)) go on
@@ -957,15 +958,21 @@ export class ModelServer {
 			const at = this.noteByPath(path);
 			if (!at && body.base_hash !== undefined) {
 				const known = id ? this.byId.get(id) : undefined;
-				return {
-					status: 409,
-					json: {
-						conflict: true,
-						reason: "stale_base",
-						server_note: known ? this.noteDetailJson(known) : null,
-					},
-					text: "stale_base",
-				};
+				return conflict({
+					conflict: true,
+					reason: "stale_base",
+					server_note: known ? this.noteDetailJson(known) : null,
+				});
+			}
+			// A base that is not the note's present text (`check_base_hash`): 409
+			// with the note as served, unless it holds the sent text already.
+			if (
+				at &&
+				body.base_hash !== undefined &&
+				body.base_hash !== this.head(at) &&
+				this.text(at) !== content
+			) {
+				return conflict({ conflict: true, server_note: this.noteDetailJson(at) });
 			}
 		}
 		let n = (!this.strictRestPath && id && this.byId.get(id)) || this.noteByPath(path);
@@ -1182,6 +1189,7 @@ export class ModelServer {
 
 	private noteDetailJson(n: Note): Record<string, unknown> {
 		return {
+			id: n.id,
 			path: n.path,
 			title: titleOf(n.path),
 			content: this.text(n),
@@ -1230,6 +1238,11 @@ function fromB64(b64: string): Uint8Array {
 
 function ok(json: unknown): SimResponse {
 	return { status: 200, json, text: JSON.stringify(json) };
+}
+
+/** The plugin reads a 409's body from its text. */
+function conflict(json: unknown): SimResponse {
+	return { status: 409, json, text: JSON.stringify(json) };
 }
 
 function nowIso(): string {
