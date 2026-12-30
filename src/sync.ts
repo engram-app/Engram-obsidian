@@ -13089,7 +13089,12 @@ export class SyncEngine {
 						return true;
 					}
 				}
-				const serverId = !mintedNow && this.hasServerNote(noteId) ? noteId : null;
+				// A save over REST needs no head: that only says the socket may be used.
+				const held =
+					this.hasServerNote(noteId) ||
+					(exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES) &&
+						this.serverAcked(noteId));
+				const serverId = !mintedNow && held ? noteId : null;
 				// An open editor's doc has the text already, and its frames carry it:
 				// a whole-body save beside them would put it in twice.
 				const inEditor = serverId !== null && this.isLiveBound(normalizePath(file.path));
@@ -17919,6 +17924,13 @@ export class SyncEngine {
 	private serverNamed(id: string): boolean {
 		const path = this.rowPathOfId(id);
 		return path !== null && this.hasServerNoteProof(normalizePath(path));
+	}
+
+	/** `serverNamed`, for the note of this id and not another one at its path. An
+	 *  id without such a row can be of a note that was never uploaded: a mint
+	 *  looks acked after a restart. */
+	private serverAcked(id: string | null): boolean {
+		return id !== null && !this.isUnackedMint(id) && this.serverNamed(id);
 	}
 
 	/** Does the id map give `path` to a note other than `id`? */
@@ -24102,8 +24114,10 @@ export class SyncEngine {
 						this.isCrdtEligible(noteFile) &&
 						(!exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES) ||
 							// A large note the server holds: its live push saves it over REST,
-							// after the rename it may still owe.
+							// after the rename it may still owe. Never by id, as below: an id
+							// brings a note back that was deleted meanwhile (#962).
 							this.hasServerNote(noteId) ||
+							this.serverAcked(noteId) ||
 							(noteId !== null &&
 								this.movesBeforeText(noteFile.path, noteId, content)))
 					) {
