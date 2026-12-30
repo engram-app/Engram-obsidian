@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.50.0](https://github.com/engram-app/Engram-obsidian/compare/1.49.4...1.50.0) (2026-12-30)
+
+
+### Features
+
+* **i18n:** translate new plugin strings ([#946](https://github.com/engram-app/Engram-obsidian/issues/946)) ([ea75cd0](https://github.com/engram-app/Engram-obsidian/commit/ea75cd079e99788da0a826168950a71443f68de6))
+
+
+### Bug Fixes
+
+* a deleted note stays deleted on a retry ([#968](https://github.com/engram-app/Engram-obsidian/issues/968)) ([065a056](https://github.com/engram-app/Engram-obsidian/commit/065a0566d2f393f05e1dd32ab2e96e7bcd016bb6))
+* emptied notes open, and early edits are sent ([#948](https://github.com/engram-app/Engram-obsidian/issues/948)) ([0abb797](https://github.com/engram-app/Engram-obsidian/commit/0abb797e34945cd5fad7208b6609105eee670621))
+* keep edits made while a note loads ([#956](https://github.com/engram-app/Engram-obsidian/issues/956)) ([561e83a](https://github.com/engram-app/Engram-obsidian/commit/561e83a265cd6aab85d9def50e136f618ba01203))
+* keep edits made while notes swap names ([#963](https://github.com/engram-app/Engram-obsidian/issues/963)) ([7e3a0aa](https://github.com/engram-app/Engram-obsidian/commit/7e3a0aa969e2ff05a29309ee7eecef4218f789a5))
+* keep outside files and case twins safe ([#938](https://github.com/engram-app/Engram-obsidian/issues/938)) ([355d207](https://github.com/engram-app/Engram-obsidian/commit/355d20700263c0d786fd3a758f111445e7ed1f9d))
+* keep typing through creates, renames, restarts ([#942](https://github.com/engram-app/Engram-obsidian/issues/942)) ([e9f5e47](https://github.com/engram-app/Engram-obsidian/commit/e9f5e47ac7f5eb0ed849cfb697f9228f4d216c63))
+* merge an edit after an early app close ([#965](https://github.com/engram-app/Engram-obsidian/issues/965)) ([b722e68](https://github.com/engram-app/Engram-obsidian/commit/b722e68fa1d364c8d652c352ecafdaeef46b23b1))
+* move a large renamed note before its text ([#964](https://github.com/engram-app/Engram-obsidian/issues/964)) ([19d009f](https://github.com/engram-app/Engram-obsidian/commit/19d009f5b328ec94f9eaebd39784bdb433d4115a))
+* sync a new note at a waiting file's path ([#957](https://github.com/engram-app/Engram-obsidian/issues/957)) ([9eb78d1](https://github.com/engram-app/Engram-obsidian/commit/9eb78d1996f519ab08a3f8f9bc791a08b7d6a8c1))
+* sync a new note made at an old name ([#943](https://github.com/engram-app/Engram-obsidian/issues/943)) ([e83ee04](https://github.com/engram-app/Engram-obsidian/commit/e83ee04e70c62131ce4312c606fe57c7e9f1e010))
+* take the server's name after a missed rename ([#951](https://github.com/engram-app/Engram-obsidian/issues/951)) ([a113d8e](https://github.com/engram-app/Engram-obsidian/commit/a113d8ea129f528848da94264c33d520a7b084f7))
+* upload edits to notes over 4 MB ([#958](https://github.com/engram-app/Engram-obsidian/issues/958)) ([efd5778](https://github.com/engram-app/Engram-obsidian/commit/efd57781993a2234e9cc17dd83118f589774ed13))
+
+
+### Performance Improvements
+
+* ask for the note count alone when full ([#954](https://github.com/engram-app/Engram-obsidian/issues/954)) ([cb83a23](https://github.com/engram-app/Engram-obsidian/commit/cb83a23b0b5d337f0c5ce0cf33878b3aaa9883c5))
+
 ## [1.49.4](https://github.com/engram-app/Engram-obsidian/compare/1.49.3...1.49.4) (2026-12-29)
 
 
