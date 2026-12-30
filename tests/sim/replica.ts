@@ -475,9 +475,7 @@ export class Replica {
 						genesis,
 						genesisOutcome,
 					),
-				// Limit/terminal surfacing is UI (toasts) in prod — never reached against
-				// the model server; keep the queue's error taxonomy wired without the UI.
-				onTerminal: () => {},
+				onTerminal: (op, reason, reply) => engine.onCrdtOpTerminal(op, reason, reply), // main.ts
 			}),
 			now: () => Date.now(),
 		});
@@ -490,7 +488,7 @@ export class Replica {
 				id: crypto.randomUUID(),
 				kind: op.kind,
 				docId: op.docId,
-				payload: { path: op.path },
+				payload: { path: op.path, onlyNew: op.onlyNew },
 				enqueuedAt: Date.now(),
 				attempts: 0,
 			} satisfies CrdtOp);
@@ -540,7 +538,9 @@ export class Replica {
 		// b64 (#1409) so simulation runs exercise the genesis fast path too — a
 		// 2-arg passthrough here silently meant no `bun test tests/sim/*` run ever
 		// sent a genesis frame.
-		engine.setCrdtCreate((docId, path, b64) => channel.crdtCreate(docId, path, b64));
+		engine.setCrdtCreate((docId, path, b64, onlyNew) =>
+			channel.crdtCreate(docId, path, b64, onlyNew),
+		);
 		engine.setCrdtDelete((docId) => channel.crdtDeleteAcked(docId));
 		engine.setCrdtCatchupSince((cursorSeq, limit) =>
 			channel.crdtCatchupSince(cursorSeq, limit),

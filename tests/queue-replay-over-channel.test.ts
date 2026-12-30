@@ -400,10 +400,24 @@ describe("a save over HTTP of a note the server holds (#955)", () => {
 
 	test("so does one of a note the server is not known to hold", async () => {
 		const h = setup({ body: HUGE, known: false });
+		h.create.mockImplementation(
+			async () => ({ docId: "n1", seeded: false, genesisOutcome: "occupied" }) as never,
+		);
+		h.getNote.mockImplementation(async () => ({ id: "n1", content: HUGE, content_hash: "h1" }));
 		h.pushNote.mockImplementation(async () => conflict("theirs\n", "x"));
 		await h.queue();
 		await h.engine.flushQueue();
+		expect(h.pushNote).toHaveBeenCalled();
 		expect(h.engine.queue.size).toBe(1);
+	});
+
+	test("its first upload may be there: a create asks first, and the op queue keeps it", async () => {
+		const h = setup({ body: HUGE, known: false });
+		await h.queue();
+		await h.engine.flushQueue();
+		expect(h.create.mock.calls[0] as unknown).toEqual(["n1", h.path, undefined, true]);
+		expect(h.pushNote).not.toHaveBeenCalled();
+		expect([...h.pending]).toEqual(["n1"]);
 	});
 
 	test("too large for the server: shown, and not sent again until it changes", async () => {

@@ -453,7 +453,8 @@ describe("a new large note whose first upload was refused", () => {
 					void e.flushQueue();
 					await until(t, () => read(b, last) === big("one"), "B has it");
 					await settle(t);
-					expect(posts.map((p) => [p.path, p.id])).toEqual([[last, id]]);
+					// One upload: the create before it carries the id.
+					expect(posts.map((p) => p.path)).toEqual([last]);
 					expect(t.server.state().notes.get(last)?.id).toBe(id);
 					expect([files(a), files(b)]).toEqual([
 						[last, "n.md"].sort(),

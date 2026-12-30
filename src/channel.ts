@@ -795,8 +795,18 @@ export class NoteChannel {
 	 *  — because the caller has to act differently on each. `seeded` is kept as
 	 *  the lossy legacy view (`stored` only) and must not be the sole input to a
 	 *  decision about whether to transmit a body (#476). No outcome ever means
-	 *  "retry the create". */
-	async crdtCreate(docId: string, path: string, b64?: string): Promise<CrdtCreateResult> {
+	 *  "retry the create".
+	 *
+	 *  `onlyNew`: this create makes a note, it is not a rename. Sent again after
+	 *  a lost reply, it then neither revives the note when another device deleted
+	 *  it meanwhile (`recently_deleted`, however long ago) nor moves it back when
+	 *  one renamed it. Servers from before the flag ignore it. */
+	async crdtCreate(
+		docId: string,
+		path: string,
+		b64?: string,
+		onlyNew?: boolean,
+	): Promise<CrdtCreateResult> {
 		// This literal is a THIRD legitimate wire-send the source-compliance
 		// privacy guard (tests/source-compliance.test.ts) allowlists by exact
 		// statement, beside `wireStatement`/`indexWireStatement`. It is written
@@ -808,6 +818,7 @@ export class NoteChannel {
 			doc_id: docId,
 			path,
 			...(b64 === undefined ? {} : { b64 }),
+			...(onlyNew ? { new: true } : {}),
 			...this.fileTimes(docId, path),
 		})) as CrdtCreateReply;
 		// Engram#2523 S4: the frame is main's. #2533 places by path and reads no
