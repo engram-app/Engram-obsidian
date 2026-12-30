@@ -410,6 +410,13 @@ export function isHttpStatus(e: unknown, status: number): boolean {
 	return statusOf(e) === status;
 }
 
+/** Did the server, or a proxy before it, refuse an upload, so that nothing of it
+ *  is stored? A 5xx or no answer leaves that open, and a 409 is about a note
+ *  that is there. */
+export function isUploadRefusal(status: number | undefined): boolean {
+	return status !== undefined && status >= 400 && status < 500 && status !== 409;
+}
+
 /** No credential to send: the vault is unlinked or its refresh token was
  *  cleared. Its own class so the UI can tell "sign in again" apart from a
  *  generic failure without matching on the English message. */

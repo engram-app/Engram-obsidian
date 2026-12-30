@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	errMsg,
 	isAlreadyGone,
+	isUploadRefusal,
 	isVaultNotFound,
 	RETRY_AFTER_MAX_MS,
 	retryAfterMs,
@@ -327,4 +328,10 @@ describe("isAlreadyGone", () => {
 		expect(isVaultNotFound(e404("not_found"))).toBe(false);
 		expect(isVaultNotFound({ ...e, status: 400 })).toBe(false);
 	});
+});
+
+test("isUploadRefusal: a 4xx stores nothing; a 5xx, no answer and a 409 leave it open", () => {
+	for (const status of [400, 402, 403, 413, 422, 429]) expect(isUploadRefusal(status)).toBe(true);
+	for (const status of [undefined, 200, 409, 500, 502, 504])
+		expect(isUploadRefusal(status)).toBe(false);
 });

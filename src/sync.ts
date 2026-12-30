@@ -70,6 +70,7 @@ import {
 	errorBody,
 	isAlreadyGone,
 	isHttpStatus,
+	isUploadRefusal,
 	isVaultNotFound,
 	rateLimitOf,
 	statusOf,
@@ -254,6 +255,10 @@ import {
  *  Bandit's 8 MB WebSocket fragmented-message limit even after encoding. Large
  *  notes still sync via the legacy push path (server-gated at 10 MB / 413). */
 export const MAX_CRDT_NOTE_BYTES = 4 * 1024 * 1024;
+
+/** The server's own limit for a note (`Notes.max_note_bytes`): it answers a
+ *  larger one with 413. A proxy before it can have a lower one. */
+export const MAX_SERVER_NOTE_BYTES = 10 * 1024 * 1024;
 
 /** Sentinel `crdtHead` recorded locally the moment `crdt_create` succeeds, so
  *  the `hasServerNote` oracle flips to true immediately (the server row exists)
@@ -2526,6 +2531,12 @@ export class SyncEngine {
 		// (#538). Durable across reconnects, unlike `confirmedNoteIds`. Also
 		// what publishes the note's held index claim (claim-after-ack).
 		this.noteIdMap?.confirmUpload(noteId);
+		this.forgetCreates(noteId);
+	}
+
+	/** What was sent to make a note matters until the server acks its id, or the
+	 *  id is given up: the texts are whole notes. */
+	private forgetCreates(noteId: string): void {
 		this.createPaths.delete(noteId);
 		this.createTexts.delete(noteId);
 	}
@@ -3163,7 +3174,7 @@ export class SyncEngine {
 			if (switched()) return;
 			if (
 				this.movesBeforeText(normalized, localId, text) ||
-				this.uploadMayBeThere(localId, text)
+				(this.isUploadOpen(localId) && exceedsCrdtNoteLimit(text, MAX_CRDT_NOTE_BYTES))
 			) {
 				await this.adoptMoveAck(localId, serverId, path, genesisOutcome, sentPath);
 				if (switched()) return;
@@ -3213,6 +3224,7 @@ export class SyncEngine {
 					);
 				}
 			}
+			this.forgetCreates(localId);
 			// Retire the orphaned mint doc + its enrollment (mirrors the live adopt).
 			try {
 				await this.crdt?.removeDoc(localId);
@@ -10341,7 +10353,10 @@ export class SyncEngine {
 		// it to tear down the right CRDT doc, keyed by id not path).
 		const crdtNoteId = !isBinary ? (this.noteIdMap?.get(path) ?? null) : null;
 		// A deleted note must not leave its convergence-hold timer to fire later.
-		if (crdtNoteId !== null) this.cancelHeldPush(crdtNoteId);
+		if (crdtNoteId !== null) {
+			this.cancelHeldPush(crdtNoteId);
+			this.forgetCreates(crdtNoteId);
+		}
 		// The tombstone's seq fence for a LOCAL delete: the newest seq this device
 		// held for the note. Read before the sync-state row is dropped below.
 		const deleteSeq = this.syncState.get(normalizePath(path))?.seq;
@@ -11879,6 +11894,7 @@ export class SyncEngine {
 
 	private async handleRenameNow(file: TAbstractFile, oldPath: string): Promise<void> {
 		this.clearNameTaken(oldPath);
+		this.moveUploadRefusal(oldPath, file.path);
 		// Relay echo rule (Relay SharedFolder.ts notifyVaultRename): a child whose
 		// bookkeeping a folder op already moved to its new path has nothing left
 		// to send. A state check, not a marker: it reads the truth, so it needs
@@ -12993,6 +13009,7 @@ export class SyncEngine {
 		let success = false;
 		/** The note a save over HTTP is for: its retry follows it, not the path. */
 		let savingId: string | undefined;
+		let firstUpload: string | undefined;
 		// Set in the note branch below so recordParseStatus can run AFTER the
 		// shared issues.clear(file.path) — resp (and thus parse_status) is only
 		// in scope inside that branch, but the clear is shared with attachments.
@@ -13234,7 +13251,7 @@ export class SyncEngine {
 					!mintedNow &&
 					this.isCrdtEligible(file) &&
 					(this.movesBeforeText(this.rowPathOf(file, noteId), noteId, content) ||
-						this.uploadMayBeThere(noteId, content))
+						this.uploadMayBeThere(noteId, pushedPath, content))
 				) {
 					if (!(await this.moveBeforeText(file, noteId, pushedPath, switched, report)))
 						return false;
@@ -13451,6 +13468,7 @@ export class SyncEngine {
 						this.replaceRun?.ownNote(serverId);
 						this.notesCapGate?.createAcked();
 						if (switched()) return false;
+						if (serverId && serverId !== noteId) this.forgetCreates(noteId);
 						let effectiveId = noteId;
 						try {
 							// On ADOPT (serverId !== noteId) the path is already owned by a
@@ -13702,6 +13720,7 @@ export class SyncEngine {
 					this.createOnlyMakes(newId, pushedPath);
 					this.recordCreateText(newId, content);
 				}
+				firstUpload = newId;
 				const resp = saved
 					? saved.resp
 					: ctime === undefined && !newId
@@ -13785,6 +13804,7 @@ export class SyncEngine {
 				}
 				// It took our id, so nothing else tells that this is no mint any more.
 				if (newId && resp.note.id === newId) this.confirmNoteId(newId);
+				else if (noteId && resp.note.id !== noteId) this.forgetCreates(noteId);
 				if (file.path === pushedPath) {
 					pushedNoteParse = {
 						path: resp.note.path ?? pushedPath,
@@ -13840,6 +13860,7 @@ export class SyncEngine {
 			if (e instanceof LimitExceededError && planLimitOf(e.reason)) {
 				this.tripPlanLimit(e.reason, parentFolder(pushedPath));
 			}
+			this.firstUploadFailed(firstUpload, e);
 			const msg = errMsg(e, file.path);
 			const classified = categorizeError(e);
 			// Attachments only: a note's queue entry carries crdt/noteId fields
@@ -14119,20 +14140,38 @@ export class SyncEngine {
 		);
 	}
 
-	/** Can an earlier upload of this large new note have reached the server, its
-	 *  answer lost? After a restart nothing says one was sent, so then too.
-	 *  It must not simply go out again: by its id, `POST /notes` revives a note
-	 *  deleted meanwhile, and without the id it makes a second one. So a create
-	 *  goes first here too (`moveBeforeText`), and the text is a save of that. */
-	private uploadMayBeThere(noteId: string, text: string): boolean {
+	/** Can an earlier upload of this new note have reached the server, its answer
+	 *  lost? After a restart nothing says one was sent, so then too. */
+	private isUploadOpen(noteId: string): boolean {
 		return (
 			!!this.crdt &&
 			!!this.crdtCreate &&
-			exceedsCrdtNoteLimit(text, MAX_CRDT_NOTE_BYTES) &&
 			!this.hasServerNote(noteId) &&
 			!this.serverAcked(noteId) &&
 			(this.createPaths.has(noteId) || !this.isUnackedMint(noteId))
 		);
+	}
+
+	/** Then a large note must not simply go out again: by its id, `POST /notes`
+	 *  revives a note deleted meanwhile, and without the id it makes a second one.
+	 *  So a create goes first here too (`moveBeforeText`), and the text is a save
+	 *  of that. Not when that save is sure to be refused, or the only upload was:
+	 *  the create would leave an empty note on every device. */
+	private uploadMayBeThere(noteId: string, path: string, text: string): boolean {
+		if (!this.isUploadOpen(noteId)) return false;
+		// From an earlier session: the Sync Center still knows of a refusal.
+		if (!this.createPaths.has(noteId) && isUploadRefusal(this.issues.get(path)?.status))
+			return false;
+		return (
+			exceedsCrdtNoteLimit(text, MAX_CRDT_NOTE_BYTES) &&
+			!exceedsCrdtNoteLimit(text, MAX_SERVER_NOTE_BYTES)
+		);
+	}
+
+	/** A note's first upload failed. Refused, it is not on the server, and the
+	 *  next one is a first upload again. */
+	private firstUploadFailed(noteId: string | undefined, e: unknown): void {
+		if (noteId && isUploadRefusal(statusOf(e))) this.forgetCreates(noteId);
 	}
 
 	private isFirstUpload(noteId: string): boolean {
@@ -14163,6 +14202,7 @@ export class SyncEngine {
 			// Known to be empty there, so the file's text is an edit of that.
 			if (outcome === "absent") this.patchSyncedRow(at, { hash: fnv1a("") });
 		}
+		if (serverId !== noteId) this.forgetCreates(noteId);
 		await this.adoptCreateAck(serverId, path, null, { toldPath });
 		// An upload whose answer was lost: what the file has now is an edit of it.
 		if (sent !== null && serverId === noteId && outcome === "occupied") {
@@ -14338,6 +14378,15 @@ export class SyncEngine {
 	/** The file left `path` (renamed or deleted): its name-taken park is moot. */
 	private clearNameTaken(path: string): void {
 		if (this.issues.get(path)?.category === "name_taken") this.issues.clear(path);
+	}
+
+	/** The refusal of a note's text goes with its file. Not the park: the server
+	 *  may have the note, and must hear the new name. */
+	private moveUploadRefusal(from: string, to: string): void {
+		const issue = this.issues.get(from);
+		if (issue?.kind !== "note" || !isUploadRefusal(issue.status)) return;
+		this.issues.clear(from);
+		this.issues.record({ ...issue, path: to, parkedAt: undefined });
 	}
 
 	/** The CRDT op queue dropped a terminally refused op (main.ts `onTerminal`).
@@ -24064,6 +24113,7 @@ export class SyncEngine {
 			}
 
 			let claimed: string | null = null;
+			let firstUpload: string | undefined;
 			try {
 				if (entry.action === "delete") {
 					// FENCE (#416 review finding 0): the drain is a delete-push path
@@ -24340,7 +24390,7 @@ export class SyncEngine {
 							this.serverAcked(noteId) ||
 							(noteId !== null &&
 								(this.movesBeforeText(noteFile.path, noteId, content) ||
-									this.uploadMayBeThere(noteId, content))))
+									this.uploadMayBeThere(noteId, noteFile.path, content))))
 					) {
 						const sent = await this.replayOverChannel(
 							entry,
@@ -24378,6 +24428,7 @@ export class SyncEngine {
 						replayId = this.noteIdMap.mint(replayNp);
 					}
 					if (replayId) {
+						if (this.isFirstUpload(replayId)) firstUpload = replayId;
 						this.createOnlyMakes(replayId, replayNp);
 						this.recordCreateText(replayId, content);
 					}
@@ -24470,6 +24521,7 @@ export class SyncEngine {
 							this.noteIdMap?.set(np, resp.note.id);
 							this.refireEnrollmentOnFirstConfirm(resp.note.id, entry.path, content);
 							this.confirmNoteId(resp.note.id);
+							if (replayId && resp.note.id !== replayId) this.forgetCreates(replayId);
 						}
 					}
 				}
@@ -24484,6 +24536,7 @@ export class SyncEngine {
 				// on to the next entry, unless the failure took us OFFLINE: then
 				// every remaining push would fail the same way.
 				if (isHttpStatus(e, 409) && this.holdAfterStaleRelease(entry)) continue;
+				this.firstUploadFailed(firstUpload, e);
 				await this.handleFlushFailure(entry, e);
 				if (this.offline) break;
 			} finally {
