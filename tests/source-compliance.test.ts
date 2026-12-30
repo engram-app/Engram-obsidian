@@ -435,7 +435,7 @@ describe("privacy — no content retention for export", () => {
 		// closing `;` — matched here as one literal block, same "exact text,
 		// not a loosened anchor" principle as the other two.
 		const crdtCreateWireStatement =
-			/^asynccrdtCreate\(docId:string,path:string,b64\?:string\):Promise<CrdtCreateResult>\{constres=\(awaitthis\.sendRequest\("",\{doc_id:docId,path,\.\.\.\(b64===undefined\?\{\}:\{b64\}\),\.\.\.this\.fileTimes\(docId,path\),\}\)\)asCrdtCreateReply;$/;
+			/^asynccrdtCreate\(docId:string,path:string,b64\?:string,onlyNew\?:boolean,\):Promise<CrdtCreateResult>\{constres=\(awaitthis\.sendRequest\("",\{doc_id:docId,path,\.\.\.\(b64===undefined\?\{\}:\{b64\}\),\.\.\.\(onlyNew\?\{new:true\}:\{\}\),\.\.\.this\.fileTimes\(docId,path\),\}\)\)asCrdtCreateReply;$/;
 
 		// The FOURTH legitimate wire send (#1493): `NoteChannel.crdtDocUpdate`'s
 		// room-free delivery of a queued edit. Like `crdtCreate` it is a plain

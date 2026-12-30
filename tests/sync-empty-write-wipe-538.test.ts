@@ -338,7 +338,12 @@ describe("#539 follow-up: an unacked mint on a server-known path never overwrite
 		engine.setCrdtPorts({ manager: {} as any, enqueue });
 
 		expect(engine.repairOrphanedClaim(mint)).toBe(true);
-		expect(enqueue).toHaveBeenCalledWith({ kind: "create", docId: mint, path: "n.md" });
+		expect(enqueue).toHaveBeenCalledWith({
+			kind: "create",
+			docId: mint,
+			path: "n.md",
+			onlyNew: true,
+		});
 	});
 
 	function adoptEngine(

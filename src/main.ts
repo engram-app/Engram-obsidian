@@ -1041,7 +1041,7 @@ export default class EngramSyncPlugin extends Plugin {
 					id: crypto.randomUUID(),
 					kind: op.kind,
 					docId: op.docId,
-					payload: { path: op.path, baseSv: op.baseSv },
+					payload: { path: op.path, baseSv: op.baseSv, onlyNew: op.onlyNew },
 					enqueuedAt: Date.now(),
 					attempts: 0,
 					// A docId only means anything inside its vault; stamp the op so a
@@ -3349,7 +3349,7 @@ export default class EngramSyncPlugin extends Plugin {
 				// only consulted once the engine's own crdt manager is set (vaultId
 				// bound), so this is a no-op on a legacy/non-CRDT connection.
 				this.syncEngine.setCrdtPorts({
-					create: (id, path, b64) => channel.crdtCreate(id, path, b64),
+					create: (...args) => channel.crdtCreate(...args),
 					// Direct AWAITED delete for handleRename's ordered tombstone->
 					// resurrect relocation (the durable-queue delete is still wired
 					// below for the non-rename / offline paths). Delete (and durable

@@ -409,14 +409,16 @@ export type CrdtOpChannel = {
 		docId: string,
 		path: string,
 		b64?: string,
+		onlyNew?: boolean,
 	): Promise<{ docId: string; seeded: boolean; genesisOutcome: GenesisOutcome }>;
 	crdtDeleteAcked(docId: string, baseSv?: string): Promise<{ doc_id: string }>;
 };
 
 /** What a queued note op carries besides its docId. `baseSv` (deletes only):
  *  base64 Yjs state vector of the note as this device last saw it, so the
- *  server can refuse a delete that would lose an edit made elsewhere since. */
-export type CrdtOpPayload = { path?: string; baseSv?: string };
+ *  server can refuse a delete that would lose an edit made elsewhere since.
+ *  `onlyNew` (creates only): see `NoteChannel.crdtCreate`. */
+export type CrdtOpPayload = { path?: string; baseSv?: string; onlyNew?: boolean };
 
 /** A create/delete handed to the durable queue (`SyncEngine.crdtEnqueue`). */
 export type CrdtEnqueueOp = {
@@ -424,6 +426,7 @@ export type CrdtEnqueueOp = {
 	docId: string;
 	path: string;
 	baseSv?: string;
+	onlyNew?: boolean;
 };
 
 /** The bytes a genesis frame was built from, kept alongside the wire frame so
@@ -552,9 +555,11 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 						docId: serverId,
 						seeded,
 						genesisOutcome,
-					} = genesis
-						? await ch.crdtCreate(op.docId, path, genesis.b64)
-						: await ch.crdtCreate(op.docId, path);
+					} = payload?.onlyNew
+						? await ch.crdtCreate(op.docId, path, genesis?.b64, true)
+						: genesis
+							? await ch.crdtCreate(op.docId, path, genesis.b64)
+							: await ch.crdtCreate(op.docId, path);
 					// The server is taking creates again: reopen bulk resends.
 					hooks.capGate?.createAcked();
 					if (vaultSwitched()) {
