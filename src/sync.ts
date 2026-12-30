@@ -3546,6 +3546,7 @@ export class SyncEngine {
 	 *  data: thousands at once, and the server's text wins there as before. */
 	private isUnsyncedNewFile(path: string): boolean {
 		const normalized = normalizePath(path);
+		if (this.stuckMoves.get(normalized)?.twin) return false;
 		const row = this.syncState.get(normalized);
 		// `hash: 0` is a head-only placeholder: no text was ever recorded.
 		if ((row?.hash ?? 0) !== 0) return false;
@@ -4368,12 +4369,15 @@ export class SyncEngine {
 		// An older file no sync has recorded: save its text before it goes, and
 		// replace only the text that was saved.
 		const old = still ?? onDisk;
-		if (
+		const unrecorded =
 			old !== null &&
-			!resolved?.handled &&
-			!(file instanceof TFile && this.syncState.get(this.rowPathOf(file, loadId))?.hash) &&
-			this.isUnrecordedText(normalized, old, content, loadedId !== undefined)
-		) {
+			(this.isWaitingForOther(normalized, loadId)
+				? this.reallyDiffers(normalized, old, content)
+				: !(
+						file instanceof TFile &&
+						this.syncState.get(this.rowPathOf(file, loadId))?.hash
+					) && this.isUnrecordedText(normalized, old, content, loadedId !== undefined));
+		if (old !== null && !resolved?.handled && unrecorded) {
 			if (!(await this.saveReplaced(normalized, old))) {
 				if (loadId && file instanceof TFile) this.waitForSave(file, loadId);
 				return null;
@@ -4490,6 +4494,10 @@ export class SyncEngine {
 		disk: string,
 		changed: boolean,
 	): Promise<"write" | "again" | "leave"> {
+		// A file waiting at this path for another note's taken name: its text is
+		// that note's, never an edit of this one. `tryCrdtWrite` saves it in
+		// replaced notes before writing, then `waiterLostFile` drops the record.
+		if (this.isWaitingForOther(normalized, noteId)) return "write";
 		// Another note's file: its text is no edit of this one, and stays (#908).
 		if (noteId && this.isOthersFile(file, noteId)) {
 			this.settleFilesSoon();
@@ -4838,8 +4846,13 @@ export class SyncEngine {
 		const file = this.app.vault.getFileByPath?.(path);
 		if (file && noteId && this.isOthersFile(file, noteId)) {
 			const owner = this.followingFiles.ownerOf(file) as string;
-			if (!this.followingFiles.noteOf(file)) this.followingFiles.set(owner, file);
+			const added = !this.followingFiles.noteOf(file);
+			if (added) this.followingFiles.set(owner, file);
 			if (await this.makeWay(path, noteId)) return;
+			if (added && this.isWaitingForOther(path, noteId)) {
+				this.followingFiles.delete(owner);
+				return;
+			}
 		}
 		const owner = file && this.noteOnItsWay(file);
 		const to = owner && owner !== noteId && this.noteIdMap?.pathForId(owner);
@@ -6552,8 +6565,17 @@ export class SyncEngine {
 		// that doesn't, and a missing method must read as "not synced" rather than
 		// throw.
 		if (typeof this.crdt.isSynced !== "function" || !this.crdt.isSynced(noteId)) return;
-		if (this.app.vault.getAbstractFileByPath(normalizePath(path))) return;
+		await this.makeFromDoc(path, noteId);
+	}
+
+	/** Make the note's missing file from its doc, which holds the server's state. Not
+	 *  when the note was deleted or moved, or the vault switched, during the read. */
+	private async makeFromDoc(path: string, noteId: string): Promise<void> {
+		if (!this.crdt || this.app.vault.getAbstractFileByPath(normalizePath(path))) return;
+		const switched = this.vaultFence();
+		const gone = this.goneSinceNow(noteId);
 		const text = await this.crdt.projectedText(noteId);
+		if (switched() || gone()) return;
 		const canonical = this.noteIdMap?.pathForId(noteId) ?? null;
 		if (canonical !== null && normalizePath(canonical) !== normalizePath(path)) {
 			rlog().info(
@@ -11131,6 +11153,12 @@ export class SyncEngine {
 		this.persistGateJournalSoon();
 	}
 
+	/** Is the file at `path` waiting for another note's taken name (`stuckMoves`)? */
+	private isWaitingForOther(path: string, noteId: string | null | undefined): boolean {
+		const rec = this.stuckMoves.get(normalizePath(path));
+		return rec?.twin === true && !!noteId && rec.id !== noteId;
+	}
+
 	/** The file at `path` holds the note `id` now (null: an attachment), so the one
 	 *  that waited in it has no file here. Its `name_taken` issue stays, and
 	 *  `recheckNameTaken` makes its file once the name is free. */
@@ -11139,7 +11167,19 @@ export class SyncEngine {
 		const rec = this.stuckMoves.get(from);
 		if (!rec?.twin || (id !== null && rec.id === id)) return;
 		this.stuckMoves.delete(from);
-		if (rec.id) this.followingFiles.delete(rec.id);
+		if (rec.id) {
+			this.followingFiles.delete(rec.id);
+			if (this.fileForNote.get(rec.id) === from) this.fileForNote.delete(rec.id);
+			const dest = this.noteIdMap?.pathForId(rec.id);
+			if (dest) {
+				const at = normalizePath(dest);
+				const rel = this.relocatedFrom.get(at);
+				if (rel?.from === from) {
+					this.time.clearTimeout(rel.timer);
+					this.relocatedFrom.delete(at);
+				}
+			}
+		}
 		const file = this.app.vault.getFileByPath(from);
 		if (id !== null && file) this.followingFiles.own(id, file);
 		this.clearStuckIssue(from);
@@ -13550,7 +13590,7 @@ export class SyncEngine {
 		if (!(await this.crdt.applyRemoteUpdate(id, fromB64(state.b64), state.gen))) return;
 		if (switched()) return;
 		this.crdt.markSynced(id);
-		await this.materializeRelocated(path, id);
+		await this.makeFromDoc(path, id);
 	}
 
 	/** Server-side clearing event for `parkNameTaken`: re-send every parked
@@ -17105,7 +17145,16 @@ export class SyncEngine {
 						// undefined means this device has NO prior record of the note
 						// (a genuine first delivery, not a converged/raced one).
 						const priorState = this.syncState.get(np);
-						if (event.content_hash !== undefined) {
+						const existingAtNp = this.app.vault.getFileByPath?.(np) ?? null;
+						const stuckAtNp = this.stuckMoves.get(np);
+						// Another note's waiting or still-moving file sits at `np`:
+						// seeding `serverHash` here would mark this note converged
+						// before its body lands, and the file's presence would skip the
+						// replay that brings it (#944).
+						const othersFile =
+							(stuckAtNp !== undefined && stuckAtNp.id !== noteId) ||
+							(existingAtNp !== null && this.isOthersFile(existingAtNp, noteId));
+						if (event.content_hash !== undefined && !othersFile) {
 							if (priorState?.serverHash === undefined) {
 								this.stampSyncedRow(np, {
 									hash: priorState?.hash ?? fnv1a(""),
@@ -17163,7 +17212,7 @@ export class SyncEngine {
 							// for a file about to appear (idempotent, but a wasted
 							// round-trip on every relocation).
 							await this.materializeRelocated(event.path, noteId);
-							if (!this.app.vault.getAbstractFileByPath(np)) {
+							if (!this.app.vault.getAbstractFileByPath(np) || othersFile) {
 								void this.catchupViaSeqReplay();
 							}
 						}
@@ -17838,8 +17887,12 @@ export class SyncEngine {
 			try {
 				// The note already has its text at the new path, so the old file's
 				// is not flushed there: an edit that never synced is only here
-				// (#840).
-				if (await this.holdsContent(note.path)) {
+				// (#840). A waiting file of another note at `note.path` does not
+				// hold this note's text.
+				if (
+					!this.isWaitingForOther(note.path, id) &&
+					(await this.holdsContent(note.path))
+				) {
 					const gone = await this.putAwayOldCopy(from, oldFile, note, switched, (text) =>
 						this.trashKeeping(oldFile, text, note.path, switched),
 					);
@@ -17895,7 +17948,10 @@ export class SyncEngine {
 						"pull",
 						`Id-keyed move: skipping disk flush for ${noteRef(note.path)} — a non-file already occupies the path`,
 					);
-				} else if (await this.holdsContent(note.path)) {
+				} else if (
+					!this.isWaitingForOther(note.path, id) &&
+					(await this.holdsContent(note.path))
+				) {
 					rlog().info(
 						"pull",
 						`Id-keyed move: skipping stale disk flush for ${noteRef(note.path)} — already holds content (a concurrent flush won the race)`,
@@ -20479,7 +20535,12 @@ export class SyncEngine {
 			const taken = !!mover && this.heldByAnother(cameFrom, mover);
 			const existing = this.app.vault.getFileByPath?.(cameFrom);
 			const own = !!existing && !!mover && this.noteOnItsWay(existing) === mover;
-			if (!existing || this.app.vault.getAbstractFileByPath?.(normalized)) return undefined;
+			if (
+				!existing ||
+				this.app.vault.getAbstractFileByPath?.(normalized) ||
+				(mover && this.isOthersFile(existing, mover))
+			)
+				return undefined;
 			await this.renameFollowingIdentity(cameFrom, normalized);
 			if (gone()) return null; // the move has taken the file away
 			// Re-check rather than assume: a failed move falls through to the
