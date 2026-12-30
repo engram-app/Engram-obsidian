@@ -1347,6 +1347,9 @@ export class SyncEngine {
 	 *  for IndexedDB namespacing; the CRDT doc itself is keyed by the note's bare
 	 *  note_id, matching the backend's note_id lookup. */
 	private crdt: ProviderRegistry | null = null;
+	/** The last one set, kept while the server refuses the topic and `crdt` is null:
+	 *  the note docs and their merge bases are still there (`markBaseOlder`). */
+	private crdtStore: ProviderRegistry | null = null;
 
 	/** Wire (a subset of) the CRDT ports in one call — see CrdtPorts. Only
 	 *  keys present in the patch are assigned, so each lifecycle stage names
@@ -1354,6 +1357,7 @@ export class SyncEngine {
 	setCrdtPorts(ports: CrdtPorts): void {
 		if ("manager" in ports) {
 			this.crdt = ports.manager ?? null;
+			this.crdtStore = this.crdt ?? this.crdtStore;
 			// Optional call: partial test doubles.
 			this.crdt?.setMergeGuard?.({
 				keepDiskEdit: async (noteId) => {
@@ -3479,6 +3483,12 @@ export class SyncEngine {
 		return this.provableBase(normalized, docText);
 	}
 
+	/** The mark of the merge base recorded together with the note's row. */
+	baselineMark(noteId: string): string | undefined {
+		const path = this.rowPathOfId(noteId);
+		return path ? this.syncState.get(normalizePath(path))?.baseMark : undefined;
+	}
+
 	/** A row that records no text (hash 0: the server did not know the note, or only
 	 *  its head came in). Nothing then shows that the merge base is what the file was
 	 *  made from: after a restore of the vault folder it can be newer, and a merge
@@ -5198,9 +5208,25 @@ export class SyncEngine {
 	 *  deliberately dropped with the old row. Callers pass the exact key they
 	 *  track (already-normalized paths stay untouched here). */
 	private stampSyncedRow(path: string, state: FileSyncState): void {
+		const before = this.syncState.get(path)?.hash;
 		this.syncState.set(path, this.withUnconfirmed(path, state));
+		// No row before: the first load, or the rows read back at startup.
+		if (before !== undefined) this.markBaseOlder(path, state.hash, before);
 		this.settleIfConfirmed(path);
 		this.noteRowWrite(path);
+	}
+
+	/** The hash of `path`'s row moved WITHOUT a merge base, so the old base is no
+	 *  ancestor of disk: the registry marks it invalid (Engram#2480: no caller may
+	 *  hand merge3 a stale base). At once, in the doc's own store: the rows are saved
+	 *  later, and an app that closes before that would find a base that seems newer
+	 *  than its row (#959). While the topic is refused too: the text written then is
+	 *  in no doc. Hash 0 means "unknown" (an un-banked push), not a different disk:
+	 *  exempt. */
+	private markBaseOlder(path: string, hash: number, before: number | undefined): void {
+		if (hash === 0 || hash === before) return;
+		const noteId = this.noteOfRow(path);
+		if (noteId) this.crdtStore?.invalidateMergeBase?.(noteId, hash);
 	}
 
 	/** Monotonic count of syncState row writes, and the count at each path's
@@ -5267,20 +5293,18 @@ export class SyncEngine {
 				...(ends ? { unbanked: undefined, oldText: undefined } : {}),
 				// Disk and server are known to agree again.
 				...(row?.sentHashes && patch.hash !== undefined ? { sentHashes: undefined } : {}),
+				// The mark names the base of the old hash (`recordCrdtBaseline` sets it anew).
+				...(row?.baseMark && patch.hash !== undefined && patch.hash !== before
+					? { baseMark: undefined }
+					: {}),
 				...patch,
 			}),
 		);
 		// Every CRDT-path baseline hash change goes through here. (`stampSyncedRow`
 		// also writes hashes, at REST, legacy, load-time import, CAS-seed and
-		// no-note_id backfill sites; none reaches a CRDT note with a base.) One
-		// that moves WITHOUT a base makes the old base no ancestor of disk, so
-		// the registry marks it invalid (Engram#2480: no caller may hand merge3
-		// a stale base). Hash 0 means "unknown" (an un-banked push), not a
-		// different disk: exempt.
-		if (!withBase && patch.hash !== undefined && patch.hash !== 0 && patch.hash !== before) {
-			const noteId = this.noteOfRow(path);
-			if (noteId) this.crdt?.invalidateMergeBase?.(noteId, patch.hash);
-		}
+		// no-note_id backfill sites; one reaches a CRDT note with a base only
+		// while the topic is refused.)
+		if (!withBase && patch.hash !== undefined) this.markBaseOlder(path, patch.hash, before);
 		if (!withBase) this.settleIfConfirmed(path);
 		this.noteRowWrite(path);
 	}
@@ -5349,7 +5373,7 @@ export class SyncEngine {
 			// Never a deliberate clear (`unbanked`): that row must re-send, and
 			// adopting the old hash would echo-skip the re-send.
 			if (at.hash === 0 && !at.unbanked && row.hash !== 0) {
-				this.syncState.set(to, { ...at, hash: row.hash });
+				this.syncState.set(to, { ...at, hash: row.hash, baseMark: row.baseMark });
 				this.noteRowWrite(to);
 			}
 			return;
@@ -5411,6 +5435,10 @@ export class SyncEngine {
 		this.copiedDisk.delete(noteId);
 		if (opts?.mergeBase === "if-doc-holds") this.crdt?.recordEditorSave?.(noteId, content);
 		else this.crdt?.setMergeBase?.(noteId, opts?.mergeBase === false ? null : content);
+		// None when no base was recorded: the topic is refused, the doc is not loaded.
+		const baseMark = this.crdt?.baseMark?.(noteId, content);
+		if (baseMark !== this.syncState.get(normalized)?.baseMark)
+			this.patchSyncedRow(normalized, { baseMark }, true);
 		this.settleIfConfirmed(normalized);
 	}
 

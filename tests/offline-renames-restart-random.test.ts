@@ -656,3 +656,56 @@ test("an edit of a note without a head is sent at once", async () => {
 	expect(server.text("id-a")).toBe(`${T}MINE\n`);
 	await d.stop();
 });
+
+// #959. The doc and its merge base are saved at once, the sync rows and the list of
+// unsent notes a bit later. An app that closes in between comes back with a base newer
+// than its row, as a vault folder restored from a backup does.
+for (const [where, first, second] of [
+	["other lines", "one A\ntwo\nthree\n", "one A\ntwo\nthree B\n"],
+	["the same line", "one A\ntwo\nthree\n", "one A B\ntwo\nthree\n"],
+] as const)
+	test(`renamed offline, closed before the first edit's row is saved, then edited again, ${where}: no copy`, async () => {
+		const T = "one\ntwo\nthree\n";
+		const server = new Server();
+		const disk = new Map([["a.md", T]]);
+		server.put("id-a", "a.md", T);
+		const head = server.hash("id-a");
+		const rows = {
+			"a.md": { hash: fnv1a(T), version: 1, seq: 1, crdtHead: head, serverHash: head },
+		};
+		const kept = { disk, marks: new Map(), rows, queue: [], ops: [], ids: { "a.md": "id-a" } };
+		const prefix = `closed-early-${Math.random()}`;
+		const a = start(server, kept, prefix, () => 1, true);
+		a.ready();
+		await a.join();
+		await a.reg.applyRemoteUpdate(
+			"id-a",
+			Y.encodeStateAsUpdate(server.rows.get("id-a")?.doc as Y.Doc),
+		);
+		await tick(40);
+		a.offline();
+		await a.move("a.md", "b.md");
+		await (a.reg as any).flushAcked();
+		const saved = {
+			rows: structuredClone(a.engine.exportSyncState()),
+			marks: structuredClone(kept.marks),
+		};
+		disk.set("b.md", first);
+		const file = (a.engine as any).app.vault.getFileByPath("b.md");
+		expect(await a.engine.foldColdEdit(file, "id-a", first)).toBe(first);
+		disk.set("b.md", second);
+		const next = { ...(await a.stop()), ...saved };
+		expect(saved.rows["b.md"]?.hash).toBe(fnv1a(T));
+
+		const b = start(server, next, prefix, () => 1, false);
+		b.ready();
+		await b.startup();
+		await tick(60);
+		await b.join();
+		for (let ms = 0; ms < 3_000 && server.text("id-a") !== second; ms += 20) await tick(20);
+		await tick(100);
+		expect([...disk]).toEqual([["b.md", second]]);
+		expect(server.text("id-a")).toBe(second);
+		expect(server.rows.get("id-a")?.path).toBe("b.md");
+		await b.stop();
+	});
