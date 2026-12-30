@@ -3111,9 +3111,12 @@ export class SyncEngine {
 		const normalized = normalizePath(path);
 		const moved = genesis ? null : this.app.vault.getFileByPath(normalized);
 		if (this.crdt && moved && this.isCrdtEligible(moved)) {
+			const switched = this.vaultFence();
 			const text = await this.app.vault.cachedRead(moved);
+			if (switched()) return;
 			if (this.movesBeforeText(normalized, localId, text)) {
 				await this.adoptMoveAck(localId, serverId, path, genesisOutcome, sentPath);
+				if (switched()) return;
 				if (this.syncState.get(normalized)?.hash === fnv1a(text)) return;
 				await this.enqueueChange({
 					path: moved.path,
