@@ -205,6 +205,51 @@ describe("the name went to another note on another device", () => {
 	);
 });
 
+// Guards: large and small alike, a delete wins and the edit survives as a copy.
+// The save names no note id for this reason: the server would revive the note.
+describe("the note was deleted on another device, and this one edits it", () => {
+	for (const [what, seed, edit] of [
+		["a small edit", 9581, "v1 body\nmine\n"],
+		["a large edit", 9582, big("mine")],
+	] as const)
+		test(
+			`${what}: the note stays deleted, the edit is kept as a new note`,
+			() =>
+				run(seed, async ({ t, a, b, e }) => {
+					const id = a.noteIdMap.get("n.md") as string;
+					const server = t.server as any;
+					const deliver = server.deliver;
+					const held: any[] = [];
+					server.deliver = (to: string, frame: any) => {
+						if (to === "A" && frame[3] !== "phx_reply") held.push(frame);
+						else deliver(to, frame);
+					};
+					server.serverDeleteNote(id);
+					await settle(t);
+					await a.editNote("n.md", edit);
+					await settle(t);
+					expect(server.byId.get(id).deleted).toBe(true);
+					server.deliver = deliver;
+					for (const frame of held) deliver("A", frame);
+					await until(t, () => read(a, "n.md") === null, "A took the delete");
+					await until(t, () => files(b).length === 1, "B has the copy");
+					void e.flushQueue();
+					await settle(t);
+					expect(server.byId.get(id).deleted).toBe(true);
+					const [copy] = files(a) as [string];
+					expect(copy).not.toBe("n.md");
+					expect([files(a), files(b)]).toEqual([[copy], [copy]]);
+					expect([...t.server.state().notes.keys()]).toEqual([copy]);
+					expect([short(read(a, copy)), short(read(b, copy))]).toEqual([
+						short(edit),
+						short(edit),
+					]);
+					expect(e.queue.size).toBe(0);
+				}),
+			60_000,
+		);
+});
+
 describe("the note's doc has not seen the save (the server's update was lost)", () => {
 	const lagging = (seed: number, body: (s: Setup) => Promise<void>) =>
 		run(seed, async (s) => {
