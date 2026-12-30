@@ -423,8 +423,22 @@ export async function movingDevice(
 			getFolders: async () => ({ folders: [] }),
 		} as unknown as EngramApi,
 		{ ...DEFAULT_SETTINGS, vaultId: "v1", debounceMs: 5 },
-		mock().mockResolvedValue(undefined),
+		async () => {
+			if (alive && started) saved = data();
+		},
 	);
+	/** What the plugin saves, and what it saved last. */
+	const data = (): Kept["data"] =>
+		structuredClone({
+			syncState: engine.exportSyncState(),
+			queue: (engine as any).queue.persistable(),
+			ops: ops.all(),
+			ids: map.toJSON(),
+			index: engine.exportFolderIndex(),
+			cursor: [engine.getCatchupSeq(), engine.getCatchupId()],
+		}) as any;
+	let started = false;
+	let saved: Kept["data"] | undefined;
 	const refuse = () => {
 		if (!net.up || !alive) throw new Error("not joined");
 	};
@@ -590,6 +604,8 @@ export async function movingDevice(
 		engine.learnFolders(server.manifest().folders);
 	}
 	engine.setReady();
+	started = true;
+	saved = data();
 	reg.setConnected(net.up);
 	await engine.setFolderOpsEnabled(true);
 
@@ -641,18 +657,10 @@ export async function movingDevice(
 			return true;
 		},
 		/** Quit and start again, offline: Obsidian's startup check, then its push.
-		 *  `crash`: what the plugin had saved is older than its documents. */
-		restart: async (crash: boolean, prepareNext = prepare) => {
-			const data = (): Kept["data"] =>
-				structuredClone({
-					syncState: engine.exportSyncState(),
-					queue: (engine as any).queue.persistable(),
-					ops: ops.all(),
-					ids: map.toJSON(),
-					index: engine.exportFolderIndex(),
-					cursor: [engine.getCatchupSeq(), engine.getCatchupId()],
-				}) as any;
-			const early = data();
+		 *  `crash`: what the plugin had saved is older than its documents. `"last save"`:
+		 *  older than its files as well, nothing since then was saved. */
+		restart: async (crash: boolean | "last save", prepareNext = prepare) => {
+			const early = crash === "last save" ? (saved as Kept["data"]) : data();
 			net.up = false;
 			line++;
 			if (crash) alive = false;
@@ -670,7 +678,8 @@ export async function movingDevice(
 		},
 		startupCheck: async () => {
 			for (const [path, text] of [...disk]) {
-				const noteId = engine.startupNoteOf(file(path) as TFile) as string;
+				const noteId = engine.startupNoteOf(file(path) as TFile);
+				if (noteId === null) continue;
 				if (!engine.needsColdReconcile(path, text) || engine.awaitsUpload(path)) continue;
 				if (engine.isLoadUndecided(noteId)) await engine.settleUndecided(noteId);
 				else
