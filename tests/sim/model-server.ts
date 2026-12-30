@@ -459,10 +459,15 @@ export class ModelServer {
 			});
 			return;
 		}
+		// `genesis_txn`: `new` never revives, whoever has the path by now.
+		if (payload.new === true && live?.deleted) {
+			this.reply(clientId, joinRef, ref, topic, "error", { reason: "recently_deleted" });
+			return;
+		}
 		if (live?.deleted && !owner) {
-			// `genesis_txn`: `new` never revives; else a delete wins for 60 s at the
-			// note's own path, and after that (or elsewhere) the id comes back.
-			if (payload.new === true || this.justDeletedAt(live, path)) {
+			// A delete wins for 60 s at the note's own path, and after that (or
+			// elsewhere) the id comes back.
+			if (this.justDeletedAt(live, path)) {
 				this.reply(clientId, joinRef, ref, topic, "error", { reason: "recently_deleted" });
 				return;
 			}
