@@ -867,6 +867,7 @@ export class ProviderRegistry {
 		this.assertAlive(noteId);
 		const doc = new Y.Doc();
 		const persistence = new IndexeddbPersistence(this.storeName(noteId), doc);
+		this.guardStore(noteId, doc, persistence);
 		const kind = this.opts.docKind?.(noteId) ?? "note";
 		const text = doc.getText(CONTENT_KEY);
 		const provider = new NoteProvider(doc, {
@@ -1029,6 +1030,23 @@ export class ProviderRegistry {
 		});
 		this.entries.set(noteId, entry);
 		return entry;
+	}
+
+	/** The store listens to the doc before this registry and the provider do. With
+	 *  its database closed under it (storage cleared, or iOS drops the connection)
+	 *  it throws, and Yjs then tells no one else: the edit was neither sent nor
+	 *  marked as unsent, and the next start took the file's text for synced. */
+	private guardStore(noteId: string, doc: Y.Doc, persistence: IndexeddbPersistence): void {
+		const store = persistence._storeUpdate;
+		doc.off("update", store);
+		persistence._storeUpdate = (update: Uint8Array, origin: unknown) => {
+			try {
+				store(update, origin);
+			} catch (err) {
+				this.opts.onPersistError?.(noteId, err);
+			}
+		};
+		doc.on("update", persistence._storeUpdate);
 	}
 
 	/** Write the doc to disk after a remote merge: one flush at a time, in order,
@@ -1223,16 +1241,14 @@ export class ProviderRegistry {
 	 *  leaving the persisted bytes untouched — the next `entry()` rehydrates
 	 *  the identical state, so this is observationally pure.
 	 *
-	 *  CALLER CONTRACT: only for a note the caller knows is not live-bound
-	 *  (`eligibleForGenesisFrame` checks exactly that before the genesis gate
-	 *  calls this). A bind that lands DURING hydration would be torn down here
-	 *  — the registry exposes no bind signal to check for, and inventing one
-	 *  for a path whose caller already excludes open editors buys nothing. */
+	 *  Someone else asking for it meanwhile (`shared`), such as an editor that
+	 *  opens the note, keeps it: freed under an editor, the edit it had just
+	 *  taken in was in a doc that nothing read any more (#953). */
 	async hasAnyHistoryTransient(noteId: string): Promise<boolean> {
 		const wasResident = this.entries.has(noteId);
 		const e = await this.entry(noteId);
 		const has = docHasAnyHistory(e.doc, e.kind);
-		if (!wasResident) await this.destroy(noteId, false);
+		if (!wasResident && !e.shared) await this.destroy(noteId, false);
 		return has;
 	}
 
