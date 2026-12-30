@@ -466,8 +466,15 @@ export class Replica {
 				// replayed create in the sim never exercises the genesis-frame
 				// fast path, only the inline pushFile one.
 				buildGenesisFrame: (path, noteId) => engine.buildGenesisFrame(path, noteId),
-				onCreated: (localId, serverId, path, seeded, genesis) =>
-					engine.applyCrdtCreateAck(localId, serverId, path, seeded, genesis),
+				onCreated: (localId, serverId, path, seeded, genesis, genesisOutcome) =>
+					engine.applyCrdtCreateAck(
+						localId,
+						serverId,
+						path,
+						seeded,
+						genesis,
+						genesisOutcome,
+					),
 				// Limit/terminal surfacing is UI (toasts) in prod — never reached against
 				// the model server; keep the queue's error taxonomy wired without the UI.
 				onTerminal: () => {},
@@ -525,6 +532,7 @@ export class Replica {
 			} else {
 				manager.clearSynced(); // main.ts:1776
 				manager.setConnected(false); // Provider model: buffer offline, don't send on a dead socket
+				crdtOpQueue.onLeft(); // main.ts: held ops spend no attempts on a dead socket
 			}
 		};
 
@@ -631,6 +639,7 @@ export class Replica {
 			engine.setCrdtManager(null); // main.ts setCrdtRefused
 			manager.clearSynced();
 			manager.setConnected(false); // Provider model: no topic → providers offline
+			crdtOpQueue.onLeft();
 			wiring.enrollment.resetAll();
 		};
 

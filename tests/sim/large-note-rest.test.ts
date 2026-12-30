@@ -1,87 +1,11 @@
 // A note the server holds, grown past MAX_CRDT_NOTE_BYTES (4 MiB): the socket
 // refuses its frames, so its saves go over REST (#955). The note's Y.Doc then
 // lags until the server's own update for that save arrives.
-//
-// `until` waits for real file IO (the 4 MiB bodies), which drain cannot see.
 import { afterAll, describe, expect, test } from "bun:test";
-import * as fs from "node:fs";
-import * as path from "node:path";
+import { big, files, LINE, read, run, type Setup, settle, short, steps, until } from "./large-note";
 import { Replica } from "./replica";
-import { boot, cleanup, type Topology } from "./scenarios";
 
 afterAll(() => Replica.restoreGlobals());
-
-const LINE = `${"x".repeat(1023)}\n`;
-const big = (tag: string) => `${tag}\n${LINE.repeat(4 * 1024 + 8)}end\n`;
-const read = (r: Replica, rel: string) => {
-	const p = path.join(r.vaultDir, rel);
-	return fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
-};
-const files = (r: Replica) =>
-	fs
-		.readdirSync(r.vaultDir)
-		.filter((f) => f.endsWith(".md"))
-		.sort();
-/** Short names for texts of 4 MiB, so a failure can be read. */
-const short = (text: string | null | undefined) =>
-	text == null ? text : `${text.slice(0, 30)}|${text.length}`;
-
-async function until(t: Topology, cond: () => boolean, label: string): Promise<void> {
-	for (let i = 0; i < 300; i++) {
-		await t.scheduler.drain();
-		if (cond()) return;
-		await Bun.sleep(5);
-	}
-	throw new Error(`never reached: ${label}`);
-}
-async function settle(t: Topology): Promise<void> {
-	for (let i = 0; i < 12; i++) {
-		await t.scheduler.drain();
-		await Bun.sleep(5);
-	}
-}
-
-/** A and B hold `n.md` ("v1 body\n") and the server knows it. `posts` are the
- *  POST /notes bodies from here on; `lose` drops the server's own updates to A. */
-async function setup(seed: number) {
-	const t = await boot(seed, ["A", "B"], { strictRestPath: true });
-	const [a, b] = t.replicas;
-	await a.createNote("n.md", "v1 body\n");
-	await t.scheduler.drain();
-	for (const r of t.replicas) {
-		await r.goOffline();
-		await r.goOnline();
-	}
-	await until(t, () => read(b, "n.md") === "v1 body\n", "B has the note");
-	const posts: any[] = [];
-	const server = t.server as any;
-	const http = server.http.bind(server);
-	server.http = (req: any) => {
-		const res = http(req);
-		if (req.method === "POST" && /\/notes$/.test(req.url))
-			posts.push({ ...JSON.parse(req.body), status: res.status ?? 200 });
-		return res;
-	};
-	const link = { lose: false };
-	const deliver = server.deliver.bind(server);
-	server.deliver = (id: string, frame: any) => {
-		if (link.lose && id === "A" && frame[3] === "note_yjs_update") return;
-		deliver(id, frame);
-	};
-	const text = () => [...t.server.state().notes.values()][0]?.content;
-	const everywhere = (want: string) => () =>
-		text() === want && read(a, "n.md") === want && read(b, "n.md") === want;
-	return { t, a, b, e: a.engine as any, posts, link, text, everywhere };
-}
-
-async function run(seed: number, body: (s: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
-	const s = await setup(seed);
-	try {
-		await body(s);
-	} finally {
-		cleanup(s.t);
-	}
-}
 
 describe("a synced note grown past the socket's limit", () => {
 	test(
@@ -281,8 +205,53 @@ describe("the name went to another note on another device", () => {
 	);
 });
 
+// Guards: large and small alike, a delete wins and the edit survives as a copy.
+// The save names no note id for this reason: the server would revive the note.
+describe("the note was deleted on another device, and this one edits it", () => {
+	for (const [what, seed, edit] of [
+		["a small edit", 9581, "v1 body\nmine\n"],
+		["a large edit", 9582, big("mine")],
+	] as const)
+		test(
+			`${what}: the note stays deleted, the edit is kept as a new note`,
+			() =>
+				run(seed, async ({ t, a, b, e }) => {
+					const id = a.noteIdMap.get("n.md") as string;
+					const server = t.server as any;
+					const deliver = server.deliver;
+					const held: any[] = [];
+					server.deliver = (to: string, frame: any) => {
+						if (to === "A" && frame[3] !== "phx_reply") held.push(frame);
+						else deliver(to, frame);
+					};
+					server.serverDeleteNote(id);
+					await settle(t);
+					await a.editNote("n.md", edit);
+					await settle(t);
+					expect(server.byId.get(id).deleted).toBe(true);
+					server.deliver = deliver;
+					for (const frame of held) deliver("A", frame);
+					await until(t, () => read(a, "n.md") === null, "A took the delete");
+					await until(t, () => files(b).length === 1, "B has the copy");
+					void e.flushQueue();
+					await settle(t);
+					expect(server.byId.get(id).deleted).toBe(true);
+					const [copy] = files(a) as [string];
+					expect(copy).not.toBe("n.md");
+					expect([files(a), files(b)]).toEqual([[copy], [copy]]);
+					expect([...t.server.state().notes.keys()]).toEqual([copy]);
+					expect([short(read(a, copy)), short(read(b, copy))]).toEqual([
+						short(edit),
+						short(edit),
+					]);
+					expect(e.queue.size).toBe(0);
+				}),
+			60_000,
+		);
+});
+
 describe("the note's doc has not seen the save (the server's update was lost)", () => {
-	const lagging = (seed: number, body: (s: Awaited<ReturnType<typeof setup>>) => Promise<void>) =>
+	const lagging = (seed: number, body: (s: Setup) => Promise<void>) =>
 		run(seed, async (s) => {
 			s.link.lose = true;
 			await s.a.editNote("n.md", big("one"));
@@ -339,4 +308,159 @@ describe("the note's doc has not seen the save (the server's update was lost)", 
 			}),
 		60_000,
 	);
+});
+
+/** While `act` runs the server answers every upload with 503: they queue. */
+async function refusing(s: Setup, act: () => Promise<void>): Promise<void> {
+	const { e } = s;
+	const push = e.api.pushNote;
+	e.api.pushNote = async () => {
+		throw Object.assign(new Error("unavailable"), { status: 503 });
+	};
+	await act();
+	await steps(s);
+	e.api.pushNote = push;
+	expect(e.queue.size).toBeGreaterThan(0);
+}
+
+// The first upload of a note made past the limit was answered, but the server's
+// own update for it never came: the note has a row and no head (#962).
+describe("a new large note whose first update was lost", () => {
+	type Ctx = Setup & { id: string; server: any };
+	const headless = (seed: number, body: (s: Ctx) => Promise<void>) => () =>
+		run(seed, async (s) => {
+			const { t, a, b, e, link } = s;
+			link.lose = true;
+			await a.createNote("new.md", big("one"));
+			await until(t, () => read(b, "new.md") === big("one"), "B has it");
+			await settle(t);
+			link.lose = false;
+			const id = a.noteIdMap.get("new.md") as string;
+			expect([e.serverHoldsNote(id), e.hasServerNote(id)]).toEqual([true, false]);
+			s.posts.length = 0;
+			await body({ ...s, id, server: t.server as any });
+		});
+	test(
+		"deleted elsewhere before its queued edit is replayed: it stays deleted, the edit is a copy",
+		headless(9591, async (s) => {
+			const { t, a, b, e, id, server, posts } = s;
+			await refusing(s, () => a.editNote("new.md", big("mine")));
+			const deliver = server.deliver;
+			const held: any[] = [];
+			server.deliver = (to: string, frame: any) => {
+				if (to === "A" && frame[3] !== "phx_reply") held.push(frame);
+				else deliver(to, frame);
+			};
+			server.serverDeleteNote(id);
+			// As the periodic poll replays it.
+			void e.flushQueue();
+			await settle(t);
+			expect(posts.length).toBeGreaterThan(0);
+			expect(server.byId.get(id).deleted).toBe(true);
+			server.deliver = deliver;
+			for (const frame of held) deliver("A", frame);
+			await until(t, () => read(a, "new.md") === null, "A took the delete");
+			await until(t, () => files(b).length === 2, "B has the copy");
+			void e.flushQueue();
+			await settle(t);
+			expect(server.byId.get(id).deleted).toBe(true);
+			const copy = files(a).find((f) => f !== "n.md") as string;
+			expect(copy).toContain("conflict");
+			expect([files(a), files(b)]).toEqual([[copy, "n.md"].sort(), [copy, "n.md"].sort()]);
+			expect([short(read(a, copy)), short(read(b, copy))]).toEqual([
+				short(big("mine")),
+				short(big("mine")),
+			]);
+			expect(e.queue.size).toBe(0);
+		}),
+		60_000,
+	);
+
+	// Guard: the queued edit of a note that lives still reaches it.
+	test(
+		"not deleted: its queued edit lands in the same note",
+		headless(9592, async (s) => {
+			const { t, a, b, e, id } = s;
+			await refusing(s, () => a.editNote("new.md", big("mine")));
+			void e.flushQueue();
+			await until(t, () => read(b, "new.md") === big("mine"), "B has the edit");
+			await settle(t);
+			expect(t.server.state().notes.get("new.md")?.id).toBe(id);
+			expect(short(read(a, "new.md"))).toBe(short(big("mine")));
+			expect([files(a), files(b)]).toEqual([
+				["n.md", "new.md"],
+				["n.md", "new.md"],
+			]);
+			expect(e.queue.size).toBe(0);
+		}),
+		60_000,
+	);
+
+	test(
+		"another device's edit it has not seen is not overwritten: its own is a copy",
+		headless(9593, async ({ t, a, b, e, link }) => {
+			const theirs = big("one").replace("end\n", "end\nfrom B\n");
+			link.lose = true;
+			await b.editNote("new.md", theirs);
+			await until(
+				t,
+				() => t.server.state().notes.get("new.md")?.content === theirs,
+				"B's edit is saved",
+			);
+			await settle(t);
+			expect(short(read(a, "new.md"))).toBe(short(big("one")));
+			link.lose = false;
+			await a.editNote("new.md", big("mine"));
+			await settle(t);
+			const copy = files(a).find((f) => f.includes("conflict")) as string;
+			const want = [
+				["n.md", "v1 body\n"],
+				["new.md", theirs],
+				[copy, big("mine")],
+			];
+			const held = (r: Replica) => want.map(([rel]) => [rel, read(r, rel)]);
+			await until(t, () => read(b, copy) !== null, "B has the copy");
+			expect([files(a).length, files(b).length]).toEqual([3, 3]);
+			for (const r of [a, b])
+				expect(held(r).map(([rel, x]) => [rel, short(x)])).toEqual(
+					want.map(([rel, x]) => [rel, short(x)]),
+				);
+			expect(t.server.state().notes.get("new.md")?.content === theirs).toBe(true);
+			expect(e.queue.size).toBe(0);
+		}),
+		60_000,
+	);
+});
+
+// Guards: a note the server does not know is replayed under the id it got here,
+// so it stays one note when it is renamed before its first upload.
+describe("a new large note whose first upload was refused", () => {
+	for (const [what, seed, last] of [
+		["is replayed under its own id", 9594, "new.md"],
+		["and renamed before the replay: one note, its own id", 9595, "moved.md"],
+	] as const)
+		test(
+			what,
+			() =>
+				run(seed, async (s) => {
+					const { t, a, b, e, posts } = s;
+					await refusing(s, async () => {
+						await a.createNote("new.md", big("one"));
+						await settle(t);
+						if (last !== "new.md") await a.renameNote("new.md", last);
+					});
+					const id = a.noteIdMap.get(last) as string;
+					void e.flushQueue();
+					await until(t, () => read(b, last) === big("one"), "B has it");
+					await settle(t);
+					expect(posts.map((p) => [p.path, p.id])).toEqual([[last, id]]);
+					expect(t.server.state().notes.get(last)?.id).toBe(id);
+					expect([files(a), files(b)]).toEqual([
+						[last, "n.md"].sort(),
+						[last, "n.md"].sort(),
+					]);
+					expect(e.queue.size).toBe(0);
+				}),
+			60_000,
+		);
 });

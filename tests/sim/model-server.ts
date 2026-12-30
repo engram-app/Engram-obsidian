@@ -448,6 +448,14 @@ export class ModelServer {
 		// as `handleCrdtCreateBatch` already does for the batch path.
 		let seeded = false;
 		const live = this.byId.get(docId);
+		if (owner && owner !== docId && live && !live.deleted) {
+			// A known live id at another live note's path moves nothing.
+			this.reply(clientId, joinRef, ref, topic, "error", {
+				reason: "id_conflict",
+				doc_id: docId,
+			});
+			return;
+		}
 		if (owner && owner !== docId) {
 			effectiveId = owner;
 		} else if (live && !live.deleted && live.path !== path) {
@@ -710,8 +718,8 @@ export class ModelServer {
 		const docId = payload.doc_id as string;
 		const b64 = payload.b64 as string;
 		const n = this.byId.get(docId);
-		if (!n) {
-			// #955: a crdt_msg for an unknown note_id. Reply an error carrying the
+		if (!n || n.deleted) {
+			// #955: a crdt_msg for an unknown or deleted note_id. Reply an error carrying the
 			// doc_id — channel.ts routes reason==="note_not_found" to onCrdtNoteNotFound.
 			this.reply(clientId, null, ref, _topic, "error", {
 				reason: "note_not_found",
@@ -958,6 +966,14 @@ export class ModelServer {
 			const at = this.noteByPath(path);
 			if (!at && body.base_hash !== undefined) {
 				const known = id ? this.byId.get(id) : undefined;
+				// An id brings its deleted note back, base or not (`upsert_pathless`;
+				// at the same path only once 60 s have passed since the delete).
+				if (known?.deleted) {
+					known.path = path;
+					this.setBody(known, content);
+					this.serverRestoreNote(known.id);
+					return ok({ note: this.noteJson(known), chunks_indexed: 1 });
+				}
 				return conflict({
 					conflict: true,
 					reason: "stale_base",
