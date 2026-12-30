@@ -4682,7 +4682,9 @@ export class SyncEngine {
 	 *  names another one, or none, while a file is on its way: an edit taken in there
 	 *  left the merge base behind, and the next went to a "(conflict)" copy (#961). */
 	private noteOfRow(path: string): string | null {
-		const file = this.app.vault.getFileByPath?.(path);
+		// Nothing on its way: no vault lookup per row write, or per row at a start.
+		const moving = this.followingFiles.size > 0 || SWAP_NAME.test(path);
+		const file = moving ? this.app.vault.getFileByPath?.(path) : null;
 		const id = file && this.noteOfFile(file);
 		if (id && this.rowPathOf(file, id) === normalizePath(path)) return id;
 		return this.noteIdMap?.get(path) ?? null;

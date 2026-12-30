@@ -3,7 +3,6 @@
  *  as Obsidian's does (every disk call takes a while, `create` and `rename`
  *  refuse a taken path, a file object keeps its identity when it moves, each
  *  change fires its event), and a server with rows, folders, a feed and rooms. */
-import { mock } from "bun:test";
 import "fake-indexeddb/auto";
 import * as decoding from "lib0/decoding";
 import { TFile, TFolder } from "obsidian";
