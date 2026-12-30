@@ -208,6 +208,7 @@ export interface NoteChange {
 
 /** `GET /notes/<path>`: the fields the plugin reads. */
 export interface NoteDetail {
+	id?: string;
 	content?: string;
 	content_hash?: string;
 	version?: number;
@@ -551,6 +552,11 @@ export interface FileSyncState {
 	 *  a skipped push. Absent on rows of older versions: confirmed, unless the
 	 *  registry's resend list has the note. */
 	unconfirmed?: true;
+	/** A save of this note went over REST (past the socket's size limit), and its
+	 *  Y.Doc has not been seen to hold that text yet. Until then the doc may be
+	 *  older than the file: nothing is folded into it, and it writes nothing
+	 *  over the file (see SyncEngine.flushBehindSave). */
+	docBehind?: true;
 }
 
 /** A single entry in the sync log ring buffer. */
