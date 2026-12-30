@@ -556,6 +556,19 @@ describe("a large note whose rename the server has not heard (#960)", () => {
 		expect(h.row().relocating).toBe(true);
 	});
 
+	test("the server had purged the note while it is open: not synced, saved after the close", async () => {
+		const h = renamed(HUGE);
+		h.answers("n1", "absent");
+		(h.engine as any).crdt.removeDoc = async () => {};
+		h.getNote.mockResolvedValue({ id: "n1", content: "", content_hash: "asked", version: 1 });
+		(h.engine as any).isLiveBound = () => true;
+		expect(await h.liveSave()).toBe(false);
+		expect(h.row().relocating).toBe(true);
+		(h.engine as any).isLiveBound = () => false;
+		await h.liveSave();
+		expect(h.steps.at(-1)).toBe("save Notes/a.md on asked");
+	});
+
 	test("the server had purged the note: the file keeps its text and it is saved", async () => {
 		const h = renamed(HUGE);
 		h.answers("n1", "absent");

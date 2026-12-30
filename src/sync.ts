@@ -3118,14 +3118,7 @@ export class SyncEngine {
 				await this.adoptMoveAck(localId, serverId, path, genesisOutcome, sentPath);
 				if (switched()) return;
 				if (this.syncState.get(normalized)?.hash === fnv1a(text)) return;
-				await this.enqueueChange({
-					path: moved.path,
-					action: "upsert",
-					kind: "note",
-					mtime: msToSeconds(moved.stat.mtime),
-					timestamp: Date.now(),
-					vaultId: this.settings.vaultId ?? undefined,
-				});
+				await this.enqueueChange({ ...this.uploadEntry(moved), kind: "note" });
 				void this.flushQueue();
 				return;
 			}
@@ -13950,7 +13943,9 @@ export class SyncEngine {
 	): Promise<void> {
 		const at = normalizePath(path);
 		const empty = outcome === "absent" && this.syncState.get(at)?.hash !== fnv1a("");
-		if ((serverId !== noteId || empty) && !this.isLiveBound(at)) {
+		if (serverId !== noteId || empty) {
+			// The open editor still writes to the old note's doc: asked again later.
+			if (this.isLiveBound(at)) return;
 			rlog().warn("crdt", `The server no longer had a renamed note: ${noteRef(path)}`);
 			// Its history is not the new note's: in one doc the text would come twice.
 			await this.teardownCrdtDoc(noteId);
@@ -13958,9 +13953,6 @@ export class SyncEngine {
 			this.dropPath(at);
 			// Known to be empty there, so the file's text is an edit of that.
 			if (outcome === "absent") this.patchSyncedRow(at, { hash: fnv1a("") });
-		} else if (serverId !== noteId) {
-			// The open editor still writes to the old note's doc: asked again later.
-			return;
 		}
 		await this.adoptCreateAck(serverId, path, null, { toldPath });
 	}
@@ -17502,6 +17494,8 @@ export class SyncEngine {
 				let gone = true;
 				// Attachments: binary read as text matches no recorded hash.
 				if (existing && this.isBinaryPath(normalized)) await trash();
+				// We moved the note away ourselves: a file here now is a new one.
+				else if (existing && this.renamedHere(roomId as string, normalized)) gone = false;
 				else if (existing) {
 					const note = { path: to, noteId: roomId as string };
 					gone = await this.putAwayOldCopy(normalized, existing, note, switched, trash);

@@ -36,6 +36,14 @@ export async function settle(t: Topology): Promise<void> {
 	}
 }
 
+/** Offline, a rename that waits keeps a timer alive: `drain` would not end. */
+export async function steps({ t }: Setup): Promise<void> {
+	for (let i = 0; i < 60; i++) {
+		await t.scheduler.step();
+		await Bun.sleep(3);
+	}
+}
+
 /** A and B hold `n.md` ("v1 body\n") and the server knows it. `posts` are the
  *  POST /notes bodies from here on; `lose` drops the server's own updates to A. */
 async function setup(seed: number) {

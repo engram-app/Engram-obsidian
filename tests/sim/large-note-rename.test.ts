@@ -1,7 +1,7 @@
 // A note past MAX_CRDT_NOTE_BYTES (4 MiB) is renamed (#960). Its text cannot ride
 // the create that moves it, so the move goes first and changed text over REST.
 import { afterAll, describe, expect, test } from "bun:test";
-import { big, files, read, run, type Setup, settle, short, until } from "./large-note";
+import { big, files, read, run, type Setup, settle, short, steps, until } from "./large-note";
 import { Replica } from "./replica";
 
 afterAll(() => Replica.restoreGlobals());
@@ -40,13 +40,6 @@ async function offline({ a, e }: Setup): Promise<void> {
 	await a.goOffline();
 	e.goOffline();
 	e.stopHealthCheck();
-}
-/** Offline, a rename that waits keeps a timer alive: `drain` would not end. */
-async function steps({ t }: Setup): Promise<void> {
-	for (let i = 0; i < 60; i++) {
-		await t.scheduler.step();
-		await Bun.sleep(3);
-	}
 }
 async function online({ a, e }: Setup): Promise<void> {
 	e.goOnline();
@@ -305,3 +298,27 @@ describe("the server does not take the rename of a large note at once", () => {
 			LIMIT,
 		);
 });
+
+test(
+	"a new note takes the old name while the save is still out: both keep their name",
+	large(9611, async (s) => {
+		const push = s.e.api.pushNote.bind(s.e.api);
+		let send: (() => void) | null = null;
+		s.e.api.pushNote = async (...args: unknown[]) => {
+			s.e.api.pushNote = push;
+			await new Promise<void>((go) => {
+				send = go;
+			});
+			return push(...args);
+		};
+		await s.a.editNote("n.md", big("two"));
+		await until(s.t, () => send !== null, "the save is on its way");
+		await s.a.renameNote("n.md", "moved.md");
+		await steps(s);
+		await s.a.createNote("n.md", "brand new\n");
+		await steps(s);
+		(send as (() => void) | null)?.();
+		await converged(s, { "moved.md": big("two"), "n.md": "brand new\n" });
+	}),
+	LIMIT,
+);

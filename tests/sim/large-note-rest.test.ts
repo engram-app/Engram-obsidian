@@ -2,7 +2,7 @@
 // refuses its frames, so its saves go over REST (#955). The note's Y.Doc then
 // lags until the server's own update for that save arrives.
 import { afterAll, describe, expect, test } from "bun:test";
-import { big, files, LINE, read, run, type Setup, settle, short, until } from "./large-note";
+import { big, files, LINE, read, run, type Setup, settle, short, steps, until } from "./large-note";
 import { Replica } from "./replica";
 
 afterAll(() => Replica.restoreGlobals());
@@ -311,16 +311,14 @@ describe("the note's doc has not seen the save (the server's update was lost)", 
 });
 
 /** While `act` runs the server answers every upload with 503: they queue. */
-async function refusing({ t, e }: Setup, act: () => Promise<void>): Promise<void> {
+async function refusing(s: Setup, act: () => Promise<void>): Promise<void> {
+	const { e } = s;
 	const push = e.api.pushNote;
 	e.api.pushNote = async () => {
 		throw Object.assign(new Error("unavailable"), { status: 503 });
 	};
 	await act();
-	for (let i = 0; i < 60; i++) {
-		await t.scheduler.step();
-		await Bun.sleep(3);
-	}
+	await steps(s);
 	e.api.pushNote = push;
 	expect(e.queue.size).toBeGreaterThan(0);
 }
