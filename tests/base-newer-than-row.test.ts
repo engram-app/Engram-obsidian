@@ -112,6 +112,36 @@ for (const crash of ["none", "rows saved", "rows not saved"])
 		expect(await d.reg.takeInUnderFlush(d.id, `${BASE}MINE\n`)).toBe("clash");
 	});
 
+test("server text comes while the topic is refused and the row is cleared, then a crash: nothing doubles", async () => {
+	const { d, rows } = await twoBases();
+	d.engine.clearPushedBaselineForId(d.id); // the server dropped a frame: hash 0
+	d.engine.setCrdtManager(null);
+	d.connect(false);
+	d.server.getText("content").insert(3, " THEIRS");
+	await d.engine.handleStreamEvent({
+		event_type: "upsert",
+		kind: "note",
+		path: PATH,
+		id: d.id,
+		content: THEIRS,
+		content_hash: "s9",
+		version: 9,
+		seq: 9,
+	});
+	await tick(40);
+	expect(d.disk.get(PATH)).toBe(THEIRS);
+	await d.restart({ rows: rows.old });
+	d.engine.setCrdtManager(d.reg);
+	await d.save(PATH, `${THEIRS}MINE\n`);
+	await d.startup();
+	await tick(40);
+	d.connect(true);
+	d.reg.enroll(d.id, "test");
+	await tick(150);
+	expect(count(d.text(), "THEIRS")).toBe(1);
+	expect([...d.disk.values()].join("")).toContain("MINE");
+});
+
 const T = "one\ntwo\nthree\nfour\n";
 for (const [what, from, theirs, mine] of [
 	["a line", T.length, "five PEER\n", (t: string) => t.replace("one", "one MINE")],

@@ -5211,7 +5211,7 @@ export class SyncEngine {
 		const before = this.syncState.get(path)?.hash;
 		this.syncState.set(path, this.withUnconfirmed(path, state));
 		// No row before: the first load, or the rows read back at startup.
-		if (before) this.markBaseOlder(path, state.hash, before);
+		if (before !== undefined) this.markBaseOlder(path, state.hash, before);
 		this.settleIfConfirmed(path);
 		this.noteRowWrite(path);
 	}
