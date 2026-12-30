@@ -2114,6 +2114,50 @@ describe("deadline classification", () => {
 		expect(settledAt).not.toBeNull();
 	});
 
+	const LARGE = "x".repeat(5 * 1024 * 1024);
+	/** Answers after `ms`, past the note deadline. */
+	const slow = (ms: number, json: unknown) =>
+		mockRequestUrl.mockImplementation(async () => {
+			await Bun.sleep(ms);
+			return { status: 200, json } as any;
+		});
+	const twoClasses = () => {
+		const a = new EngramApi("http://host", "key");
+		a.requestTimeoutMs = 20;
+		a.attachmentTimeoutMs = 2000;
+		return a;
+	};
+
+	test("a large note's upload gets the transfer deadline", async () => {
+		slow(60, { note: { id: "n" } });
+		const resp = await twoClasses().pushNote("a.md", LARGE, 1);
+		expect("note" in resp && resp.note.id).toBe("n");
+	});
+
+	test("so does a note's download, whatever its name", async () => {
+		slow(60, { id: "n", content: LARGE });
+		expect((await twoClasses().getNote("changes/x.md")).id).toBe("n");
+	});
+
+	test("a small note's upload keeps the short one, so a dead line shows soon", async () => {
+		slow(60, { note: { id: "n" } });
+		await expect(twoClasses().pushNote("a.md", "small", 1)).rejects.toThrow(
+			RequestTimeoutError,
+		);
+	});
+
+	test("the wedge probe leaves a large note's upload alone", async () => {
+		const a = twoClasses();
+		mockRequestUrl.mockImplementation(async (req: any) => {
+			if (!String(req.url).endsWith("/health")) await Bun.sleep(60);
+			return { status: 200, json: { status: "ok", note: { id: "n" } } } as any;
+		});
+		const large = a.pushNote("a.md", LARGE, 1);
+		await Bun.sleep(5);
+		expect(await a.failWedgedRequests(1)).toBe(0);
+		await large;
+	});
+
 	test("metadata GETs keep the short deadline", async () => {
 		mockRequestUrl.mockImplementation(() => new Promise<never>(() => {}));
 		const a = new EngramApi("http://host", "key");

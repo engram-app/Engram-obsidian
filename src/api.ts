@@ -102,6 +102,12 @@ export const MAX_BATCH_FOLDERS = 500;
  *  (the server's `Engram.Batch.batch_request_max/0`). */
 export const ATTACHMENT_HASH_MATCH_MAX = 500;
 
+/** A `POST /notes` body over this many characters gets the transfer deadline. A
+ *  smaller one keeps the short deadline, so a dead line shows soon. */
+const LARGE_NOTE_BODY = 1024 * 1024;
+/** `GET /notes/<path>`, the read of a whole note. */
+const NOTE_READ = /^\/notes\/(?!by-id\/|changes(?:\?|$))/;
+
 export class EngramApi {
 	/** Deadline for note/metadata requests. Instance fields (not consts) so
 	 *  tests can shrink them; attachments get a longer one — a large upload on
@@ -566,8 +572,9 @@ export class EngramApi {
 		if (body !== undefined) {
 			headers["Content-Type"] = raw ? "application/octet-stream" : "application/json";
 		}
-		// Deadline classes. Only actual attachment byte transfers earn 120s:
+		// Deadline classes. Only actual byte transfers earn 120s. Attachments:
 		// upload (POST /attachments) and download (GET /attachments/<path>).
+		// And whole large notes, below.
 		// Everything else is note/metadata traffic on the short deadline —
 		// the REST bulk-page class (batch push, change feeds) died with the
 		// socket-only migration (#304).
@@ -579,19 +586,28 @@ export class EngramApi {
 			// Parts and the direct batch calls: an 8 MiB part, or a complete
 			// that has storage assemble up to 50 files.
 			path.startsWith("/attachment-uploads");
-		const timeoutMs = attachmentTransfer ? this.attachmentTimeoutMs : this.requestTimeoutMs;
+		const payload = raw ? body : body !== undefined ? JSON.stringify(body) : undefined;
+		// A note over the socket's limit is a transfer too. Known by its size on the
+		// way up; on the way down (`getNote`) only the answer would tell.
+		const noteTransfer =
+			(path === "/notes" &&
+				typeof payload === "string" &&
+				payload.length > LARGE_NOTE_BODY) ||
+			(method === "GET" && NOTE_READ.test(path));
+		const transfer = attachmentTransfer || noteTransfer;
+		const timeoutMs = transfer ? this.attachmentTimeoutMs : this.requestTimeoutMs;
 		const pending = requestUrl({
 			url: `${this.baseUrl}${path}`,
 			method,
 			headers,
-			body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined,
+			body: payload,
 			throw: false,
 		}).then(throwIfHttpError);
 		let abandonReject: (e: Error) => void = () => {};
 		const abandoned = new Promise<never>((_, rej) => {
 			abandonReject = rej;
 		});
-		// `shielded`: a slow-but-healthy attachment transfer legitimately hangs
+		// `shielded`: a slow-but-healthy transfer legitimately hangs
 		// past the probe age, so the wedge probe must never abort it — its own
 		// 120s deadline is the only ceiling. (Bulk pages are NOT shielded:
 		// ponytail — a WS flap can abort a slow healthy bulk page, which just
@@ -599,7 +615,7 @@ export class EngramApi {
 		const entry = {
 			startedAt: Date.now(),
 			abandon: abandonReject,
-			shielded: attachmentTransfer,
+			shielded: transfer,
 		};
 		this.inflight.add(entry);
 		try {
