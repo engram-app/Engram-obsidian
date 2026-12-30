@@ -68,6 +68,7 @@ import { SyncEngine } from "../../src/sync";
 import { SyncLog } from "../../src/sync-log";
 import { DEFAULT_SETTINGS, type EngramSyncSettings } from "../../src/types";
 import { requestUrl as baseRequestUrl, normalizePath, TFile, TFolder } from "../__mocks__/obsidian";
+import { cancelRealTimers } from "../helpers/real-timers";
 import type { SimClock } from "./clock";
 import type { ModelServer } from "./model-server";
 import { setRequestUrlHandler, requestUrl as shimRequestUrl } from "./obsidian-shim";
@@ -278,6 +279,7 @@ export class Replica {
 		// restoreGlobals() can undo the leak after the sim tests finish.
 		const g = globalThis as unknown as Record<string, unknown>;
 		if (!capturedGlobals) {
+			cancelRealTimers();
 			capturedGlobals = {
 				setTimeout: globalThis.setTimeout,
 				clearTimeout: globalThis.clearTimeout,

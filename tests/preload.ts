@@ -2,6 +2,9 @@ import { mock } from "bun:test";
 // .wasm imports resolve to bytes, as in the esbuild bundle.
 import "../wasm/bun-plugin";
 import * as obsidianMock from "./__mocks__/obsidian";
+import { trackRealTimers } from "./helpers/real-timers";
+
+trackRealTimers();
 
 // Obsidian plugin code uses window.setInterval/setTimeout/clearInterval/clearTimeout
 // (required by obsidianmd/prefer-window-timers for popout window compat). Bun's test
