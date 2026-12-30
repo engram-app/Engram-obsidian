@@ -178,6 +178,54 @@ for (const slow of [1, 9])
 		expect(d.disk.size).toBe(2);
 	});
 
+/** Closed when one file has the name between two and the other has not moved yet:
+ *  the row at the note's path is then the other note's. The note's merge base was
+ *  checked against that one and looked out of date, so the edit went to a
+ *  "(conflict)" copy (#961). The test above gets here only when the second rename
+ *  is slow. */
+for (const moved of ["dir/a.md", "dir/c.md"])
+	for (const [how, edit] of [
+		["added", (text: string) => `${text}MINE\n`],
+		["changed", (text: string) => text.replace(/the \w+\./, "the MINE.")],
+	] as const)
+		test(`closed when only ${moved} has the name between two: a line ${how} there is sent`, async () => {
+			const { server, d: first, a, c } = await start();
+			const n = moved === a.path ? a : c;
+			const { vault } = first.app;
+			const { rename } = vault;
+			let between = "";
+			vault.rename = async (f: { path: string }, to: string) => {
+				if (between || f.path !== moved) return new Promise(() => undefined);
+				await rename(f, to);
+				between = to;
+			};
+			trade(server, a, c);
+			void first.engine.reconcileNoteIdMapFromManifest();
+			await waitFor(() => between !== "", "a file has the name between two", 5000);
+			expect(between).toContain("(moving ");
+			let text = edit(server.text(n));
+			first.save(between, text, false);
+			const d: any = await first.restart(false);
+			await d.startupCheck();
+			await d.connect(true);
+			await d.catchUp();
+			await waitFor(() => server.text(n) === text, "the edit is sent", 5000).catch(() => {});
+			await settle(d);
+			expect(server.text(n)).toBe(text);
+			// The records are right as well: the next edit is no conflict.
+			d.save(n.path, text.replace("#", "# LATER"));
+			await settle(d);
+			text = text.replace("#", "# LATER");
+			await d.end();
+			expect([a, c].map((x) => server.text(x))).toEqual(
+				[a, c].map((x) => (x === n ? text : x === a ? A : C)),
+			);
+			expect(Object.fromEntries(d.disk)).toEqual({
+				[a.path]: server.text(a),
+				[c.path]: server.text(c),
+			});
+		});
+
 test("renamed again while its file is on the way: one move at a time, the edit stays", async () => {
 	const server = makeServer("twice", { "dir/a.md": A });
 	const d: any = await movingDevice(server, () => 1);

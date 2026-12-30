@@ -1692,6 +1692,7 @@ export class SyncEngine {
 	/** The records of a file we moved from `src` to `dest` go along. Not the row of a
 	 *  note that has the old path by now. */
 	private recordsFollow(src: string, dest: string, origin: RenameOrigin): void {
+		if (src === dest) return;
 		const id = this.noteIdMap?.get(dest);
 		if (id && this.heldByAnother(src, id) && this.syncState.has(dest)) return;
 		this.baseStore?.rename(src, dest);
@@ -3113,6 +3114,20 @@ export class SyncEngine {
 	): Promise<void> {
 		const path = this.createAckPath(sentPath, localId);
 		const normalized = normalizePath(path);
+		const moved = genesis ? null : this.app.vault.getFileByPath(normalized);
+		if (this.crdt && moved && this.isCrdtEligible(moved)) {
+			const switched = this.vaultFence();
+			const text = await this.app.vault.cachedRead(moved);
+			if (switched()) return;
+			if (this.movesBeforeText(normalized, localId, text)) {
+				await this.adoptMoveAck(localId, serverId, path, genesisOutcome, sentPath);
+				if (switched()) return;
+				if (this.syncState.get(normalized)?.hash === fnv1a(text)) return;
+				await this.enqueueChange({ ...this.uploadEntry(moved), kind: "note" });
+				void this.flushQueue();
+				return;
+			}
+		}
 		let effectiveId = localId;
 		// What the manager actually took, from whichever of the two seed routes
 		// below ran (they are mutually exclusive). Handed to adoptCreateAck as the
@@ -3377,6 +3392,8 @@ export class SyncEngine {
 			// under. Deliberately NOT `this.noteIdMap.get(path)`: a rename or map
 			// reconcile between enqueue and replay makes those disagree, and the
 			// gate would then clear a note whose real doc holds lineage.
+			// Its doc may be behind the server's text: the note moves with its own.
+			if (this.movesBeforeText(path, noteId, content)) return undefined;
 			const chosen = await this.genesisUpdateFor(noteId, path, content);
 			if (!chosen) return undefined;
 			return { b64: encodeUpdateFrame(chosen.update), update: chosen.update, content };
@@ -3814,7 +3831,7 @@ export class SyncEngine {
 	 *  mark, or the registry's resend list (all a row of an older version has). */
 	private isUnconfirmed(path: string, noteId: string | null): boolean {
 		// A rename that runs may have moved the row already.
-		const moved = noteId ? this.noteIdMap?.pathForId(noteId) : null;
+		const moved = noteId ? this.rowPathOfId(noteId) : null;
 		return (
 			this.syncState.get(path)?.unconfirmed === true ||
 			(!!moved && this.syncState.get(normalizePath(moved))?.unconfirmed === true) ||
@@ -3830,7 +3847,7 @@ export class SyncEngine {
 			this.settleRow(noteId);
 			return;
 		}
-		const path = this.noteIdMap?.pathForId(noteId);
+		const path = this.rowPathOfId(noteId);
 		const row = path ? this.syncState.get(normalizePath(path)) : undefined;
 		if (row) row.unconfirmed = true;
 	}
@@ -3844,7 +3861,7 @@ export class SyncEngine {
 	 *  counts as never taken in: without its baseline the next pass folds it
 	 *  again, and until then it reads as an unsynced edit everywhere. */
 	settleRow(noteId: string): void {
-		const path = this.noteIdMap?.pathForId(noteId);
+		const path = this.rowPathOfId(noteId);
 		const np = path ? normalizePath(path) : null;
 		const row = np ? this.syncState.get(np) : undefined;
 		if (!np || !row?.unconfirmed || row.hash === 0) return;
@@ -3874,7 +3891,7 @@ export class SyncEngine {
 	/** `row`, about to replace `path`'s row, with the mark if the note has one.
 	 *  No row write clears it (`settleRow` does). */
 	private withUnconfirmed(path: string, row: FileSyncState): FileSyncState {
-		const noteId = this.noteIdMap?.get(path);
+		const noteId = this.noteOfRow(path);
 		const marked =
 			row.unconfirmed === true ||
 			this.syncState.get(path)?.unconfirmed === true ||
@@ -3884,7 +3901,7 @@ export class SyncEngine {
 
 	/** After a row write: a mark the server already answered for can go. */
 	private settleIfConfirmed(path: string): void {
-		const noteId = this.noteIdMap?.get(path);
+		const noteId = this.noteOfRow(path);
 		if (noteId && this.crdt?.confirmed?.(noteId) === true) this.settleRow(noteId);
 	}
 
@@ -4669,7 +4686,12 @@ export class SyncEngine {
 	 *  the name between two got a new id, and the edit went into a doc that no note
 	 *  has (#925). */
 	startupNoteOf(file: TFile): string | null {
-		return this.waitsBesideFor(file) ?? this.noteIdMap?.getOrMint(file.path) ?? null;
+		return (
+			this.waitsBesideFor(file) ??
+			this.noteOfFile(file) ??
+			this.noteIdMap?.getOrMint(file.path) ??
+			null
+		);
 	}
 
 	/** `makeWay` put this file beside for that note. */
@@ -4680,6 +4702,18 @@ export class SyncEngine {
 		const file = SWAP_NAME.test(path) ? this.app.vault.getFileByPath?.(path) : null;
 		const id = file && this.waitsBesideFor(file);
 		return normalizePath((id && this.noteIdMap?.pathForId(id)) || path);
+	}
+
+	/** The note the row at `path` is about, the reverse of `rowPathOfId`. The id map
+	 *  names another one, or none, while a file is on its way: an edit taken in there
+	 *  left the merge base behind, and the next went to a "(conflict)" copy (#961). */
+	private noteOfRow(path: string): string | null {
+		// Nothing on its way: no vault lookup per row write, or per row at a start.
+		const moving = this.followingFiles.size > 0 || SWAP_NAME.test(path);
+		const file = moving ? this.app.vault.getFileByPath?.(path) : null;
+		const id = file && this.noteOfFile(file);
+		if (id && this.rowPathOf(file, id) === normalizePath(path)) return id;
+		return this.noteIdMap?.get(path) ?? null;
 	}
 
 	/** That name is ours and never leaves this device: sent, it became the note's
@@ -5191,7 +5225,7 @@ export class SyncEngine {
 	 *  exempt. */
 	private markBaseOlder(path: string, hash: number, before: number | undefined): void {
 		if (hash === 0 || hash === before) return;
-		const noteId = this.noteIdMap?.get(path);
+		const noteId = this.noteOfRow(path);
 		if (noteId) this.crdtStore?.invalidateMergeBase?.(noteId, hash);
 	}
 
@@ -5396,7 +5430,7 @@ export class SyncEngine {
 		// so the old one is cleared: no base, the two-way path.
 		// `"if-doc-holds"` (an open editor's autosave): a base only when the doc
 		// holds exactly that text, which the registry checks.
-		const noteId = this.noteIdMap?.get(normalized);
+		const noteId = this.noteOfRow(normalized);
 		if (!noteId) return;
 		this.copiedDisk.delete(noteId);
 		if (opts?.mergeBase === "if-doc-holds") this.crdt?.recordEditorSave?.(noteId, content);
@@ -5434,7 +5468,7 @@ export class SyncEngine {
 	 *  does get a row: the next catch-up (made a full one by `proofChecked`,
 	 *  even on an idle vault) gives it a fresh id (`resendUnprovenNotes`). */
 	clearPushedBaselineForId(docId: string): void {
-		const path = this.noteIdMap?.pathForId(docId);
+		const path = this.rowPathOfId(docId);
 		if (!path) return;
 		const np = normalizePath(path);
 		const at = this.syncState.get(np)?.unbanked;
@@ -5449,7 +5483,7 @@ export class SyncEngine {
 	 *  dropped carried no edit. No when anything is open: a change it has not
 	 *  acked, a doc that lost the text, a row that never proved the note. */
 	serverTookText(noteId: string): boolean {
-		const path = this.noteIdMap?.pathForId(noteId);
+		const path = this.rowPathOfId(noteId);
 		const np = path ? normalizePath(path) : null;
 		const hash = np ? this.syncState.get(np)?.hash : undefined;
 		if (!np || !hash || !this.hasServerNoteProof(np)) return false;
@@ -5559,6 +5593,9 @@ export class SyncEngine {
 		let text = content;
 		let base = this.syncState.get(at)?.serverHash;
 		for (const last of [false, true]) {
+			// Renamed since: nothing may be made at the name it left.
+			const row = this.rowPathOfId(noteId);
+			if (row !== null && normalizePath(row) !== at) throw conflict();
 			let held: NoteDetail | null;
 			if (base === undefined && !last) {
 				// Asked, not guessed: without a base the save could delete an edit.
@@ -5624,7 +5661,12 @@ export class SyncEngine {
 		file: TFile,
 	): Promise<NoteResponse | VersionConflictResponse> {
 		const before = this.syncState.get(at)?.docBehind;
-		const refused = () => this.patchSyncedRow(at, { docBehind: before });
+		const refused = () => {
+			// The row goes along with a rename made meanwhile.
+			const row = this.rowPathOfId(noteId);
+			if (row !== null && this.syncState.has(normalizePath(row)))
+				this.patchSyncedRow(normalizePath(row), { docBehind: before });
+		};
 		this.restSaves.set(noteId, text);
 		this.patchSyncedRow(at, { docBehind: true });
 		try {
@@ -7049,6 +7091,7 @@ export class SyncEngine {
 	 *  Called after layout is ready and initial sync completes. */
 	setReady(): void {
 		this.reapplyPendingFolderOps();
+		this.adoptOwners();
 		this.ready = true;
 		devLog().log("lifecycle", "setReady — event handlers enabled");
 		rlog().info("lifecycle", "Engine ready — event handlers enabled");
@@ -7780,7 +7823,78 @@ export class SyncEngine {
 
 	/** Export sync state for persistence across sessions. */
 	exportSyncState(): Record<string, FileSyncState> {
-		return Object.fromEntries(this.syncState);
+		const rows = Object.fromEntries(this.syncState);
+		for (const [path, owner] of this.ownersToSave()) {
+			const row = rows[path];
+			if (!row) continue;
+			rows[path] = { ...row, owner };
+			this.ownerSavedAt.add(path);
+		}
+		return rows;
+	}
+
+	/** Owners read from the saved rows, until the vault is indexed (`adoptOwners`). */
+	private readonly savedOwners = this.track(["vault", "destroy"], new Map<string, string>());
+
+	/** Paths where the saved records can name an owner. */
+	private readonly ownerSavedAt = this.track(["vault", "destroy"], new Set<string>());
+
+	/** Per path, the note whose file is there on its way to another path. Read from
+	 *  `followingFiles` at each save, so no row keeps one that is home, renamed or
+	 *  deleted since. */
+	private ownersToSave(): Map<string, string> {
+		const owners = new Map(this.savedOwners);
+		for (const [id, file] of this.followingFiles) {
+			const path = normalizePath(file.path);
+			const next = this.noteIdMap?.pathForId(id);
+			if (!next || normalizePath(next) === path) continue;
+			if (this.app.vault.getFileByPath?.(path) === file) owners.set(path, id);
+		}
+		return owners;
+	}
+
+	/** `path` gets another file: a saved owner there would name the wrong one after a
+	 *  crash. So the records are saved first. Null when they name none there. */
+	private saveOwnersBefore(path: string): Promise<void> | null {
+		if (!this.ownerSavedAt.has(path)) return null;
+		return this.saveData({}).then(
+			() => {
+				if (!this.ownersToSave().has(path)) this.ownerSavedAt.delete(path);
+			},
+			(e) => rlog().warn("pull", `Records not saved before a move: ${errMsg(e)}`),
+		);
+	}
+
+	/** Whose file is where, after a restart in the middle of a move (#961). By its path
+	 *  a file that has not moved passed for the note that comes there next. Where a
+	 *  crash lost the save after the last rename, the row follows its file first. */
+	private adoptOwners(): void {
+		if (this.savedOwners.size === 0) return;
+		const { vault } = this.app;
+		const beside = new Map<string, TFile>();
+		for (const file of vault.getFiles?.() ?? []) {
+			const id = SWAP_NAME.test(file.path) ? this.waitsBesideFor(file) : null;
+			if (id) beside.set(id, file);
+		}
+		// Those first: the row of one can be where the next one's has to go.
+		const saved = [...this.savedOwners].sort(
+			([, a], [, b]) => Number(beside.has(b)) - Number(beside.has(a)),
+		);
+		this.savedOwners.clear();
+		for (const [path, id] of saved) {
+			const next = this.noteIdMap?.pathForId(id);
+			if (!next || normalizePath(next) === path) continue;
+			const home = normalizePath(next);
+			const arrived = !!vault.getFileByPath?.(home) && !this.ownerSavedAt.has(home);
+			const file = beside.get(id) ?? vault.getFileByPath?.(path);
+			if (!file) {
+				if (vault.getFileByPath?.(home)) this.recordsFollow(path, home, "remote");
+			} else if (beside.has(id) || !arrived) {
+				this.recordsFollow(path, normalizePath(file.path), "remote");
+				this.followingFiles.set(id, file);
+			}
+			// Else it is home already, and the file at `path` came there since.
+		}
 	}
 
 	/** Import sync state from persisted data. */
@@ -7788,8 +7902,11 @@ export class SyncEngine {
 		const { kept, dropped } = withoutNonVaultKeys(data);
 		logDroppedNonVault("sync state", dropped);
 		for (const [path, state] of Object.entries(kept)) {
-			this.stampSyncedRow(path, distrustPersistedHead(withoutUnsent(state)));
+			const { owner, ...row } = state;
+			if (owner) this.savedOwners.set(path, owner);
+			this.stampSyncedRow(path, distrustPersistedHead(withoutUnsent(row)));
 		}
+		for (const path of this.savedOwners.keys()) this.ownerSavedAt.add(path);
 		this.restoreLocalMoves();
 	}
 
@@ -13068,7 +13185,31 @@ export class SyncEngine {
 				// A fresh mint therefore falls through to the genesis crdt_create
 				// branch, which ADOPTS the server's authoritative id for a path it
 				// already owns and re-keys the map — the recovery that already exists.
-				const serverId = !mintedNow && this.hasServerNote(noteId) ? noteId : null;
+				if (
+					this.crdt &&
+					noteId &&
+					!mintedNow &&
+					this.isCrdtEligible(file) &&
+					this.movesBeforeText(this.rowPathOf(file, noteId), noteId, content)
+				) {
+					if (!(await this.moveBeforeText(file, noteId, pushedPath, switched, report)))
+						return false;
+					this.clearNameTaken(pushedPath);
+					noteId = this.noteIdMap?.get(pushedPath) ?? noteId;
+					content = await this.app.vault.cachedRead(file);
+					hash = fnv1a(content);
+					if (switched() || file.path !== pushedPath) return false;
+					if (!force && this.syncState.get(normalizePath(pushedPath))?.hash === hash) {
+						this.issues.clear(pushedPath);
+						return true;
+					}
+				}
+				// A save over REST needs no head: that only says the socket may be used.
+				const held =
+					this.hasServerNote(noteId) ||
+					(exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES) &&
+						this.serverAcked(noteId));
+				const serverId = !mintedNow && held ? noteId : null;
 				// An open editor's doc has the text already, and its frames carry it:
 				// a whole-body save beside them would put it in twice.
 				const inEditor = serverId !== null && this.isLiveBound(normalizePath(file.path));
@@ -13424,77 +13565,13 @@ export class SyncEngine {
 							return true;
 						}
 					} catch (err) {
-						// crdtCreate itself REJECTED — the row was never created. Two cases.
-						//
-						// recently_deleted (delete-wins window, backend #970): the path was
-						// just deleted on another device. Converge by TRASHING our local
-						// copy, exactly what the retired batch path did — retrying past the
-						// window resurrects the note on every device (review finding 1).
+						// crdtCreate itself REJECTED — the row was never created.
 						if (switched()) return false;
-						const createReason = crdtOpFailureReason(err);
-						if (createReason === "recently_deleted") {
-							rlog().info(
-								"push",
-								`recently_deleted — trashing local ${noteRef(pushedPath)} to honor remote delete`,
-							);
-							const fresh = !this.isTracked(normalizePath(file.path));
-							const kept = await this.keepUnconfirmedText(
-								file,
-								noteId,
-								"refused create",
-								fresh,
-							);
-							if (kept === false) return false;
-							if (switched()) return false;
-							await this.trashRemotelyDeleted(file);
-							this.logEntry("push", pushedPath, "skipped", "recently_deleted");
-							return false;
-						}
-						// Another note holds this name. Retrying cannot help and the
-						// server is healthy: park it, tell the user, no backoff, no queue.
-						if (isNameTaken(createReason)) {
-							this.parkNameTaken(file);
-							report?.({ kind: "refused" });
-							return false;
-						}
-						// A plan cap: close the shared gate so no other create it covers is
-						// sent, and do NOT enqueue a retry. Each queued retry used to
-						// rediscover the cap on its own (prod 2026-10-17 retry storm).
-						if (this.tripPlanLimit(createReason, parentFolder(pushedPath))) {
-							// Not under an id from an earlier session: the server may have
-							// deleted that note, and the mark would keep the id
-							// (`resendUnprovenNotes` gives an unmarked note a fresh one).
-							if (this.isUnackedMint(noteId)) this.markQueuedNewFile(pushedPath);
-							report?.({ kind: "refused" });
-							return false;
-						}
-						// Anything else retryable (create_failed, rate-limit, timeout,
-						// transport) is the server's state, not this note's: hold EVERY
-						// create, or the sweep re-sends the whole vault into it (prod
-						// 2026-10-22). Terminal reasons are per-op and do not. A
-						// rate limit that named its wait holds for exactly that.
-						if (
-							reachedServer &&
-							(!createReason || !TERMINAL_REASONS.has(createReason))
-						) {
-							this.notesCapGate?.backoff(
-								noteId,
-								createReason === "rate_limited"
-									? crdtOpRetryAfterMs(err)
-									: undefined,
-							);
-						}
-						// Anything else (rate-limit, transport): enqueue a durable
-						// crdt_create so the genesis is HELD and retried (transient) or
-						// surfaced (terminal) by the CrdtOpQueue. Return FALSE — a queued
-						// create is not a synced note; counting it as pushed let the recap
-						// claim success for notes the queue could still drop (finding 3).
-						rlog().warn(
-							"crdt",
-							`crdt_create failed, enqueued for durable retry: ${noteRef(pushedPath)} | ${String(err)}`,
-						);
-						if (!this.holdsBeside(file))
-							this.crdtEnqueue?.({ kind: "create", docId: noteId, path: pushedPath });
+						await this.createRefused(err, file, noteId, pushedPath, {
+							reachedServer,
+							switched,
+							report,
+						});
 						return false;
 					} finally {
 						await this.endCreate(pushedPath);
@@ -13833,9 +13910,173 @@ export class SyncEngine {
 			// wrongly swallow a genuine remote update to the new path (Engram#944
 			// class). Mirrors the batch path, which marks e.pushedPath.
 			if (success) this.markRecentlyPushed(pushedPath);
+			// Renamed during the save: the move waited for it (`moveBeforeText`).
+			const row = savingId && !switched() ? this.rowPathOfId(savingId) : null;
+			const renamed = row !== null && this.syncState.get(normalizePath(row))?.relocating;
+			const waits = renamed ? this.app.vault.getFileByPath(row) : null;
+			if (waits) this.pushAgainIn(waits, 0);
 			this.emitStatus();
 		}
 		return success;
+	}
+
+	/** The server did not take a `crdt_create` that a push sent: decide what
+	 *  becomes of the file, and what is tried again. */
+	private async createRefused(
+		err: unknown,
+		file: TFile,
+		noteId: string,
+		pushedPath: string,
+		{
+			reachedServer,
+			switched,
+			report,
+		}: {
+			reachedServer: boolean;
+			switched: () => boolean;
+			report?: (r: PushReport) => void;
+		},
+	): Promise<void> {
+		// crdtCreate itself REJECTED — the row was never created.
+		//
+		// recently_deleted (delete-wins window, backend #970): the path was
+		// just deleted on another device. Converge by TRASHING our local
+		// copy, exactly what the retired batch path did — retrying past the
+		// window resurrects the note on every device (review finding 1).
+		const createReason = crdtOpFailureReason(err);
+		if (createReason === "recently_deleted") {
+			rlog().info(
+				"push",
+				`recently_deleted — trashing local ${noteRef(pushedPath)} to honor remote delete`,
+			);
+			const fresh = !this.isTracked(normalizePath(file.path));
+			const kept = await this.keepUnconfirmedText(file, noteId, "refused create", fresh);
+			if (kept === false) return;
+			if (switched()) return;
+			await this.trashRemotelyDeleted(file);
+			this.logEntry("push", pushedPath, "skipped", "recently_deleted");
+			return;
+		}
+		// Another note holds this name. Retrying cannot help and the
+		// server is healthy: park it, tell the user, no backoff, no queue.
+		if (isNameTaken(createReason)) {
+			this.parkNameTaken(file);
+			report?.({ kind: "refused" });
+			return;
+		}
+		// A plan cap: close the shared gate so no other create it covers is
+		// sent, and do NOT enqueue a retry. Each queued retry used to
+		// rediscover the cap on its own (prod 2026-10-17 retry storm).
+		if (this.tripPlanLimit(createReason, parentFolder(pushedPath))) {
+			// Not under an id from an earlier session: the server may have
+			// deleted that note, and the mark would keep the id
+			// (`resendUnprovenNotes` gives an unmarked note a fresh one).
+			if (this.isUnackedMint(noteId)) this.markQueuedNewFile(pushedPath);
+			report?.({ kind: "refused" });
+			return;
+		}
+		// Anything else retryable (create_failed, rate-limit, timeout,
+		// transport) is the server's state, not this note's: hold EVERY
+		// create, or the sweep re-sends the whole vault into it (prod
+		// 2026-10-22). Terminal reasons are per-op and do not. A
+		// rate limit that named its wait holds for exactly that.
+		if (reachedServer && (!createReason || !TERMINAL_REASONS.has(createReason))) {
+			this.notesCapGate?.backoff(
+				noteId,
+				createReason === "rate_limited" ? crdtOpRetryAfterMs(err) : undefined,
+			);
+		}
+		// Anything else (rate-limit, transport): enqueue a durable
+		// crdt_create so the genesis is HELD and retried (transient) or
+		// surfaced (terminal) by the CrdtOpQueue. The push answers FALSE: a queued
+		// create is not a synced note; counting it as pushed let the recap
+		// claim success for notes the queue could still drop (finding 3).
+		rlog().warn(
+			"crdt",
+			`crdt_create failed, enqueued for durable retry: ${noteRef(pushedPath)} | ${String(err)}`,
+		);
+		if (!this.holdsBeside(file))
+			this.crdtEnqueue?.({ kind: "create", docId: noteId, path: pushedPath });
+	}
+
+	/** Has this note a rename the server must hear before its text? The text goes
+	 *  over REST, and that is addressed by path: at a path the server does not know
+	 *  yet, it makes a second note (#960). */
+	private movesBeforeText(path: string, noteId: string, text: string): boolean {
+		return (
+			this.syncState.get(normalizePath(path))?.relocating === true &&
+			this.serverHoldsNote(noteId) &&
+			this.savesOverRest(noteId, text)
+		);
+	}
+
+	/** Send such a rename: a create without a body, which moves the note with the
+	 *  text it has. True once the server has the note at `path`; else the push ends
+	 *  here, and the row stays `relocating` until something sends it again. */
+	private async moveBeforeText(
+		file: TFile,
+		noteId: string,
+		path: string,
+		switched: () => boolean,
+		report?: (r: PushReport) => void,
+	): Promise<boolean> {
+		// A save to the old path is still out. Landing after the move, it would make
+		// a new note there. That push sends this one when it ends.
+		if (this.restSaves.has(noteId)) return false;
+		if (this.capHoldsNote(path) || this.holdsBeside(file)) return false;
+		if (!this.crdtCreate || !(this.crdtLive?.() ?? true) || this.createWaitsForFolderOp(path)) {
+			this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
+			return false;
+		}
+		this.beginCreate(path);
+		try {
+			this.replaceRun?.ownNote(noteId);
+			const reply = await this.crdtCreate(noteId, path);
+			this.notesCapGate?.createAcked();
+			if (switched()) return false;
+			await this.adoptMoveAck(noteId, reply.docId, path, reply.genesisOutcome);
+		} catch (err) {
+			if (!switched())
+				await this.createRefused(err, file, noteId, path, {
+					reachedServer: true,
+					switched,
+					report,
+				});
+			return false;
+		} finally {
+			await this.endCreate(path);
+		}
+		return (
+			!switched() &&
+			file.path === path &&
+			!this.syncState.get(normalizePath(path))?.relocating
+		);
+	}
+
+	/** The server answered such a move. The note it moved keeps its row: the text
+	 *  there is the one last synced. It can also have purged the note meanwhile, and
+	 *  then the path holds a new, empty one, or another note. */
+	private async adoptMoveAck(
+		noteId: string,
+		serverId: string,
+		path: string,
+		outcome: GenesisOutcome | undefined,
+		toldPath = path,
+	): Promise<void> {
+		const at = normalizePath(path);
+		const empty = outcome === "absent" && this.syncState.get(at)?.hash !== fnv1a("");
+		if (serverId !== noteId || empty) {
+			// The open editor still writes to the old note's doc: asked again later.
+			if (this.isLiveBound(at)) return;
+			rlog().warn("crdt", `The server no longer had a renamed note: ${noteRef(path)}`);
+			// Its history is not the new note's: in one doc the text would come twice.
+			await this.teardownCrdtDoc(noteId);
+			if (serverId === noteId) this.crdt?.reviveRefused?.(noteId);
+			this.dropPath(at);
+			// Known to be empty there, so the file's text is an edit of that.
+			if (outcome === "absent") this.patchSyncedRow(at, { hash: fnv1a("") });
+		}
+		await this.adoptCreateAck(serverId, path, null, { toldPath });
 	}
 
 	/** Count a refused or failed file for the batch's one Notice. A plan-limit
@@ -14317,6 +14558,8 @@ export class SyncEngine {
 	): Promise<T | TFile> {
 		const loading = this.realPaths.loading();
 		if (loading) await loading;
+		const saving = this.saveOwnersBefore(normalizePath(to));
+		if (saving) await saving;
 		// One at a time per file. No wait when none runs: that step alone let others in
 		// between the caller's checks and the move.
 		for (let run = this.renaming.get(file); run; run = this.renaming.get(file))
@@ -16593,7 +16836,7 @@ export class SyncEngine {
 	private unconfirmedIds(): string[] {
 		const ids = new Set(this.crdt?.needsResendIds?.() ?? []);
 		for (const [path, row] of this.syncState) {
-			const id = row.unconfirmed ? this.noteIdMap?.get(path) : undefined;
+			const id = row.unconfirmed ? this.noteOfRow(path) : null;
 			if (id) ids.add(id);
 		}
 		return [...ids];
@@ -17375,6 +17618,8 @@ export class SyncEngine {
 				let gone = true;
 				// Attachments: binary read as text matches no recorded hash.
 				if (existing && this.isBinaryPath(normalized)) await trash();
+				// We moved the note away ourselves: a file here now is a new one.
+				else if (existing && this.renamedHere(roomId as string, normalized)) gone = false;
 				else if (existing) {
 					const note = { path: to, noteId: roomId as string };
 					gone = await this.putAwayOldCopy(normalized, existing, note, switched, trash);
@@ -17701,7 +17946,7 @@ export class SyncEngine {
 				// it (onFolderOpLeft).
 				if (this.folderOps.coversTarget(pending.path)) continue;
 				live = true;
-				if (this.crdtHasPendingOp?.(id)) pending.at = now;
+				if (this.moveStillQueued(id, pending.path)) pending.at = now;
 				else if (now - pending.at > SyncEngine.PENDING_MOVE_TTL_MS) {
 					this.pendingLocalMoves.delete(id);
 				}
@@ -17744,11 +17989,16 @@ export class SyncEngine {
 	}
 
 	/** Is the move that set a fence still waiting to leave this device: the
-	 *  note's own queued relocation, or the pending folder op that moved it?
+	 *  note's own queued relocation, the save it waits for (`moveBeforeText`), or
+	 *  the pending folder op that moved it?
 	 *  While it is, the fence's TTL is held at "now"; the op leaving the queue
 	 *  (ack, refusal, give-up) is what starts the backstop. */
 	private moveStillQueued(id: string, path: string): boolean {
-		return this.crdtHasPendingOp?.(id) === true || this.folderOps.coversTarget(path);
+		return (
+			this.crdtHasPendingOp?.(id) === true ||
+			this.restSaves.has(id) ||
+			this.folderOps.coversTarget(path)
+		);
 	}
 
 	/** The rename's push was refused or failed and nothing is queued to retry
@@ -17781,6 +18031,12 @@ export class SyncEngine {
 	 *  after a restart that can take until the next join: then it is at the path
 	 *  the note had here. */
 	private rowPathOfId(id: string): string | null {
+		// Its file is still on the way: the row is where that is.
+		const file = this.followingFiles.get(id);
+		if (file && this.app.vault.getFileByPath?.(normalizePath(file.path)) === file) {
+			const at = this.rowPathOf(file, id);
+			if (this.syncState.has(at)) return at;
+		}
 		const live = this.livePathOf(id);
 		if (live === null || this.syncState.has(normalizePath(live))) return live;
 		const before = this.noteIdMap?.priorPathsForId(id) ?? [];
@@ -17792,6 +18048,13 @@ export class SyncEngine {
 	private serverNamed(id: string): boolean {
 		const path = this.rowPathOfId(id);
 		return path !== null && this.hasServerNoteProof(normalizePath(path));
+	}
+
+	/** `serverNamed`, for the note of this id and not another one at its path. An
+	 *  id without such a row can be of a note that was never uploaded: a mint
+	 *  looks acked after a restart. */
+	private serverAcked(id: string | null): boolean {
+		return id !== null && !this.isUnackedMint(id) && this.serverNamed(id);
 	}
 
 	/** Does the id map give `path` to a note other than `id`? */
@@ -23969,12 +24232,18 @@ export class SyncEngine {
 					// never over HTTP: a whole-body POST of an edit made offline can
 					// overwrite, or double, what others wrote meanwhile (Engram#2489).
 					const noteFile = this.app.vault.getFileByPath(entry.path);
+					const noteId = noteFile ? (this.noteIdMap?.get(noteFile.path) ?? null) : null;
 					if (
 						noteFile &&
 						this.isCrdtEligible(noteFile) &&
 						(!exceedsCrdtNoteLimit(content, MAX_CRDT_NOTE_BYTES) ||
-							// A large note the server holds: its live push saves it over REST.
-							this.hasServerNote(this.noteIdMap?.get(noteFile.path) ?? null))
+							// A large note the server holds: its live push saves it over REST,
+							// after the rename it may still owe. Never by id, as below: an id
+							// brings a note back that was deleted meanwhile (#962).
+							this.hasServerNote(noteId) ||
+							this.serverAcked(noteId) ||
+							(noteId !== null &&
+								this.movesBeforeText(noteFile.path, noteId, content)))
 					) {
 						const sent = await this.replayOverChannel(
 							entry,
