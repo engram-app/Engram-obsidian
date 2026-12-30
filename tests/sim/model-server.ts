@@ -448,6 +448,14 @@ export class ModelServer {
 		// as `handleCrdtCreateBatch` already does for the batch path.
 		let seeded = false;
 		const live = this.byId.get(docId);
+		if (owner && owner !== docId && live && !live.deleted) {
+			// A known live id at another live note's path moves nothing.
+			this.reply(clientId, joinRef, ref, topic, "error", {
+				reason: "id_conflict",
+				doc_id: docId,
+			});
+			return;
+		}
 		if (owner && owner !== docId) {
 			effectiveId = owner;
 		} else if (live && !live.deleted && live.path !== path) {
