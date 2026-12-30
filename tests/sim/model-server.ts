@@ -958,15 +958,11 @@ export class ModelServer {
 			const at = this.noteByPath(path);
 			if (!at && body.base_hash !== undefined) {
 				const known = id ? this.byId.get(id) : undefined;
-				return {
-					status: 409,
-					json: {
-						conflict: true,
-						reason: "stale_base",
-						server_note: known ? this.noteDetailJson(known) : null,
-					},
-					text: "stale_base",
-				};
+				return conflict({
+					conflict: true,
+					reason: "stale_base",
+					server_note: known ? this.noteDetailJson(known) : null,
+				});
 			}
 			// A base that is not the note's present text (`check_base_hash`): 409
 			// with the note as served, unless it holds the sent text already.
@@ -976,11 +972,7 @@ export class ModelServer {
 				body.base_hash !== this.head(at) &&
 				this.text(at) !== content
 			) {
-				return {
-					status: 409,
-					json: { conflict: true, server_note: this.noteDetailJson(at) },
-					text: "stale_base",
-				};
+				return conflict({ conflict: true, server_note: this.noteDetailJson(at) });
 			}
 		}
 		let n = (!this.strictRestPath && id && this.byId.get(id)) || this.noteByPath(path);
@@ -1197,6 +1189,7 @@ export class ModelServer {
 
 	private noteDetailJson(n: Note): Record<string, unknown> {
 		return {
+			id: n.id,
 			path: n.path,
 			title: titleOf(n.path),
 			content: this.text(n),
@@ -1245,6 +1238,11 @@ function fromB64(b64: string): Uint8Array {
 
 function ok(json: unknown): SimResponse {
 	return { status: 200, json, text: JSON.stringify(json) };
+}
+
+/** The plugin reads a 409's body from its text. */
+function conflict(json: unknown): SimResponse {
+	return { status: 409, json, text: JSON.stringify(json) };
 }
 
 function nowIso(): string {

@@ -208,6 +208,7 @@ export interface NoteChange {
 
 /** `GET /notes/<path>`: the fields the plugin reads. */
 export interface NoteDetail {
+	id?: string;
 	content?: string;
 	content_hash?: string;
 	version?: number;

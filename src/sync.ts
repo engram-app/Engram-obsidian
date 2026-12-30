@@ -220,6 +220,7 @@ import type {
 	ManifestEntry,
 	ManifestResponse,
 	NoteChange,
+	NoteDetail,
 	NoteResponse,
 	NoteStreamEvent,
 	ParseReason,
@@ -4272,7 +4273,8 @@ export class SyncEngine {
 			return null;
 		if (loadId && file instanceof TFile && onDisk !== null) {
 			// The first load is the server's full state.
-			if (loadedId !== undefined && this.isDocBehind(loadId))
+			// But for a save still out: that text can be missing from it.
+			if (loadedId !== undefined && this.isDocBehind(loadId) && !this.restSaves.has(loadId))
 				this.patchSyncedRow(this.rowPathOf(file, loadId), { docBehind: undefined });
 			else if (await this.flushBehindSave(file, loadId, onDisk)) return onDisk;
 		}
@@ -5528,16 +5530,24 @@ export class SyncEngine {
 		let text = content;
 		let base = this.syncState.get(at)?.serverHash;
 		for (const last of [false, true]) {
-			let held: { content?: string; content_hash?: string } | null;
+			let held: NoteDetail | null;
 			if (base === undefined && !last) {
 				// Asked, not guessed: without a base the save could delete an edit.
 				held = await this.api.getNote(path);
 			} else {
 				const resp = await this.postFrom(noteId, at, text, mtime, base, file);
-				if (!("conflict" in resp)) return { resp, text };
+				if (!("conflict" in resp)) {
+					// The hash is of the text alone: another note with the same text,
+					// at this path by now, takes the save. This note has not got it.
+					if (resp.note.id !== noteId) throw conflict();
+					return { resp, text };
+				}
 				held = resp.server_note ?? null;
 			}
 			if (switched() || last || held?.content_hash === undefined) throw conflict();
+			// Saves go by path, and that can be another note's by now. An answer
+			// that does not name its note counts as that.
+			if (held.id !== noteId) throw conflict();
 			const theirs = held.content ?? "";
 			base = held.content_hash;
 			const known = await this.lastSyncedText(at, noteId);
@@ -5599,7 +5609,7 @@ export class SyncEngine {
 				base,
 				ctime,
 			);
-			if ("conflict" in resp) {
+			if ("conflict" in resp || resp.note.id !== noteId) {
 				this.restSaves.delete(noteId);
 				refused();
 			}
@@ -12778,6 +12788,8 @@ export class SyncEngine {
 		this.emitStatus();
 
 		let success = false;
+		/** The note a save over HTTP is for: its retry follows it, not the path. */
+		let savingId: string | undefined;
 		// Set in the note branch below so recordParseStatus can run AFTER the
 		// shared issues.clear(file.path) — resp (and thus parse_status) is only
 		// in scope inside that branch, but the clear is shared with attachments.
@@ -13502,10 +13514,12 @@ export class SyncEngine {
 						mtime,
 						timestamp: Date.now(),
 						vaultId: this.settings.vaultId ?? undefined,
+						noteId: serverId ?? undefined,
 						...(force ? { forced: true } : {}),
 					});
 					return false;
 				}
+				savingId = overRest && serverId ? serverId : undefined;
 				const saved =
 					overRest && serverId
 						? await this.saveOverRest(file, serverId, pushedPath, content, mtime)
@@ -13548,6 +13562,13 @@ export class SyncEngine {
 				if (saved && serverId) {
 					const row = this.rowPathOfId(serverId) ?? file.path;
 					this.recordRestSave(normalizePath(row), serverId, saved.text, saved.resp);
+					// No update follows a save that changed nothing on the server.
+					const doc = this.isDocBehind(serverId)
+						? await this.currentDocText(normalizePath(row))
+						: null;
+					if (switched()) return false;
+					if (doc !== null && sameNoteText(doc, saved.text))
+						this.patchSyncedRow(normalizePath(row), { docBehind: undefined });
 				}
 				if (file.path !== pushedPath) {
 					// Renamed locally while in flight; handleRename owns the new path.
@@ -13658,7 +13679,11 @@ export class SyncEngine {
 			}
 			// The server moved the note, and the pull that says where is still owed.
 			if (!isBinary && isHttpStatus(e, 409) && this.releasedUnpulled) {
-				const entry: QueueEntry = { ...this.uploadEntry(file, force), kind: "note" };
+				const entry: QueueEntry = {
+					...this.uploadEntry(file, force),
+					kind: "note",
+					noteId: savingId,
+				};
 				await this.enqueueChange(entry);
 				this.holdAfterStaleRelease(entry);
 				return false;
@@ -13725,6 +13750,8 @@ export class SyncEngine {
 					mtime: msToSeconds(file.stat.mtime),
 					timestamp: Date.now(),
 					vaultId: this.settings.vaultId ?? undefined,
+					// The note this text is of, whichever has the path by now.
+					noteId: savingId,
 					...(force ? { forced: true } : {}),
 					...(listedHash ? { listedHash } : {}),
 				});
@@ -23853,7 +23880,8 @@ export class SyncEngine {
 					let replayCtime: number | undefined;
 					if (content === undefined) {
 						const file = this.app.vault.getFileByPath(entry.path);
-						if (!file && (await this.requeueAtCurrentPath(entry))) {
+						// Also when a file is there: another note can have the name now.
+						if (await this.requeueAtCurrentPath(entry)) {
 							flushed++;
 							continue;
 						}

@@ -222,6 +222,65 @@ describe("a synced note grown past the socket's limit", () => {
 	);
 });
 
+describe("the name went to another note on another device", () => {
+	const X = "# X\na\nb\nc\nd\n";
+	const Y = "# Y\na\nb\nc\nd\n";
+	const grown = X + LINE.repeat(4 * 1024 + 8);
+
+	test(
+		"grown before that arrives: the text follows its note, the other keeps its own",
+		() =>
+			run(9571, async ({ t, a, b, e, posts }) => {
+				const everywhere = (want: Record<string, string>) => () =>
+					Object.entries(want).every(
+						([rel, body]) =>
+							read(a, rel) === body &&
+							read(b, rel) === body &&
+							t.server.state().notes.get(rel)?.content === body,
+					);
+				await a.editNote("n.md", X);
+				await a.createNote("m.md", Y);
+				await settle(t);
+				for (const r of [a, b]) {
+					await r.goOffline();
+					await r.goOnline();
+				}
+				await until(t, everywhere({ "n.md": X, "m.md": Y }), "both notes");
+				await settle(t);
+				const server = t.server as any;
+				const deliver = server.deliver;
+				const held: any[] = [];
+				server.deliver = (id: string, frame: any) => {
+					// Only what others did: A's own requests are still answered.
+					if (id === "A" && frame[3] !== "phx_reply") held.push(frame);
+					else deliver(id, frame);
+				};
+				await b.renameNote("n.md", "moved.md");
+				await settle(t);
+				await b.renameNote("m.md", "n.md");
+				await settle(t);
+				await a.editNote("n.md", grown);
+				await until(t, () => posts.length > 0, "A's save");
+				await settle(t);
+				expect(posts.map((p) => p.status).every((s) => s === 409)).toBe(true);
+				server.deliver = deliver;
+				for (const frame of held) deliver("A", frame);
+				await settle(t);
+				// The queued save, as the periodic poll replays it.
+				void e.flushQueue();
+				await until(t, everywhere({ "moved.md": grown, "n.md": Y }), "each its own text");
+				await settle(t);
+				expect(everywhere({ "moved.md": grown, "n.md": Y })()).toBe(true);
+				expect(e.queue.size).toBe(0);
+				expect([files(a), files(b)]).toEqual([
+					["moved.md", "n.md"],
+					["moved.md", "n.md"],
+				]);
+			}),
+		60_000,
+	);
+});
+
 describe("the note's doc has not seen the save (the server's update was lost)", () => {
 	const lagging = (seed: number, body: (s: Awaited<ReturnType<typeof setup>>) => Promise<void>) =>
 		run(seed, async (s) => {

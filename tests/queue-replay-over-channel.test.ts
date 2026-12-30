@@ -41,7 +41,14 @@ function setup(opts: SetupOpts = {}) {
 			note: { id: "n1", path, version: 2, content_hash: "h" },
 		}),
 	);
-	const getNote = mock(async () => ({ content: SYNCED, content_hash: "asked", version: 1 }));
+	const getNote = mock(
+		async (): Promise<any> => ({
+			id: "n1",
+			content: SYNCED,
+			content_hash: "asked",
+			version: 1,
+		}),
+	);
 	const applyLocalEdit = mock(async (_id: string, content: string) => content as string | null);
 	// The server refuses the create; the op queue then owns the retry.
 	const create = mock(async () => {
@@ -214,7 +221,7 @@ const HUGE = `${"x".repeat(MAX_CRDT_NOTE_BYTES)}\nmine\n`;
 const refusal = (status: number) => Object.assign(new Error(`status ${status}`), { status });
 const conflict = (content: string, content_hash: string) => ({
 	conflict: true,
-	server_note: { content, content_hash, version: 9 },
+	server_note: { id: "n1", content, content_hash, version: 9 },
 });
 
 // The server refuses a save made from another text than the one it holds (409).
@@ -269,6 +276,102 @@ describe("a save over HTTP of a note the server holds (#955)", () => {
 		expect(await h.liveSave()).toBe(true);
 		expect(h.getNote).toHaveBeenCalledTimes(1);
 		expect(bases(h)).toEqual(["asked"]);
+	});
+
+	// Saves go by path, and another device can have given the name to another note.
+	const other = { content: "# Y\na\nb\nc\nd\n", content_hash: "y" };
+	for (const [what, held] of [
+		["another note", { id: "another-note", ...other }],
+		["no id", other],
+	] as const) {
+		test(`the conflict names ${what}: nothing is merged, copied or sent`, async () => {
+			const base = "# X\na\nb\nc\nd\n";
+			const h = setup({ body: base + HUGE });
+			(h.engine as any).baseStore = { get: () => ({ content: base }), set: () => undefined };
+			synced(h, "old");
+			(h.engine as any).patchSyncedRow(h.path, { hash: fnv1a(base) });
+			h.pushNote.mockImplementationOnce(async () => ({ conflict: true, server_note: held }));
+			expect(await h.liveSave()).toBe(false);
+			expect(bases(h)).toEqual(["old"]);
+			expect(h.state.body === base + HUGE).toBe(true);
+			expect(h.copies).toEqual([]);
+			expect(h.engine.queue.all().map((e) => e.noteId)).toEqual(["n1"]);
+		});
+
+		test(`no base known and the path answers with ${what}: nothing is sent`, async () => {
+			const h = setup({ body: HUGE });
+			synced(h);
+			h.getNote.mockImplementationOnce(async () => held);
+			expect(await h.liveSave()).toBe(false);
+			expect(h.pushNote).not.toHaveBeenCalled();
+			expect(h.copies).toEqual([]);
+			expect(h.engine.queue.size).toBe(1);
+		});
+	}
+
+	test("another note with the same text took it: not counted as this note's save", async () => {
+		const h = setup({ body: HUGE });
+		synced(h, "old");
+		h.pushNote.mockImplementationOnce(async () => ({
+			note: { id: "another-note", path: h.path, version: 2, content_hash: "y2" },
+		}));
+		expect(await h.liveSave()).toBe(false);
+		const row = (h.engine as any).syncState.get(h.path);
+		expect([row.hash, row.serverHash, row.docBehind]).toEqual([
+			fnv1a(SYNCED),
+			"old",
+			undefined,
+		]);
+		expect(h.ids.get(h.path)).toBe("n1");
+		expect(h.engine.queue.all().map((e) => e.noteId)).toEqual(["n1"]);
+	});
+
+	test("a queued one follows its note when another note has its old name", async () => {
+		const h = setup({ body: HUGE, paths: ["Notes/a.md", "Notes/moved.md"] });
+		synced(h, "old");
+		h.ids.set("Notes/moved.md", "n1");
+		h.ids.set(h.path, "n2");
+		await h.queue({ noteId: "n1" });
+		await h.engine.flushQueue();
+		expect(h.pushNote).not.toHaveBeenCalled();
+		expect(h.engine.queue.all().map((e) => [e.path, e.noteId])).toEqual([
+			["Notes/moved.md", "n1"],
+		]);
+	});
+
+	test("the server had nothing to change: the doc that has the text is not behind", async () => {
+		for (const [doc, behind] of [
+			[HUGE, undefined],
+			["older\n", true],
+		] as const) {
+			const h = setup({ body: HUGE });
+			synced(h, "old");
+			Object.assign((h.engine as any).crdt, {
+				hasDoc: () => true,
+				hasHistory: async () => true,
+				projectedText: async () => doc,
+			});
+			expect(await h.liveSave()).toBe(true);
+			expect((h.engine as any).syncState.get(h.path).docBehind).toBe(behind);
+		}
+	});
+
+	test("the doc's first load during the save does not count as having it", async () => {
+		const h = setup({ body: HUGE });
+		synced(h, "old");
+		let during: unknown[] = [];
+		h.pushNote.mockImplementationOnce(async () => {
+			await (h.engine as any).writeCrdtNote(h.path, SYNCED, "n1");
+			during = [
+				(h.engine as any).syncState.get(h.path).docBehind,
+				h.state.body === HUGE,
+				h.copies.length,
+			];
+			return { note: { id: "n1", path: h.path, version: 2, content_hash: "h" } };
+		});
+		expect(await h.liveSave()).toBe(true);
+		expect(during).toEqual([true, true, 0]);
+		expect((h.engine as any).syncState.get(h.path).docBehind).toBe(true);
 	});
 
 	test("refused every time: two requests a try, then it is parked and shown", async () => {
