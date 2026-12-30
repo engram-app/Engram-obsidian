@@ -474,6 +474,112 @@ describe("a save over HTTP of a note the server holds (#955)", () => {
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
+describe("a large note whose rename the server has not heard (#960)", () => {
+	/** `Notes/a.md` is where the note went; the server has `text` elsewhere. */
+	function renamed(text: string, over: SetupOpts = {}) {
+		const h = setup({ body: HUGE, known: false, ...over });
+		(h.engine as any).patchSyncedRow(h.path, {
+			hash: fnv1a(text),
+			serverHash: "old",
+			version: 1,
+			relocating: true,
+		});
+		const steps: string[] = [];
+		const create = h.create as any;
+		const answers = (docId: string, genesisOutcome: string) =>
+			create.mockImplementation(async (...args: unknown[]) => {
+				steps.push(`move ${args[0]} ${args[1]}${args[2] === undefined ? "" : " +text"}`);
+				return { docId, seeded: false, genesisOutcome };
+			});
+		if (!over.createError) answers("n1", "occupied");
+		const push = h.pushNote.getMockImplementation() as any;
+		h.pushNote.mockImplementation(async (...args: unknown[]) => {
+			steps.push(`save ${args[0]} on ${args[5]}`);
+			return push(...args);
+		});
+		const row = () => (h.engine as any).syncState.get(h.path);
+		return { ...h, steps, answers, row };
+	}
+
+	test("only renamed: moved without its text, and nothing is saved", async () => {
+		const h = renamed(HUGE);
+		expect(await h.liveSave()).toBe(true);
+		expect(h.steps).toEqual(["move n1 Notes/a.md"]);
+		expect(h.row().relocating).toBeUndefined();
+	});
+
+	test("edited too: moved first, then saved on the text it had", async () => {
+		const h = renamed(SYNCED);
+		expect(await h.liveSave()).toBe(true);
+		expect(h.steps).toEqual(["move n1 Notes/a.md", "save Notes/a.md on old"]);
+	});
+
+	test("queued: the replay moves it first too", async () => {
+		const h = renamed(SYNCED);
+		await h.queue();
+		await h.engine.flushQueue();
+		expect(h.steps).toEqual(["move n1 Notes/a.md", "save Notes/a.md on old"]);
+		expect(h.engine.queue.size).toBe(0);
+	});
+
+	test("the channel is down: the move waits in the op queue, nothing is saved", async () => {
+		const h = renamed(SYNCED, { live: false });
+		expect(await h.liveSave()).toBe(false);
+		expect(h.steps).toEqual([]);
+		expect([...h.pending]).toEqual(["n1"]);
+		// The op carries no text: its doc may be behind the server's.
+		expect(await h.engine.buildGenesisFrame(h.path, "n1")).toBeUndefined();
+	});
+
+	test("the op queue's move is acked: the changed text is saved then", async () => {
+		const h = renamed(SYNCED);
+		await h.engine.applyCrdtCreateAck("n1", "n1", h.path, false, undefined, "occupied" as any);
+		await h.engine.flushQueue();
+		expect(h.steps).toEqual(["save Notes/a.md on old"]);
+		expect(h.row().relocating).toBeUndefined();
+	});
+
+	test("another note has the name: parked for the user, nothing is saved", async () => {
+		const h = renamed(SYNCED, { createError: 'request failed: {"reason":"id_conflict"}' });
+		expect(await h.liveSave()).toBe(false);
+		expect(h.steps).toEqual([]);
+		expect(h.engine.issues.get(h.path)?.category).toBe("name_taken");
+		expect(h.pending.size).toBe(0);
+		expect(h.row().relocating).toBe(true);
+	});
+
+	test("the server refuses: the move is kept for later, nothing is saved", async () => {
+		const h = renamed(SYNCED, { createError: "create_failed" });
+		expect(await h.liveSave()).toBe(false);
+		expect(h.steps).toEqual([]);
+		expect([...h.pending]).toEqual(["n1"]);
+		expect(h.row().relocating).toBe(true);
+	});
+
+	test("the server had purged the note while it is open: not synced, saved after the close", async () => {
+		const h = renamed(HUGE);
+		h.answers("n1", "absent");
+		(h.engine as any).crdt.removeDoc = async () => {};
+		h.getNote.mockResolvedValue({ id: "n1", content: "", content_hash: "asked", version: 1 });
+		(h.engine as any).isLiveBound = () => true;
+		expect(await h.liveSave()).toBe(false);
+		expect(h.row().relocating).toBe(true);
+		(h.engine as any).isLiveBound = () => false;
+		await h.liveSave();
+		expect(h.steps.at(-1)).toBe("save Notes/a.md on asked");
+	});
+
+	test("the server had purged the note: the file keeps its text and it is saved", async () => {
+		const h = renamed(HUGE);
+		h.answers("n1", "absent");
+		(h.engine as any).crdt.removeDoc = async () => {};
+		h.getNote.mockResolvedValue({ id: "n1", content: "", content_hash: "asked", version: 1 });
+		await h.liveSave();
+		expect(h.state.body === HUGE).toBe(true);
+		expect(h.steps).toEqual(["move n1 Notes/a.md", "save Notes/a.md on asked"]);
+	});
+});
+
 describe("a queued note edit leaves the queue exactly when it is safe", () => {
 	test("its text already went live", async () => {
 		const h = setup();
