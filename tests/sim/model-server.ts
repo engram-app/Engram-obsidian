@@ -95,6 +95,7 @@ interface Note {
 	version: number;
 	seq: number;
 	deleted: boolean;
+	deletedAt?: number;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -260,6 +261,7 @@ export class ModelServer {
 		const n = this.byId.get(id);
 		if (!n || n.deleted) return;
 		n.deleted = true;
+		n.deletedAt = Date.now();
 		this.byPath.delete(n.path);
 		this.bump(n);
 		this.broadcastNoteChanged({ event_type: "delete", kind: "note", id, path: n.path });
@@ -389,6 +391,7 @@ export class ModelServer {
 			const n = this.byId.get(docId);
 			if (n) {
 				n.deleted = true;
+				n.deletedAt = Date.now();
 				this.byPath.delete(n.path);
 			}
 			this.reply(clientId, joinRef, ref, topic, "ok", { doc_id: docId });
@@ -456,8 +459,19 @@ export class ModelServer {
 			});
 			return;
 		}
-		if (owner && owner !== docId) {
+		if (live?.deleted && !owner) {
+			// `genesis_txn`: `new` never revives; else a delete wins for 60 s at the
+			// note's own path, and after that (or elsewhere) the id comes back.
+			if (payload.new === true || this.justDeletedAt(live, path)) {
+				this.reply(clientId, joinRef, ref, topic, "error", { reason: "recently_deleted" });
+				return;
+			}
+			live.path = path;
+			this.serverRestoreNote(docId);
+		} else if (owner && owner !== docId) {
 			effectiveId = owner;
+		} else if (payload.new === true && live) {
+			// Made already: `new` moves nothing.
 		} else if (live && !live.deleted && live.path !== path) {
 			// genesis_relocate_live: the create for a LIVE id at a new path IS the
 			// move. Upsert the new path first, then the old path's delete leg.
@@ -486,6 +500,12 @@ export class ModelServer {
 		this.reply(clientId, joinRef, ref, topic, "ok", {
 			doc_id: effectiveId,
 			seeded,
+			// `reply_created`: whether the row has a body, not who wrote it.
+			genesis: seeded
+				? "stored"
+				: effectiveId === docId && owned?.doc.getText("content").toString() === ""
+					? "absent"
+					: "occupied",
 			...(this.folderOps && this.manifestFolders && owned
 				? { folder_id: this.folderIdFor(folderOf(owned.path)) }
 				: {}),
@@ -497,6 +517,11 @@ export class ModelServer {
 			(t) => [null, null, t, "crdt_doc_ready", { doc_id: effectiveId, path }],
 			"crdt",
 		);
+	}
+
+	/** The backend's delete-wins window (`recent_same_path_tombstone?`). */
+	private justDeletedAt(n: Note, path: string): boolean {
+		return n.path === path && Date.now() - (n.deletedAt ?? 0) <= 60_000;
 	}
 
 	private handleFolderOp(
@@ -964,16 +989,18 @@ export class ModelServer {
 		const id = body.id as string | undefined;
 		if (this.strictRestPath) {
 			const at = this.noteByPath(path);
+			const known = id ? this.byId.get(id) : undefined;
+			// An id brings its deleted note back, base or not (`upsert_pathless`;
+			// at the same path only once 60 s have passed since the delete).
+			if (!at && known?.deleted) {
+				if (this.justDeletedAt(known, path))
+					return conflict({ conflict: true, reason: "recently_deleted" });
+				known.path = path;
+				this.setBody(known, content);
+				this.serverRestoreNote(known.id);
+				return ok({ note: this.noteJson(known), chunks_indexed: 1 });
+			}
 			if (!at && body.base_hash !== undefined) {
-				const known = id ? this.byId.get(id) : undefined;
-				// An id brings its deleted note back, base or not (`upsert_pathless`;
-				// at the same path only once 60 s have passed since the delete).
-				if (known?.deleted) {
-					known.path = path;
-					this.setBody(known, content);
-					this.serverRestoreNote(known.id);
-					return ok({ note: this.noteJson(known), chunks_indexed: 1 });
-				}
 				return conflict({
 					conflict: true,
 					reason: "stale_base",
