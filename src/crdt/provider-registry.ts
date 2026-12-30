@@ -1358,7 +1358,12 @@ export class ProviderRegistry {
 			if (sameNoteMeaning(this.project(e), diskContent)) return diskContent;
 			return this.keepBoth(noteId, e, diskContent);
 		}
-		if (history && this.baseIsStale(noteId, e) && e.kind === "note" && echo !== "echo") {
+		if (
+			history &&
+			this.baseIsStale(noteId, e, diskContent) &&
+			e.kind === "note" &&
+			echo !== "echo"
+		) {
 			if (sameNoteMeaning(this.project(e), diskContent)) return diskContent;
 			return this.keepBoth(noteId, e, diskContent);
 		}
@@ -1614,12 +1619,15 @@ export class ProviderRegistry {
 	/** The merge base is no ancestor of the file. Invalidated, or newer than the
 	 *  recorded baseline: the vault folder went back to an older state (a backup)
 	 *  while the doc and its base, in IndexedDB, did not. A merge from it would
-	 *  read what the older file lacks as deleted by the user (#835). */
-	private baseIsStale(noteId: string, e: Entry): boolean {
-		return (
-			e.mergeBaseInvalid ||
-			(e.mergeBase !== null && this.opts.baselineDiffers?.(noteId, e.mergeBase) === true)
-		);
+	 *  read what the older file lacks as deleted by the user (#835).
+	 *  The app closed before it saved the rows looks the same, but there the file is
+	 *  the base with more typed into it. An edit that lacks nothing of the base can
+	 *  delete nothing, so it merges: `disk`, the file's text (#959). */
+	private baseIsStale(noteId: string, e: Entry, disk?: string): boolean {
+		if (e.mergeBaseInvalid) return true;
+		if (e.mergeBase === null || !this.opts.baselineDiffers?.(noteId, e.mergeBase)) return false;
+		const edited = disk !== undefined && !this.opts.isUnchangedSynced?.(noteId, disk);
+		return !(edited && holdsAllOf(toLf(disk), toLf(e.mergeBase)));
 	}
 
 	/** The text a closed note's file may be merged from; null when none can be
@@ -1636,7 +1644,8 @@ export class ProviderRegistry {
 			disk !== undefined &&
 			!this.hasTakenIn(noteId, disk) &&
 			sameNoteMeaning(this.project(e), disk);
-		const base = earlier || this.baseIsStale(noteId, e) ? null : this.mergeBaseFor(noteId, e);
+		const base =
+			earlier || this.baseIsStale(noteId, e, disk) ? null : this.mergeBaseFor(noteId, e);
 		const answer = docHasAnyHistory(e.doc, e.kind) ? base : undefined;
 		if (loaded && !e.shared) void this.destroy(noteId, false);
 		return answer;
@@ -1948,7 +1957,8 @@ export class ProviderRegistry {
 		// An editor's old text (`takeEditorEcho`, past its window) is no edit of
 		// the base: keep both.
 		const stale = e.localHead === fnv1a(disk);
-		const base = stale || this.baseIsStale(noteId, e) ? null : this.diskBaseFor(noteId, e);
+		const base =
+			stale || this.baseIsStale(noteId, e, disk) ? null : this.diskBaseFor(noteId, e);
 		adoptHiddenKeys(e.doc, disk, hiddenKeys(e.doc), DISK);
 		if (base === null) return "clash";
 		// Properties the codec cannot read (a key still being typed) never reach
