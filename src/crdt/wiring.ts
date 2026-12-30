@@ -50,6 +50,7 @@ type WiringSyncEngine = Pick<
 			| "editAwaitsServer"
 			| "serverChanged"
 			| "baselineDiffers"
+			| "baselineMark"
 			| "baseOfFile"
 		>
 	>;
@@ -449,11 +450,9 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			return path !== null && deps.isBound(path);
 		},
 		baseOfFile: (noteId, docText) => syncEngine.baseOfFile?.(noteId, docText) ?? null,
-		baselineDiffers: (noteId, text) => {
-			const path = noteIdMap.pathForId(noteId);
-			return path !== null && syncEngine.baselineDiffers?.(path, text) === true;
-		},
+		baselineDiffers: (noteId, text) => syncEngine.baselineDiffers?.(noteId, text) === true,
 		onAwaitingServer: (noteId) => void syncEngine.loadServerState(noteId),
+		baselineMark: (noteId) => syncEngine.baselineMark?.(noteId),
 		onPersistError: (noteId, err) => {
 			rlog().warn(
 				"crdt",

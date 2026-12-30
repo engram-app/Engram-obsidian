@@ -557,6 +557,10 @@ export interface FileSyncState {
 	 *  older than the file: nothing is folded into it, and it writes nothing
 	 *  over the file (see SyncEngine.flushBehindSave). */
 	docBehind?: true;
+	/** The merge base that was recorded together with `hash`
+	 *  (`ProviderRegistry.baseMark`). Absent: `hash` was recorded without one, so
+	 *  the note's doc may lack that text, or by an older version. */
+	baseMark?: string;
 }
 
 /** A single entry in the sync log ring buffer. */

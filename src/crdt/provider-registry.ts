@@ -146,6 +146,21 @@ function invalidateStoredBase(dbName: string, hash: number): Promise<void> {
 	});
 }
 
+/** The mark of the base recorded after the one with mark `last`: `<line>:<n>`. The
+ *  numbers of one line only grow. A base whose record was lost starts a new line. */
+function nextBaseMark(last: string | undefined): string {
+	const [line, n] = last?.split(":") ?? [];
+	return line && n ? `${line}:${Number(n) + 1}` : `${Math.random().toString(36).slice(2, 10)}:1`;
+}
+
+/** Did the base marked `base` come after the one marked `row`? False when either
+ *  has no mark or they are not of one line: nothing shows which is newer. */
+function baseReplaced(base: string | undefined, row: string | undefined): boolean {
+	const [line, n] = base?.split(":") ?? [];
+	const [rowLine, rowN] = row?.split(":") ?? [];
+	return line !== undefined && line === rowLine && Number(rowN) < Number(n);
+}
+
 /** Heads disk's text when a conflict is kept in the doc (no copy possible). */
 const IN_DOC_CONFLICT_MARKER = "<!-- Engram kept both: the conflicting disk version follows -->";
 
@@ -302,6 +317,9 @@ interface Entry {
 	 *  sync-state hash, so a crash cannot make the two disagree. A baseline
 	 *  that moves WITHOUT a base (a hash-only claim) clears it instead. */
 	mergeBase: string | null;
+	/** Names the last base recorded, saved with it. The note's row keeps the mark of
+	 *  the base recorded with its hash, which tells which of the two is newer. */
+	baseMark: string | undefined;
 	/** `setMergeBase` ran this session, so the persisted record is older. */
 	mergeBaseTouched: boolean;
 	/** A hash-only baseline cleared the base (persisted as a tombstone), so
@@ -474,6 +492,8 @@ export interface ProviderRegistryOpts {
 	/** Is the file's recorded text another one than `text`
 	 *  (`SyncEngine.baselineDiffers`)? */
 	baselineDiffers?: (noteId: string, text: string) => boolean;
+	/** The mark of the base recorded with that text (`SyncEngine.baselineMark`). */
+	baselineMark?: (noteId: string) => string | undefined;
 	/** The text the note's file was made from, asked when the doc has no merge base
 	 *  (`SyncEngine.baseOfFile`). Null: not known, so both texts are kept. Always
 	 *  wired in the plugin; a registry on its own diffs the two. */
@@ -921,6 +941,7 @@ export class ProviderRegistry {
 			localHeadAt: 0,
 			localDirty: false,
 			mergeBase: null,
+			baseMark: undefined,
 			mergeBaseTouched: false,
 			mergeBaseCleared: false,
 			mergeBaseInvalid: false,
@@ -1616,18 +1637,25 @@ export class ProviderRegistry {
 		return e.mergeBase;
 	}
 
-	/** The merge base is no ancestor of the file. Invalidated, or newer than the
-	 *  recorded baseline: the vault folder went back to an older state (a backup)
-	 *  while the doc and its base, in IndexedDB, did not. A merge from it would
-	 *  read what the older file lacks as deleted by the user (#835).
-	 *  The app closed before it saved the rows looks the same, but there the file is
-	 *  the base with more typed into it. An edit that lacks nothing of the base can
-	 *  delete nothing, so it merges: `disk`, the file's text (#959). */
+	/** The merge base is no ancestor of the file. Invalidated, or another text than
+	 *  the recorded baseline:
+	 *  - the row is newer: server text was written to the file while the doc could
+	 *    not take it in (topic refused). A merge would send it as the user's own
+	 *    edit, and it doubles once the doc catches up;
+	 *  - the vault folder went back to an older state (a backup) while the doc and
+	 *    its base, in IndexedDB, did not. A merge would read what the older file
+	 *    lacks as deleted by the user (#835);
+	 *  - the app closed after the base was saved and before the row was (#959).
+	 *  Only the last may merge: the base is proven newer (`baseReplaced`), and the
+	 *  edit in `disk`, the file's text, lacks nothing of it, so deletes nothing. */
 	private baseIsStale(noteId: string, e: Entry, disk?: string): boolean {
 		if (e.mergeBaseInvalid) return true;
 		if (e.mergeBase === null || !this.opts.baselineDiffers?.(noteId, e.mergeBase)) return false;
-		const edited = disk !== undefined && !this.opts.isUnchangedSynced?.(noteId, disk);
-		return !(edited && holdsAllOf(toLf(disk), toLf(e.mergeBase)));
+		if (disk === undefined || this.opts.isUnchangedSynced?.(noteId, disk)) return true;
+		return !(
+			baseReplaced(e.baseMark, this.opts.baselineMark?.(noteId)) &&
+			holdsAllOf(toLf(disk), toLf(e.mergeBase))
+		);
 	}
 
 	/** The text a closed note's file may be merged from; null when none can be
@@ -1688,16 +1716,25 @@ export class ProviderRegistry {
 			e.mergeBase === text &&
 			e.mergeBaseCleared === (text === null) &&
 			e.mergeBaseInvalid === wasInvalid;
-		if (unchanged && !newlyHeld && (text === null || !e.savedFm)) return;
+		const marked = text === null || e.baseMark !== undefined;
+		if (unchanged && marked && !newlyHeld && (text === null || !e.savedFm)) return;
 		if (text !== null) {
 			const block = splitFrontmatter(toLf(text)).fmBlock;
 			if (block === null || !this.refuses(e, text)) e.readFm = block;
 			else if (e.readFm !== undefined) e.readFm = readableBlock(e.readFm, block);
 			e.savedFm = undefined;
 		}
+		if (text !== null && (e.mergeBase !== text || !marked))
+			e.baseMark = nextBaseMark(e.baseMark);
 		e.mergeBase = text;
 		e.mergeBaseCleared = text === null;
 		this.persistMergeBase(noteId, e);
+	}
+
+	/** The mark of the note's merge base, when that is `text`. */
+	baseMark(noteId: string, text: string): string | undefined {
+		const e = this.entries.get(noteId);
+		return e?.lifetime.active && e.mergeBase === text ? e.baseMark : undefined;
 	}
 
 	private markFilledByServer(noteId: string, e: Entry): void {
@@ -1718,7 +1755,7 @@ export class ProviderRegistry {
 		const { readFm, savedFm } = e;
 		const rec =
 			text !== null
-				? { text, hash: fnv1a(text), held, readFm, savedFm }
+				? { text, hash: fnv1a(text), mark: e.baseMark, held, readFm, savedFm }
 				: e.mergeBaseInvalid
 					? { text, invalid: true, held, readFm, savedFm }
 					: {
@@ -1855,7 +1892,7 @@ export class ProviderRegistry {
 				e.hadHistory = false;
 				return;
 			}
-			const { text, hash, readFm, savedFm } = rec as Record<string, unknown>;
+			const { text, hash, mark, readFm, savedFm } = rec as Record<string, unknown>;
 			if (typeof readFm === "string" || readFm === null) e.readFm = readFm;
 			const saved = (savedFm ?? {}) as Partial<FileProperties>;
 			if (typeof saved.block === "string")
@@ -1865,7 +1902,10 @@ export class ProviderRegistry {
 				e.mergeBaseCleared = was.cleared !== false;
 				e.mergeBaseInvalid = was.invalid === true;
 				e.filledByServer ||= was.filled === true;
-			} else if (typeof text === "string" && hash === fnv1a(text)) e.mergeBase = text;
+			} else if (typeof text === "string" && hash === fnv1a(text)) {
+				e.mergeBase = text;
+				if (typeof mark === "string") e.baseMark = mark;
+			}
 		} catch (err) {
 			this.opts.onPersistError?.(noteId, err);
 		}
