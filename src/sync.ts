@@ -391,7 +391,7 @@ export function exceedsCrdtNoteLimit(content: string, maxBytes: number): boolean
 /** Two notes trade names: one file waits beside the other, under a name with the
  *  end of its note's id, so that the next start knows whose it is. */
 const SWAP_ID = 6;
-const SWAP_NAME = new RegExp(` \\(moving ([^()]{${SWAP_ID}})\\)(?:\\.[^./]+)?$`);
+const SWAP_NAME = new RegExp(` \\(moving ([^()]{${SWAP_ID}})\\)(\\.[^./]+)?$`);
 
 /** A push or a check for unsent edits found the file of another note. */
 const OTHERS_FILE = "the file is another note's by now";
@@ -3439,10 +3439,11 @@ export class SyncEngine {
 		return state !== undefined && state.hash === fnv1a(content);
 	}
 
-	/** Is the text recorded for `path` another one than `content`? False when no
+	/** Is the text recorded for the note another one than `content`? False when no
 	 *  text is recorded (hash 0): who must know that asks `baselineUnknown`. */
-	baselineDiffers(path: string, content: string): boolean {
-		const hash = this.syncState.get(normalizePath(path))?.hash ?? 0;
+	baselineDiffers(noteId: string, content: string): boolean {
+		const path = this.ownRowPath(noteId);
+		const hash = path ? (this.syncState.get(normalizePath(path))?.hash ?? 0) : 0;
 		return hash !== 0 && hash !== fnv1a(content);
 	}
 
@@ -3800,7 +3801,7 @@ export class SyncEngine {
 	 *  mark, or the registry's resend list (all a row of an older version has). */
 	private isUnconfirmed(path: string, noteId: string | null): boolean {
 		// A rename that runs may have moved the row already.
-		const moved = noteId ? this.noteIdMap?.pathForId(noteId) : null;
+		const moved = noteId ? this.ownRowPath(noteId) : null;
 		return (
 			this.syncState.get(path)?.unconfirmed === true ||
 			(!!moved && this.syncState.get(normalizePath(moved))?.unconfirmed === true) ||
@@ -3816,7 +3817,7 @@ export class SyncEngine {
 			this.settleRow(noteId);
 			return;
 		}
-		const path = this.noteIdMap?.pathForId(noteId);
+		const path = this.ownRowPath(noteId);
 		const row = path ? this.syncState.get(normalizePath(path)) : undefined;
 		if (row) row.unconfirmed = true;
 	}
@@ -3830,7 +3831,7 @@ export class SyncEngine {
 	 *  counts as never taken in: without its baseline the next pass folds it
 	 *  again, and until then it reads as an unsynced edit everywhere. */
 	settleRow(noteId: string): void {
-		const path = this.noteIdMap?.pathForId(noteId);
+		const path = this.ownRowPath(noteId);
 		const np = path ? normalizePath(path) : null;
 		const row = np ? this.syncState.get(np) : undefined;
 		if (!np || !row?.unconfirmed || row.hash === 0) return;
@@ -3860,7 +3861,7 @@ export class SyncEngine {
 	/** `row`, about to replace `path`'s row, with the mark if the note has one.
 	 *  No row write clears it (`settleRow` does). */
 	private withUnconfirmed(path: string, row: FileSyncState): FileSyncState {
-		const noteId = this.noteIdMap?.get(path);
+		const noteId = this.noteOfRow(path);
 		const marked =
 			row.unconfirmed === true ||
 			this.syncState.get(path)?.unconfirmed === true ||
@@ -3870,7 +3871,7 @@ export class SyncEngine {
 
 	/** After a row write: a mark the server already answered for can go. */
 	private settleIfConfirmed(path: string): void {
-		const noteId = this.noteIdMap?.get(path);
+		const noteId = this.noteOfRow(path);
 		if (noteId && this.crdt?.confirmed?.(noteId) === true) this.settleRow(noteId);
 	}
 
@@ -4641,7 +4642,30 @@ export class SyncEngine {
 					id.endsWith(end),
 				);
 		const id = ids.length === 1 ? (ids[0] ?? null) : null;
-		return id && this.noteIdMap?.pathForId(id) !== file.path ? id : null;
+		if (!id || this.noteIdMap?.pathForId(id) === file.path) return null;
+		this.besideFiles.set(id, file);
+		return id;
+	}
+
+	/** Per note, the file last seen with the name between two (`waitsBesideFor`). */
+	private readonly besideFiles = this.track(["vault", "destroy"], new Map<string, TFile>());
+
+	/** Where note `id`'s file and row are while the file has the name between two,
+	 *  else null. The row at the note's own path is then another note's (#961). */
+	private besidePathOf(id: string): string | null {
+		const file = this.besideFiles.get(id);
+		if (!file) return null;
+		const path = normalizePath(file.path);
+		if (this.app.vault.getFileByPath?.(path) === file && this.waitsBesideFor(file) === id)
+			return this.syncState.has(path) ? path : null;
+		this.besideFiles.delete(id);
+		return null;
+	}
+
+	/** The path to look for note `id`'s row at: the note's own, or its file's while
+	 *  that has the name between two. */
+	private ownRowPath(id: string): string | null {
+		return this.besidePathOf(id) ?? this.noteIdMap?.pathForId(id) ?? null;
 	}
 
 	/** The note the startup pass takes `file`'s edit into. By its path, a file with
@@ -4656,9 +4680,21 @@ export class SyncEngine {
 
 	/** The path a copy of the text at `path` is named after: not the name between two. */
 	private copyNameFor(path: string): string {
-		const file = SWAP_NAME.test(path) ? this.app.vault.getFileByPath?.(path) : null;
-		const id = file && this.waitsBesideFor(file);
+		const id = this.besideNoteAt(path);
 		return normalizePath((id && this.noteIdMap?.pathForId(id)) || path);
+	}
+
+	/** The note whose file has the name between two at `path`. */
+	private besideNoteAt(path: string): string | null {
+		const file = SWAP_NAME.test(path) ? this.app.vault.getFileByPath?.(path) : null;
+		return file ? this.waitsBesideFor(file) : null;
+	}
+
+	/** The note the row at `path` is about (the reverse of `ownRowPath`). The id map
+	 *  does not know the name between two: an edit taken in there left the merge base
+	 *  behind, and the next edit went to a "(conflict)" copy (#961). */
+	private noteOfRow(path: string): string | null {
+		return this.besideNoteAt(path) ?? this.noteIdMap?.get(path) ?? null;
 	}
 
 	/** That name is ours and never leaves this device: sent, it became the note's
@@ -4712,6 +4748,8 @@ export class SyncEngine {
 			if (!noteId || !path || this.carried.has(noteId) || this.renaming.has(file)) continue;
 			const from = file.path;
 			const to = normalizePath(path);
+			await this.recognizeTraded(from, to, noteId);
+			if (switched()) return;
 			await this.clearTheWay(to, noteId);
 			if (switched()) return;
 			if (await this.renameFollowingIdentity(from, to, noteId)) continue;
@@ -4729,6 +4767,26 @@ export class SyncEngine {
 				(text) => this.trashKeeping(file, text, to, switched),
 			);
 		}
+	}
+
+	/** After a restart nothing says whose the file at `to` is, and note `id` took it
+	 *  for its own: the other note's text went to the replaced notes (#961). It is the
+	 *  file of the note that now has the name `from` was made from, when its row
+	 *  records the text that note's doc was last level with. */
+	private async recognizeTraded(from: string, to: string, id: string): Promise<void> {
+		const file = this.app.vault.getFileByPath?.(to);
+		if (!file || this.followingFiles.ownerOf(file)) return;
+		const left = normalizePath(from.replace(SWAP_NAME, "$2"));
+		const other = this.noteIdMap?.get(left);
+		if (!other || other === id || this.app.vault.getAbstractFileByPath(left)) return;
+		const hash = this.syncState.get(to)?.hash;
+		if (!hash || hash === this.syncState.get(from)?.hash) return;
+		const base = await this.crdt?.mergeBaseOf?.(other);
+		if (typeof base !== "string" || fnv1a(base) !== hash) return;
+		// The same file still, and nobody else's by now.
+		if (this.app.vault.getFileByPath?.(to) !== file || this.followingFiles.ownerOf(file))
+			return;
+		if (this.noteIdMap?.get(left) === other) this.followingFiles.own(other, file);
 	}
 
 	private async settleFiles(): Promise<void> {
@@ -5357,7 +5415,7 @@ export class SyncEngine {
 		// so the old one is cleared: no base, the two-way path.
 		// `"if-doc-holds"` (an open editor's autosave): a base only when the doc
 		// holds exactly that text, which the registry checks.
-		const noteId = this.noteIdMap?.get(normalized);
+		const noteId = this.noteOfRow(normalized);
 		if (!noteId) return;
 		this.copiedDisk.delete(noteId);
 		if (opts?.mergeBase === "if-doc-holds") this.crdt?.recordEditorSave?.(noteId, content);
@@ -5391,7 +5449,7 @@ export class SyncEngine {
 	 *  does get a row: the next catch-up (made a full one by `proofChecked`,
 	 *  even on an idle vault) gives it a fresh id (`resendUnprovenNotes`). */
 	clearPushedBaselineForId(docId: string): void {
-		const path = this.noteIdMap?.pathForId(docId);
+		const path = this.ownRowPath(docId);
 		if (!path) return;
 		const np = normalizePath(path);
 		const at = this.syncState.get(np)?.unbanked;
@@ -5406,7 +5464,7 @@ export class SyncEngine {
 	 *  dropped carried no edit. No when anything is open: a change it has not
 	 *  acked, a doc that lost the text, a row that never proved the note. */
 	serverTookText(noteId: string): boolean {
-		const path = this.noteIdMap?.pathForId(noteId);
+		const path = this.ownRowPath(noteId);
 		const np = path ? normalizePath(path) : null;
 		const hash = np ? this.syncState.get(np)?.hash : undefined;
 		if (!np || !hash || !this.hasServerNoteProof(np)) return false;
@@ -16201,7 +16259,7 @@ export class SyncEngine {
 	private unconfirmedIds(): string[] {
 		const ids = new Set(this.crdt?.needsResendIds?.() ?? []);
 		for (const [path, row] of this.syncState) {
-			const id = row.unconfirmed ? this.noteIdMap?.get(path) : undefined;
+			const id = row.unconfirmed ? this.noteOfRow(path) : null;
 			if (id) ids.add(id);
 		}
 		return [...ids];
@@ -17389,6 +17447,8 @@ export class SyncEngine {
 	 *  after a restart that can take until the next join: then it is at the path
 	 *  the note had here. */
 	private rowPathOfId(id: string): string | null {
+		const beside = this.besidePathOf(id);
+		if (beside) return beside;
 		const live = this.livePathOf(id);
 		if (live === null || this.syncState.has(normalizePath(live))) return live;
 		const before = this.noteIdMap?.priorPathsForId(id) ?? [];
