@@ -532,6 +532,11 @@ export interface FileSyncState {
 	 *  rename's fence and claim; they are rebuilt from this
 	 *  (SyncEngine.restoreLocalMoves). Absent on rows from 1.46.1 and older. */
 	movedFrom?: { id: string; paths: string[] };
+	/** Only in the saved rows: the note whose file is at this path on its way to
+	 *  another one. By then the id map gives the path to the next note, and after a
+	 *  restart nothing else says whose file it is (SyncEngine.adoptOwners). Absent
+	 *  on rows of older versions: the path decides. */
+	owner?: string;
 	/** `hash: 0` set on purpose, not a head-only placeholder. `true`: the
 	 *  server dropped a frame, so re-send (`clearPushedBaselineForId`).
 	 *  `"never_sent"`: a kept note queued for its first upload
