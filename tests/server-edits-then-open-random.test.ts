@@ -1,17 +1,13 @@
 /** An AI app makes and edits a note on the server while this device only gets the
  *  live messages, some without text, some lost. Then the app restarts, and the note
- *  is opened, edited and reconnected. No text may be there twice (Engram#2373).
- *
- *  Only doubled text is checked. Lost text is not checked yet:
- *  engram-app/Engram-obsidian#953.
+ *  is opened, edited and reconnected. The text must be there once (Engram#2373), and
+ *  no edit may be gone (#953).
  *
  *  SEED=<n> sets the first run, RUNS=<n> how many. A seed does not replay
  *  exactly: the random draws race real timers. The usual runs hold 62 and 87;
  *  before #876, 62 doubled the text in 5 of 5 tries and 87 in 2 of 5. */
 import { expect, test } from "bun:test";
-import * as Y from "yjs";
-import { toB64 } from "../src/crdt/wire";
-import { fnv1a } from "../src/sync";
+import { createdNotes } from "./helpers/created-notes";
 import { openEditors } from "./helpers/open-editor";
 import { device, PATH, tick, upsertChange } from "./helpers/room-device";
 import { times } from "./helpers/times";
@@ -29,30 +25,17 @@ async function run(seed: number) {
 	const marks: string[] = [];
 	let seq = 1;
 	let up = true;
-	const hash = () => `s${fnv1a(d.text())}`;
+	const notes = createdNotes(d, () => ++seq);
+	const hash = () => notes.state(d.id).head;
 	const change = () => upsertChange(d.id, PATH, fence + d.text(), hash(), seq);
+	// Each stored update moves the row on, this device's own too.
+	d.server.on("update", () => seq++);
 	const online = async <T>(answer: () => T): Promise<T> => {
 		await tick(upTo(4));
 		if (!up) throw new Error("not joined");
 		return answer();
 	};
-	d.engine.setCrdtPorts({
-		create: () => online(() => ({ docId: d.id, seeded: false, genesisOutcome: "occupied" })),
-		enqueue: () => {},
-		catchupSince: (cursor: any) =>
-			online(() => ({
-				changes: seq > Number(cursor?.seq ?? cursor ?? 0) ? [change()] : [],
-				has_more: false,
-				next_seq: null,
-			})),
-		docState: () =>
-			online(() => ({ b64: toB64(Y.encodeStateAsUpdate(d.server)), head: hash(), gen: 0 })),
-		docUpdate: (_id: string, b64: string) =>
-			online(() => {
-				Y.applyUpdate(d.server, Buffer.from(b64, "base64"));
-				return { head: hash() };
-			}),
-	});
+	d.engine.setCrdtPorts(notes.ports(online, () => [change(), ...notes.rows()]));
 	/** The server's live message about its newest text. */
 	const announce = () => {
 		if (!up) return;
@@ -75,7 +58,6 @@ async function run(seed: number) {
 		const mark = `<agent${marks.length}>`;
 		marks.push(mark);
 		log.push(mark);
-		seq++;
 		const text = d.server.getText("content");
 		const at = rnd() < 0.5 ? text.length : text.toString().indexOf("second");
 		d.server.transact(() => text.insert(at, `${mark}\n`), "agent");
@@ -149,19 +131,28 @@ async function run(seed: number) {
 	] as const)
 		for (const part of ["# Title\n", "first line\n", "second line\n", ...marks])
 			if (times(text, part) > 1) bad.push(`TWICE ${part.trim()} in ${where}`);
+	const kept = [d.text(), ...d.disk.values()].join("\n");
+	for (const mark of marks) {
+		if (!kept.includes(mark)) bad.push(`GONE ${mark}`);
+		else if (mark.startsWith("<agent") && !d.text().includes(mark))
+			bad.push(`GONE ${mark} on server`);
+	}
 	editors.end();
-	return { bad, log };
+	return { bad, log, copies: d.disk.size - 1 };
 }
 
 const RUNS = Number(process.env.RUNS ?? 30);
 const FIRST = Number(process.env.SEED ?? 60);
 
-test("a note edited on the server never has its text twice", async () => {
+test("a note edited on the server has every edit, once", async () => {
 	const failed: string[] = [];
+	let copies = 0;
 	for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
 		const r = await run(seed);
+		copies += r.copies;
 		if (r.bad.length) failed.push(`seed ${seed}: ${r.bad.join("; ")}\n${r.log.join(", ")}`);
 	}
-	if (process.env.RUNS) process.stderr.write(`#RUNS ${RUNS} failed ${failed.length}\n`);
+	if (process.env.RUNS)
+		process.stderr.write(`#RUNS ${RUNS} failed ${failed.length} copies ${copies}\n`);
 	expect(failed).toEqual([]);
 }, 600_000);

@@ -6118,15 +6118,23 @@ export class SyncEngine {
 		return this.reallyDiffers(normalized, disk, server);
 	}
 
-	/** Would the doc's text replace an editor's that no sync has recorded? Asked
-	 *  last before an editor binds: the server's text may have come in after
-	 *  `keepFileEdit` found an empty doc. */
+	/** Would the doc's text replace an editor's that no sync has recorded, and that
+	 *  neither the doc nor a copy has? Asked last before an editor binds: the
+	 *  server's text may have come in after `keepFileEdit` found an empty doc. A
+	 *  waiting or running upload does not keep it: that reads the file later, when
+	 *  the editor has saved the doc's text. */
 	holdsUnrecorded(noteId: string, shown: string): boolean {
 		const path = this.noteIdMap?.pathForId(noteId);
 		const text = this.crdt?.residentProjection(noteId);
 		if (!path || text === undefined) return false;
 		const at = normalizePath(path);
-		return !this.holdsNoText(at, text) && this.isUnrecordedText(at, shown, text, false);
+		if (this.holdsNoText(at, text)) return false;
+		const row = this.syncState.get(at);
+		if (!row?.oldText) {
+			if (row?.hash || this.copiedDisk.get(noteId)?.hash === fnv1a(shown)) return false;
+			if (this.crdt?.hasTakenIn?.(noteId, shown)) return false;
+		}
+		return this.reallyDiffers(at, shown, text);
 	}
 
 	/** The older text could not be saved: until it is, the file is no edit to send,
@@ -6143,13 +6151,17 @@ export class SyncEngine {
 	/** The doc's saved store can outlive the rows (a vault switched away and back),
 	 *  so the server's state brings nothing new and nothing was written. A file
 	 *  with other text then has an edit, or an older text: take it into the note
-	 *  or save it. False when neither could be done. */
+	 *  or save it. False when neither could be done, or not yet. */
 	private async takeInUnrecorded(path: string, noteId: string, file: TFile): Promise<boolean> {
 		if (!this.crdt || this.isLiveBound(path)) return true;
 		const disk = await this.app.vault.cachedRead(file);
 		const text = await this.crdt.projectedText(noteId);
-		if (this.holdsNoText(path, text) || !this.isUnrecordedText(path, disk, text, false))
-			return true;
+		if (this.holdsNoText(path, text)) return true;
+		// The upload takes it in when the server answers. Recorded as synced before
+		// that, the answer took it for text the server has (#953).
+		if (!this.syncState.get(path)?.hash && this.creatingPaths.has(path))
+			return !this.reallyDiffers(path, disk, text);
+		if (!this.isUnrecordedText(path, disk, text, false)) return true;
 		return this.flushFromCrdt(path, text, undefined, noteId);
 	}
 
@@ -6408,7 +6420,8 @@ export class SyncEngine {
 			const disk = await this.app.vault.cachedRead(file);
 			if (this.needsColdReconcile(normalized, disk)) return null;
 			// The editor is about to show the server's text instead.
-			if (this.isUnrecordedText(normalized, disk, server, false)) {
+			const row = this.syncState.get(normalized);
+			if ((!row || row.oldText) && this.reallyDiffers(normalized, disk, server)) {
 				if (await this.saveReplaced(normalized, disk)) return disk;
 				this.waitForSave(file, noteId);
 				return null;
@@ -7923,8 +7936,9 @@ export class SyncEngine {
 		// server-known; the genesis create adopts the server's id instead.
 		if (this.isUnackedMint(noteId)) return false;
 		if (this.serverNamed(noteId)) return true;
-		const path = this.livePathOf(noteId);
-		return path !== null && this.discoveryWriteInFlight(path);
+		// Not named by a row, as when the rows were lost, but the id is not ours
+		// either: it came from the server, or the server acked it.
+		return this.livePathOf(noteId) !== null;
 	}
 
 	/** Paths a discovery pull is materializing from a server row (e2e test_84).
