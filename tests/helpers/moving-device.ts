@@ -84,6 +84,7 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 		path: n.path,
 		timestamp: Date.now(),
 		updated_at: new Date(1_800_000_000_000 + n.seq * 1000).toISOString(),
+		seq: n.seq,
 		...extra,
 	});
 	/** A rename's two legs, the new path first, as the backend sends them. */

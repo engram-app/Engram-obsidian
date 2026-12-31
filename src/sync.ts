@@ -17625,6 +17625,7 @@ export class SyncEngine {
 			// the pull path, which disables the staleness guard rather than
 			// comparing garbage.
 			const movedId = event.id;
+			if (event.seq !== undefined) this.aliveAt(this.liveSeq, movedId, event.seq);
 			const claimed = this.resolvePathClaim(movedId, event.path);
 			if (claimed !== event.path) event = { ...event, path: claimed };
 			const wsRelocationTs = Date.parse(event.updated_at ?? "");
@@ -17745,6 +17746,9 @@ export class SyncEngine {
 				// but this device may have: an edit that never synced is only in the
 				// old file, so it goes to a conflict copy first (#840).
 				const existing = this.app.vault.getFileByPath(normalized);
+				// Another note's, that passes through with its id already gone on: taken
+				// for this one's, one of the two was left with no file (#911).
+				if (existing && this.isOthersFile(existing, roomId as string)) return;
 				// The id has moved to `relocatedPath`. If nothing is there yet, this
 				// file IS the note -- move it rather than destroying it and leaving
 				// the upsert to build a replacement. Trashing here is only correct
@@ -17770,9 +17774,16 @@ export class SyncEngine {
 					// Nor will there be one: this is the note's only file here.
 					if (await hasCaseTwin(this.app.vault, normalizePath(relocatedPath))) return;
 				}
+				// The note can come back here while any step below waits. The file is its
+				// only one then, and stays (#911).
+				const back = () =>
+					!!roomId &&
+					normalizePath(this.noteIdMap?.pathForId(roomId) ?? "") === normalized;
+				if (existing && back()) return;
 				const switched = this.vaultFence();
 				const to = normalizePath(relocatedPath);
 				const trash = async (text?: string) => {
+					if (back()) return;
 					// Carry the merge base to the note's new home BEFORE trashing the
 					// old file. This is the only point that knows both paths: the
 					// vault delete event this trash fires reaches `handleDelete`
@@ -17805,7 +17816,7 @@ export class SyncEngine {
 					const note = { path: to, noteId: roomId as string };
 					gone = await this.putAwayOldCopy(normalized, existing, note, switched, trash);
 				}
-				if (switched()) return;
+				if (switched() || back()) return;
 				// Only clear a stale old-path→id mapping if one still points at the
 				// relocated room; leave the id's room mapping (new path) intact.
 				if (this.noteIdMap?.get(normalized) === roomId) this.noteIdMap.delete(normalized);
@@ -17817,11 +17828,12 @@ export class SyncEngine {
 			}
 			// The note left this path and came back: this is the first rename's old leg,
 			// come late. The file here is the note's, and may be its only one (#865).
-			const heldSeq = Math.max(
-				this.syncState.get(normalized)?.seq ?? 0,
-				this.feedSeq.get(roomId ?? "") ?? 0,
-			);
-			if (!isAttachment && event.seq !== undefined && event.seq < heldSeq) {
+			if (
+				!isAttachment &&
+				event.seq !== undefined &&
+				(event.seq < (this.syncState.get(normalized)?.seq ?? 0) ||
+					this.outlived(roomId, event.seq))
+			) {
 				rlog().info("ws", `Delete older than the note ignored: ${noteRef(normalized)}`);
 				return;
 			}
@@ -18855,6 +18867,21 @@ export class SyncEngine {
 	 *  sync row can be behind: it follows the file's write, and a move meanwhile
 	 *  can leave it at the older one. */
 	private readonly feedSeq = this.track(["vault", "destroy"], new Map<string, number>());
+	/** The same from live events, which name a note's path but do not bring its text. */
+	private readonly liveSeq = this.track(["vault", "destroy"], new Map<string, number>());
+
+	private aliveAt(seqs: Map<string, number>, id: string, seq: number): void {
+		seqs.set(id, Math.max(seq, seqs.get(id) ?? 0));
+	}
+
+	/** Was note `id` alive on the server at `seq`? Then a delete of that seq is only
+	 *  the old path of a rename: it has the seq of the note's new path, and a real
+	 *  delete gets a new one. The note can be back at that path by now, so the path
+	 *  does not tell, and the note's only file was removed (#911). */
+	private outlived(id: string | null, seq: number): boolean {
+		if (id === null) return false;
+		return seq <= Math.max(this.feedSeq.get(id) ?? -1, this.liveSeq.get(id) ?? -1);
+	}
 
 	/** THE single deterministic apply for markdown sync (Phase C). Every op —
 	 *  live fan-out or catch-up replay — converges through here, dispatched by
@@ -18862,8 +18889,7 @@ export class SyncEngine {
 	 *  materialize/merge/tombstone/resurrection logic to the shared `applyChange`
 	 *  core. Attachments are NOT ops (they stay on the binary channel). */
 	async applyOp(op: SyncOp): Promise<boolean> {
-		if (op.kind === "upsert" && op.seq !== undefined)
-			this.feedSeq.set(op.id, Math.max(op.seq, this.feedSeq.get(op.id) ?? 0));
+		if (op.kind === "upsert" && op.seq !== undefined) this.aliveAt(this.feedSeq, op.id, op.seq);
 		// Folder-marker rows leak into the op feed with a null path (markers carry
 		// no path_ciphertext server-side). They are unappliable client-side and
 		// previously THREW inside applyChange's shouldIgnore (`null.startsWith`),
@@ -18911,7 +18937,7 @@ export class SyncEngine {
 		// applyChange's teardown will not run) still teaches the real delete seq.
 		if (op.kind === "delete") {
 			if (!(await this.moveEnded(op.path, op.id))) return false;
-			if (op.seq !== undefined && op.seq < (this.feedSeq.get(op.id) ?? 0)) {
+			if (op.seq !== undefined && this.outlived(op.id, op.seq)) {
 				rlog().info("crdt", `op skip (delete older than the note's row): ${op.id}`);
 				return false;
 			}
