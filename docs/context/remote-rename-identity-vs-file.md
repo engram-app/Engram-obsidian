@@ -169,3 +169,27 @@ dropped, and the file then read as synced, so nothing wrote it again. Rules:
 - `commitCrdtConvergence` asks where the note is after each wait. At the path from
   before a rename it found no row and recorded an unsent edit as synced; the next
   server update then overwrote that edit.
+
+## While the file is on its way (#975)
+
+_Last verified: 2026-12-31_
+
+A remote rename moves the id and the row first and the file some disk calls later.
+In between, a lookup by path misses the file, and "no file" was read as "nothing to
+do". Three ways that went wrong:
+
+- An editor opened on the file asked for the file's own edit to be taken in. The
+  lookup at the new path found no file, so the edit counted as kept, and the editor
+  showed and saved the doc's text over it. Ask with the file (`fileWithNote`).
+- An editor asked its id by the old path, which had none any more: it got a new id
+  and an empty doc. `noteShownAt` answers with the note the file belongs to.
+- `writeIfDiskBehind` looked at the path from before its wait, found nothing, and
+  the old text was recorded as synced.
+
+Taking the file's text in is not free either: with no merge base it is a two-way
+diff, and a line another device writes meanwhile reads as deleted here.
+`keepFileEditNow` only records a text the doc has already.
+
+Still open: the app closes between the two halves. `followingFiles` is in memory
+only, so after the restart the file has no note, can be sent as a new one, and the
+note itself has no file here (about 1 in 100 runs of seed 144).

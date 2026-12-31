@@ -355,6 +355,12 @@ export default class EngramSyncPlugin extends Plugin {
 	 *  data.json. data.json is now a CACHE of it, not the source of truth. */
 	noteIdMap: NoteIdMap = this.makeNoteIdMap();
 
+	/** The id of the note open at `path`, a new one when it has none. */
+	private noteIdToOpen(path: string): string {
+		// Optional-chained for test doubles without an engine.
+		return this.syncEngine?.noteShownAt(path) ?? this.noteIdMap.getOrMint(path);
+	}
+
 	private makeNoteIdMap(): NoteIdMap {
 		const map = new NoteIdMap(this.indexRoom.store);
 		// `clear()` is the shared wipe for BOTH vault-change routes — the picker
@@ -1142,7 +1148,7 @@ export default class EngramSyncPlugin extends Plugin {
 					// keeps behavior identical to the old path-keyed enroll — the
 					// note gets a live handshake immediately on open rather than
 					// waiting for the next tab-switch after its first save.
-					this.crdtEnrollment?.enroll(this.noteIdMap.getOrMint(file.path), "active_leaf");
+					this.crdtEnrollment?.enroll(this.noteIdToOpen(file.path), "active_leaf");
 				}
 			}),
 		);
@@ -2910,7 +2916,7 @@ export default class EngramSyncPlugin extends Plugin {
 			if (file instanceof TFile && file.extension === "md") paths.add(file.path);
 		}
 		for (const path of this.openCanvasPaths()) paths.add(path);
-		return [...paths].filter(isVaultPath).map((path) => this.noteIdMap.getOrMint(path));
+		return [...paths].filter(isVaultPath).map((path) => this.noteIdToOpen(path));
 	}
 
 	/** Cold-start reconcile: diff on-disk content into the CRDT
@@ -3531,7 +3537,7 @@ export default class EngramSyncPlugin extends Plugin {
 							enrollment: this.crdtEnrollment,
 							// Resolve-or-mint: the editor binding needs a note_id immediately
 							// on open, even for a brand-new never-pushed note.
-							resolveId: (path) => this.noteIdMap.getOrMint(path),
+							resolveId: (path) => this.noteIdToOpen(path),
 							resolveExistingId: (path) => this.noteIdMap.get(path),
 							pathForId: (id) => this.noteIdMap.pathForId(id),
 							// Refused: the editor let go of the doc but stays open, and

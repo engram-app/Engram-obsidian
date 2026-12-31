@@ -44,6 +44,12 @@ function setup(
 	let made = 0;
 	const files = new Map([...disk.keys()].map((p) => [p, new TFile(p)]));
 	const at = (p: string) => files.get(p) ?? null;
+	/** A copy is made, or added to, only while there is room for it. */
+	const room = (p?: string) => {
+		if (p === from || p === to) return;
+		if (opts.failCopy || made >= (opts.copies ?? Infinity))
+			throw new Error("ENOSPC: no space left on device");
+	};
 	const app = {
 		vault: {
 			configDir: ".obsidian",
@@ -62,16 +68,20 @@ function setup(
 				throw new Error("Destination file already exists!");
 			},
 			create: async (p: string, text: string) => {
-				if (opts.failCopy || made++ >= (opts.copies ?? Infinity))
-					throw new Error("ENOSPC: no space left on device");
+				room();
+				made++;
 				disk.set(p, text);
 				files.set(p, new TFile(p));
 				opts.onCopy?.(disk);
 				return files.get(p);
 			},
 			createFolder: async () => {},
-			modify: async (f: TFile, text: string) => void disk.set(f.path, text),
+			modify: async (f: TFile, text: string) => {
+				room(f.path);
+				disk.set(f.path, text);
+			},
 			process: async (f: TFile, fn: (t: string) => string) => {
+				room(f.path);
 				const next = fn(disk.get(f.path) ?? "");
 				disk.set(f.path, next);
 				return next;
@@ -215,6 +225,14 @@ describe("a rename's old file with an unsynced edit", () => {
 		await h.oldLeg();
 		await h.manifestPass();
 		expect(h.disk.get("Old.md")).toBe(LATER);
+	});
+
+	test("a later edit goes into the copy of the first one when that has room", async () => {
+		const LATER = `${EDITED}typed during the copy\n`;
+		const h = setup(EDITED, { onCopy: (disk) => disk.set("Old.md", LATER) });
+		await h.oldLeg();
+		expect(h.disk.has("Old.md")).toBe(false);
+		expect(h.copies().map(([, text]) => text)).toEqual([LATER]);
 	});
 
 	test("a vault switch during the trash leaves the file and the new vault's row", async () => {

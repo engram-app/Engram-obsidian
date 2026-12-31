@@ -280,6 +280,9 @@ describe("the orphan sweep keeps unsynced text (#838)", () => {
 					return opts.cached ?? files.get(f.path)!;
 				},
 				read: async (f: { path: string }) => files.get(f.path)!,
+				modify: async (f: { path: string }, text: string) => {
+					files.set(f.path, text);
+				},
 				create: async (p: string, text: string) => {
 					if (opts.failCopy) throw new Error("ENOSPC: no space left on device");
 					files.set(p, text);

@@ -11,7 +11,7 @@ import { CONTENT_KEY } from "../frontmatter-codec";
 import type { ProviderRegistry } from "../provider-registry";
 import type { OwnCopy } from "./keep-shown-text";
 import type { LiveBindingCoordinator } from "./live-binding";
-import { getEditorViewForLeaf, getMarkdownFilePath } from "./obsidian-internals";
+import { getEditorViewForLeaf, getMarkdownFilePath, viewsOf } from "./obsidian-internals";
 import { CrdtReadingView } from "./reading-view";
 
 /** Fix wave 6: trailing debounce window for `requestSaveForBoundPath` — a
@@ -288,12 +288,8 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 
 	private doRequestSave(path: string): void {
 		try {
-			for (const leaf of this.deps.app.workspace.getLeavesOfType("markdown")) {
-				const view = leaf.view;
-				if (!(view instanceof MdView)) continue;
-				if (getMarkdownFilePath(view) !== path) continue;
-				view.requestSave();
-			}
+			for (const view of viewsOf(this.deps.app, path, "markdown"))
+				if (view instanceof MdView) view.requestSave();
 		} catch (e) {
 			devLog().log("crdt", `requestSaveForBoundPath failed for ${path}: ${errMsg(e)}`);
 		}

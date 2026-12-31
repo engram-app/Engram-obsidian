@@ -23,7 +23,7 @@ export function openEditors(d: Vault, opts: { limitMs?: number; merges?: boolean
 		app: d.app,
 		manager: d.reg,
 		enrollment: { enroll: () => {}, reset: () => {} } as any,
-		resolveId: (p) => d.map.getOrMint(p),
+		resolveId: (p) => d.engine.noteShownAt?.(p) ?? d.map.getOrMint(p),
 		resolveExistingId: (p) => d.map.get(p),
 		pathForId: (id) => d.map.pathForId(id),
 		flushToDisk: (p, text) =>
@@ -54,6 +54,12 @@ export function openEditors(d: Vault, opts: { limitMs?: number; merges?: boolean
 		queueMicrotask(() => {
 			for (const x of [...panes]) if (x.path === p) x.poke();
 		});
+	// As Obsidian lists them: the file each shows, and has it something unsaved.
+	(d.app as any).workspace = {
+		...(d.app as any).workspace,
+		getLeavesOfType: (type: string) =>
+			type === "markdown" ? [...panes].map((x) => ({ view: x.view })) : [],
+	};
 	const seen = (name: "modify" | "process") => {
 		const write = d.app.vault[name];
 		if (!write) return;
@@ -122,6 +128,13 @@ function pane(d: Vault, path: string, onSave: () => void, onClose: () => void, m
 	binding = new LiveBindingValue(ed);
 	const self = {
 		path,
+		view: {
+			file: info.file,
+			get dirty() {
+				return dirty;
+			},
+			save: async () => self.save(),
+		},
 		text: () => ed.text as string,
 		cursor: () => cursor,
 		isLive: () => (binding as any)?.ready === true,

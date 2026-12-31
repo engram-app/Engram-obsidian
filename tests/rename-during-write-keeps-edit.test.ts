@@ -182,9 +182,10 @@ for (const how of ["live", "in the feed"] as const)
 	test(`the note is deleted elsewhere (${how}), and saved again while each copy is written: every save is kept`, async () => {
 		const d = await waiting();
 		const copy = d.engine.keepHeldText.bind(d.engine);
+		let copies = 0;
 		d.engine.keepHeldText = async (...a: any[]) => {
 			const at = await copy(...a);
-			d.disk.set(PATH, `${MINE}SECOND\n`);
+			if (++copies === 1) d.disk.set(PATH, `${MINE}SECOND\n`);
 			return at;
 		};
 		const again = d.engine.writeDriftConflictCopy.bind(d.engine);
