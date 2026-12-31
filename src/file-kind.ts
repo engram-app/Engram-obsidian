@@ -20,8 +20,10 @@ export function isCrdtEligiblePath(path: string): boolean {
 	return isMarkdownPath(path) || isCanvasPath(path);
 }
 
+export type DocKind = "note" | "canvas";
+
 /** The Y.Doc schema for a CRDT-eligible path. */
-export function docKindFor(path: string): "note" | "canvas" {
+export function docKindFor(path: string): DocKind {
 	return isCanvasPath(path) ? "canvas" : "note";
 }
 

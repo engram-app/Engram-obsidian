@@ -18,10 +18,11 @@ import { RequestTimeoutError, withTimeout } from "../api";
 import { fnv1a } from "../content-hash";
 import { ECHO_COOLDOWN_MS } from "../echo-window";
 import { errMsg } from "../error-util";
+import type { DocKind } from "../file-kind";
 import { Lifetime } from "../lifetime";
 import { rlog } from "../remote-log";
-import { projectCanvas, seedCanvasInto } from "./canvas-codec";
-import { isDestroyedError, NoteDestroyedError } from "./destroyed-error";
+import { sameCanvas, seedCanvasInto } from "./canvas-codec";
+import { DocReopenedError, isDestroyedError, NoteDestroyedError } from "./destroyed-error";
 import { DISK_LIMIT_MS } from "./disk-limit";
 import { EarlyEdits } from "./early-edits";
 import {
@@ -57,10 +58,18 @@ import {
 } from "./note-seed";
 import { OverwrittenProperties } from "./overwritten-properties";
 import { readableBlock } from "./readable-properties";
+import {
+	boardIsText,
+	differingOldHalf,
+	markedAs,
+	markId,
+	neverFilled,
+	otherKind,
+	projectKind,
+	sameEither,
+} from "./retype";
 import { fromB64, MESSAGE_SYNC, toB64 } from "./wire";
 import { type DeleteRanges, dsCovers, svCovers } from "./yjs-covers";
-
-export type DocKind = "note" | "canvas";
 
 /** Applied to remote merges so the provider suppresses re-send AND the registry
  *  flush listener writes them to disk. The NoteProvider stamps itself as the
@@ -137,7 +146,18 @@ function invalidateStoredBase(dbName: string, hash: number): Promise<void> {
 				const rec: unknown = typeof raw === "string" ? JSON.parse(raw) : null;
 				const text = (rec as { text?: unknown } | null)?.text;
 				if (typeof text === "string" && fnv1a(text) !== hash) {
-					store.put(JSON.stringify({ text: null, invalid: true }), MERGE_BASE_KEY);
+					const { kind, kindMark, late, fileBase } = rec as Record<string, unknown>;
+					store.put(
+						JSON.stringify({
+							text: null,
+							invalid: true,
+							kind,
+							kindMark,
+							late,
+							fileBase,
+						}),
+						MERGE_BASE_KEY,
+					);
 				}
 			} catch {
 				// unreadable record: leave it; loadMergeBase ignores it
@@ -160,6 +180,12 @@ function baseReplaced(base: string | undefined, row: string | undefined): boolea
 	const [rowLine, rowN] = row?.split(":") ?? [];
 	return line !== undefined && line === rowLine && Number(rowN) < Number(n);
 }
+
+/** An edit made in a note's old type this long before the doc is opened in the new
+ *  one may have reached the server after its rename. */
+const LATE_EDIT_MS = 60_000;
+/** How many of a note's texts from before such edits are kept. */
+const MAX_BEFORE = 10;
 
 /** Heads disk's text when a conflict is kept in the doc (no copy possible). */
 const IN_DOC_CONFLICT_MARKER = "<!-- Engram kept both: the conflicting disk version follows -->";
@@ -340,8 +366,9 @@ interface Entry {
 	hiddenAtLoad: Set<string>;
 	/** The last baseline this doc took in: its hash, and the doc's snapshot
 	 *  then. Saved in the merge base's record, beside the doc. After a load it
-	 *  tells whether the doc still has that text (`holdsText`). */
-	held: { hash: number; snap: string } | null;
+	 *  tells whether the doc still has that text (`holdsText`). `whole`: the doc said
+	 *  just that then, and not also another device's edit the file lacks. */
+	held: { hash: number; snap: string; whole?: boolean } | null;
 	/** The loaded doc lacks what `held` says it took: its last writes, or its
 	 *  whole store, were lost. */
 	heldLost: boolean;
@@ -414,6 +441,28 @@ interface Entry {
 	 *  state yet), so a local seed cannot rival anything: the load gate is
 	 *  open. Set by `openLoadGate`; moot once the doc has history. */
 	serverEmpty?: boolean;
+	/** The type the doc was last in step with the server in, when it is known. Another
+	 *  one than `kind`: the note was renamed to another type and the server's state
+	 *  from after that is not in yet (`awaitsRetype`). Saved with the merge base. */
+	settledKind?: DocKind;
+	/** The server's mark (`markId`) that settled it. */
+	settledMark?: string;
+	/** The half of the old type may hold an edit the server's conversion missed. */
+	lateEdit?: boolean;
+	/** The server's mark the doc had when it was opened. */
+	loadedMark?: string;
+	/** Until the file has the server's text in the new type: the text it had, as the old
+	 *  type's half had it. */
+	fileBase?: string | null;
+	/** The same for the editor that waited for the retype (`loadMergeBase`). */
+	editorBase?: string | null;
+	/** That state had the text in the old type only: the note goes on from its file. */
+	oldTypeOnly?: boolean;
+	/** The old type's text with what the open editor added to it last: the editor has
+	 *  it, and saves it to the file. */
+	typedText?: string;
+	/** The next state was asked for when the server knew of the rename. */
+	stateIsNew?: boolean;
 	/** The doc has integrated anything at all (IndexedDB replay, a local seed,
 	 *  a remote merge). The remote merge that flips it is the doc's FIRST server
 	 *  state: its flush is told so (`firstLoad`), so disk drift is merged, not
@@ -513,7 +562,9 @@ export interface ProviderRegistryOpts {
 	 *  authoritative "genuinely empty note" signal (materialize off the handshake,
 	 *  #547). */
 	onEmptyStep2?: (noteId: string) => void;
-	docKind?: (noteId: string) => DocKind;
+	/** The type of the note's file, asked on every use of its doc. Undefined while the
+	 *  note has no path: an open doc keeps the type it has. */
+	docKind?: (noteId: string) => DocKind | undefined;
 	onPersistError?: (noteId: string, err: unknown) => void;
 	/** Identity of the server + vault this stack syncs with. Scopes the
 	 *  persisted acked mark, so a relink to another (or a restored) server never
@@ -649,7 +700,10 @@ export class ProviderRegistry {
 	private trackResend(noteId: string, pending: boolean): void {
 		if (pending === this.resendIds.has(noteId)) return;
 		if (pending) this.resendIds.add(noteId);
-		else this.resendIds.delete(noteId);
+		else {
+			this.resendIds.delete(noteId);
+			this.markLocal(noteId); // confirmed only now: the server can have it that late
+		}
 		if (this.resendTimer !== null || !this.opts.resendStore) return;
 		this.resendTimer = window.setTimeout(() => this.flushResendIds(), ACKED_PERSIST_MS);
 	}
@@ -696,7 +750,7 @@ export class ProviderRegistry {
 	}
 
 	private project(e: Entry): string {
-		return e.kind === "canvas" ? projectCanvas(e.doc) : projectNoteDoc(e.doc);
+		return projectKind(e.doc, e.kind);
 	}
 
 	/** Liveness: a tombstoned note is dead until the server brings the same id
@@ -811,7 +865,107 @@ export class ProviderRegistry {
 	awaitsServerState(noteId: string): boolean {
 		const e = this.entries.get(noteId);
 		if (!e || e.serverEmpty || !this.opts.serverHolds?.(noteId)) return false;
-		return !docHasAnyHistory(e.doc, e.kind);
+		return this.retypeOpen(e) || !docHasAnyHistory(e.doc, e.kind);
+	}
+
+	private isOfKind(noteId: string, e: Entry): boolean {
+		return (this.opts.docKind?.(noteId) ?? e.kind) === e.kind;
+	}
+
+	private readonly settledCount = new Map<string, number>();
+
+	/** How often this note's retype was settled: a text read across one can be from
+	 *  before it. */
+	retypesSettled(noteId: string): number {
+		return this.settledCount.get(noteId) ?? 0;
+	}
+
+	private retypeOpen(e: Entry): boolean {
+		return e.settledKind !== undefined && e.settledKind !== e.kind;
+	}
+
+	/** Does the note's doc wait for the server's state from after a rename to another
+	 *  type? The server writes the text into the half of the new type then, so a
+	 *  local edit put there first would have it twice. */
+	awaitsRetype(noteId: string): boolean {
+		const e = this.entries.get(noteId);
+		return !!e && this.retypeOpen(e) && this.opts.serverHolds?.(noteId) === true;
+	}
+
+	/** The server's state from after the rename is in, with no text in the new type. */
+	retypedWithoutText(noteId: string): boolean {
+		const e = this.entries.get(noteId);
+		return !!e?.serverEmpty && e.settledKind === e.kind && !docHasAnyHistory(e.doc, e.kind);
+	}
+
+	/** The next state applied was asked for after the server did the rename, so it
+	 *  ends the wait also without the server's mark (a server without Engram#3500). */
+	expectRetyped(noteId: string): void {
+		const e = this.entries.get(noteId);
+		if (e) e.stateIsNew = true;
+	}
+
+	/** Server state came in: is it the one a rename to another type waits for? */
+	private settleRetype(noteId: string, e: Entry): void {
+		if (!this.retypeOpen(e)) return;
+		const marked = markedAs(e.doc, e.kind) && markId(e.doc) !== e.settledMark;
+		if (!marked && !e.stateIsNew) return;
+		e.stateIsNew = false;
+		this.settledCount.set(noteId, this.retypesSettled(noteId) + 1);
+		e.settledKind = e.kind;
+		e.settledMark = markId(e.doc);
+		this.persistMergeBase(noteId, e);
+		if (!docHasAnyHistory(e.doc, e.kind)) {
+			e.oldTypeOnly = true;
+			this.queueFlush(noteId, e);
+			this.releaseLoadGate(e);
+			this.opts.onAwaitingServer?.(noteId); // an edit that waited goes on
+			return;
+		}
+		e.hadHistory = true;
+		e.firstLoadOpen = true; // the file may hold an edit that waited
+		e.editorBase = e.fileBase ?? null;
+		this.queueFlush(noteId, e);
+		this.wakeGateWaiters(e);
+	}
+
+	/** What another device added to the note's old type before the rename can be there
+	 *  only: kept in a copy when the file never had it. */
+	private async keepOldType(noteId: string, e: Entry): Promise<void> {
+		const text = projectKind(e.doc, otherKind(e.kind));
+		const ours = text === e.typedText || e.fileBase == null || sameEither(e.fileBase, text);
+		if (!ours)
+			if ((await this.opts.onMergeConflict?.(noteId, text)) !== true)
+				throw new Error("no copy for the text of the note's old type");
+		e.oldTypeOnly = false;
+	}
+
+	/** What the file's text `disk` may be merged from into the doc that `awaitsRetype`
+	 *  waited for, whose text is `server`. `late`: it has an edit the server's rename
+	 *  missed, also when it is recorded as synced. Null: an ordinary load.
+	 *
+	 *  A base is a text the file had: what `server` has more is another device's, and
+	 *  must not read as deleted here. */
+	retypeBase(
+		noteId: string,
+		server: string,
+		disk: string,
+		editor = false,
+	): { late: boolean; base: string | null } | null {
+		const e = this.entries.get(noteId);
+		if (!e || e.settledKind === undefined) return null;
+		// The write for an open editor is nothing but its own save: it asks later.
+		if (!e.firstLoadOpen && !(editor && e.editorBase !== undefined)) return null;
+		const fileBase = e.fileBase ?? (editor ? e.editorBase : null) ?? null;
+		const had = [fileBase, ...(this.localEdits.get(noteId)?.before ?? [])];
+		// Without the mark the server did not convert: this half is from before.
+		const late =
+			(e.lateEdit === true || !markedAs(e.doc, e.kind)) &&
+			differingOldHalf(e.doc, e.kind) !== null &&
+			!(e.kind === "note" && holdsAllOf(toLf(server), toLf(disk)));
+		if (had.some((text) => text !== null && sameEither(text, server)))
+			return { late, base: server };
+		return { late, base: late || e.kind === "canvas" ? null : fileBase };
 	}
 
 	/** True while the loaded doc is known to have lost its last writes and no
@@ -819,6 +973,7 @@ export class ProviderRegistry {
 	 *  merged now, it goes out as a new local edit beside the server's own copy
 	 *  of it. So a disk edit waits, as for an empty doc (`awaitsServerState`). */
 	awaitsLostText(noteId: string): boolean {
+		if (this.awaitsRetype(noteId)) return true;
 		const e = this.entries.get(noteId);
 		if (!e?.heldLost || e.hadHistory || e.serverEmpty) return false;
 		return this.opts.serverHolds?.(noteId) === true;
@@ -835,7 +990,9 @@ export class ProviderRegistry {
 	 *  the held edit seeds. False (gate stays shut) when it does carry one. */
 	async openLoadGate(noteId: string, update: Uint8Array): Promise<boolean> {
 		if (Y.decodeUpdate(update).structs.length > 0) return false;
-		this.releaseLoadGate(await this.entry(noteId));
+		const e = await this.entry(noteId);
+		this.settleRetype(noteId, e); // a row with no CRDT state answers that wait too
+		this.releaseLoadGate(e);
 		return true;
 	}
 
@@ -844,6 +1001,10 @@ export class ProviderRegistry {
 	 *  history): open the gate and fire the waiting bindings, once. */
 	private releaseLoadGate(e: Entry): void {
 		e.serverEmpty = true;
+		this.wakeGateWaiters(e);
+	}
+
+	private wakeGateWaiters(e: Entry): void {
 		const waiters = [...e.gateWaiters];
 		e.gateWaiters.clear();
 		for (const w of waiters) w();
@@ -864,8 +1025,14 @@ export class ProviderRegistry {
 		// Guarded, not a bare await: a removeDoc landing DURING IndexedDB
 		// hydration abandons this continuation immediately (rejects with
 		// NoteDestroyedError) instead of resuming to hand back a dead entry.
-		await e.lifetime.guard(e.ready);
-		return e;
+		try {
+			await e.lifetime.guard(e.ready);
+		} catch (err) {
+			if (!(err instanceof DocReopenedError)) throw err;
+			return this.entry(noteId);
+		}
+		// Renamed to another type meanwhile.
+		return this.isOfKind(noteId, e) ? e : this.entry(noteId);
 	}
 
 	/** Synchronously get-or-create the resident entry WITHOUT awaiting IndexedDB
@@ -874,7 +1041,7 @@ export class ProviderRegistry {
 	 *  Lets the live-editor ViewPlugin bind instantly and paint as the doc loads. */
 	private ensureEntrySync(noteId: string): Entry {
 		const cached = this.entries.get(noteId);
-		if (cached) {
+		if (cached && this.isOfKind(noteId, cached)) {
 			cached.shared = true;
 			return cached;
 		}
@@ -885,6 +1052,9 @@ export class ProviderRegistry {
 		// silently rebuilt by a late frame" unrepresentable, rather than something
 		// each inbound path has to remember to guard.
 		this.assertAlive(noteId);
+		// The note was renamed to another type: closed, and opened again in that one.
+		const enrolled = this.enrolledIds.has(noteId);
+		if (cached) void this.destroy(noteId, false, new DocReopenedError(noteId));
 		const doc = new Y.Doc();
 		const persistence = new IndexeddbPersistence(this.storeName(noteId), doc);
 		this.guardStore(noteId, doc, persistence);
@@ -914,7 +1084,8 @@ export class ProviderRegistry {
 				this.opts.onSynced?.(noteId);
 				// A first syncStep2 that left the doc empty = the server's "genuinely
 				// empty note" signal (materialize off the handshake, #547).
-				if (text.length === 0) {
+				if (this.awaitsRetype(noteId)) this.opts.onAwaitingServer?.(noteId);
+				else if (text.length === 0) {
 					// The same proof opens the load gate for an open editor waiting
 					// on a seed that will never come (the room's only loader).
 					if (this.awaitsServerState(noteId)) this.releaseLoadGate(entry);
@@ -1004,7 +1175,10 @@ export class ProviderRegistry {
 			if (origin !== provider && origin !== REMOTE) {
 				if (firstLoad && origin !== persistence && origin !== DISK) entry.typedFirst = true;
 				entry.localSinceAck = true;
-				if (origin !== persistence) this.earlyEdits.add(noteId, _u);
+				if (origin !== persistence) {
+					this.earlyEdits.add(noteId, _u);
+					this.markLocal(noteId);
+				}
 				// Not the IndexedDB replay: loadAcked decides that one against the mark.
 				if (origin !== persistence) {
 					entry.opsSinceConfirm += 1;
@@ -1015,6 +1189,7 @@ export class ProviderRegistry {
 				return;
 			}
 			this.earlyEdits.took(noteId, _u);
+			this.settleRetype(noteId, entry);
 			// A first load can bring a doc that is already damaged. If it is a
 			// delete that raced an edit instead, a file that still has the key
 			// brings it back: once, and nothing is lost.
@@ -1044,13 +1219,92 @@ export class ProviderRegistry {
 			if (this.connected) provider.setConnected(true);
 			// The base first: a confirmation asks what the loaded doc holds.
 			await this.loadMergeBase(noteId, entry);
+			if (this.awaitsRetype(noteId)) this.opts.onAwaitingServer?.(noteId);
 			await this.loadAcked(noteId, entry);
 			await this.loadEarlyEdit(noteId, entry);
 			entry.loaded = true;
 			if (entry.lifetime.active) this.opts.onLoaded?.(noteId);
 		});
 		this.entries.set(noteId, entry);
+		if (cached) this.carryOver(noteId, cached, entry, enrolled);
 		return entry;
+	}
+
+	/** What an entry keeps when its doc is opened again in another type. */
+	private carryOver(noteId: string, from: Entry, to: Entry, enrolled: boolean): void {
+		to.shared = true;
+		to.settledKind = from.settledKind ?? from.kind;
+		to.settledMark = from.settledMark ?? from.loadedMark;
+		to.lateEdit = from.lateEdit === true || this.editedLately(noteId);
+		const text = projectKind(from.doc, from.kind);
+		if (from.localDirty ? !from.pendingFlush : from.localHead === fnv1a(text))
+			to.typedText = text;
+		if (from.loaded)
+			to.fileBase = this.retypeOpen(from) ? from.fileBase : this.fileBaseOf(from, from.kind);
+		// Typed before its stored state was in: nothing has stored that yet.
+		else if (from.doc.store.clients.size > 0)
+			Y.applyUpdate(to.doc, Y.encodeStateAsUpdate(from.doc));
+		if (enrolled) this.enroll(noteId, "retyped");
+	}
+
+	/** The text the file had when it last agreed with the doc's half of type `kind`, or
+	 *  null when nothing shows that. */
+	private fileBaseOf(e: Entry, kind: DocKind): string | null {
+		if (e.heldLost || e.mergeBaseInvalid) return null;
+		if (kind === "note" && e.mergeBase !== null) return e.mergeBase;
+		const text = projectKind(e.doc, kind);
+		const { held } = e;
+		if (!held) return null;
+		if (held.hash === fnv1a(text)) return text;
+		return held.whole && held.snap === toB64(snapshotOf(e.doc)) ? text : null;
+	}
+
+	/** The last local change of each note changed within `LATE_EDIT_MS`, and the texts
+	 *  its file edits were made on: a doc is freed when its edit is confirmed. Oldest
+	 *  first. */
+	private readonly localEdits = new Map<string, { at: number; before: string[] }>();
+	private localEditsTimer: number | null = null;
+
+	/** A file edit is about to go into the doc, made on `text`. */
+	private noteBefore(noteId: string, text: string): void {
+		const known = this.localEdits.get(noteId)?.before ?? [];
+		this.markLocal(noteId, known.includes(text) ? known : [...known, text].slice(-MAX_BEFORE));
+	}
+
+	private markLocal(noteId: string, before = this.localEdits.get(noteId)?.before ?? []): void {
+		this.localEdits.delete(noteId);
+		this.localEdits.set(noteId, { at: Date.now(), before });
+		this.sweepLocalEdits();
+	}
+
+	/** Frees the texts of old edits, also when no edit follows them. */
+	private sweepLocalEdits(): void {
+		const now = Date.now();
+		for (const [id, { at }] of this.localEdits) {
+			if (now - at < LATE_EDIT_MS) break;
+			this.localEdits.delete(id);
+		}
+		if (this.localEdits.size === 0 || this.localEditsTimer !== null) return;
+		this.localEditsTimer = window.setTimeout(() => {
+			this.localEditsTimer = null;
+			this.sweepLocalEdits();
+		}, LATE_EDIT_MS);
+	}
+
+	private editedLately(noteId: string): boolean {
+		const at = this.localEdits.get(noteId)?.at;
+		return this.needsResend(noteId) || (at !== undefined && Date.now() - at < LATE_EDIT_MS);
+	}
+
+	/** The note may have been renamed to another type elsewhere: open its doc in that one
+	 *  now when it is in use, or when an edit made here can have missed the rename.
+	 *  Any other is opened so when it is next used. */
+	followKind(noteId: string, retyped: boolean): void {
+		const e = this.entries.get(noteId);
+		const kind = this.opts.docKind?.(noteId);
+		if (this.removed.has(noteId) || kind === undefined || e?.kind === kind) return;
+		if (!e && !(retyped && this.editedLately(noteId))) return;
+		void this.entry(noteId).catch(() => undefined);
 	}
 
 	/** The store listens to the doc before this registry and the provider do. With
@@ -1083,6 +1337,19 @@ export class ProviderRegistry {
 			// disk is behind the doc, so it must not count as written.
 			if (this.removed.has(noteId)) return;
 			if (!entry.lifetime.active) throw new NoteDestroyedError(noteId);
+			// Its text in this type is not in yet, or is no board: the file keeps its own.
+			if (this.retypeOpen(entry) && this.opts.serverHolds?.(noteId)) return;
+			if (entry.oldTypeOnly) await this.keepOldType(noteId, entry);
+			const isText =
+				entry.kind === "canvas" && markedAs(entry.doc, "canvas") && boardIsText(entry.doc);
+			if (isText || neverFilled(entry.doc, entry.kind)) {
+				// Text that is no board stays out of the file.
+				if (isText) await this.keepOldType(noteId, entry);
+				entry.fileBase = undefined;
+				entry.firstLoadOpen = false;
+				this.persistMergeBase(noteId, entry);
+				return;
+			}
 			const projected = this.project(entry);
 			// Before the file is written: it may be the only place that text is.
 			const mine = this.earlyEdits.mixed(noteId);
@@ -1125,6 +1392,10 @@ export class ProviderRegistry {
 			}
 			if (ok === false) throw new Error(`flushFromCrdt write failure for ${noteId}`);
 			entry.firstLoadOpen = false;
+			if (entry.fileBase !== undefined && !this.retypeOpen(entry)) {
+				entry.fileBase = undefined;
+				this.persistMergeBase(noteId, entry);
+			}
 			// Not one that came in during the write: its own flush follows.
 			if (entry.remoteEdits === edits) entry.remoteEdits = new Set();
 		};
@@ -1268,7 +1539,8 @@ export class ProviderRegistry {
 	async hasAnyHistoryTransient(noteId: string): Promise<boolean> {
 		const wasResident = this.entries.has(noteId);
 		const e = await this.entry(noteId);
-		const has = docHasAnyHistory(e.doc, e.kind);
+		// Of either type: a text sent beside it would be there twice.
+		const has = docHasAnyHistory(e.doc, "note") || docHasAnyHistory(e.doc, "canvas");
 		if (!wasResident && !e.shared) await this.destroy(noteId, false);
 		return has;
 	}
@@ -1346,6 +1618,15 @@ export class ProviderRegistry {
 			diskContent = content;
 		}
 
+		// The server's text in the note's new type is not in the file yet: this edit was
+		// made without it, and what it lacks is not deleted. That write takes it in.
+		if (e.firstLoadOpen && e.settledKind !== undefined) {
+			this.queueFlush(noteId, e);
+			await e.lifetime.guard(e.pendingFlush ?? Promise.resolve()).catch(() => undefined);
+			if (!e.lifetime.active || e.firstLoadOpen) return null;
+			if (!reread || (await reread()) !== content) return null;
+		}
+
 		// LCA path (#357). With a merge base we apply the disk's delta RELATIVE TO
 		// THE BASE, so a remote op that landed after the disk read survives by
 		// construction. That removes the reason for the retry loop below: there is
@@ -1366,6 +1647,9 @@ export class ProviderRegistry {
 		// no timing (a suspended app, a slow disk, a sleeping laptop) may let a
 		// stale buffer delete remote work.
 		const history = hasLca ?? docHasHistory(e.doc, e.kind);
+		// The file's text, not the doc's: that can have more, which would read as deleted.
+		const had = history ? this.fileBaseOf(e, e.kind) : null;
+		if (had !== null) this.noteBefore(noteId, had);
 		const echo = this.takeEditorEcho(e, diskContent);
 		// Before any merge: a hidden key the file still has reads as a remote
 		// delete there, and the write-back would strip it from the file.
@@ -1696,7 +1980,8 @@ export class ProviderRegistry {
 		e.agreedSinceLoad = true;
 		const newlyHeld = held !== null && (e.heldLost || e.held?.hash !== fnv1a(held));
 		if (held !== null && newlyHeld) {
-			e.held = { hash: fnv1a(held), snap: toB64(snapshotOf(e.doc)) };
+			const whole = sameEither(held, this.project(e));
+			e.held = { hash: fnv1a(held), snap: toB64(snapshotOf(e.doc)), whole };
 			e.heldLost = false;
 		}
 		if (e.kind !== "note") {
@@ -1753,7 +2038,13 @@ export class ProviderRegistry {
 		const text = e.mergeBase;
 		const held = e.held;
 		const { readFm, savedFm } = e;
-		const rec =
+		const kind = {
+			kind: e.settledKind,
+			kindMark: e.settledMark,
+			late: (this.retypeOpen(e) && e.lateEdit) || undefined,
+			fileBase: e.fileBase,
+		};
+		const base =
 			text !== null
 				? { text, hash: fnv1a(text), mark: e.baseMark, held, readFm, savedFm }
 				: e.mergeBaseInvalid
@@ -1767,7 +2058,7 @@ export class ProviderRegistry {
 							filled: e.filledByServer,
 						};
 		const write = e.persistence
-			.set(MERGE_BASE_KEY, JSON.stringify(rec))
+			.set(MERGE_BASE_KEY, JSON.stringify({ ...base, ...kind }))
 			.then(() => undefined)
 			.catch(async (err: unknown) => {
 				this.opts.onPersistError?.(noteId, err);
@@ -1867,12 +2158,40 @@ export class ProviderRegistry {
 			await this.readMergeBase(noteId, e);
 		} finally {
 			e.mergeBaseLoaded = true;
+			this.loadKind(noteId, e);
 			if (e.filledByServer && e.lifetime.active) this.markFilledByServer(noteId, e);
 			const pending = this.pendingInvalidation.get(noteId);
 			this.pendingInvalidation.delete(noteId);
 			if (pending !== undefined && e.lifetime.active)
 				this.invalidateMergeBase(noteId, pending);
 		}
+	}
+
+	/** Was the doc last used in another type? Then nothing merges until the server's
+	 *  state from after the rename is in, and no text from before is a base. */
+	private loadKind(noteId: string, e: Entry): void {
+		if (!e.lifetime.active) return;
+		e.loadedMark = markId(e.doc);
+		// With both halves too: it can have been renamed before this device had it.
+		const old = otherKind(e.kind);
+		if (e.settledKind === undefined && docHasAnyHistory(e.doc, old) && !markedAs(e.doc, e.kind))
+			e.settledKind = old;
+		if (!this.retypeOpen(e)) {
+			// Renamed back before the server's state came in, or closed before the file
+			// had it: what came into this half meanwhile is not in the file.
+			if (e.fileBase === undefined || !docHasAnyHistory(e.doc, e.kind)) return;
+			e.hadHistory = true;
+			e.firstLoadOpen = true;
+			this.queueFlush(noteId, e);
+			return;
+		}
+		e.lateEdit ||= this.editedLately(noteId);
+		if (e.fileBase === undefined) e.fileBase = this.fileBaseOf(e, e.settledKind as DocKind);
+		e.hadHistory = false;
+		e.mergeBase = null;
+		e.mergeBaseCleared = false;
+		e.mergeBaseInvalid = false;
+		this.persistMergeBase(noteId, e);
 	}
 
 	private async readMergeBase(noteId: string, e: Entry): Promise<void> {
@@ -1882,6 +2201,13 @@ export class ProviderRegistry {
 			const rec: unknown = JSON.parse(stored);
 			if (typeof rec !== "object" || rec === null) return;
 			this.readHeld(e, (rec as { held?: unknown }).held);
+			const savedKind = rec as { kind?: unknown; kindMark?: unknown; late?: unknown };
+			if (savedKind.kind === "note" || savedKind.kind === "canvas")
+				e.settledKind ??= savedKind.kind;
+			if (typeof savedKind.kindMark === "string") e.settledMark ??= savedKind.kindMark;
+			if (savedKind.late === true) e.lateEdit = true;
+			const { fileBase } = rec as { fileBase?: unknown };
+			if (typeof fileBase === "string" || fileBase === null) e.fileBase ??= fileBase;
 			if (e.kind !== "note" || e.mergeBaseTouched) return;
 			if (e.heldLost) {
 				// The base text is not in this doc, so it is no ancestor of it. The
@@ -1913,11 +2239,11 @@ export class ProviderRegistry {
 
 	/** Take the saved `held` and check it against the doc as loaded. */
 	private readHeld(e: Entry, held: unknown): void {
-		const { hash, snap } = (held ?? {}) as { hash?: unknown; snap?: unknown };
+		const { hash, snap, whole } = (held ?? {}) as Record<string, unknown>;
 		if (typeof hash !== "number" || typeof snap !== "string") return;
 		const took = Y.decodeSnapshot(fromB64(snap));
 		const doc = Y.snapshot(e.doc);
-		e.held = { hash, snap };
+		e.held = { hash, snap, whole: whole === true };
 		e.heldLost = !(svCovers(doc.sv, took.sv) && dsCovers(doc.ds.clients, took.ds.clients));
 	}
 
@@ -2087,7 +2413,13 @@ export class ProviderRegistry {
 	): Promise<string | null> {
 		if (this.removed.has(noteId)) return null;
 		const e = await this.entry(noteId);
-		if (!e.lifetime.active || e.kind !== "note") return null;
+		if (!e.lifetime.active) return null;
+		if (e.kind === "canvas") {
+			// No merge of two boards: only when the doc has nothing of its own.
+			if (!sameCanvas(this.project(e), base) || !seedCanvasInto(e.doc, disk)) return null;
+			this.markTakenIn(noteId, disk);
+			return this.project(e);
+		}
 		const current = this.project(e);
 		if (current !== toLf(expected) && !force) return null;
 		// In LF, the doc's form (line-endings.ts).
@@ -2133,6 +2465,7 @@ export class ProviderRegistry {
 		// everything the sync machinery applies uses the provider as origin.)
 		this.earlyEdits.receive(noteId, update);
 		Y.applyUpdate(e.doc, update, e.provider);
+		this.settleRetype(noteId, e); // an update that brought nothing new can end it too
 		const flush = e.pendingFlush;
 		// Left set until it settles (the listener clears it, also on failure): a
 		// local edit arriving meanwhile must wait for it, or the write lands over
@@ -3106,7 +3439,11 @@ export class ProviderRegistry {
 		await this.destroy(noteId, true);
 	}
 
-	private async destroy(noteId: string, clearData: boolean): Promise<void> {
+	private async destroy(
+		noteId: string,
+		clearData: boolean,
+		why: Error = new NoteDestroyedError(noteId),
+	): Promise<void> {
 		// A destroyed doc has no room: clearing here (the choke point) upholds
 		// removed-implies-not-enrolled without every caller pairing removeDoc
 		// with reset() by hand — one missed pair left a tombstoned id enrolled
@@ -3124,7 +3461,7 @@ export class ProviderRegistry {
 		const markWrite = e && !clearData ? this.persistAcked(noteId, e) : undefined;
 		if (e?.ackedTimer) window.clearTimeout(e.ackedTimer);
 		// End BEFORE any await so in-flight ops are abandoned, not merely checked.
-		if (e) e.lifetime.end(new NoteDestroyedError(noteId));
+		if (e) e.lifetime.end(why);
 		if (!e) {
 			if (clearData) {
 				await new Promise<void>((resolve) => {
@@ -3156,6 +3493,10 @@ export class ProviderRegistry {
 		this.removedAtPath.clear();
 		this.takenIn.clear();
 		this.earlyEdits.clear();
+		this.localEdits.clear();
+		if (this.localEditsTimer !== null) window.clearTimeout(this.localEditsTimer);
+		this.localEditsTimer = null;
+		this.settledCount.clear();
 		this.removed.clear(); // fresh stack — tombstones do not outlive a teardown
 		// Enrollments for never-materialized docs (enroll raced a teardown) have
 		// no entries key above; a fresh stack starts with none either way.

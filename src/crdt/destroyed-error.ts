@@ -33,6 +33,15 @@ export class NoteDestroyedError extends DestroyedError {
 	}
 }
 
+/** The doc was closed only to be opened again in the note's new type. Not a
+ *  `DestroyedError`: the note lives, so its text must still be kept. */
+export class DocReopenedError extends Error {
+	constructor(public readonly noteId: string) {
+		super("the doc is opened again in another type");
+		this.name = "DocReopenedError";
+	}
+}
+
 export function isDestroyedError(error: unknown): error is DestroyedError {
 	return error instanceof DestroyedError;
 }
