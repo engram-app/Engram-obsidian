@@ -100,6 +100,99 @@ for (const how of ["copy fails", "saved before the trash"] as const)
 		expect(note).toContain("<THEIRS>");
 	});
 
+for (const during of [
+	"keeping its text",
+	"keeping its text, which fails",
+	"the last read before the trash",
+] as const)
+	test(`the move fails, and the note is renamed back during ${during}: its only file stays (#971)`, async () => {
+		const said = spyOn(console, "error").mockImplementation(() => {});
+		const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+		const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+		const d = await movingDevice(server, () => 0);
+		const { vault } = d.app;
+		const { rename, read } = vault;
+		const { keepUnsyncedText, trashKeeping } = d.engine;
+		let back = false;
+		const renameBack = () => {
+			if (back) return;
+			back = true;
+			server.renameNote(note, "dir/a.md", false);
+			d.engine.rekeyMoved([["up/b.md", "dir/a.md"]], false);
+			d.engine.setCatchupSeq(note.seq); // its row is in: the feed sends it once
+		};
+		let failed = false;
+		vault.rename = async (f: unknown, to: string) => {
+			if (failed) return rename(f, to);
+			failed = true;
+			throw new Error("EIO");
+		};
+		d.engine.keepUnsyncedText = async (...args: unknown[]) => {
+			const text = await keepUnsyncedText.apply(d.engine, args);
+			if (during !== "the last read before the trash") renameBack();
+			return during === "keeping its text, which fails" ? null : text;
+		};
+		let trashing = false;
+		d.engine.trashKeeping = (...args: unknown[]) => {
+			trashing = true;
+			return trashKeeping.apply(d.engine, args);
+		};
+		vault.read = async (f: unknown) => {
+			const text = await read(f);
+			if (trashing) renameBack();
+			return text;
+		};
+		server.renameNote(note, "up/b.md", true);
+		await waitFor(() => back, "renamed back");
+		await tick(60);
+		for (let round = 0; round < 2; round++) {
+			await d.catchUp();
+			await tick(60);
+		}
+		const [files, at, notes] = [[...d.disk], d.map.pathForId(note.id), server.notes.size];
+		const row = d.engine.syncState.has("dir/a.md");
+		const stuck = d.engine.stuckMoves.size;
+		await d.end();
+		said.mockRestore();
+		expect(files).toEqual([["dir/a.md", TEXT]]);
+		expect(at).toBe("dir/a.md");
+		expect([notes, note.deleted]).toEqual([1, false]);
+		expect([row, stuck]).toEqual([true, 0]);
+	});
+
+test("the folder is renamed right after an edit's copy is made: the note is still written (#971)", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	const copyOf = d.engine.writeDriftConflictCopy.bind(d.engine);
+	let copies = 0;
+	d.engine.writeDriftConflictCopy = async (...args: unknown[]) => {
+		const path = await copyOf(...args);
+		if (++copies === 1) {
+			server.renameFolder("dir", "moved", true);
+			await waitFor(() => d.file("moved/a.md") !== null, "moved");
+			await tick(10);
+		}
+		return path;
+	};
+	// It overlaps the server's change, which the doc has already.
+	const flush = (d.reg as any).queueFlush.bind(d.reg);
+	(d.reg as any).queueFlush = (...args: unknown[]) => {
+		if (copies === 0) d.save("dir/a.md", MINE, false);
+		d.engine.crdt.takeInUnderFlush = async () => "clash";
+		flush(...args);
+	};
+	server.edit(note, 2, " <THEIRS>");
+	await waitFor(() => copies > 0, "a copy");
+	await tick(200); // no catch-up: the feed's row is no help once it has been read
+	const [text, files] = [server.text(note), new Map(d.disk)];
+	await d.end();
+	expect(files.get("moved/a.md")).toBe(text);
+	expect(text).toContain("<THEIRS>");
+	files.delete("moved/a.md");
+	expect([...files.values()]).toEqual([MINE]);
+});
+
 test("an edit pushed while the file moves goes to its note, not to a new one", async () => {
 	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
 	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];

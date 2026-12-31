@@ -1992,6 +1992,13 @@ export class SyncEngine {
 		return this.reallyDiffers(at, disk, text) ? file : null;
 	}
 
+	/** Is the note back at `path`, which a rename took it from? It can come back while
+	 *  any step that puts the old file away waits. That file is its only one then, and
+	 *  stays (#911, #971). */
+	private isBackAt(path: string, noteId: string | null | undefined): boolean {
+		return !!noteId && normalizePath(this.noteIdMap?.pathForId(noteId) ?? "") === path;
+	}
+
 	/** The note at `file`'s path `from` lives at `note.path` now, where a file
 	 *  already is: keep what only the old file holds, then `trash` it. True when
 	 *  the old file is gone. When its text cannot be kept the file stays, as a
@@ -2004,12 +2011,14 @@ export class SyncEngine {
 		switched: () => boolean,
 		trash: (text: string) => Promise<void>,
 	): Promise<boolean> {
+		const left = !this.isBackAt(from, note.noteId);
+		const cameBack = () => left && this.isBackAt(from, note.noteId);
 		try {
 			const text = await this.keepUnsyncedText(from, file, switched, note);
 			if (switched()) return false;
 			// Another rename brought it to the note's path meanwhile: it is no old copy
 			// but the note's own file, and its text is "kept" only in itself (#868).
-			if (normalizePath(file.path) !== from) return true;
+			if (normalizePath(file.path) !== from || cameBack()) return true;
 			if (text !== null) {
 				const foreign = await this.foreignFileAt(note.path, note.noteId);
 				// After a restart the note's own file can hold typing not sent yet: the
@@ -2022,6 +2031,7 @@ export class SyncEngine {
 						toLf((await this.crdt?.projectedText(note.noteId)) ?? ""),
 					);
 				if (switched()) return false;
+				if (cameBack()) return true;
 				if (foreign && !isEdit) this.waitForSave(foreign, note.noteId);
 				await trash(text);
 				if (switched()) return false;
@@ -17818,11 +17828,7 @@ export class SyncEngine {
 					// Nor will there be one: this is the note's only file here.
 					if (await hasCaseTwin(this.app.vault, normalizePath(relocatedPath))) return;
 				}
-				// The note can come back here while any step below waits. The file is its
-				// only one then, and stays (#911).
-				const back = () =>
-					!!roomId &&
-					normalizePath(this.noteIdMap?.pathForId(roomId) ?? "") === normalized;
+				const back = () => this.isBackAt(normalized, roomId);
 				if (existing && back()) return;
 				const switched = this.vaultFence();
 				const to = normalizePath(relocatedPath);
@@ -18765,6 +18771,7 @@ export class SyncEngine {
 			// content — fall through to the caller's isSynced-gated
 			// materializeRelocated backstop.
 			const note = { path: to, noteId: id, synced };
+			const stays = () => switched() || this.isBackAt(from, id);
 			const redirectLeaves = () => {
 				const newFile = this.app.vault.getAbstractFileByPath(note.path);
 				if (!(newFile instanceof TFile)) return;
@@ -18780,9 +18787,9 @@ export class SyncEngine {
 					(await this.holdsContent(note.path))
 				) {
 					const gone = await this.putAwayOldCopy(from, oldFile, note, switched, (text) =>
-						this.trashKeeping(oldFile, text, note.path, switched),
+						this.trashKeeping(oldFile, text, note.path, stays),
 					);
-					if (switched()) return;
+					if (stays()) return;
 					rlog().info(
 						"pull",
 						`Id-keyed move: ${noteRef(newPath)} already holds content, old file ${gone ? "trashed" : "kept"}: ${noteRef(priorPath)} (id=${id})`,
@@ -18797,9 +18804,9 @@ export class SyncEngine {
 				let content: string | undefined;
 				const away = await this.putAwayOldCopy(from, oldFile, note, switched, (text) => {
 					content = text;
-					return this.trashKeeping(oldFile, text, note.path, switched);
+					return this.trashKeeping(oldFile, text, note.path, stays);
 				});
-				if (switched()) return;
+				if (stays()) return;
 				if (gone()) return; // deleted meanwhile: no file to make anew
 				if (content === undefined) {
 					if (away) throw new Error("the old file is gone");
