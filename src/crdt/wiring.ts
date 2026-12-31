@@ -480,7 +480,10 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			}
 			void syncEngine.materializeEmptyDiscovered(path, noteId);
 		},
-		docKind: (noteId) => docKindFor(noteIdMap.pathForId(noteId) ?? ""),
+		docKind: (noteId) => {
+			const path = noteIdMap.pathForId(noteId);
+			return path ? docKindFor(path) : undefined;
+		},
 	});
 
 	const rebase = deps.crdtRebase;

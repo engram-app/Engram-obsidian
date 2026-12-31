@@ -81,7 +81,8 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 		if (server.convertsDocs) {
 			quiet = true;
 			const mark = markOf(n);
-			if (mark?.shape !== was || mark.hash !== fnv1a(before)) {
+			const shapeOf = (kind: "note" | "canvas") => (kind === "canvas" ? "canvas" : "text");
+			if (mark?.shape !== shapeOf(was) || mark.hash !== fnv1a(before)) {
 				if (now === "note")
 					n.doc.transact(() =>
 						seedContentInto(n.doc, n.doc.getText(CONTENT_KEY), before, true),
@@ -89,7 +90,7 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 				else if (!seedCanvasInto(n.doc, before)) seedCanvasInto(n.doc, "{}");
 			}
 			const hash = agree ? fnv1a(text(n)) : null;
-			n.doc.getMap(RETYPED).set("now", { shape: now, hash });
+			n.doc.getMap(RETYPED).set("now", { shape: shapeOf(now), hash });
 			quiet = false;
 		}
 		if (!live) return;

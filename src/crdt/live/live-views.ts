@@ -169,6 +169,10 @@ export class CrdtLiveViews implements LiveBindingCoordinator {
 		return this.deps.manager.awaitsServerState(noteId);
 	}
 
+	awaitsRetype(noteId: string): boolean {
+		return this.deps.manager.awaitsRetype?.(noteId) === true;
+	}
+
 	isLoadUndecided(noteId: string): boolean {
 		return this.deps.isLoadUndecided?.(noteId) ?? false;
 	}

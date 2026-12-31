@@ -50,6 +50,7 @@ import {
 import { holdsAllOf, holdsInOnePiece } from "./crdt/live/live-binding-decisions";
 import type { NoteIdMap } from "./crdt/note-id-map";
 import type { ProviderRegistry } from "./crdt/provider-registry";
+import { neverFilled } from "./crdt/retype";
 import { encodeUpdateFrame, fromB64, toB64 } from "./crdt/wire";
 import {
 	type CrdtEnqueueOp,
@@ -80,6 +81,7 @@ import {
 	BINARY_EXTENSIONS,
 	isCanvasPath as canvasPath,
 	isCrdtEligiblePath as crdtEligiblePath,
+	docKindFor,
 	isNotePath,
 	TEXT_EXTENSIONS,
 } from "./file-kind";
@@ -2680,6 +2682,8 @@ export class SyncEngine {
 		if (opts?.flushHeld !== false) {
 			await this.flushHeldEditsOnCreateAck(effectiveId, path);
 		}
+		if (this.heldForServer.has(effectiveId) && this.crdt?.awaitsRetype?.(effectiveId))
+			void this.loadServerState(effectiveId);
 	}
 
 	/** A6 (issue #201): a fresh note's pre-push STEP1 is dropped server-side
@@ -4367,13 +4371,26 @@ export class SyncEngine {
 					).onDisk
 				: text;
 		};
+		// Undefined while the note was renamed to another type: the doc's half of that
+		// type can be from long before, until the server's state is in, whose first
+		// write compares the two (#974). That wait can begin, or end, during the read.
+		const latestOfType = async (): Promise<string | null | undefined> => {
+			const waits = () => !!loadId && this.crdt?.awaitsRetype?.(loadId) === true;
+			const settled = this.crdt?.retypesSettled ?? 0;
+			const text = await latest();
+			return waits() || (this.crdt?.retypesSettled ?? 0) !== settled ? undefined : text;
+		};
 		// A write that did not come through `settleUndecided` settles it too.
 		if (loadedId === undefined && loadId && this.isLoadUndecided(loadId)) loadedId = loadId;
 		if (loadedId !== undefined && content.trim() !== "" && this.isUnsyncedNewFile(normalized))
 			this.patchSyncedRow(normalized, { hash: 0, unbanked: "undecided" });
 		// A first load's text is the registry's projection of that load: the
 		// interlock below resolves held input against exactly that.
-		if (loadedId === undefined) content = (await latest()) ?? content;
+		if (loadedId === undefined) {
+			const text = await latestOfType();
+			if (text === undefined && this.app.vault.getFileByPath(where())) return null;
+			content = text ?? content;
+		}
 		normalized = where();
 		const file = this.app.vault.getAbstractFileByPath(normalized);
 		// Gone since the last try: deleted or renamed, never made anew here.
@@ -4389,6 +4406,8 @@ export class SyncEngine {
 			file instanceof TFile
 				? await this.readWithBaseline(file, loadId, tried.round > 0)
 				: null;
+		// As `latestOfType`, for a first load.
+		if (onDisk !== null && loadId && this.crdt?.awaitsRetype?.(loadId)) return null;
 		// An empty canvas is no text of the server's: never over a file of ours.
 		if (
 			onDisk !== null &&
@@ -4463,8 +4482,19 @@ export class SyncEngine {
 			// recorded the note, and the user typed since the check (#804).
 			still = resolved.disk;
 		}
-		const ask = verbatim ? undefined : latest;
-		if (ask) content = (await ask()) ?? content;
+		const ask = verbatim
+			? undefined
+			: async () => {
+					const text = await latestOfType();
+					if (text === undefined)
+						throw new Error("the note changed type during the write");
+					return text;
+				};
+		if (ask) {
+			const text = await latestOfType();
+			if (text === undefined && file instanceof TFile) return null;
+			content = text ?? content;
+		}
 		// Content-loss guard: a CRDT flush must never blank a non-empty file with a
 		// STALE remote projection. The manager flushes projectNote(doc) on every
 		// REMOTE_ORIGIN update (manager.ts), so a self-echo fan-out landing during a
@@ -5303,6 +5333,8 @@ export class SyncEngine {
 				const doc = await this.crdt.getDoc(noteId);
 				if (doc.store.clients.size === 0)
 					return refuse(`note_id=${noteId} doc is unseeded`);
+				if (neverFilled(doc, "note"))
+					return refuse("the doc has its text in another type only");
 			}
 		} catch {
 			// Doc unreadable: it cannot vouch for the empty either.
@@ -5479,6 +5511,9 @@ export class SyncEngine {
 		const at = this.syncState.get(to);
 		if (at) {
 			if (row.unconfirmed) at.unconfirmed = true;
+			// A rename to another type opens the doc again, whose write can have made that
+			// row first (#974). The server still has to hear of the rename.
+			if (origin === "local" && docKindFor(from) !== docKindFor(to)) at.relocating = true;
 			// Except a head-only placeholder (`hash: 0`, what `setCrdtHead` leaves
 			// before any content is recorded): it claims no text, so the moved
 			// row's hash is still the only record of what this device last wrote
@@ -6063,6 +6098,9 @@ export class SyncEngine {
 		// decides whether a copy is kept.
 		if (this.crdt.removedIds?.has(noteId) || !this.app.vault.getAbstractFileByPath(file.path))
 			return true;
+		// It waits in the file for the server's text in the note's new type, and nothing
+		// is written over it until then (`tryCrdtWrite`).
+		if (this.crdt.awaitsRetype?.(noteId)) return true;
 		return this.keepConflictCopy(normalized, disk, "the note's doc could not take a disk edit");
 	}
 
@@ -6180,7 +6218,12 @@ export class SyncEngine {
 			}
 			if (handled !== null && base !== null) return { ...done, typing: true };
 			if (handled === null) {
-				if (!this.holdsLocalText(normalized, server, disk, own)) return done;
+				// The note changed type (#974): the file can hold an edit the server's
+				// rename missed, recorded as synced.
+				const retyped = this.crdt?.retypeBase?.(noteId, server, disk) ?? null;
+				const late = retyped?.late === true && this.reallyDiffers(normalized, disk, server);
+				if (!late && !this.holdsLocalText(normalized, server, disk, own)) return done;
+				if (retyped) base = base ?? retyped.base;
 				// The editor may have saved the doc's text since `server` was read.
 				const now = await this.currentDocText(normalized);
 				if (now?.trim() && sameNoteText(now, disk)) return { ...done, text: now };
@@ -6609,7 +6652,9 @@ export class SyncEngine {
 		try {
 			const noteId = this.noteIdMap?.get(normalized);
 			const disk = await this.app.vault.cachedRead(file);
-			if (this.needsColdReconcile(normalized, disk)) return null;
+			const retyped = noteId ? this.crdt?.retypeBase?.(noteId, server, disk, true) : null;
+			if (retyped?.late) return retyped.base;
+			if (this.needsColdReconcile(normalized, disk)) return retyped?.base ?? null;
 			// The editor is about to show the server's text instead.
 			const row = this.syncState.get(normalized);
 			if ((!row || row.oldText) && this.reallyDiffers(normalized, disk, server)) {
@@ -6663,6 +6708,12 @@ export class SyncEngine {
 				this.heldForServer.delete(noteId);
 				return;
 			}
+			const retyped = crdt.awaitsRetype?.(noteId) === true;
+			// Renamed here to another type: a state from before the server did that is
+			// of no use. Its answer to the create asks again (`applyCrdtCreateAck`).
+			if (retyped && !this.hasServerNote(noteId)) return;
+			// An older server's state had nothing in the new type: the file's edit goes on.
+			if (crdt.retypedWithoutText?.(noteId)) return this.goOnFromFile(noteId);
 			const state = await this.readServerDocState(noteId, path, { honorLatch: false });
 			// Note ids are unique per vault: never apply across a vault switch.
 			if (this.crdt !== crdt) return;
@@ -6676,7 +6727,9 @@ export class SyncEngine {
 			// In the note's lane, like a fan-out and a push: a push that read disk
 			// before this load's flush otherwise diffed that disk onto the loaded
 			// doc and deleted the other device's edit.
-			await this.serial.run(noteId, () => this.applyServerLoad(crdt, noteId, path, state));
+			await this.serial.run(noteId, () =>
+				this.applyServerLoad(crdt, noteId, path, state, retyped),
+			);
 		} catch (e) {
 			rlog().warn(
 				"crdt",
@@ -6691,6 +6744,7 @@ export class SyncEngine {
 		noteId: string,
 		path: string,
 		state: { b64: string; head: string; gen: number },
+		retyped = false,
 	): Promise<void> {
 		// Queued behind another writer: the vault or the doc may have moved on.
 		if (this.crdt !== crdt) return;
@@ -6700,13 +6754,18 @@ export class SyncEngine {
 		}
 		const normalized = normalizePath(path);
 		const update = fromB64(state.b64);
+		// Renamed again since it was asked for: no answer to that rename, and nothing of
+		// it belongs to the old path. The create's answer asks again.
+		if (retyped || crdt.awaitsRetype?.(noteId)) {
+			const same = this.noteIdMap?.pathForId(noteId) === path;
+			if (!retyped || !same || !this.hasServerNote(noteId)) return;
+			crdt.expectRetyped?.(noteId);
+		}
 		if (await crdt.openLoadGate(noteId, update)) {
 			// The row predates CRDT state: no server lineage to rival, so the
 			// held edit seeds as before. An open editor seeds from its buffer
 			// (the gate's waiters); a closed note re-routes from disk.
-			this.heldForServer.delete(noteId);
-			const file = this.app.vault.getFileByPath(normalized);
-			if (file && !this.isLiveBound(normalized)) this.handleModify(file);
+			this.goOnFromFile(noteId);
 			return;
 		}
 		if (this.isLiveBound(normalized)) {
@@ -6729,6 +6788,15 @@ export class SyncEngine {
 		) {
 			this.heldForServer.delete(noteId);
 		}
+	}
+
+	/** The load gate opened on a doc with no text: a closed note's edit that waited is
+	 *  taken from its file. */
+	private goOnFromFile(noteId: string): void {
+		this.heldForServer.delete(noteId);
+		const path = this.noteIdMap?.pathForId(noteId);
+		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
+		if (file && !this.isLiveBound(normalizePath(file.path))) this.handleModify(file);
 	}
 
 	/** Re-run every held load (see `loadServerState`). Called on crdt rejoin. */
@@ -18477,7 +18545,12 @@ export class SyncEngine {
 			// Every inbound row comes through here. A deleted note's file that is
 			// still on its way at `path` would read as this note's.
 			await this.arrivals.others(path, id);
-			return this.moveToNewPath(id, newPath, eventTs);
+			const was = this.noteIdMap?.pathForId(id);
+			const at = await this.moveToNewPath(id, newPath, eventTs);
+			// A doc that is open, or had an edit just now, does not wait for its next use.
+			const retyped = !!was && docKindFor(was) !== docKindFor(at);
+			this.crdt?.followKind?.(id, retyped);
+			return at;
 		});
 	}
 

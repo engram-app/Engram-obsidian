@@ -139,6 +139,8 @@ export interface LiveBindingCoordinator {
 	enroll(noteId: string): void;
 	/** The load gate holds this doc (`ProviderRegistry.awaitsServerState`). */
 	awaitsServer(noteId: string): boolean;
+	/** It does because the note changed type (`ProviderRegistry.awaitsRetype`). */
+	awaitsRetype?(noteId: string): boolean;
 	/** This note's first load is not settled (`SyncEngine.isLoadUndecided`): the
 	 *  editor and the doc hold two texts. */
 	isLoadUndecided?(noteId: string): boolean;
@@ -805,6 +807,8 @@ export class LiveBindingValue implements PluginValue, Pane {
 		const onUpdate = () => {
 			if (!waiting) return;
 			if (text.length === 0 && !bodyWasEmptied(text)) return; // still unseeded
+			// The note changed type: this can be its text from long before.
+			if (this.noteId && this.boundCoordinator?.awaitsRetype?.(this.noteId)) return;
 			this.stopSeedWait();
 			if (gated) this.resolveLoaded(text);
 			else this.reconcileAndGoLive(text); // seeded now, so it does not defer again
@@ -816,6 +820,7 @@ export class LiveBindingValue implements PluginValue, Pane {
 			gated && this.noteId
 				? this.boundCoordinator?.onLoadGateOpen(this.noteId, () => {
 						if (!waiting) return;
+						if (text.length > 0) return onUpdate();
 						this.stopSeedWait();
 						const fullText = this.editor.state.doc.toString();
 						const prefix = frontmatterPrefixLen(fullText);
