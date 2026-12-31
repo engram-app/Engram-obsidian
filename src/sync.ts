@@ -16912,7 +16912,7 @@ export class SyncEngine {
 		// signal that is not "buffer != a stale row snapshot".
 		this.pendingConvergence.delete(noteId);
 		this.crdtRehandshakeAttempts.delete(noteId);
-		const path = this.noteIdMap?.pathForId(noteId);
+		let path = this.noteIdMap?.pathForId(noteId);
 		this.rearmHeldPush(noteId);
 		if (!path) {
 			// Id unmapped since staging (deleted) — nothing to record, and a
@@ -16937,6 +16937,9 @@ export class SyncEngine {
 				this.releaseAfterHandshake(noteId, path);
 				return;
 			}
+			// A rename during any wait here takes the row along. At the path from before,
+			// an edit not sent yet was recorded as synced, and then overwritten (#971).
+			path = this.noteIdMap?.pathForId(noteId) ?? path;
 			const boundFile = this.app.vault.getFileByPath(path);
 			if (
 				boundFile &&
@@ -16947,11 +16950,13 @@ export class SyncEngine {
 				this.releaseAfterHandshake(noteId, path);
 				return;
 			}
-			const stored = this.syncState.get(path);
-			const localHash =
-				stored?.hash ?? (boundFile ? fnv1a(await this.app.vault.cachedRead(boundFile)) : 0);
+			const unrecorded =
+				boundFile && !this.syncState.has(path)
+					? fnv1a(await this.app.vault.cachedRead(boundFile))
+					: 0;
+			path = this.noteIdMap?.pathForId(noteId) ?? path;
 			this.patchSyncedRow(path, {
-				hash: localHash,
+				hash: this.syncState.get(path)?.hash ?? unrecorded,
 				serverHash: staged.serverHash,
 				version: staged.version,
 				seq: staged.seq,

@@ -193,6 +193,57 @@ test("the folder is renamed right after an edit's copy is made: the note is stil
 	expect([...files.values()]).toEqual([MINE]);
 });
 
+test("renamed and saved while the server's answer is being recorded: the save is not taken for synced (#971)", async () => {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	const { rename } = d.app.vault;
+	let go = () => {};
+	const moves = new Promise<void>((done) => {
+		go = done;
+	});
+	d.app.vault.rename = async (f: unknown, to: string) => {
+		await moves;
+		return rename(f, to);
+	};
+	const settle = d.engine.settleUndecided.bind(d.engine);
+	d.engine.settleUndecided = async (id: string) => {
+		d.engine.settleUndecided = settle;
+		server.renameNote(note, "up/b.md", true);
+		await waitFor(() => d.map.pathForId(note.id) === "up/b.md", "the id moves first");
+		return settle(id);
+	};
+	// The save lands right before the file is read as the text to record.
+	const { cachedRead } = d.app.vault;
+	let committing = false;
+	let saved = false;
+	d.app.vault.cachedRead = async (f: any) => {
+		const text = await cachedRead(f);
+		if (!committing || saved) return text;
+		saved = true;
+		d.save("dir/a.md", MINE);
+		return text;
+	};
+	const { content_hash: serverHash, version, seq } = server.row(note);
+	d.engine.pendingConvergence.set(note.id, { serverHash, version, seq, content: TEXT });
+	committing = true;
+	await d.engine.commitCrdtConvergence(note.id);
+	if (!saved) d.save("dir/a.md", MINE);
+	committing = false;
+	server.edit(note, 4, " <THEIRS>");
+	await tick(60);
+	go();
+	await tick(100);
+	for (let round = 0; round < 2; round++) {
+		await d.catchUp();
+		await tick(60);
+	}
+	const [text, files] = [server.text(note), [...d.disk]];
+	await d.end();
+	expect(text).toBe(MINE.replace("tent.", "tent. <THEIRS>"));
+	expect(files).toEqual([["up/b.md", text]]);
+});
+
 test("an edit pushed while the file moves goes to its note, not to a new one", async () => {
 	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
 	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];

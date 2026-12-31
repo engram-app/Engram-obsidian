@@ -166,3 +166,6 @@ dropped, and the file then read as synced, so nothing wrote it again. Rules:
 - A conflict copy moves with its folder: `keepHeldText` records where it found it.
 - The retry of a first load asks the doc again, unless its text was merged there.
 - An old file is not put away once the note is back at its path (`isBackAt`).
+- `commitCrdtConvergence` asks where the note is after each wait. At the path from
+  before a rename it found no row and recorded an unsent edit as synced; the next
+  server update then overwrote that edit.
