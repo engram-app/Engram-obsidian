@@ -57,6 +57,85 @@ test("restarted while undecided: their next edit goes in, the file waits, then o
 	await d.reg.destroyAll();
 });
 
+for (const by of ["their update's own write", "a write asked for directly"]) {
+	test(`their next edit comes while the note is being settled: the file gets it (${by}, #971)`, async () => {
+		const server = serverNote("# Raced\n\napi-content\n");
+		const d = fmVault({ [P]: MINE }, Date.now() + 60_000);
+		const id = d.ids.get(P) as string;
+		const keep = d.engine.writeDriftConflictCopy;
+		d.engine.writeDriftConflictCopy = async () => {
+			throw new Error("disk full");
+		};
+		await d.reg.applyRemoteUpdate(id, server.first).catch(() => {});
+		d.engine.writeDriftConflictCopy = keep;
+		expect(d.engine.isLoadUndecided(id)).toBe(true);
+
+		// The write that settles it has its text, and the disk is slow.
+		const write = d.app.vault.modify;
+		let land = () => {};
+		const slow = new Promise<void>((done) => {
+			land = done;
+		});
+		let writing = false;
+		d.app.vault.modify = async (f: any, text: string) => {
+			writing = true;
+			await slow;
+			return write(f, text);
+		};
+		const settled = d.engine.settleUndecided(id);
+		while (!writing) await tick(1);
+		if (by !== "their update's own write") (d.reg as any).queueFlush = () => {};
+		const theirs = d.reg.applyRemoteUpdate(id, server.edit("api-later\n"));
+		await tick(5);
+		const asked =
+			by === "their update's own write"
+				? theirs
+				: d.engine.flushFromCrdt(P, await d.reg.projectedText(id));
+		land();
+		expect(await settled).toBe(true);
+		expect(await asked).not.toBe(false);
+		expect(d.copies).toEqual([MINE]);
+		expect(d.disk.get(P)).toBe("# Raced\n\napi-content\napi-later\n");
+		await d.reg.destroyAll();
+		d.engine.destroy();
+	});
+}
+
+test("a save and their next edit land while the note is being settled: the older text is not written (#971)", async () => {
+	const server = serverNote("# Raced\n\napi-content\n");
+	const d = fmVault({ [P]: MINE }, Date.now() + 60_000);
+	const id = d.ids.get(P) as string;
+	const keep = d.engine.writeDriftConflictCopy;
+	d.engine.writeDriftConflictCopy = async () => {
+		throw new Error("disk full");
+	};
+	await d.reg.applyRemoteUpdate(id, server.first).catch(() => {});
+	d.engine.writeDriftConflictCopy = keep;
+	expect(d.engine.isLoadUndecided(id)).toBe(true);
+
+	// Their edit's own write has come and gone: only the one that settles is left.
+	(d.reg as any).queueFlush = () => {};
+	const { resolveDriftOnLoad, replaceIfStill } = d.engine;
+	let resolved = 0;
+	d.engine.resolveDriftOnLoad = async (...args: unknown[]) => {
+		const out = await resolveDriftOnLoad.apply(d.engine, args);
+		if (++resolved === 1) await d.reg.applyRemoteUpdate(id, server.edit("api-later\n"));
+		return out;
+	};
+	const SAVED = `${MINE}saved meanwhile\n`;
+	let writes = 0;
+	d.engine.replaceIfStill = (...args: unknown[]) => {
+		if (++writes === 1) d.disk.set(P, SAVED);
+		return replaceIfStill.apply(d.engine, args);
+	};
+	expect(await d.engine.settleUndecided(id)).toBe(true);
+	expect(writes).toBeGreaterThan(1);
+	expect(d.disk.get(P)).toBe("# Raced\n\napi-content\napi-later\n");
+	expect(d.copies.join("\n")).toContain(SAVED);
+	await d.reg.destroyAll();
+	d.engine.destroy();
+});
+
 test("the first load could not be written: their next edit does not delete their first text", async () => {
 	const d = fmVault({ [P]: MINE }, 1_000);
 	const id = d.ids.get(P) as string;

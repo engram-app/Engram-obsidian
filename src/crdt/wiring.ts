@@ -391,7 +391,7 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			return ok;
 		},
 		onFlushToDisk: async (noteId, content, fmChanged, firstLoad) => {
-			const path = noteIdMap.pathForId(noteId);
+			let path = noteIdMap.pathForId(noteId);
 			if (!path) {
 				// Unknown id: content is safe in the Y.Doc; heal the id from the
 				// manifest and retry so a drift self-heals instead of stranding.
@@ -411,8 +411,12 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			// editor: in Live Preview the CM document is body-only, so it carries
 			// no fence and every note WITH frontmatter looked changed — turning the
 			// nudge into a direct write under a live editor on the default mode.
-			if (syncEngine.isLoadUndecided?.(noteId))
-				return (await syncEngine.settleUndecided?.(noteId)) === false ? false : undefined;
+			const undecided = syncEngine.isLoadUndecided?.(noteId) === true;
+			if (undecided) {
+				if ((await syncEngine.settleUndecided?.(noteId)) === false) return false;
+				// Go on: the write that settled it may have begun before `content` (#971).
+				path = noteIdMap.pathForId(noteId) ?? path;
+			}
 			if (deps.isBound(path) && !fmChanged) {
 				deps.onBoundUpdate?.(path);
 				return undefined;
@@ -421,7 +425,8 @@ export function createCrdtWiring(deps: CrdtWiringDeps): CrdtWiring {
 			// the caller leaves crdtHead unadvanced (#235).
 			// A closed note's first server state: disk may hold input the load
 			// gate held, so the write merges it in (or keeps a copy), never over it.
-			const loaded = firstLoad && !deps.isBound(path) ? noteId : undefined;
+			// Settling has done that already.
+			const loaded = firstLoad && !undecided && !deps.isBound(path) ? noteId : undefined;
 			return (await syncEngine.flushFromCrdt(path, content, loaded, noteId)) === false
 				? false
 				: undefined;

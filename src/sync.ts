@@ -596,6 +596,8 @@ interface WriteTry {
 	file?: TFile;
 	/** The note was deleted since this write began (`deletedAtSeq`). */
 	gone?: () => boolean;
+	/** The last try took an edit from the file into the doc or a copy, and wrote nothing. */
+	tookIn?: boolean;
 }
 
 /** One write of a note's file: the text now on disk, and the part of it the
@@ -1990,6 +1992,13 @@ export class SyncEngine {
 		return this.reallyDiffers(at, disk, text) ? file : null;
 	}
 
+	/** Is the note back at `path`, which a rename took it from? It can come back while
+	 *  any step that puts the old file away waits. That file is its only one then, and
+	 *  stays (#911, #971). */
+	private isBackAt(path: string, noteId: string | null | undefined): boolean {
+		return !!noteId && normalizePath(this.noteIdMap?.pathForId(noteId) ?? "") === path;
+	}
+
 	/** The note at `file`'s path `from` lives at `note.path` now, where a file
 	 *  already is: keep what only the old file holds, then `trash` it. True when
 	 *  the old file is gone. When its text cannot be kept the file stays, as a
@@ -2002,12 +2011,14 @@ export class SyncEngine {
 		switched: () => boolean,
 		trash: (text: string) => Promise<void>,
 	): Promise<boolean> {
+		const left = !this.isBackAt(from, note.noteId);
+		const cameBack = () => left && this.isBackAt(from, note.noteId);
 		try {
 			const text = await this.keepUnsyncedText(from, file, switched, note);
 			if (switched()) return false;
 			// Another rename brought it to the note's path meanwhile: it is no old copy
 			// but the note's own file, and its text is "kept" only in itself (#868).
-			if (normalizePath(file.path) !== from) return true;
+			if (normalizePath(file.path) !== from || cameBack()) return true;
 			if (text !== null) {
 				const foreign = await this.foreignFileAt(note.path, note.noteId);
 				// After a restart the note's own file can hold typing not sent yet: the
@@ -2020,6 +2031,7 @@ export class SyncEngine {
 						toLf((await this.crdt?.projectedText(note.noteId)) ?? ""),
 					);
 				if (switched()) return false;
+				if (cameBack()) return true;
 				if (foreign && !isEdit) this.waitForSave(foreign, note.noteId);
 				await trash(text);
 				if (switched()) return false;
@@ -2392,7 +2404,7 @@ export class SyncEngine {
 	/** The disk text a conflict copy was made of (its hash) and that copy's path,
 	 *  by note id: while the copy still holds it (`copyHolds`), a remote merge
 	 *  may replace exactly that text, and must not copy it again or merge it in
-	 *  as well. Set by `writeDriftConflictCopy`; cleared once the file has
+	 *  as well. Set by `recordCopy`; cleared once the file has
 	 *  a new baseline (`recordCrdtBaseline`), so the same text typed again
 	 *  later is a new edit. */
 	private copiedDisk = this.track(
@@ -3725,9 +3737,11 @@ export class SyncEngine {
 		if (!this.isLoadUndecided(noteId)) return true;
 		await this.writeFirstLoad(normalized, server, noteId, handled);
 		if (this.isLoadUndecided(noteId)) return false;
+		const at = this.noteIdMap?.pathForId(noteId);
+		if (!at) return false; // deleted while it was written: nothing may follow
 		// The doc's text came from the server, so the next edit is an op on it. As
 		// a create it would be answered "occupied", and the reload would win.
-		this.markServerKnown(normalized);
+		this.markServerKnown(normalizePath(at));
 		return true;
 	}
 
@@ -4139,8 +4153,14 @@ export class SyncEngine {
 	): Promise<boolean> {
 		const normalized = normalizePath(path);
 		const id = loadedId ?? noteId ?? this.noteIdMap?.get(normalized);
-		if (id && this.isLoadUndecided(id) && !this.holdsNoText(normalized, content))
-			return this.settleUndecided(id);
+		if (id && this.isLoadUndecided(id) && !this.holdsNoText(normalized, content)) {
+			if (!(await this.settleUndecided(id))) return false;
+			// Settled is not written: another caller's write may have settled it, with the
+			// doc's text from before this one came in. So it is written as any other (#971).
+			path = this.noteIdMap?.pathForId(id) ?? path;
+			if (this.isLiveBound(normalizePath(path))) return true;
+			loadedId = undefined;
+		}
 		if (loadedId !== undefined) return this.writeFirstLoad(normalized, content, loadedId);
 		return (
 			(await this.writeCrdtNote(
@@ -4212,7 +4232,11 @@ export class SyncEngine {
 		noteId = loadedId ?? this.noteIdMap?.get(normalizePath(path)) ?? undefined,
 	): Promise<string | null> {
 		const tried: WriteTry = { round: 0, expect, id: noteId, gone: this.goneSinceNow(noteId) };
-		for (; tried.round < HELD_TEXT_ROUNDS; tried.round++) {
+		// Never over right after an edit was taken in: its modify event then finds
+		// nothing to send, and nobody would write the doc's text (#971).
+		const rounds = () => (tried.tookIn ? 2 : 1) * HELD_TEXT_ROUNDS;
+		for (; tried.round < rounds(); tried.round++) {
+			tried.tookIn = false;
 			const written = await this.tryCrdtWrite(path, content, loadedId, retry, tried);
 			if (written !== undefined) return written;
 			if (expect !== undefined) break;
@@ -4419,6 +4443,7 @@ export class SyncEngine {
 			// Only properties still being typed: the file has them, the doc nothing new.
 			if (loadId && onDisk && this.crdt?.lacksOnlyRefused?.(loadId, onDisk)) return onDisk;
 			const next = await this.takeInUnseen(normalized, file, loadId, onDisk ?? "", changed);
+			tried.tookIn = next === "again";
 			if (next !== "write") return next === "again" ? undefined : null;
 		}
 		if (loadedId !== undefined && file instanceof TFile) {
@@ -4428,7 +4453,9 @@ export class SyncEngine {
 			normalized = where(); // a rename may have landed: its record goes with the file
 			if (resolved.typing && resolved.base !== null)
 				return this.leaveToTyping(normalized, loadedId, resolved.base);
-			verbatim = resolved.text !== content;
+			// Not `content`: a retry has the doc's text of now there, and would write the
+			// older one it started from over it (#971).
+			verbatim = resolved.text !== from.text;
 			content = resolved.text;
 			// Also with nothing held: another write of this load may have just
 			// recorded the note, and the user typed since the check (#804).
@@ -6448,13 +6475,19 @@ export class SyncEngine {
 	private keepHeldText(normalized: string, disk: string, own?: OwnCopy): Promise<string> {
 		const before = this.heldCopies.get(normalized);
 		const held = { text: disk, copy: Promise.resolve(""), made: 0 };
+		// Asked first: a rename meanwhile takes the id off this path.
+		const noteId = this.noteIdMap?.get(normalized);
 		const keep = async (prior: { path: string; text: string } | null): Promise<string> => {
 			if (before?.text === disk) held.made = before.made;
-			if (prior?.text === disk && (await this.copyHolds(prior.path, disk))) return prior.path;
+			// Where it is now, for `isKeptElsewhere`: it can have moved with its folder, and
+			// a write that thinks it is gone asks here again, and is never done (#971).
+			const found = (path: string) => this.recordCopy(noteId, disk, path);
+			if (prior?.text === disk && (await this.copyHolds(prior.path, disk)))
+				return found(prior.path);
 			const grown = prior && prior.text !== disk && holdsAllOf(toLf(disk), toLf(prior.text));
 			// Also when it has grown: another copy may hold that text already.
 			const saved = await this.savedCopy(normalized, disk);
-			if (saved !== null) return saved;
+			if (saved !== null) return found(saved);
 			if (held.made >= MAX_COPIES_PER_TEXT)
 				throw new Error("another app keeps changing the copies of this note");
 			const mine = own?.path ? { path: own.path, text: own.text } : null;
@@ -6849,7 +6882,12 @@ export class SyncEngine {
 			into && (await this.growCopy(into, localDisk))
 				? into.path
 				: await this.writeNewCopyBeside(normalized, localDisk, noteId);
-		if (noteId) this.copiedDisk.set(noteId, { hash: fnv1a(localDisk), path });
+		return this.recordCopy(noteId, localDisk, path);
+	}
+
+	/** The copy at `path` holds `text` of this note (`copiedDisk`). Returns `path`. */
+	private recordCopy(noteId: string | null | undefined, text: string, path: string): string {
+		if (noteId) this.copiedDisk.set(noteId, { hash: fnv1a(text), path });
 		return path;
 	}
 
@@ -11780,9 +11818,9 @@ export class SyncEngine {
 			return true;
 		}
 		if (rec.id === null) return this.resolveStuckAttachment(from, file, rec);
-		// Another move can take the file to its new path during any read here. It is
-		// the note's one file then, not an old copy of it.
-		const left = () => normalizePath(file.path) !== from;
+		// Another move can take the file to its new path during any read here, or bring
+		// the note back to it. It is the note's one file then, not an old copy of it.
+		const left = () => normalizePath(file.path) !== from || this.isBackAt(from, rec.id);
 		const to = this.noteIdMap?.pathForId(rec.id) ?? null;
 		const twin = to !== null && to !== from && (await this.waitsAtTwin(rec, to));
 		if (twin && !(await this.isOwnTwin(from, to))) return false;
@@ -11808,7 +11846,7 @@ export class SyncEngine {
 			);
 			await this.keepHeldText(to, text);
 			if (left()) return true;
-			await this.trashKeeping(file, text, to);
+			await this.trashKeeping(file, text, to, left);
 			return true;
 		}
 		const same = at instanceof TFile && (await this.app.vault.read(at)) === text;
@@ -11823,7 +11861,7 @@ export class SyncEngine {
 			);
 			if (left()) return true;
 		}
-		await this.trashKeeping(file, text, to);
+		await this.trashKeeping(file, text, to, left);
 		return true;
 	}
 
@@ -16880,7 +16918,7 @@ export class SyncEngine {
 		// signal that is not "buffer != a stale row snapshot".
 		this.pendingConvergence.delete(noteId);
 		this.crdtRehandshakeAttempts.delete(noteId);
-		const path = this.noteIdMap?.pathForId(noteId);
+		let path = this.noteIdMap?.pathForId(noteId);
 		this.rearmHeldPush(noteId);
 		if (!path) {
 			// Id unmapped since staging (deleted) — nothing to record, and a
@@ -16905,6 +16943,12 @@ export class SyncEngine {
 				this.releaseAfterHandshake(noteId, path);
 				return;
 			}
+			// A rename during any wait here takes the row along. At the path from before,
+			// an edit not sent yet was recorded as synced, and then overwritten (#971).
+			// Deleted meanwhile: nothing to record, as above.
+			let at = this.noteIdMap?.pathForId(noteId);
+			if (!at) return this.releaseHealRoom(noteId, null);
+			path = at;
 			const boundFile = this.app.vault.getFileByPath(path);
 			if (
 				boundFile &&
@@ -16915,11 +16959,15 @@ export class SyncEngine {
 				this.releaseAfterHandshake(noteId, path);
 				return;
 			}
-			const stored = this.syncState.get(path);
-			const localHash =
-				stored?.hash ?? (boundFile ? fnv1a(await this.app.vault.cachedRead(boundFile)) : 0);
+			const unrecorded =
+				boundFile && !this.syncState.has(path)
+					? fnv1a(await this.app.vault.cachedRead(boundFile))
+					: 0;
+			at = this.noteIdMap?.pathForId(noteId);
+			if (!at) return this.releaseHealRoom(noteId, null);
+			path = at;
 			this.patchSyncedRow(path, {
-				hash: localHash,
+				hash: this.syncState.get(path)?.hash ?? unrecorded,
 				serverHash: staged.serverHash,
 				version: staged.version,
 				seq: staged.seq,
@@ -16938,7 +16986,8 @@ export class SyncEngine {
 			const delivered = this.isCanvasPath(path)
 				? await this.crdt?.hasHistory(noteId)
 				: staged.content;
-			if (delivered) this.markServerKnown(path);
+			at = this.noteIdMap?.pathForId(noteId);
+			if (delivered && at) this.markServerKnown(at);
 			rlog().info(
 				"crdt",
 				`socket converge: STEP2 committed ${noteRef(path)} note_id=${noteId}`,
@@ -17796,11 +17845,7 @@ export class SyncEngine {
 					// Nor will there be one: this is the note's only file here.
 					if (await hasCaseTwin(this.app.vault, normalizePath(relocatedPath))) return;
 				}
-				// The note can come back here while any step below waits. The file is its
-				// only one then, and stays (#911).
-				const back = () =>
-					!!roomId &&
-					normalizePath(this.noteIdMap?.pathForId(roomId) ?? "") === normalized;
+				const back = () => this.isBackAt(normalized, roomId);
 				if (existing && back()) return;
 				const switched = this.vaultFence();
 				const to = normalizePath(relocatedPath);
@@ -17826,7 +17871,10 @@ export class SyncEngine {
 					this.files.mark(normalized, "renamedAway", ECHO_COOLDOWN_MS);
 					await this.applyRemoteRemoval(existing as TFile, {
 						seq: event.seq,
-						kept: text === undefined ? undefined : { text, copyAt: to, switched },
+						kept:
+							text === undefined
+								? undefined
+								: { text, copyAt: to, switched: () => switched() || back() },
 					});
 				};
 				let gone = true;
@@ -18743,6 +18791,7 @@ export class SyncEngine {
 			// content — fall through to the caller's isSynced-gated
 			// materializeRelocated backstop.
 			const note = { path: to, noteId: id, synced };
+			const stays = () => switched() || this.isBackAt(from, id);
 			const redirectLeaves = () => {
 				const newFile = this.app.vault.getAbstractFileByPath(note.path);
 				if (!(newFile instanceof TFile)) return;
@@ -18758,9 +18807,9 @@ export class SyncEngine {
 					(await this.holdsContent(note.path))
 				) {
 					const gone = await this.putAwayOldCopy(from, oldFile, note, switched, (text) =>
-						this.trashKeeping(oldFile, text, note.path, switched),
+						this.trashKeeping(oldFile, text, note.path, stays),
 					);
-					if (switched()) return;
+					if (stays()) return;
 					rlog().info(
 						"pull",
 						`Id-keyed move: ${noteRef(newPath)} already holds content, old file ${gone ? "trashed" : "kept"}: ${noteRef(priorPath)} (id=${id})`,
@@ -18775,9 +18824,9 @@ export class SyncEngine {
 				let content: string | undefined;
 				const away = await this.putAwayOldCopy(from, oldFile, note, switched, (text) => {
 					content = text;
-					return this.trashKeeping(oldFile, text, note.path, switched);
+					return this.trashKeeping(oldFile, text, note.path, stays);
 				});
-				if (switched()) return;
+				if (stays()) return;
 				if (gone()) return; // deleted meanwhile: no file to make anew
 				if (content === undefined) {
 					if (away) throw new Error("the old file is gone");
