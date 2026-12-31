@@ -84,6 +84,7 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 		path: n.path,
 		timestamp: Date.now(),
 		updated_at: new Date(1_800_000_000_000 + n.seq * 1000).toISOString(),
+		seq: n.seq,
 		...extra,
 	});
 	/** A rename's two legs, the new path first, as the backend sends them. */
@@ -389,7 +390,11 @@ export async function movingDevice(
 			},
 			rename: async (f: TFile | TFolder, to: string) => {
 				if (tree.has(to)) throw new Error("Destination file already exists!");
+				// Obsidian moves what is at the path of this moment. Renamed by the
+				// user before the disk gets to it, nothing is there.
+				const from = f.path;
 				await takes("write");
+				if (f.path !== from) throw new Error(`ENOENT: ${from}`);
 				need(f);
 				move(f, to);
 			},

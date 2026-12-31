@@ -129,3 +129,25 @@ path" as a rename of ours on its way, every time. Three rules now:
 
 `movingDevice` answers the device's own folder moves only with
 `server.answersFolderOps = true`; without it such a move stays queued.
+
+Two more ways to the same end, both from taking a rename for something else
+(_verified 2026-12-30_):
+
+- **The user renames a file while we move it.** Obsidian queues renames, each with
+  the path of the moment it was asked for (1.12.7, `adapter.rename`), and fires the
+  event before the call ends. So the user's rename lands, ours fails with ENOENT,
+  and the user's event names the old path we had marked: it passed for our echo and
+  was never sent. `renameInVault` now owns the marks and knows where each running
+  move ends; `isOwnMove` compares that with where the file is.
+- **A rename's old leg removed the note's only file.** The `delete` for the old
+  path can be handled when the note is back at that path (its folder moved back, a
+  late create reply). The path does not tell then, the seq does: the old leg has the
+  seq of the upsert for the new path, sent just before it, and a real delete gets a
+  new one. `outlived` drops a delete at or below the newest seq the note was alive
+  at. The row stayed, so no later check brought the file back. The same leg
+  asks again after each wait whether the note came back, and leaves a file that is
+  another note's on its way (`isOthersFile`).
+
+Still open, about 1 in 1,500 random runs: a feed row read before a folder move that
+the manifest told of puts the id back under the old folder name, and the file then
+has no id.

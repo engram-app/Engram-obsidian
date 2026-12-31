@@ -113,7 +113,7 @@ type FolderMove = { from: string; to: string };
 /** Who moved a note: the user, the server, or whoever moved the folder it is in. */
 type RenameOrigin = "local" | "remote" | FolderMove;
 
-/** A vault rename event. `ours`: a part of a folder move this plugin runs. */
+/** A vault rename event. `ours`: of a move this plugin runs, or a part of one. */
 type RenameEvent = { file: TAbstractFile; oldPath: string; ours: boolean };
 
 /** The paths a note renamed here has left, once it goes from `from` to `to`. Moved
@@ -1738,12 +1738,6 @@ export class SyncEngine {
 		try {
 			const folder = parentFolder(dest);
 			if (folder) await this.ensureFolder(folder);
-			// Obsidian fires a vault `rename` for this move exactly as it would for
-			// a user drag; without the marker the echo is pushed back as a fresh
-			// rename. Marked on BOTH ends -- the event carries both, and which one
-			// a guard reads depends on the caller.
-			this.files.mark(src, "remotelyRenamed", ECHO_COOLDOWN_MS);
-			this.files.mark(dest, "remotelyRenamed", ECHO_COOLDOWN_MS);
 			this.assertInboundPath(dest, "file");
 			file = await this.renameInVault(file, src, dest);
 			// The move step: having moved the bytes, move the
@@ -1777,8 +1771,6 @@ export class SyncEngine {
 			} else if (waited) await this.nameIsFree(dest, noteId);
 			return true;
 		} catch (e) {
-			this.files.clearMarker(src, "remotelyRenamed");
-			this.files.clearMarker(dest, "remotelyRenamed");
 			// Moved by someone else meanwhile: nothing is left here. Who did that may
 			// have left the records to this move.
 			const now = normalizePath(file.path);
@@ -10611,7 +10603,16 @@ export class SyncEngine {
 		// keeps its own, older mtime), and the old path holds nothing now.
 		this.serverTombstones.delete(normalizePath(oldPath));
 		this.serverTombstones.delete(normalizePath(file.path));
-		const waited = this.waitingRenamed(oldPath, file.path);
+		// Judged now: the marks expire, and by the end of a batch the move can be over.
+		const ours =
+			file instanceof TFile
+				? this.isOwnMove(file, oldPath)
+				: this.movedByUs(oldPath, file.path);
+		// One event per move: a mark left after it takes the user's next rename for ours.
+		if (ours && file instanceof TFile)
+			for (const end of [oldPath, file.path])
+				this.files.clearMarker(normalizePath(end), "remotelyRenamed");
+		const waited = ours ? null : this.waitingRenamed(oldPath, file.path);
 		this.forgetStuckMove(oldPath);
 		this.replaceRun?.renamed(oldPath, file.path, file instanceof TFolder);
 		if (file instanceof TFile && this.wentWithOurFolder(file, oldPath)) {
@@ -10633,8 +10634,8 @@ export class SyncEngine {
 			// With folder ops on, the op itself moves what is already sent.
 			if (!ops) this.renameSentFolderCreates(oldPath, file.path);
 		}
-		if (!ops) return this.handleRenameNow(file, oldPath);
-		this.renameBatch.push({ file, oldPath, ours: this.movedByUs(oldPath, file.path) });
+		if (!ops) return this.handleRenameNow({ file, oldPath, ours });
+		this.renameBatch.push({ file, oldPath, ours });
 		this.renameBatchFlush ??= Promise.resolve().then(() => this.flushRenameBatch());
 		return this.renameBatchFlush;
 	}
@@ -10663,7 +10664,27 @@ export class SyncEngine {
 				this.renameSentFolderCreates(e.oldPath, e.folder.path);
 			}
 		}
-		await this.renameFiles(batch.filter((e) => !(e.file instanceof TFolder)));
+		// The user moved the folder of a file that is on its way to another name: only
+		// the folder's move is theirs, and the file still goes to its note's path.
+		const outermost: typeof folders = [];
+		for (const f of folders)
+			if (!outermost.some((o) => f.oldPath.startsWith(`${o.oldPath}/`))) outermost.push(f);
+		const carried = (e: RenameEvent) => {
+			const id = e.file instanceof TFile ? this.followingFiles.noteOf(e.file) : null;
+			const [from, to] = [normalizePath(e.oldPath), normalizePath(e.file.path)];
+			return (
+				!!id &&
+				this.noteIdMap?.pathForId(id) !== from &&
+				outermost.some(
+					(f) =>
+						movedPath(from, normalizePath(f.oldPath), normalizePath(f.folder.path)) ===
+						to,
+				)
+			);
+		};
+		const files = batch.filter((e) => !(e.file instanceof TFolder));
+		if (files.some(carried)) this.settleFilesSoon();
+		await this.renameFiles(files.filter((e) => !carried(e)));
 	}
 
 	/** Renames of single files, in event order. A note's id, base and row move with
@@ -10671,14 +10692,11 @@ export class SyncEngine {
 	 *  another had no id at its new path, and a push of it made a second note, with
 	 *  the newest typing in it (#900). `pushSlots` bounds the pushes. An attachment
 	 *  sends its move first, unbounded, so those go one by one. */
-	private async renameFiles(renames: { file: TAbstractFile; oldPath: string }[]): Promise<void> {
+	private async renameFiles(renames: RenameEvent[]): Promise<void> {
 		const isAttachment = (e: { file: TAbstractFile }) => this.isBinaryPath(e.file.path);
-		const notes = renames
-			.filter((e) => !isAttachment(e))
-			.map((e) => this.handleRenameNow(e.file, e.oldPath));
+		const notes = renames.filter((e) => !isAttachment(e)).map((e) => this.handleRenameNow(e));
 		const attachments = async () => {
-			for (const e of renames.filter(isAttachment))
-				await this.handleRenameNow(e.file, e.oldPath);
+			for (const e of renames.filter(isAttachment)) await this.handleRenameNow(e);
 		};
 		await Promise.all([...notes, attachments()]);
 	}
@@ -10851,7 +10869,7 @@ export class SyncEngine {
 		await this.renameFiles(
 			moved.flatMap(([oldPath, n]) => {
 				const file = this.app.vault.getAbstractFileByPath(n);
-				return file ? [{ file, oldPath }] : [];
+				return file ? [{ file, oldPath, ours: false }] : [];
 			}),
 		);
 		this.onFolderOpLeft(to, false);
@@ -11643,7 +11661,7 @@ export class SyncEngine {
 		const from = normalizePath(oldPath);
 		const rec = this.stuckMoves.get(from);
 		const path = rec?.id ? this.noteIdMap?.pathForId(rec.id) : rec?.to;
-		if (!rec?.twin || !path || this.files.has(from, "remotelyRenamed")) return null;
+		if (!rec?.twin || !path) return null;
 		if ([...this.movingFolders.keys()].some((dir) => from.startsWith(`${dir}/`))) {
 			this.stuckMoves.set(normalizePath(newPath), rec);
 			return null;
@@ -11920,7 +11938,7 @@ export class SyncEngine {
 		this.fileMetaV1.note(noteId, id, cut < 0 ? p : p.slice(cut + 1));
 	}
 
-	private async handleRenameNow(file: TAbstractFile, oldPath: string): Promise<void> {
+	private async handleRenameNow({ file, oldPath, ours }: RenameEvent): Promise<void> {
 		this.clearNameTaken(oldPath);
 		this.moveUploadRefusal(oldPath, file.path);
 		// Relay echo rule (Relay SharedFolder.ts notifyVaultRename): a child whose
@@ -11954,12 +11972,9 @@ export class SyncEngine {
 		// a user drag — it fires the same vault event — so without this the move
 		// is pushed back as a fresh rename, and the two devices trade renames.
 		// The id map, base and sync-state were all re-keyed by the mover before
-		// the rename was applied, so there is nothing left to do here. Checked at
-		// event time even when gated: the marker expires, so a replay could no
-		// longer tell.
-		if (this.files.has(normalizePath(oldPath), "remotelyRenamed")) {
-			this.files.clearMarker(normalizePath(oldPath), "remotelyRenamed");
-			this.files.clearMarker(normalizePath(file.path), "remotelyRenamed");
+		// the rename was applied, so there is nothing left to do here. Also when
+		// gated: a replay could no longer tell.
+		if (ours && file instanceof TFile) {
 			rlog().info(
 				"vault",
 				`Rename echo suppressed (engine applied a remote rename): ${noteRef(oldPath)} -> ${noteRef(file.path)}`,
@@ -14732,7 +14747,7 @@ export class SyncEngine {
 		// One at a time per file. No wait when none runs: that step alone let others in
 		// between the caller's checks and the move.
 		for (let run = this.renaming.get(file); run; run = this.renaming.get(file))
-			await run.catch(() => undefined);
+			await run.done.catch(() => undefined);
 		if (normalizePath(file.path) !== normalizePath(from)) throw new Error("moved meanwhile");
 		assertVaultPath(file.path, "move");
 		assertVaultPath(to, "move a file to");
@@ -14747,11 +14762,19 @@ export class SyncEngine {
 		}
 		const folder = file instanceof TFolder ? normalizePath(file.path) : null;
 		if (folder !== null) this.movingFolders.set(folder, normalizePath(to));
-		const move = this.app.vault.rename(file, to);
+		// The event can come inside the call, before `renaming` knows of the move. A
+		// folder's is told by `movingFolders`.
+		const ends = folder === null ? [from, to].map((p) => normalizePath(p)) : [];
+		for (const end of ends) this.files.mark(end, "remotelyRenamed", ECHO_COOLDOWN_MS);
+		const move = { to: normalizePath(to), done: this.app.vault.rename(file, to) };
 		this.renaming.set(file, move);
 		try {
-			await move;
+			await move.done;
 			this.replaceRun?.moved(from, to);
+		} catch (e) {
+			// A later rename of either path is the user's.
+			for (const end of ends) this.files.clearMarker(end, "remotelyRenamed");
+			throw e;
 		} finally {
 			if (folder !== null) this.movingFolders.delete(folder);
 			if (this.renaming.get(file) === move) this.renaming.delete(file);
@@ -14805,7 +14828,18 @@ export class SyncEngine {
 		}
 	}
 
-	private readonly renaming = new WeakMap<TAbstractFile, Promise<void>>();
+	/** The moves `renameInVault` runs, and where each ends. */
+	private readonly renaming = new WeakMap<TAbstractFile, { to: string; done: Promise<void> }>();
+
+	/** Is this rename event of `file` the one of our own move? Obsidian fires the same
+	 *  event for a rename by the user. While our move runs, only where the file is now
+	 *  tells: the user can rename the file from the same path before ours gets to the
+	 *  disk. By that path alone theirs passed for ours and was never sent (#911). */
+	private isOwnMove(file: TAbstractFile, oldPath: string): boolean {
+		const move = this.renaming.get(file);
+		if (move) return move.to === normalizePath(file.path);
+		return this.files.has(normalizePath(oldPath), "remotelyRenamed");
+	}
 
 	/** The folders `renameInVault` is moving: from where to where. */
 	private readonly movingFolders = this.track(["vault", "destroy"], new Map<string, string>());
@@ -14838,7 +14872,7 @@ export class SyncEngine {
 	private async foldersAtRest(file: TFile): Promise<void> {
 		for (let dir = file.parent; dir; dir = dir.parent) {
 			const move = this.renaming.get(dir);
-			if (move) await move.catch(() => undefined);
+			if (move) await move.done.catch(() => undefined);
 		}
 	}
 
@@ -17613,6 +17647,7 @@ export class SyncEngine {
 			// the pull path, which disables the staleness guard rather than
 			// comparing garbage.
 			const movedId = event.id;
+			if (event.seq !== undefined) this.aliveAt(this.liveSeq, movedId, event.seq);
 			const claimed = this.resolvePathClaim(movedId, event.path);
 			if (claimed !== event.path) event = { ...event, path: claimed };
 			const wsRelocationTs = Date.parse(event.updated_at ?? "");
@@ -17733,6 +17768,9 @@ export class SyncEngine {
 				// but this device may have: an edit that never synced is only in the
 				// old file, so it goes to a conflict copy first (#840).
 				const existing = this.app.vault.getFileByPath(normalized);
+				// Another note's, that passes through with its id already gone on: taken
+				// for this one's, one of the two was left with no file (#911).
+				if (existing && this.isOthersFile(existing, roomId as string)) return;
 				// The id has moved to `relocatedPath`. If nothing is there yet, this
 				// file IS the note -- move it rather than destroying it and leaving
 				// the upsert to build a replacement. Trashing here is only correct
@@ -17758,9 +17796,16 @@ export class SyncEngine {
 					// Nor will there be one: this is the note's only file here.
 					if (await hasCaseTwin(this.app.vault, normalizePath(relocatedPath))) return;
 				}
+				// The note can come back here while any step below waits. The file is its
+				// only one then, and stays (#911).
+				const back = () =>
+					!!roomId &&
+					normalizePath(this.noteIdMap?.pathForId(roomId) ?? "") === normalized;
+				if (existing && back()) return;
 				const switched = this.vaultFence();
 				const to = normalizePath(relocatedPath);
 				const trash = async (text?: string) => {
+					if (back()) return;
 					// Carry the merge base to the note's new home BEFORE trashing the
 					// old file. This is the only point that knows both paths: the
 					// vault delete event this trash fires reaches `handleDelete`
@@ -17793,7 +17838,7 @@ export class SyncEngine {
 					const note = { path: to, noteId: roomId as string };
 					gone = await this.putAwayOldCopy(normalized, existing, note, switched, trash);
 				}
-				if (switched()) return;
+				if (switched() || back()) return;
 				// Only clear a stale old-path→id mapping if one still points at the
 				// relocated room; leave the id's room mapping (new path) intact.
 				if (this.noteIdMap?.get(normalized) === roomId) this.noteIdMap.delete(normalized);
@@ -17805,11 +17850,12 @@ export class SyncEngine {
 			}
 			// The note left this path and came back: this is the first rename's old leg,
 			// come late. The file here is the note's, and may be its only one (#865).
-			const heldSeq = Math.max(
-				this.syncState.get(normalized)?.seq ?? 0,
-				this.feedSeq.get(roomId ?? "") ?? 0,
-			);
-			if (!isAttachment && event.seq !== undefined && event.seq < heldSeq) {
+			if (
+				!isAttachment &&
+				event.seq !== undefined &&
+				(event.seq < (this.syncState.get(normalized)?.seq ?? 0) ||
+					this.outlived(roomId, event.seq))
+			) {
 				rlog().info("ws", `Delete older than the note ignored: ${noteRef(normalized)}`);
 				return;
 			}
@@ -18615,11 +18661,6 @@ export class SyncEngine {
 				const parent = parentFolder(to);
 				if (parent) await this.ensureFolder(parent);
 				if (switched()) return;
-				// Both paths: Obsidian's rename event carries old and new, and the
-				// guard in `handleRename` keys off the OLD one. Marked before the
-				// call because the event can dispatch synchronously inside it.
-				this.files.mark(from, "remotelyRenamed", ECHO_COOLDOWN_MS);
-				this.files.mark(to, "remotelyRenamed", ECHO_COOLDOWN_MS);
 				this.assertInboundPath(to, "file");
 				oldFile = await this.renameInVault(oldFile, from, to);
 				rlog().info(
@@ -18647,10 +18688,7 @@ export class SyncEngine {
 				to = next;
 			} catch (e) {
 				// Destination appeared underneath us, a permission error, whatever —
-				// clear the echo markers so a LATER genuine user rename of either
-				// path is not swallowed, then fall through to the copy/trash path.
-				this.files.clearMarker(from, "remotelyRenamed");
-				this.files.clearMarker(to, "remotelyRenamed");
+				// fall through to the copy/trash path.
 				if (switched()) return;
 				// Moved by someone else meanwhile: not at its old path, not ours.
 				if (normalizePath(oldFile.path) !== from) return;
@@ -18851,6 +18889,21 @@ export class SyncEngine {
 	 *  sync row can be behind: it follows the file's write, and a move meanwhile
 	 *  can leave it at the older one. */
 	private readonly feedSeq = this.track(["vault", "destroy"], new Map<string, number>());
+	/** The same from live events, which name a note's path but do not bring its text. */
+	private readonly liveSeq = this.track(["vault", "destroy"], new Map<string, number>());
+
+	private aliveAt(seqs: Map<string, number>, id: string, seq: number): void {
+		seqs.set(id, Math.max(seq, seqs.get(id) ?? 0));
+	}
+
+	/** Was note `id` alive on the server at `seq`? Then a delete of that seq is only
+	 *  the old path of a rename: it has the seq of the note's new path, and a real
+	 *  delete gets a new one. The note can be back at that path by now, so the path
+	 *  does not tell, and the note's only file was removed (#911). */
+	private outlived(id: string | null, seq: number): boolean {
+		if (id === null) return false;
+		return seq <= Math.max(this.feedSeq.get(id) ?? -1, this.liveSeq.get(id) ?? -1);
+	}
 
 	/** THE single deterministic apply for markdown sync (Phase C). Every op —
 	 *  live fan-out or catch-up replay — converges through here, dispatched by
@@ -18858,8 +18911,7 @@ export class SyncEngine {
 	 *  materialize/merge/tombstone/resurrection logic to the shared `applyChange`
 	 *  core. Attachments are NOT ops (they stay on the binary channel). */
 	async applyOp(op: SyncOp): Promise<boolean> {
-		if (op.kind === "upsert" && op.seq !== undefined)
-			this.feedSeq.set(op.id, Math.max(op.seq, this.feedSeq.get(op.id) ?? 0));
+		if (op.kind === "upsert" && op.seq !== undefined) this.aliveAt(this.feedSeq, op.id, op.seq);
 		// Folder-marker rows leak into the op feed with a null path (markers carry
 		// no path_ciphertext server-side). They are unappliable client-side and
 		// previously THREW inside applyChange's shouldIgnore (`null.startsWith`),
@@ -18907,7 +18959,7 @@ export class SyncEngine {
 		// applyChange's teardown will not run) still teaches the real delete seq.
 		if (op.kind === "delete") {
 			if (!(await this.moveEnded(op.path, op.id))) return false;
-			if (op.seq !== undefined && op.seq < (this.feedSeq.get(op.id) ?? 0)) {
+			if (op.seq !== undefined && this.outlived(op.id, op.seq)) {
 				rlog().info("crdt", `op skip (delete older than the note's row): ${op.id}`);
 				return false;
 			}

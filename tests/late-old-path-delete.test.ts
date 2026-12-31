@@ -80,6 +80,78 @@ test("the delete comes while the note's newer row is still being applied: the fi
 	expect(files).toEqual({ [PATH]: server.text(note) });
 });
 
+for (const real of [false, true])
+	test(`moved away live, back with its folder, then ${real ? "deleted: it goes" : "the first delete comes: the file stays"}`, async () => {
+		const { server, d, note, gone } = await device();
+		server.renameNote(note, "moved/a.md", false);
+		const away = note.seq;
+		await d.engine.handleStreamEvent({
+			event_type: "upsert",
+			kind: "note",
+			id: note.id,
+			path: note.path,
+			seq: away,
+			content_hash: server.row(note).content_hash,
+			updated_at: server.row(note).updated_at,
+			timestamp: Date.now(),
+		});
+		expect([...d.disk.keys()]).toEqual(["moved/a.md"]);
+		// The list of folders names no seq for the notes in them.
+		expect(server.renameFolder("moved", "dir", false)).toBe(true);
+		await d.engine.reconcileNoteIdMapFromManifest();
+		expect([...d.disk.keys()]).toEqual([PATH]);
+
+		if (real) server.remove(note, false);
+		await gone(PATH, real ? note.seq : away);
+		await d.settled();
+		await tick(60);
+		const out = { files: [...d.disk.keys()], at: d.map.pathForId(note.id) };
+		await d.end();
+		expect(out).toEqual(real ? { files: [], at: null } : { files: [PATH], at: PATH });
+	});
+
+test("the note comes back to the old path while the delete moves its file on: the file stays", async () => {
+	const { server, d, note, feed, gone } = await device();
+	server.renameNote(note, "moved/a.md", false);
+	await feed();
+	// Its folder goes back: the file first, its id after it.
+	await d.app.vault.createFolder("dir");
+	await d.engine.renameInVault(d.file("moved/a.md"), "moved/a.md", PATH);
+	d.app.vault.rename = async () => {
+		d.map.rename("moved/a.md", PATH);
+		throw new Error("ENOENT: moved/a.md");
+	};
+	await gone(PATH, note.seq);
+	await tick(60);
+	const out = { files: Object.fromEntries(d.disk), at: d.map.pathForId(note.id) };
+	await d.end();
+	expect(out).toEqual({ files: { [PATH]: TEXT }, at: PATH });
+});
+
+test("the file at the old path is another note's, on its way: each note keeps its own", async () => {
+	const other = "# Other\n\nKeep me.\n";
+	const { server, d, notes, gone } = await device({ [PATH]: TEXT, "dir/b.md": other });
+	const [a, b] = notes as [(typeof notes)[number], (typeof notes)[number]];
+	// Both ids are ahead of their files. The first note was at dir/b.md in between.
+	server.renameNote(b, "up/b.md", false);
+	server.renameNote(a, "dir/b.md", false);
+	const between = a.seq;
+	server.renameNote(a, "dir2/a.md", false);
+	for (const n of notes) {
+		const from = n === a ? PATH : "dir/b.md";
+		d.engine.followingFiles.set(n.id, d.file(from));
+		d.map.rename(from, n.path);
+		d.engine.renamePath(from, n.path, "remote");
+	}
+	await gone("dir/b.md", between, a);
+	d.engine.settleFilesSoon();
+	await waitFor(() => d.disk.has("dir2/a.md") && d.disk.has("up/b.md"), "both files in place");
+	await tick(60);
+	const files = Object.fromEntries(d.disk);
+	await d.end();
+	expect(files).toEqual({ "dir2/a.md": TEXT, "up/b.md": other });
+});
+
 test("a real delete, newer than the note's row, still removes the file", async () => {
 	const { server, d, note, feed, gone } = await device();
 	server.edit(note, 2, " THEIRS");
