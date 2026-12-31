@@ -190,6 +190,34 @@ Taking the file's text in is not free either: with no merge base it is a two-way
 diff, and a line another device writes meanwhile reads as deleted here.
 `keepFileEditNow` only records a text the doc has already.
 
-Still open: the app closes between the two halves. `followingFiles` is in memory
-only, so after the restart the file has no note, can be sent as a new one, and the
-note itself has no file here (about 1 in 100 runs of seed 144).
+## The app closes while the file is on its way (#978)
+
+_Last verified: 2026-12-31_
+
+`followingFiles` is in memory only. After a restart in that window the note had no
+file, and the old file had no note and was sent as a new one. The saved records now
+tell:
+
+- `exportSyncState` writes the note's row at the path its *file* has, with `owner`
+  naming the note, also when the row in memory went ahead to the new path. It is
+  worked out from `followingFiles` at each save: no write of its own per move, and
+  nothing to clear once the file is home. `noteIds` in the same save has the new path.
+- `adoptOwners` (at `setReady`) reads that back: file, row and merge base at the old
+  path, the id ahead. The first check of all names moves the file (`finishSwaps`),
+  before the startup pass and the push look at it. Offline the file keeps its old name
+  until then, and an edit in it still goes to its note.
+- With a file at both paths, the recorded hash tells which one is the note's
+  (`sortTakenHomes`). A stranger's text at the new path goes to the replaced notes, a
+  new file of the user at the old path stays.
+- `saveOwnersBefore` saves once for all files that are home by now. One save per file
+  made a folder rename into a name another folder just left write the records once per
+  note.
+- A version before `owner` finds the row at the old path and the id at the new one, a
+  state it had after other restarts as well.
+
+Records an older version saved in that window name no owner: that one restart still
+has the old outcome.
+
+Still open: a file at the new path that the engine already marked as another
+program's (`waitForSave`) when the app closes. The old file is then not known as the
+note's, and is sent as a new one.
