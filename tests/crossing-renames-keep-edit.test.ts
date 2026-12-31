@@ -631,3 +631,177 @@ test("a late event for a name the note only passed through does not put two note
 	expect(at).toEqual(["dir/q.md", "dir/r.md"]);
 	expect(files).toEqual(["dir/q.md", "dir/r.md"]);
 });
+
+/** One note at dir/a.md, and its row alone moved, as a pull does before the file. */
+async function oneNote() {
+	const server = makeServer(`cross${++runs}`, { "dir/a.md": TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+	const d = await movingDevice(server, () => 0);
+	await tick(40);
+	const rows = (from: string, to: string) => {
+		server.renameNote(note, to, false);
+		d.engine.rekeyMoved([[from, to]], false);
+		d.engine.setCatchupSeq(note.seq);
+	};
+	/** Runs `then` once, after the next answer of `on[name]`. */
+	const after = (on: any, name: string, then: () => void) => {
+		const real = on[name];
+		on[name] = async (...args: unknown[]) => {
+			const answer = await real.apply(on, args);
+			on[name] = real;
+			then();
+			return answer;
+		};
+	};
+	return { server, note, d, rows, after };
+}
+
+test("deleted elsewhere while an undecided note is written: its file stays gone (#971)", async () => {
+	const { server, note, d } = await oneNote();
+	d.disk.set("dir/a.md", "# Trip\n\nmy own first text\n");
+	d.engine.patchSyncedRow("dir/a.md", { hash: 0, unbanked: "undecided" });
+	expect(d.engine.isLoadUndecided(note.id)).toBe(true);
+	let writing = false;
+	let land = () => {};
+	const slow = new Promise<void>((done) => {
+		land = done;
+	});
+	for (const name of ["modify", "process"]) {
+		const real = d.app.vault[name];
+		if (!real) continue;
+		d.app.vault[name] = async (...args: any[]) => {
+			if (!writing && args[0]?.path === "dir/a.md") {
+				writing = true;
+				await slow;
+			}
+			return real(...args);
+		};
+	}
+	server.edit(note, 2, " <THEIRS>");
+	await waitFor(() => writing, "the write");
+	server.remove(note, true);
+	await tick(80);
+	land();
+	await tick(80);
+	d.engine.setCatchupSeq(note.seq); // the feed is past the delete
+	for (let round = 0; round < 2; round++) {
+		await d.catchUp();
+		await tick(60);
+	}
+	const [has, row] = [d.disk.has("dir/a.md"), d.engine.syncState.has("dir/a.md")];
+	await d.end();
+	expect([has, row]).toEqual([false, false]);
+});
+
+test("renamed while it is settled, with a new file at the old path: the note is written at its new one (#971)", async () => {
+	const { note, d, rows } = await oneNote();
+	const wrote: string[] = [];
+	d.engine.isLoadUndecided = () => true;
+	d.engine.settleUndecided = async () => {
+		rows("dir/a.md", "up/b.md");
+		return true;
+	};
+	d.engine.writeCrdtNote = async (path: string, text: string) => {
+		wrote.push(path);
+		return text;
+	};
+	await d.engine.flushFromCrdt("dir/a.md", TEXT, undefined, note.id);
+	await d.end();
+	expect(wrote).toEqual(["up/b.md"]);
+});
+
+for (const taken of [false, true])
+	test(`a stuck move is retried, and the note is renamed back meanwhile${taken ? ", its new path taken" : ""}: its file stays (#971)`, async () => {
+		const { note, d, rows, after } = await oneNote();
+		rows("dir/a.md", "up/b.md");
+		if (taken) await d.app.vault.createFolder("up").catch(() => undefined);
+		if (taken) await d.app.vault.create("up/b.md", "another text\n");
+		d.engine.renameFollowingIdentity = async () => false;
+		after(d.engine, "keepHeldText", () => {
+			after(d.app.vault, "read", () => rows("up/b.md", "dir/a.md"));
+		});
+		const rec = { id: note.id, hash: 0, tries: 99, since: 0 };
+		const done = await d.engine.resolveStuckMove("dir/a.md", rec);
+		const [text, at] = [d.disk.get("dir/a.md"), d.map.pathForId(note.id)];
+		await d.end();
+		expect([done, at, text]).toEqual([true, "dir/a.md", TEXT]);
+	});
+
+test("the old path's delete comes late, and the note is renamed back at the last read: its file stays (#971)", async () => {
+	const { note, d, rows, after } = await oneNote();
+	rows("dir/a.md", "up/b.md");
+	await d.app.vault.createFolder("up").catch(() => undefined);
+	await d.app.vault.create("up/b.md", TEXT); // else the old file would move there
+	d.engine.pendingLocalMoves.clear(); // it was the pull that put it there, not the user
+	const { trashKeeping } = d.engine;
+	let trashing = false;
+	d.engine.trashKeeping = (...args: unknown[]) => {
+		trashing = true;
+		after(d.app.vault, "read", () => rows("up/b.md", "dir/a.md"));
+		return trashKeeping.apply(d.engine, args);
+	};
+	await d.engine.handleStreamEvent({
+		kind: "note",
+		event_type: "delete",
+		id: note.id,
+		path: "dir/a.md",
+		seq: note.seq,
+	});
+	const [text, at] = [d.disk.get("dir/a.md"), d.map.pathForId(note.id)];
+	await d.end();
+	expect([trashing, at, text]).toEqual([true, "dir/a.md", TEXT]);
+});
+
+for (const during of ["settling", "the file's read"] as const)
+	test(`deleted during ${during} while the server's answer is recorded: no row is left (#971)`, async () => {
+		const { server, note, d, after } = await oneNote();
+		const { content_hash: serverHash, version, seq } = server.row(note);
+		d.engine.pendingConvergence.set(note.id, { serverHash, version, seq, content: TEXT });
+		const gone = () => {
+			d.map.delete("dir/a.md");
+			d.engine.syncState.delete("dir/a.md");
+		};
+		if (during === "settling") after(d.engine, "settleUndecided", gone);
+		else {
+			d.engine.syncState.delete("dir/a.md");
+			d.engine.takeInUnrecorded = async () => true;
+			after(d.app.vault, "cachedRead", gone);
+		}
+		await d.engine.commitCrdtConvergence(note.id);
+		const row = d.engine.syncState.has("dir/a.md");
+		await d.end();
+		expect(row).toBe(false);
+	});
+
+test("a canvas is renamed while its history is asked for: no row is left at the old path (#971)", async () => {
+	const { server, note, d, rows } = await oneNote();
+	rows("dir/a.md", "dir/a.canvas"); // the test server makes text docs only
+	const { content_hash: serverHash, version, seq } = server.row(note);
+	d.engine.pendingConvergence.set(note.id, { serverHash, version, seq });
+	d.engine.canvasLanded = async () => true;
+	d.engine.takeInUnrecorded = async () => true;
+	const crdt = Object.create(d.engine.crdt);
+	let asked = false;
+	crdt.hasHistory = async () => {
+		asked = true;
+		rows("dir/a.canvas", "up/b.canvas");
+		return true;
+	};
+	d.engine.crdt = crdt;
+	await d.engine.commitCrdtConvergence(note.id);
+	const has = ["dir/a.canvas", "up/b.canvas"].map((p) => d.engine.syncState.has(p));
+	await d.end();
+	expect(asked).toBe(true);
+	expect(has).toEqual([false, true]);
+});
+
+test("renamed while its earlier copy is read: the copy is still known as the note's (#971)", async () => {
+	const { note, d, rows, after } = await oneNote();
+	const copy = await d.engine.keepHeldText("dir/a.md", MINE);
+	d.engine.copiedDisk.clear();
+	after(d.engine, "copyHolds", () => rows("dir/a.md", "up/b.md"));
+	const again = await d.engine.keepHeldText("dir/a.md", MINE);
+	const known = d.engine.copiedDisk.get(note.id)?.path;
+	await d.end();
+	expect([again, known]).toEqual([copy, copy]);
+});
