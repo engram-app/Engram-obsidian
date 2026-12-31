@@ -26,7 +26,7 @@ import { BatchedNotice } from "./batched-notice";
 import { CaseTwinError, hasCaseTwin, sameIgnoringCase } from "./case-twin";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
 import { buffersEqual, fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
-import { sameCanvas } from "./crdt/canvas-codec";
+import { canvasWasEmptied, parseCanvas, sameCanvas } from "./crdt/canvas-codec";
 import { isDestroyedError } from "./crdt/destroyed-error";
 import { DISK_LIMIT_MS } from "./crdt/disk-limit";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
@@ -4395,9 +4395,11 @@ export class SyncEngine {
 			this.isCanvasPath(normalized) &&
 			this.holdsNoText(normalized, content) &&
 			!this.holdsNoText(normalized, onDisk) &&
-			this.isUnsyncedNewFile(normalized)
-		)
+			(this.isUnsyncedNewFile(normalized) || !(await this.boardWasEmptied(loadId, onDisk)))
+		) {
+			rlog().warn("crdt", `empty canvas refused, file left alone: ${noteRef(normalized)}`);
 			return null;
+		}
 		if (loadId && file instanceof TFile && onDisk !== null) {
 			// The first load is the server's full state.
 			// But for a save still out: that text can be missing from it.
@@ -5268,6 +5270,16 @@ export class SyncEngine {
 	private async queueEditIfOffline(file: TFile, noteId: string): Promise<void> {
 		if (this.crdtLive?.() ?? true) return;
 		await this.enqueueCrdtEdit(file, noteId);
+	}
+
+	/** Did someone empty the board that the file at a canvas path still shows? Its
+	 *  text can also be no board at all (a note renamed to `.canvas`), or one the doc
+	 *  never had. */
+	private async boardWasEmptied(noteId: string | undefined, disk: string): Promise<boolean> {
+		if (parseCanvas(disk) === null) return false;
+		// Registry doubles without getDoc can't answer: as before.
+		if (!noteId || typeof this.crdt?.getDoc !== "function") return true;
+		return canvasWasEmptied(await this.crdt.getDoc(noteId));
 	}
 
 	/** Why the doc behind `noteId` cannot authorize blanking a non-empty file,
@@ -21268,6 +21280,14 @@ export class SyncEngine {
 	 *  Obsidian) a small gap between the two stays. */
 	private async replaceIfStill(file: TFile, still: string, text: string): Promise<boolean> {
 		assertVaultPath(file.path, "write");
+		// Whoever asks: an empty board never replaces text that is no board.
+		if (
+			this.isCanvasPath(file.path) &&
+			this.holdsNoText(file.path, text) &&
+			still.trim() !== "" &&
+			parseCanvas(still) === null
+		)
+			return false;
 		if (this.app.vault.process) {
 			let wrote = false;
 			await this.app.vault.process(file, (now) => {

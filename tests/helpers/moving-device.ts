@@ -8,13 +8,16 @@ import * as decoding from "lib0/decoding";
 import { TFile, TFolder } from "obsidian";
 import * as Y from "yjs";
 import type { EngramApi } from "../../src/api";
+import { canvasIsEmpty, projectCanvas, seedCanvasInto } from "../../src/crdt/canvas-codec";
 import { CONTENT_KEY } from "../../src/crdt/frontmatter-codec";
 import { NoteIdMap } from "../../src/crdt/note-id-map";
+import { seedContentInto } from "../../src/crdt/note-seed";
 import type { ProviderRegistry } from "../../src/crdt/provider-registry";
 import { fromB64, toB64 } from "../../src/crdt/wire";
 import { createCrdtWiring } from "../../src/crdt/wiring";
 import { makeCrdtOpSend } from "../../src/crdt-op-dispatch";
 import { CrdtOpQueue } from "../../src/crdt-op-queue";
+import { docKindFor, isCanvasPath } from "../../src/file-kind";
 import { type FolderOp, type FolderOpResult, parentFolder } from "../../src/folder-ops";
 import { fnv1a, reconcileColdStart, SyncEngine } from "../../src/sync";
 import { DEFAULT_SETTINGS } from "../../src/types";
@@ -26,6 +29,8 @@ interface Note {
 	doc: Y.Doc;
 	seq: number;
 	deleted: boolean;
+	/** The stored text, while the doc has none in the shape of the note's type. */
+	body?: string;
 }
 type Folder = { id: string; parent_id: string | null; name: string };
 
@@ -38,6 +43,17 @@ interface Listener {
 
 export type Server = ReturnType<typeof makeServer>;
 
+/** The state a server holds for a canvas created with `json`. */
+function canvasGenesisOf(json: string): Uint8Array {
+	const doc = new Y.Doc();
+	seedCanvasInto(doc, json);
+	return Y.encodeStateAsUpdate(doc);
+}
+
+/** The root map in which the server says which half of a doc is the note's
+ *  (Engram#3500, `CrdtBridge.convert_doc/4`). */
+const RETYPED = "engram_retyped";
+
 /** `notes`: path -> text. One folder row per folder in the paths. */
 export function makeServer(tag: string, texts: Record<string, string>) {
 	const notes = new Map<string, Note>();
@@ -45,7 +61,43 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 	let seq = 1;
 	let made = 0;
 	let listener: Listener | null = null;
-	const text = (n: Note) => n.doc.getText(CONTENT_KEY).toString();
+	const half = (n: Note, kind: "note" | "canvas"): string =>
+		kind === "note"
+			? n.doc.getText(CONTENT_KEY).toString()
+			: canvasIsEmpty(n.doc)
+				? ""
+				: projectCanvas(n.doc);
+	const text = (n: Note) => half(n, docKindFor(n.path)) || (n.body ?? "");
+	const markOf = (n: Note) =>
+		n.doc.getMap<{ shape: string; hash: number | null }>(RETYPED).get("now");
+	/** A rename to a path of the other type, told to the devices as the backend tells
+	 *  it: the new path, the whole doc, then the old path. With `convertsDocs` the doc
+	 *  gets the text in the new shape first, and keeps the old half. */
+	const retype = (n: Note, from: string, live: boolean, device_id?: string) => {
+		const [was, now] = [docKindFor(from), docKindFor(n.path)];
+		const before = half(n, was) || (n.body ?? "");
+		const agree = half(n, was) === before;
+		n.body = before;
+		if (server.convertsDocs) {
+			quiet = true;
+			const mark = markOf(n);
+			if (mark?.shape !== was || mark.hash !== fnv1a(before)) {
+				if (now === "note")
+					n.doc.transact(() =>
+						seedContentInto(n.doc, n.doc.getText(CONTENT_KEY), before, true),
+					);
+				else if (!seedCanvasInto(n.doc, before)) seedCanvasInto(n.doc, "{}");
+			}
+			const hash = agree ? fnv1a(text(n)) : null;
+			n.doc.getMap(RETYPED).set("now", { shape: now, hash });
+			quiet = false;
+		}
+		if (!live) return;
+		listener?.event({ ...at(n), event_type: "upsert", content_hash: hash(n), device_id });
+		listener?.update(n.id, Y.encodeStateAsUpdate(n.doc));
+		listener?.event({ ...at(n), event_type: "delete", path: from, seq: n.seq, device_id });
+	};
+	let quiet = false;
 	const hash = (n: Note) => `s${fnv1a(text(n))}`;
 	const pathOf = (id: string | null): string => {
 		const f = id === null ? undefined : folders.get(id);
@@ -71,13 +123,18 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 		folderAt(parentFolder(path));
 		notes.set(id, note);
 		note.doc.on("update", (u: Uint8Array) => {
+			if (quiet) return;
 			note.seq = ++seq;
 			listener?.update(id, u);
 		});
 		return note;
 	};
 	for (const [path, body] of Object.entries(texts))
-		add(`${tag}-n${notes.size}`, path, genesisOf(body));
+		add(
+			`${tag}-n${notes.size}`,
+			path,
+			isCanvasPath(path) ? canvasGenesisOf(body) : genesisOf(body),
+		);
 	const at = (n: Note, extra: object = {}) => ({
 		kind: "note",
 		id: n.id,
@@ -89,6 +146,7 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 	});
 	/** A rename's two legs, the new path first, as the backend sends them. */
 	const announceMove = (n: Note, from: string, device_id?: string) => {
+		if (docKindFor(from) !== docKindFor(n.path)) return retype(n, from, true, device_id);
 		listener?.event({ ...at(n), event_type: "upsert", content_hash: hash(n), device_id });
 		listener?.event({ ...at(n), event_type: "delete", path: from, seq: n.seq, device_id });
 	};
@@ -114,9 +172,11 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 			if (live && !n.deleted) announceMove(n, old, device_id);
 		}
 	};
-	return {
+	const server = {
 		notes,
 		text,
+		/** Does a rename to the other type convert the doc (Engram#3500)? */
+		convertsDocs: false,
 		listen: (l: Listener | null) => {
 			listener = l;
 		},
@@ -151,7 +211,10 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 			n.seq = ++seq;
 			folderAt(parentFolder(to));
 			if (live) announceMove(n, from);
+			else if (docKindFor(from) !== docKindFor(to)) retype(n, from, false);
 		},
+		/** Another device's save of a whole canvas. */
+		saveCanvas: (n: Note, json: string) => seedCanvasInto(n.doc, json),
 		/** False: another folder there still holds something, or it is in `from`. */
 		renameFolder: (from: string, to: string, live: boolean) => {
 			const row = folderAt(from) as Folder;
@@ -210,6 +273,7 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 			change_seq: seq,
 		}),
 	};
+	return server;
 }
 
 /** The Yjs update inside a sync frame. */

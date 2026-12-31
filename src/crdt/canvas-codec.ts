@@ -1,5 +1,5 @@
 import type * as Y from "yjs";
-import { canonicalJson } from "./frontmatter-codec";
+import { CONTENT_KEY, canonicalJson } from "./frontmatter-codec";
 
 /**
  * Structural CRDT codec for Obsidian `.canvas` files (JSON Canvas format).
@@ -184,6 +184,17 @@ export function edgesOf(doc: Y.Doc): CanvasElement[] {
  *  canvas analog of `text.length > 0` for the empty-genesis flush guard. */
 export function canvasIsEmpty(doc: Y.Doc): boolean {
 	return doc.getMap(NODES_KEY).size === 0 && doc.getMap(EDGES_KEY).size === 0;
+}
+
+/** Was a board that had something on it emptied? A doc whose board never came in is
+ *  empty too, and so is one that only has text, which is no board (a note renamed to
+ *  `.canvas`). Neither says that the file's text was deleted. A map keeps its deleted
+ *  entries. */
+export function canvasWasEmptied(doc: Y.Doc): boolean {
+	if (!canvasIsEmpty(doc) || doc.store.pendingStructs) return false;
+	const text = doc.getText(CONTENT_KEY).toJSON();
+	if (text.trim() !== "" && parseCanvas(text) === null) return false;
+	return doc.getMap(NODES_KEY)._map.size > 0 || doc.getMap(EDGES_KEY)._map.size > 0;
 }
 
 /** Key-order-insensitive: two devices serializing the same node with
