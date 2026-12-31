@@ -10608,6 +10608,10 @@ export class SyncEngine {
 			file instanceof TFile
 				? this.isOwnMove(file, oldPath)
 				: this.movedByUs(oldPath, file.path);
+		// One event per move: a mark left after it takes the user's next rename for ours.
+		if (ours && file instanceof TFile)
+			for (const end of [oldPath, file.path])
+				this.files.clearMarker(normalizePath(end), "remotelyRenamed");
 		const waited = ours ? null : this.waitingRenamed(oldPath, file.path);
 		this.forgetStuckMove(oldPath);
 		this.replaceRun?.renamed(oldPath, file.path, file instanceof TFolder);
@@ -10660,7 +10664,27 @@ export class SyncEngine {
 				this.renameSentFolderCreates(e.oldPath, e.folder.path);
 			}
 		}
-		await this.renameFiles(batch.filter((e) => !(e.file instanceof TFolder)));
+		// The user moved the folder of a file that is on its way to another name: only
+		// the folder's move is theirs, and the file still goes to its note's path.
+		const outermost: typeof folders = [];
+		for (const f of folders)
+			if (!outermost.some((o) => f.oldPath.startsWith(`${o.oldPath}/`))) outermost.push(f);
+		const carried = (e: RenameEvent) => {
+			const id = e.file instanceof TFile ? this.followingFiles.noteOf(e.file) : null;
+			const [from, to] = [normalizePath(e.oldPath), normalizePath(e.file.path)];
+			return (
+				!!id &&
+				this.noteIdMap?.pathForId(id) !== from &&
+				outermost.some(
+					(f) =>
+						movedPath(from, normalizePath(f.oldPath), normalizePath(f.folder.path)) ===
+						to,
+				)
+			);
+		};
+		const files = batch.filter((e) => !(e.file instanceof TFolder));
+		if (files.some(carried)) this.settleFilesSoon();
+		await this.renameFiles(files.filter((e) => !carried(e)));
 	}
 
 	/** Renames of single files, in event order. A note's id, base and row move with
@@ -11951,8 +11975,6 @@ export class SyncEngine {
 		// the rename was applied, so there is nothing left to do here. Also when
 		// gated: a replay could no longer tell.
 		if (ours && file instanceof TFile) {
-			this.files.clearMarker(normalizePath(oldPath), "remotelyRenamed");
-			this.files.clearMarker(normalizePath(file.path), "remotelyRenamed");
 			rlog().info(
 				"vault",
 				`Rename echo suppressed (engine applied a remote rename): ${noteRef(oldPath)} -> ${noteRef(file.path)}`,
