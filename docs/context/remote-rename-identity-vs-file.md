@@ -151,3 +151,18 @@ Two more ways to the same end, both from taking a rename for something else
 Still open, about 1 in 1,500 random runs: a feed row read before a folder move that
 the manifest told of puts the id back under the old folder name, and the file then
 has no id.
+
+## A text that stays different for good (#971)
+
+_Last verified: 2026-12-31_
+
+The doc had the server's text and the file did not. A write of the doc's text was
+dropped, and the file then read as synced, so nothing wrote it again. Rules:
+
+- `settleUndecided` true means settled, not written: another caller's write may have
+  settled it with older text. Who has text to write goes on and writes it.
+- A write does not give up right after it took an edit in (`tookIn`): the edit's own
+  modify event then finds nothing to send.
+- A conflict copy moves with its folder: `keepHeldText` records where it found it.
+- The retry of a first load asks the doc again, unless its text was merged there.
+- An old file is not put away once the note is back at its path (`isBackAt`).

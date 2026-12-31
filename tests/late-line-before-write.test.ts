@@ -161,6 +161,30 @@ test("a file that keeps changing is left alone, and the update is not acknowledg
 	await n.end();
 });
 
+test("the last of many edits is taken in while an update is written: the update is written too (#971)", async () => {
+	const n = await synced();
+	// One edit lands once the update is in the doc, the next two each right before a write.
+	const save = (now: string, line: string) => {
+		n.engine.handleModify(n.file);
+		return `${now}${line}\n`;
+	};
+	n.onWrite((k, now) => (k <= 2 ? save(now, `line ${k}`) : undefined));
+	const reg = n.reg as any;
+	const flush = reg.queueFlush.bind(reg);
+	reg.queueFlush = (...args: unknown[]) => {
+		n.disk.set(n.path, save(n.disk.get(n.path) as string, "line 0"));
+		reg.queueFlush = flush;
+		flush(...args);
+	};
+	await n.update(0, "from the server\n").catch(() => {});
+	await settle(200);
+	const want = `from the server\n${BODY}line 0\nline 1\nline 2\n`;
+	expect(await n.reg.projectedText(n.id)).toBe(want);
+	expect(n.disk.get(n.path)).toBe(want);
+	expect(n.copies).toEqual([]);
+	await n.end();
+});
+
 test("a late canvas change is kept as a copy", async () => {
 	const card = (id: string) => ({ id, type: "text", text: id, x: 0, y: 0, width: 1, height: 1 });
 	const canvas = (...ids: string[]) => JSON.stringify({ nodes: ids.map(card), edges: [] });

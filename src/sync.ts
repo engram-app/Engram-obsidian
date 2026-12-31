@@ -596,6 +596,8 @@ interface WriteTry {
 	file?: TFile;
 	/** The note was deleted since this write began (`deletedAtSeq`). */
 	gone?: () => boolean;
+	/** The last try took an edit from the file into the doc or a copy, and wrote nothing. */
+	tookIn?: boolean;
 }
 
 /** One write of a note's file: the text now on disk, and the part of it the
@@ -4139,8 +4141,13 @@ export class SyncEngine {
 	): Promise<boolean> {
 		const normalized = normalizePath(path);
 		const id = loadedId ?? noteId ?? this.noteIdMap?.get(normalized);
-		if (id && this.isLoadUndecided(id) && !this.holdsNoText(normalized, content))
-			return this.settleUndecided(id);
+		if (id && this.isLoadUndecided(id) && !this.holdsNoText(normalized, content)) {
+			if (!(await this.settleUndecided(id))) return false;
+			// Settled is not written: another caller's write may have settled it, with the
+			// doc's text from before this one came in. So it is written as any other (#971).
+			if (this.isLiveBound(normalizePath(this.noteIdMap?.pathForId(id) ?? path))) return true;
+			loadedId = undefined;
+		}
 		if (loadedId !== undefined) return this.writeFirstLoad(normalized, content, loadedId);
 		return (
 			(await this.writeCrdtNote(
@@ -4212,7 +4219,11 @@ export class SyncEngine {
 		noteId = loadedId ?? this.noteIdMap?.get(normalizePath(path)) ?? undefined,
 	): Promise<string | null> {
 		const tried: WriteTry = { round: 0, expect, id: noteId, gone: this.goneSinceNow(noteId) };
-		for (; tried.round < HELD_TEXT_ROUNDS; tried.round++) {
+		// Never over right after an edit was taken in: its modify event then finds
+		// nothing to send, and nobody would write the doc's text (#971).
+		const rounds = () => (tried.tookIn ? 2 : 1) * HELD_TEXT_ROUNDS;
+		for (; tried.round < rounds(); tried.round++) {
+			tried.tookIn = false;
 			const written = await this.tryCrdtWrite(path, content, loadedId, retry, tried);
 			if (written !== undefined) return written;
 			if (expect !== undefined) break;
@@ -4419,6 +4430,7 @@ export class SyncEngine {
 			// Only properties still being typed: the file has them, the doc nothing new.
 			if (loadId && onDisk && this.crdt?.lacksOnlyRefused?.(loadId, onDisk)) return onDisk;
 			const next = await this.takeInUnseen(normalized, file, loadId, onDisk ?? "", changed);
+			tried.tookIn = next === "again";
 			if (next !== "write") return next === "again" ? undefined : null;
 		}
 		if (loadedId !== undefined && file instanceof TFile) {
@@ -4428,7 +4440,9 @@ export class SyncEngine {
 			normalized = where(); // a rename may have landed: its record goes with the file
 			if (resolved.typing && resolved.base !== null)
 				return this.leaveToTyping(normalized, loadedId, resolved.base);
-			verbatim = resolved.text !== content;
+			// Not `content`: a retry has the doc's text of now there, and would write the
+			// older one it started from over it (#971).
+			verbatim = resolved.text !== from.text;
 			content = resolved.text;
 			// Also with nothing held: another write of this load may have just
 			// recorded the note, and the user typed since the check (#804).
@@ -6450,11 +6464,19 @@ export class SyncEngine {
 		const held = { text: disk, copy: Promise.resolve(""), made: 0 };
 		const keep = async (prior: { path: string; text: string } | null): Promise<string> => {
 			if (before?.text === disk) held.made = before.made;
-			if (prior?.text === disk && (await this.copyHolds(prior.path, disk))) return prior.path;
+			// Where it is now, for `isKeptElsewhere`: it can have moved with its folder, and
+			// a write that thinks it is gone asks here again, and is never done (#971).
+			const found = (path: string): string => {
+				const noteId = this.noteIdMap?.get(normalized);
+				if (noteId) this.copiedDisk.set(noteId, { hash: fnv1a(disk), path });
+				return path;
+			};
+			if (prior?.text === disk && (await this.copyHolds(prior.path, disk)))
+				return found(prior.path);
 			const grown = prior && prior.text !== disk && holdsAllOf(toLf(disk), toLf(prior.text));
 			// Also when it has grown: another copy may hold that text already.
 			const saved = await this.savedCopy(normalized, disk);
-			if (saved !== null) return saved;
+			if (saved !== null) return found(saved);
 			if (held.made >= MAX_COPIES_PER_TEXT)
 				throw new Error("another app keeps changing the copies of this note");
 			const mine = own?.path ? { path: own.path, text: own.text } : null;
