@@ -186,6 +186,10 @@ do". Three ways that went wrong:
 - `writeIfDiskBehind` looked at the path from before its wait, found nothing, and
   the old text was recorded as synced.
 
+Taking the file's text in is not free either: with no merge base it is a two-way
+diff, and a line another device writes meanwhile reads as deleted here.
+`keepFileEditNow` only records a text the doc has already.
+
 Still open: the app closes between the two halves. `followingFiles` is in memory
 only, so after the restart the file has no note, can be sent as a new one, and the
 note itself has no file here (about 1 in 100 runs of seed 144).

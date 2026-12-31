@@ -5249,6 +5249,14 @@ export class SyncEngine {
 				? disk
 				: false;
 		}
+		// The doc has this text, and only the record is behind (an editor saved it while
+		// a rename ran). Nothing to take in: without a merge base it is diffed onto the
+		// doc, and what another device writes meanwhile would read as deleted here.
+		// Asked without a wait: that let typing that is saved right now slip in between.
+		if (this.crdt.residentProjection?.(noteId) === toLf(disk)) {
+			this.recordTakenIn(file, noteId, disk, true);
+			return disk;
+		}
 		// It rereads the file: a save of what was typed meanwhile may be in as well.
 		let text = disk;
 		const kept = await this.captureDiskDriftBeforeRemote(file, noteId, (taken) => {
@@ -6005,12 +6013,17 @@ export class SyncEngine {
 		};
 		const consumed = await this.crdt.applyLocalEdit(noteId, disk, undefined, reread && same);
 		if (consumed === null) return null;
+		this.recordTakenIn(file, noteId, consumed, keepCleared);
+		return consumed;
+	}
+
+	/** The doc has `text`, the file's: its next edit is made from that. */
+	private recordTakenIn(file: TFile, noteId: string, text: string, keepCleared: boolean): void {
 		this.followingFiles.own(noteId, file);
 		const path = this.rowPathOf(file, noteId);
 		if (keepCleared && this.syncState.get(path)?.unbanked)
-			this.crdt.setMergeBase?.(noteId, consumed);
-		else if (this.serverHoldsHead(noteId)) this.recordCrdtBaseline(path, consumed);
-		return consumed;
+			this.crdt?.setMergeBase?.(noteId, text);
+		else if (this.serverHoldsHead(noteId)) this.recordCrdtBaseline(path, text);
 	}
 
 	/** `foldDiskEdit` outside a push. While the crdt topic is down the fold's
