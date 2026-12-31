@@ -1,5 +1,7 @@
 /** A note renamed to a file of another type, `.md` to `.canvas` or back (#974). */
 import { afterEach, describe, expect, test } from "bun:test";
+import * as Y from "yjs";
+import { ProviderRegistry } from "../src/crdt/provider-registry";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { openEditors } from "./helpers/open-editor";
 import { rng } from "./helpers/rng";
@@ -426,3 +428,142 @@ for (const converts of [true, false])
 		}
 		expect(bad).toEqual([]);
 	}, 600_000);
+
+// 1. The note was retyped before this device had it, so its doc has both halves.
+for (const converts of [true, false])
+	test(`joined after an earlier retype, renamed back, edited (${converts ? "new" : "old"} server)`, async () => {
+		const server = makeServer(`type${++runs}`, { "a.md": BOARD });
+		server.convertsDocs = converts;
+		const note = [...server.notes.values()][0] as Note;
+		server.renameNote(note, "a.canvas", false);
+		server.saveCanvas(note, with_(BOARD, "c"));
+		const first = await movingDevice(server, () => 0);
+		open.push(first);
+		const d = await restarted(first);
+		d.rename("a.canvas", "a.md");
+		if (!converts) await rest(d);
+		d.save("a.md", with_(d.disk.get("a.md") as string, "mine"));
+		await tick(40);
+		await rest(d);
+		await d.catchUp();
+		await rest(d);
+		if (converts) expect(cards(server.text(note))).toEqual(["a", "b", "c", "mine"]);
+		const all = [...d.disk.values(), server.text(note)].join("\n");
+		for (const id of ["c", "mine"]) expect(all).toContain(`"${id}"`);
+	});
+
+// 2. The server's row has no CRDT state: an empty note renamed to a board.
+test("a board drawn in a renamed empty note reaches an old server, with no endless reads", async () => {
+	const { server, note, d } = await start("a.md", "", false);
+	let reads = 0;
+	const read = d.engine.readServerDocState.bind(d.engine);
+	d.engine.readServerDocState = (...a: unknown[]) => {
+		reads++;
+		return read(...a);
+	};
+	d.rename("a.md", "a.canvas");
+	await rest(d);
+	d.save("a.canvas", board(card("mine")));
+	await tick(1000);
+	await rest(d);
+	expect(reads).toBeLessThan(5);
+	expect(cards(server.text(note))).toEqual(["mine"]);
+});
+
+// 3. Another note's retype settles while this note's file is being written.
+test("a retype does not stop the write of another note", async () => {
+	const server = makeServer(`type${++runs}`, { "a.md": BOARD, "n.md": "one\ntwo\n" });
+	server.convertsDocs = true;
+	const [a, n] = [...server.notes.values()] as [Note, Note];
+	const d = await movingDevice(server, () => 0);
+	open.push(d);
+	const read = d.app.vault.cachedRead;
+	d.app.vault.cachedRead = d.app.vault.read = async (f: { path: string }) => {
+		const text = await read(f);
+		if (f.path === "n.md") await tick(40); // a slow disk
+		return text;
+	};
+	server.edit(n, 0, " THEIRS");
+	await tick(15);
+	server.renameNote(a, "a.canvas", true);
+	await rest(d);
+	await tick(500);
+	expect(d.disk.get("n.md")).toBe("one THEIRS\ntwo\n");
+});
+
+// 4. The file is edited while the server's state is on its way.
+test("an edit made during the state read goes out without another event (old server)", async () => {
+	const { server, note, d } = await start("a.md", BOARD, false);
+	const read = d.engine.readServerDocState.bind(d.engine);
+	d.engine.readServerDocState = async (...a: unknown[]) => {
+		const state = await read(...a);
+		await tick(150);
+		return state;
+	};
+	server.renameNote(note, "a.canvas", true);
+	await tick(60);
+	d.save("a.canvas", with_(BOARD, "mine"));
+	await tick(1000);
+	await rest(d);
+	expect(cards(server.text(note))).toEqual(["a", "b", "mine"]);
+});
+
+// 4b. The state that came in then has another device's card, in the old type only.
+test("another device's edit from before the rename is kept in a copy (old server)", async () => {
+	const { server, note, d } = await start("a.md", BOARD, false);
+	await d.connect(false);
+	addElsewhere(server, note, "theirs");
+	server.renameNote(note, "a.canvas", true);
+	const read = d.engine.readServerDocState.bind(d.engine);
+	d.engine.readServerDocState = async (...a: unknown[]) => {
+		const state = await read(...a);
+		await tick(150);
+		return state;
+	};
+	await d.connect(true);
+	await waitFor(() => d.disk.has("a.canvas"), "the file is renamed");
+	d.save("a.canvas", with_(BOARD, "mine"));
+	await tick(1000);
+	await rest(d);
+	expect(cards(server.text(note))).toContain("mine");
+	const all = [...d.disk.values(), server.text(note)].join("\n");
+	for (const id of ["a", "b", "mine", "theirs"]) expect(all).toContain(`"${id}"`);
+});
+
+// 5. Another device's card reaches the doc after a save was taken in, and before that
+// save is recorded. The doc then has a card the file never had: with the doc's text as
+// the base of the file, the card reads as deleted here.
+test("a card the file never had is not in the base it is merged from", async () => {
+	const server = makeServer(`type${++runs}`, { "a.canvas": BOARD });
+	server.convertsDocs = true;
+	const note = [...server.notes.values()][0] as Note;
+	const saved = with_(BOARD, "one");
+	let kind: "canvas" | "note" = "canvas";
+	const bases: unknown[] = [];
+	const reg = new ProviderRegistry({
+		dbPrefix: `type${runs}`,
+		send: () => true,
+		docKind: () => kind,
+		serverHolds: () => true,
+		onFlushToDisk: (id, content) => {
+			if (kind === "note") bases.push(reg.retypeBase(id, content, with_(saved, "two")));
+		},
+	});
+	const load = () => reg.applyRemoteUpdate(note.id, Y.encodeStateAsUpdate(note.doc));
+	try {
+		await load();
+		await reg.applyLocalEdit(note.id, saved);
+		Y.applyUpdate(note.doc, Y.encodeStateAsUpdate(await reg.getDoc(note.id)));
+		addElsewhere(server, note, "theirs");
+		await load();
+		reg.setMergeBase(note.id, saved);
+		server.renameNote(note, "a.md", false);
+		kind = "note";
+		await load();
+		await waitFor(() => bases.length > 0, "the first write in the new type");
+		expect(cards(server.text(note))).toEqual(["a", "b", "one", "theirs"]);
+		expect(JSON.stringify(bases)).not.toContain("theirs");
+	} finally {
+		await reg.destroyAll();
+	}
+});

@@ -9,7 +9,7 @@ import type { DocKind } from "../file-kind";
 import {
 	canvasIsEmpty,
 	canvasWasEmptied,
-	parseCanvas,
+	isNoBoard,
 	projectCanvas,
 	sameCanvas,
 } from "./canvas-codec";
@@ -23,7 +23,7 @@ export function projectKind(doc: Y.Doc, kind: DocKind): string {
 	return kind === "canvas" ? projectCanvas(doc) : projectNoteDoc(doc);
 }
 
-const otherKind = (kind: DocKind): DocKind => (kind === "canvas" ? "note" : "canvas");
+export const otherKind = (kind: DocKind): DocKind => (kind === "canvas" ? "note" : "canvas");
 
 /** The server's mark, when it says the half of type `kind` is the note's. */
 function markFor(doc: Y.Doc, kind: DocKind): Y.Item | null {
@@ -56,9 +56,7 @@ export function neverFilled(doc: Y.Doc, kind: DocKind): boolean {
 
 /** A board's doc that has the note's text, which is no board. */
 export function boardIsText(doc: Y.Doc): boolean {
-	if (!canvasIsEmpty(doc)) return false;
-	const text = projectNoteDoc(doc);
-	return text.trim() !== "" && parseCanvas(text) === null;
+	return canvasIsEmpty(doc) && isNoBoard(projectNoteDoc(doc));
 }
 
 export const sameEither = (a: string, b: string): boolean =>

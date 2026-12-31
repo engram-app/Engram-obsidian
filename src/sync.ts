@@ -26,7 +26,7 @@ import { BatchedNotice } from "./batched-notice";
 import { CaseTwinError, hasCaseTwin, sameIgnoringCase } from "./case-twin";
 import type { FoldersBatch, GenesisOutcome } from "./channel";
 import { buffersEqual, fnv1a, fnv1aBase64, sha256Hex } from "./content-hash";
-import { canvasWasEmptied, parseCanvas, sameCanvas } from "./crdt/canvas-codec";
+import { canvasWasEmptied, isNoBoard, parseCanvas, sameCanvas } from "./crdt/canvas-codec";
 import { isDestroyedError } from "./crdt/destroyed-error";
 import { DISK_LIMIT_MS } from "./crdt/disk-limit";
 import { FileMetaV1Writer } from "./crdt/filemeta-v1";
@@ -4376,9 +4376,10 @@ export class SyncEngine {
 		// write compares the two (#974). That wait can begin, or end, during the read.
 		const latestOfType = async (): Promise<string | null | undefined> => {
 			const waits = () => !!loadId && this.crdt?.awaitsRetype?.(loadId) === true;
-			const settled = this.crdt?.retypesSettled ?? 0;
+			const count = () => (loadId ? (this.crdt?.retypesSettled?.(loadId) ?? 0) : 0);
+			const settled = count();
 			const text = await latest();
-			return waits() || (this.crdt?.retypesSettled ?? 0) !== settled ? undefined : text;
+			return waits() || count() !== settled ? undefined : text;
 		};
 		// A write that did not come through `settleUndecided` settles it too.
 		if (loadedId === undefined && loadId && this.isLoadUndecided(loadId)) loadedId = loadId;
@@ -6787,6 +6788,9 @@ export class SyncEngine {
 			)) === "applied"
 		) {
 			this.heldForServer.delete(noteId);
+			// Nothing in the note's new type came in: the edit that waited goes on. Only
+			// here, not when the retype settles: this load is still running then.
+			if (crdt.retypedWithoutText?.(noteId)) this.goOnFromFile(noteId);
 		}
 	}
 
@@ -21354,12 +21358,7 @@ export class SyncEngine {
 	private async replaceIfStill(file: TFile, still: string, text: string): Promise<boolean> {
 		assertVaultPath(file.path, "write");
 		// Whoever asks: an empty board never replaces text that is no board.
-		if (
-			this.isCanvasPath(file.path) &&
-			this.holdsNoText(file.path, text) &&
-			still.trim() !== "" &&
-			parseCanvas(still) === null
-		)
+		if (this.isCanvasPath(file.path) && this.holdsNoText(file.path, text) && isNoBoard(still))
 			return false;
 		if (this.app.vault.process) {
 			let wrote = false;
