@@ -2012,7 +2012,9 @@ export class SyncEngine {
 		file: TFile,
 		note: MovedNote,
 		switched: () => boolean,
-		trash: (text: string) => Promise<void>,
+		/** `isEdit`: as `trashKeeping` asks it. The note can have what an open editor
+		 *  saves into the old file last. */
+		trash: (text: string, isEdit: (text: string) => Promise<boolean>) => Promise<void>,
 	): Promise<boolean> {
 		const left = !this.isBackAt(from, note.noteId);
 		const cameBack = () => left && this.isBackAt(from, note.noteId);
@@ -2036,7 +2038,7 @@ export class SyncEngine {
 				if (switched()) return false;
 				if (cameBack()) return true;
 				if (foreign && !isEdit) this.waitForSave(foreign, note.noteId);
-				await trash(text);
+				await trash(text, async (now) => !(await this.noteHolds(note, now)));
 				if (switched()) return false;
 				// False: the mark stays, and whoever needs the note next tries again.
 				await this.settleUndecided(note.noteId);
@@ -4943,7 +4945,7 @@ export class SyncEngine {
 				file,
 				{ path: to, noteId, synced: {} },
 				switched,
-				(text) => this.trashKeeping(file, text, to, switched),
+				(text, isEdit) => this.trashKeeping(file, text, to, switched, isEdit),
 			);
 		}
 	}
@@ -5231,6 +5233,7 @@ export class SyncEngine {
 			return false;
 		}
 		// Asked before a save of the editor can record a text the doc lacks.
+		const had = this.crdt.residentProjection?.(noteId);
 		const read = this.app.vault.cachedRead(file);
 		let recorded = this.syncState.get(this.rowPathOf(file, noteId))?.hash;
 		const disk = await read;
@@ -5265,11 +5268,12 @@ export class SyncEngine {
 				? disk
 				: false;
 		}
-		// The doc has this text, and only the record is behind (an editor saved it while
-		// a rename ran). Nothing to take in: without a merge base it is diffed onto the
-		// doc, and what another device writes meanwhile would read as deleted here.
+		// The doc has this text, or had it before the read, and only the record is behind
+		// (an editor saved it while a rename ran). Nothing to take in: without a merge
+		// base it is diffed onto the doc, and what another device writes meanwhile would
+		// read as deleted here.
 		// Asked without a wait: that let typing that is saved right now slip in between.
-		if (this.crdt.residentProjection?.(noteId) === toLf(disk)) {
+		if ([had, this.crdt.residentProjection?.(noteId)].includes(toLf(disk))) {
 			this.recordTakenIn(file, noteId, disk, true);
 			return disk;
 		}
@@ -12062,15 +12066,6 @@ export class SyncEngine {
 		return false;
 	}
 
-	/** A copy of a text that landed after the file was judged. The feed and the live
-	 *  event can both be at it: they share one copy (`heldCopies`). */
-	private async copyLateText(at: string, text: string): Promise<void> {
-		if (await this.keptCopyStands(at, text)) return;
-		const copy = this.writeDriftConflictCopy(at, text);
-		this.heldCopies.set(at, { text, copy, made: 1 });
-		await copy;
-	}
-
 	/** Trash the old copy of a moved note, unless it changed since `text` was
 	 *  read (an edit typed into it meanwhile): then that edit is kept as a
 	 *  conflict copy beside `to` first. Does nothing more once `switched` (the
@@ -12093,7 +12088,7 @@ export class SyncEngine {
 			if (now === kept) break;
 			const edit = await isEdit(now);
 			if (switched()) return; // asking can load the doc
-			if (edit) await this.copyLateText(normalizePath(to), now);
+			if (edit) await this.keepHeldText(normalizePath(to), now);
 			if (switched()) return;
 			kept = now;
 		}
@@ -17991,7 +17986,7 @@ export class SyncEngine {
 				if (existing && back()) return;
 				const switched = this.vaultFence();
 				const to = normalizePath(relocatedPath);
-				const trash = async (text?: string) => {
+				const trash = async (text?: string, asks?: SafeText["asks"]) => {
 					if (back()) return;
 					// Carry the merge base to the note's new home BEFORE trashing the
 					// old file. This is the only point that knows both paths: the
@@ -18016,7 +18011,7 @@ export class SyncEngine {
 						kept:
 							text === undefined
 								? undefined
-								: { text, copyAt: to, switched: () => switched() || back() },
+								: { text, copyAt: to, switched: () => switched() || back(), asks },
 					});
 				};
 				let gone = true;
@@ -18953,8 +18948,13 @@ export class SyncEngine {
 					!this.isWaitingForOther(note.path, id) &&
 					(await this.holdsContent(note.path))
 				) {
-					const gone = await this.putAwayOldCopy(from, oldFile, note, switched, (text) =>
-						this.trashKeeping(oldFile, text, note.path, stays),
+					const gone = await this.putAwayOldCopy(
+						from,
+						oldFile,
+						note,
+						switched,
+						(text, isEdit) =>
+							this.trashKeeping(oldFile, text, note.path, stays, isEdit),
 					);
 					if (stays()) return;
 					rlog().info(
@@ -18969,10 +18969,16 @@ export class SyncEngine {
 				// flush, which can write the doc's own text instead of this one, or
 				// record this one as synced though the server never got it.
 				let content: string | undefined;
-				const away = await this.putAwayOldCopy(from, oldFile, note, switched, (text) => {
-					content = text;
-					return this.trashKeeping(oldFile, text, note.path, stays);
-				});
+				const away = await this.putAwayOldCopy(
+					from,
+					oldFile,
+					note,
+					switched,
+					(text, isEdit) => {
+						content = text;
+						return this.trashKeeping(oldFile, text, note.path, stays, isEdit);
+					},
+				);
 				if (stays()) return;
 				if (gone()) return; // deleted meanwhile: no file to make anew
 				if (content === undefined) {

@@ -6,6 +6,7 @@
 // Derived from No-Instructions/Relay (MIT); see THIRD-PARTY-NOTICES.md.
 import type { EditorView } from "@codemirror/view";
 import type { App } from "obsidian";
+import { DISK_LIMIT_MS } from "../disk-limit";
 import { fenceGap } from "../frontmatter-codec";
 import { frontmatterPrefixLen } from "./live-binding-decisions";
 
@@ -19,6 +20,9 @@ export function getMarkdownFilePath(view: unknown): string | null {
 	return typeof path === "string" ? path : null;
 }
 
+/** How often a running save is looked at: Obsidian has no event for its end. */
+const SAVE_POLL_MS = 5;
+
 /** The open views of the file at `path`. */
 export function viewsOf(app: App, path: string, type: "markdown" | "canvas"): unknown[] {
 	return (app.workspace?.getLeavesOfType?.(type) ?? [])
@@ -26,11 +30,18 @@ export function viewsOf(app: App, path: string, type: "markdown" | "canvas"): un
 		.filter((view) => getMarkdownFilePath(view) === path);
 }
 
-/** Save now what the view would save within 2 s of the last change. Nothing when
- *  it has nothing unsaved: Obsidian then would not write either. */
+/** Save now what the view would save within 2 s of the last change, and wait until
+ *  it is in the file. Nothing when it has nothing unsaved: Obsidian then would not
+ *  write either. `save` clears `dirty` before it writes, and does nothing while
+ *  another save runs (`saving`) but ask for one more after it (1.12.7). */
 export async function saveUnsaved(view: unknown): Promise<void> {
-	const v = view as { dirty?: boolean; save?: () => Promise<void> };
-	if (v.dirty === true) await v.save?.();
+	const v = view as { dirty?: boolean; saving?: boolean; save?: () => Promise<void> };
+	const unsaved = () => v.dirty === true || v.saving === true;
+	const end = Date.now() + DISK_LIMIT_MS;
+	while (typeof v.save === "function" && unsaved() && Date.now() < end) {
+		if (v.saving !== true) await v.save();
+		if (unsaved()) await new Promise<void>((done) => window.setTimeout(done, SAVE_POLL_MS));
+	}
 }
 
 /** Render the note BODY in the reading view, keeping the frontmatter block it
