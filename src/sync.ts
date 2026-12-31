@@ -3906,7 +3906,10 @@ export class SyncEngine {
 		// mint a second lineage (#234).
 		if (
 			(await this.crdt.hasHistory(noteId)) &&
-			!(await this.captureDiskDriftBeforeRemote(path, noteId))
+			!(await this.captureDiskDriftBeforeRemote(
+				this.app.vault.getAbstractFileByPath(normalizePath(path)),
+				noteId,
+			))
 		) {
 			return false;
 		}
@@ -4821,12 +4824,20 @@ export class SyncEngine {
 	 *  the name between two got a new id, and the edit went into a doc that no note
 	 *  has (#925). */
 	startupNoteOf(file: TFile): string | null {
-		return (
-			this.waitsBesideFor(file) ??
-			this.noteOfFile(file) ??
-			this.noteIdMap?.getOrMint(file.path) ??
-			null
-		);
+		return this.noteWithFile(file) ?? this.noteIdMap?.getOrMint(file.path) ?? null;
+	}
+
+	/** The note an editor on `path` shows. The id map alone has none for a file that
+	 *  is on its way, and an editor that got a new id let go of the note (#975).
+	 *  Null when no note has that file. */
+	noteShownAt(path: string): string | null {
+		const file = this.app.vault.getFileByPath?.(normalizePath(path));
+		return file ? this.noteWithFile(file) : null;
+	}
+
+	/** The note `file` belongs to, also between two paths. */
+	private noteWithFile(file: TFile): string | null {
+		return this.waitsBesideFor(file) ?? this.noteOfFile(file);
 	}
 
 	/** `makeWay` put this file beside for that note. */
@@ -5005,6 +5016,13 @@ export class SyncEngine {
 		return waits ? file : null;
 	}
 
+	/** The note's file, also while it is still on its way to the note's path. */
+	private fileWithNote(noteId: string): TFile | null {
+		const path = this.noteIdMap?.pathForId(noteId);
+		if (!path) return null;
+		return this.fileOnItsWay(noteId) ?? this.app.vault.getFileByPath(normalizePath(path));
+	}
+
 	/** The note whose file this is while the rename that takes it to the note's
 	 *  path still runs (`fileOnItsWay`): the path it has now names no note, or the
 	 *  one that comes after it there. */
@@ -5138,8 +5156,7 @@ export class SyncEngine {
 		const last = opening.views.size === 0;
 		if (last) this.openingEditors.delete(noteId);
 		if (!opening.saved) return;
-		const path = this.noteIdMap?.pathForId(noteId);
-		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
+		const file = this.fileWithNote(noteId);
 		if (left && file && this.isLiveBound(file.path))
 			void this.keepSavedText(file, noteId).then(() => last && this.lookAgain(noteId));
 		else if (last) this.lookAgain(noteId);
@@ -5186,14 +5203,12 @@ export class SyncEngine {
 
 	/** A save of this note's file was seen, and left alone. */
 	private lookAgain(noteId: string): void {
-		const path = this.noteIdMap?.pathForId(noteId);
-		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
+		const file = this.fileWithNote(noteId);
 		if (file) this.handleModify(file);
 	}
 
 	private async keepFileEditNow(noteId: string): Promise<string | null | false> {
-		const path = this.noteIdMap?.pathForId(noteId);
-		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
+		const file = this.fileWithNote(noteId);
 		if (!file || !this.crdt) return null;
 		if (this.isDocBehind(noteId)) {
 			this.catchDocUp(noteId); // the editor asks again
@@ -5236,7 +5251,7 @@ export class SyncEngine {
 		}
 		// It rereads the file: a save of what was typed meanwhile may be in as well.
 		let text = disk;
-		const kept = await this.captureDiskDriftBeforeRemote(at, noteId, (taken) => {
+		const kept = await this.captureDiskDriftBeforeRemote(file, noteId, (taken) => {
 			text = taken;
 		});
 		return kept ? text : false;
@@ -6039,9 +6054,11 @@ export class SyncEngine {
 	 *  A drift the doc cannot take (over the size limit, a failed or declined
 	 *  ingest) is kept as a conflict copy, the settle step's own (`keepHeldText`). False when that failed too: disk
 	 *  holds text that is kept nowhere else, so the caller must not write over
-	 *  it. Never throws. The caller has already established !isLiveBound. */
+	 *  it. Never throws. The caller has already established !isLiveBound.
+	 *  `file`, not a path: while a remote rename brings the file along, its row is at
+	 *  the new path, and a lookup there found no edit to take in (#975). */
 	private async captureDiskDriftBeforeRemote(
-		path: string,
+		file: TAbstractFile | null,
 		noteId: string,
 		onTaken?: (text: string) => void,
 	): Promise<boolean> {
@@ -6051,9 +6068,8 @@ export class SyncEngine {
 		if (this.isLoadUndecided(noteId)) return true;
 		// So does `flushBehindSave`, for a doc behind a save.
 		if (this.isDocBehind(noteId)) return true;
-		const file = this.app.vault.getAbstractFileByPath(normalizePath(path));
 		if (!(file instanceof TFile)) return true;
-		if (this.ignoredFiles.has(normalizePath(path))) return true; // `tryCrdtWrite` leaves it
+		if (this.ignoredFiles.has(normalizePath(file.path))) return true; // `tryCrdtWrite` leaves it
 		// The path the baseline is under: a rename during the read moves it.
 		const at = () => this.rowPathOf(file, noteId);
 		let disk: string;
@@ -6091,7 +6107,7 @@ export class SyncEngine {
 			if (isDestroyedError(e)) return true; // deleted meanwhile: nothing to write over
 			rlog().warn(
 				"crdt",
-				`captureDiskDriftBeforeRemote: seed failed for ${noteRef(path)}: ${errMsg(e, path)}`,
+				`captureDiskDriftBeforeRemote: seed failed for ${noteRef(file.path)}: ${errMsg(e, file.path)}`,
 			);
 		}
 		if (taken !== null) return true;
@@ -8671,7 +8687,8 @@ export class SyncEngine {
 		if (!path || !this.crdt || this.isLiveBound(normalizePath(path))) return true;
 		if (typeof this.crdt.hadHistory === "function" && !(await this.crdt.hadHistory(noteId)))
 			return true;
-		return this.captureDiskDriftBeforeRemote(path, noteId);
+		const file = this.app.vault.getAbstractFileByPath(normalizePath(path));
+		return this.captureDiskDriftBeforeRemote(file, noteId);
 	}
 
 	/** Just before the old doc is dropped: the server now holds `text` (the
@@ -17120,9 +17137,7 @@ export class SyncEngine {
 	/** Re-run a push `pushFile` held while this note's convergence was staged. */
 	private rearmHeldPush(noteId: string): void {
 		if (!this.cancelHeldPush(noteId)) return;
-		const path = this.noteIdMap?.pathForId(noteId);
-		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
-		if (file !== null) this.handleModify(file);
+		this.lookAgain(noteId);
 	}
 
 	/** Release once the server's trailing STEP1 is answered, not on the STEP2

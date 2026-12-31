@@ -23,7 +23,7 @@ export function openEditors(d: Vault, opts: { limitMs?: number; merges?: boolean
 		app: d.app,
 		manager: d.reg,
 		enrollment: { enroll: () => {}, reset: () => {} } as any,
-		resolveId: (p) => d.map.getOrMint(p),
+		resolveId: (p) => d.engine.noteShownAt?.(p) ?? d.map.getOrMint(p),
 		resolveExistingId: (p) => d.map.get(p),
 		pathForId: (id) => d.map.pathForId(id),
 		flushToDisk: (p, text) =>
