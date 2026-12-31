@@ -54,8 +54,8 @@ export interface MarkerClock {
  * - `remotelyRenamed` — moved on disk by the engine to follow a remote peer's
  *   rename. Obsidian fires a `rename` vault event for that move exactly as it
  *   would for a user drag, so without this the echo is pushed straight back to
- *   the server as a fresh rename. Marked on BOTH the old and new path: the
- *   event carries both, and which one a guard consults depends on the caller.
+ *   the server as a fresh rename. Set by `renameInVault` alone; while the move
+ *   runs, `isOwnMove` goes by where it ends, not by this mark.
  * - `engineCreated` - a folder the engine made (`ensureFolder`) to hold synced
  *   content. Obsidian fires a `create` for it exactly as for a user's New
  *   folder, so without this the sync-driven create reads as the user re-making

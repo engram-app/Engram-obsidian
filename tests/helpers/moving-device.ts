@@ -389,7 +389,11 @@ export async function movingDevice(
 			},
 			rename: async (f: TFile | TFolder, to: string) => {
 				if (tree.has(to)) throw new Error("Destination file already exists!");
+				// Obsidian moves what is at the path of this moment. Renamed by the
+				// user before the disk gets to it, nothing is there.
+				const from = f.path;
 				await takes("write");
+				if (f.path !== from) throw new Error(`ENOENT: ${from}`);
 				need(f);
 				move(f, to);
 			},
