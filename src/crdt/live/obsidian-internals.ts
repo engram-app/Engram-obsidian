@@ -5,6 +5,7 @@
 //
 // Derived from No-Instructions/Relay (MIT); see THIRD-PARTY-NOTICES.md.
 import type { EditorView } from "@codemirror/view";
+import type { App } from "obsidian";
 import { fenceGap } from "../frontmatter-codec";
 import { frontmatterPrefixLen } from "./live-binding-decisions";
 
@@ -16,6 +17,20 @@ export function getEditorViewForLeaf(view: unknown): EditorView | null {
 export function getMarkdownFilePath(view: unknown): string | null {
 	const path = (view as { file?: { path?: string } })?.file?.path;
 	return typeof path === "string" ? path : null;
+}
+
+/** The open views of the file at `path`. */
+export function viewsOf(app: App, path: string, type: "markdown" | "canvas"): unknown[] {
+	return (app.workspace?.getLeavesOfType?.(type) ?? [])
+		.map((leaf): unknown => leaf.view)
+		.filter((view) => getMarkdownFilePath(view) === path);
+}
+
+/** Save now what the view would save within 2 s of the last change. Nothing when
+ *  it has nothing unsaved: Obsidian then would not write either. */
+export async function saveUnsaved(view: unknown): Promise<void> {
+	const v = view as { dirty?: boolean; save?: () => Promise<void> };
+	if (v.dirty === true) await v.save?.();
 }
 
 /** Render the note BODY in the reading view, keeping the frontmatter block it

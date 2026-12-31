@@ -48,6 +48,7 @@ import {
 	retryUntilKept,
 } from "./crdt/live/keep-shown-text";
 import { holdsAllOf, holdsInOnePiece } from "./crdt/live/live-binding-decisions";
+import { saveUnsaved, viewsOf } from "./crdt/live/obsidian-internals";
 import type { NoteIdMap } from "./crdt/note-id-map";
 import type { ProviderRegistry } from "./crdt/provider-registry";
 import { neverFilled } from "./crdt/retype";
@@ -4058,6 +4059,17 @@ export class SyncEngine {
 			!this.syncState.has(path) || (await this.shouldKeepDriftCopy(path, text, noteId));
 	}
 
+	/** Put what is typed in an open editor and not saved yet into the file, which is
+	 *  about to be read and then go. Obsidian does not save a deleted file, so that
+	 *  text would go with the editor (#977). A failed save leaves the file as it is. */
+	private async saveTyping(file: TFile): Promise<void> {
+		const type = this.isCanvasPath(file.path) ? "canvas" : "markdown";
+		for (const view of viewsOf(this.app, file.path, type))
+			await withTimeout(saveUnsaved(view), DISK_LIMIT_MS).catch((e) => {
+				rlog().warn("pull", `Unsaved typing not saved: ${errMsg(e, file.path)}`);
+			});
+	}
+
 	/** Ask before removing a note's file because of the server: when it holds
 	 *  text the server may not have, write that text as a conflict copy first.
 	 *  False: the file must stay, the copy failed and the server never had the
@@ -4078,7 +4090,11 @@ export class SyncEngine {
 		const switched = this.vaultFence();
 		let safe: SafeText | undefined;
 		try {
-			const disk = await this.app.vault.cachedRead(file);
+			const read = async () => {
+				await this.saveTyping(file);
+				return this.app.vault.cachedRead(file);
+			};
+			const disk = await read();
 			safe = { text: disk, copyAt: path, switched };
 			if (had === disk) return { ...safe, asks: async (text) => text !== disk };
 			// Text that lands while that loads the doc is asked about too: an edit was
@@ -4087,12 +4103,12 @@ export class SyncEngine {
 			// Whatever the answer about the older text: a write that landed meanwhile
 			// took its record too, so the older text reads as an edit.
 			let keep = neverSynced || (await this.shouldKeepDriftCopy(path, disk, noteId));
-			let now = await this.app.vault.cachedRead(file);
+			let now = await read();
 			let judged = disk;
 			for (let round = 0; !neverSynced && now !== judged; round++) {
 				keep = round === HELD_TEXT_ROUNDS || (await asks(now));
 				judged = now;
-				if (round < HELD_TEXT_ROUNDS) now = await this.app.vault.cachedRead(file);
+				if (round < HELD_TEXT_ROUNDS) now = await read();
 			}
 			if (!keep || switched()) return { ...safe, text: now, asks };
 			const copy = await this.keepHeldText(path, now);
@@ -12046,6 +12062,15 @@ export class SyncEngine {
 		return false;
 	}
 
+	/** A copy of a text that landed after the file was judged. The feed and the live
+	 *  event can both be at it: they share one copy (`heldCopies`). */
+	private async copyLateText(at: string, text: string): Promise<void> {
+		if (await this.keptCopyStands(at, text)) return;
+		const copy = this.writeDriftConflictCopy(at, text);
+		this.heldCopies.set(at, { text, copy, made: 1 });
+		await copy;
+	}
+
 	/** Trash the old copy of a moved note, unless it changed since `text` was
 	 *  read (an edit typed into it meanwhile): then that edit is kept as a
 	 *  conflict copy beside `to` first. Does nothing more once `switched` (the
@@ -12062,12 +12087,13 @@ export class SyncEngine {
 		// Again after each copy: a save can land while one is written.
 		let kept = text;
 		for (let tries = 0; tries < 5; tries++) {
+			await this.saveTyping(file);
 			const now = await this.app.vault.read(file);
 			if (switched()) return;
 			if (now === kept) break;
 			const edit = await isEdit(now);
 			if (switched()) return; // asking can load the doc
-			if (edit) await this.writeDriftConflictCopy(to, now);
+			if (edit) await this.copyLateText(normalizePath(to), now);
 			if (switched()) return;
 			kept = now;
 		}
