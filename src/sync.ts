@@ -9779,16 +9779,20 @@ export class SyncEngine {
 	 *  Untouched is not "the doc has it": an open editor's save records the file
 	 *  even when the doc refused its properties (YAML still being typed). So
 	 *  without proof that the doc took the file's text in, what the doc lacks is
-	 *  kept: in place when only such properties differ, else in a copy. */
-	private async writeIfDiskBehind(noteId: string, normalized: string): Promise<void> {
+	 *  kept: in place when only such properties differ, else in a copy.
+	 *
+	 *  By the note's file, not the path the caller began with: the note can be renamed
+	 *  while the state is read, and an old text was then recorded as synced (#975). */
+	private async writeIfDiskBehind(noteId: string): Promise<void> {
 		if (!(await this.settleUndecided(noteId)))
 			throw new Error("the note's two texts are not settled yet");
 		if (this.crdt?.flushedSinceLoad?.(noteId) !== false) return;
-		const file = this.app.vault.getFileByPath(normalized);
-		if (!file || this.isLiveBound(normalized)) return;
+		const file = this.fileWithNote(noteId);
+		if (!file || this.isLiveBound(normalizePath(file.path))) return;
 		const disk = await this.app.vault.cachedRead(file);
-		if (!this.isUnchangedSynced(normalized, disk)) return;
+		if (!this.isUnchangedSynced(this.rowPathOf(file, noteId), disk)) return;
 		const text = await this.crdt.projectedText(noteId);
+		const normalized = this.rowPathOf(file, noteId);
 		if (sameNoteText(text, disk)) return;
 		if (
 			!this.crdt.isMergeBase?.(noteId, disk) &&
@@ -9917,7 +9921,7 @@ export class SyncEngine {
 					if (!(await this.crdt.applyRemoteUpdate(noteId, update, state.gen))) {
 						throw new Error("the registry refused the crdt_doc_state update");
 					}
-					await this.writeIfDiskBehind(noteId, normalized);
+					await this.writeIfDiskBehind(noteId);
 				});
 				// `onSynced` fires ONLY from NoteProvider.handleFrame on an
 				// inbound syncStep2 — an applyRemoteUpdate does not fire it. So
