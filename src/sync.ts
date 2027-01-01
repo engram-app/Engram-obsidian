@@ -10342,7 +10342,10 @@ export class SyncEngine {
 		// is finished at the next start, from the doc: that must stay.
 		if (switched() || this.destroyed) return true;
 		if (baseSv === null) return true; // stays staged, for the next join
-		if (this.hasFileAgain(noteId)) return false;
+		if (this.hasFileAgain(noteId)) {
+			this.forgetRecentlyDeleted(noteId);
+			return false;
+		}
 		if (needsBase && baseSv === undefined) return false;
 		if (needsBase) this.markRecentlyDeleted(noteId, path);
 		this.crdtEnqueue?.({ kind: "delete", docId: noteId, path, baseSv });
@@ -14906,11 +14909,7 @@ export class SyncEngine {
 	 *  would block it too, so it comes off. */
 	private restoreRefusedDelete(op: CrdtOp, change: unknown): void {
 		const path = (op.payload as CrdtOpPayload | undefined)?.path ?? op.docId;
-		const tomb = this.recentlyDeleted.get(op.docId);
-		if (tomb) {
-			this.time.clearTimeout(tomb.timer);
-			this.recentlyDeleted.delete(op.docId);
-		}
+		this.forgetRecentlyDeleted(op.docId);
 		// The registry's seq fence too: the row may sit at it (`reviveRefused`).
 		this.crdt?.reviveRefused?.(op.docId);
 		const now = Date.now();
@@ -15405,14 +15404,19 @@ export class SyncEngine {
 	 *  `clearTombstoneOnRelocation`. Inlines the former `markWithTtl`, whose
 	 *  only caller this was. */
 	private markRecentlyDeleted(noteId: string, path: string): void {
-		const existing = this.recentlyDeleted.get(noteId);
-		if (existing) this.time.clearTimeout(existing.timer);
+		this.forgetRecentlyDeleted(noteId);
 		this.recentlyDeleted.set(noteId, {
 			path: normalizePath(path),
 			timer: this.time.setTimeout(() => {
 				this.recentlyDeleted.delete(noteId);
 			}, RECENT_DELETE_COOLDOWN_MS),
 		});
+	}
+	/** The note is alive after all: its upserts are to be taken again. */
+	private forgetRecentlyDeleted(noteId: string): void {
+		const mark = this.recentlyDeleted.get(noteId);
+		if (mark) this.time.clearTimeout(mark.timer);
+		this.recentlyDeleted.delete(noteId);
 	}
 
 	/** An inbound upsert is the server asserting an id is ALIVE at a path. If
@@ -15444,8 +15448,7 @@ export class SyncEngine {
 			this.crdt?.reviveRelocated?.(noteId, normalizePath(path), seq) === true;
 		const tomb = this.recentlyDeleted.get(noteId);
 		if (!tomb || tomb.path === normalizePath(path)) return revived;
-		this.time.clearTimeout(tomb.timer);
-		this.recentlyDeleted.delete(noteId);
+		this.forgetRecentlyDeleted(noteId);
 		rlog().info(
 			"ws",
 			`Delete tombstone cleared — ${noteId} is alive at ${noteRef(path)}, so the delete of ` +

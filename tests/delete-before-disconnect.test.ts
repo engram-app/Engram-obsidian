@@ -221,3 +221,17 @@ test("the docs are closed under the first read, after a join began: that join de
 	await d.end();
 	expect(deleted).toBe(true);
 });
+
+test("after a delete is cancelled, an edit made elsewhere reaches the file", async () => {
+	const { server, d, a, open } = await deleting();
+	await d.app.vault.create("a.md", NEW);
+	await tick(300);
+	open();
+	await settle(d);
+	server.edit(a, 2, " Early!");
+	await tick(200);
+	await settle(d);
+	const found = d.disk.get("a.md");
+	await d.end();
+	expect(found).toBe(NEW.replace("map.", "map. Early!"));
+});
