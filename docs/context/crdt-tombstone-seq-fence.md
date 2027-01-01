@@ -28,6 +28,10 @@ In `SyncEngine.applyOp`, for an upsert of a tombstoned id:
    queue, never in the REST queue. NOT `crdtHasPendingOp`: that port is
    create-only by design (the #416 evidence rule), so a guard on it never
    fires for a delete. It clears the moment the delete is dequeued.
+   The delete enters that queue at once, `staged`: reading its base (`baseSv`)
+   can mean opening the doc's store, and row and id are gone by then, so a quit
+   meanwhile lost it (#987). A staged delete is saved but never sent. Each join
+   finishes the ones left (`finishStagedDeletes`) before it flushes the queue.
 2. **No seq** (a live `note_changed` broadcast): skip and `scheduleSeqHeal()`.
    A broadcast cannot tell a restore from a late pre-delete upsert; the replay
    row carries a seq and goes through the fence.

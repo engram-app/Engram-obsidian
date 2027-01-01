@@ -32,6 +32,11 @@ export type CrdtOp = {
 	 *  on the new vault's topic. Optional: ops persisted before this field
 	 *  existed have none and are delivered as before. */
 	vaultId?: string | null;
+	/** A delete whose base (`baseSv`) is still being read from the note's doc.
+	 *  It is saved like any op, so quitting meanwhile does not lose it, and it
+	 *  is never sent: without the base the server could not refuse it when the
+	 *  note was edited elsewhere. The finished delete replaces it. */
+	staged?: true;
 };
 
 /** Why an op was dropped without being acked. */
@@ -204,6 +209,22 @@ export class CrdtOpQueue {
 		if (!op || op.kind !== kind) return false;
 		const owner = op.vaultId ?? null;
 		return owner === null || owner === vaultId;
+	}
+
+	/** Deletes still waiting for their base that belong to `vaultId`. */
+	stagedDeletes(vaultId: string | null): CrdtOp[] {
+		return this.pending().filter(
+			(op) => op.staged && this.hasPending(op.docId, "delete", vaultId),
+		);
+	}
+
+	/** Give up a delete that never got its base. */
+	dropStaged(docId: string): void {
+		const op = this.entries.get(docId)?.op;
+		if (!op?.staged) return;
+		this.entries.delete(docId);
+		this.settled(op);
+		this.schedulePersist();
 	}
 
 	/** Register a callback to persist the flat pending op list. */
@@ -406,6 +427,7 @@ export class CrdtOpQueue {
 				if (!entry) continue;
 				if (this.dropIfExpired(docId, entry)) continue;
 				if (this.dropIfForeignVault(docId, entry)) continue;
+				if (entry.op.staged) continue;
 				if (entry.nextAttemptAt > this.now()) continue;
 				await this.attempt(docId, entry);
 			}
