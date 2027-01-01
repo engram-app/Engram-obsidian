@@ -95,7 +95,7 @@ function pane(d: Vault, path: string, onSave: () => void, onClose: () => void, m
 	let inFile: string = ed.text;
 	let binding: LiveBindingValue | null = null;
 	const info = { file: { path }, editor: { cm: ed } };
-	const state = (t: string) => ({ doc: { toString: () => t }, field: () => info });
+	const state = (t: string) => ({ doc: Text.of(t.split("\n")), field: () => info });
 	Object.defineProperty(ed, "state", { get: () => state(ed.text) });
 	const update = (transactions: any[], before: string) =>
 		binding?.update({

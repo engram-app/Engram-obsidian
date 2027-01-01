@@ -22,7 +22,7 @@
  */
 
 import { diff_match_patch } from "diff-match-patch";
-import { hasHalfChar, textDiff } from "./text-diff";
+import { patchWhole, textDiff } from "./text-diff";
 
 export interface LcaMergeResult {
 	/** Merged text. Usable even when `clean` is false. */
@@ -49,11 +49,7 @@ export function mergeDiskOntoDoc(base: string, disk: string, current: string): L
 	// Short-circuited rather than routed through patching, which can fuzz.
 	if (base === current) return { text: disk, clean: true };
 
-	const dmp = new diff_match_patch();
-	const patches = dmp.patch_make(base, disk);
-	const [merged, applied] = dmp.patch_apply(patches, current);
-	// Both sides changed one emoji: patched by halves, it is a third one or none.
-	return { text: merged, clean: applied.every(Boolean) && !hasHalfChar(merged) };
+	return patchWhole(new diff_match_patch(), base, disk, current);
 }
 
 /** One side's change to the base: replace `base[start, end)` with `text`. */

@@ -3,7 +3,7 @@
 // Derived from No-Instructions/Relay (MIT) and y-codemirror.next by Kevin
 // Jahns (MIT); see THIRD-PARTY-NOTICES.md.
 import type * as Y from "yjs";
-import { endsInsideChar, startsInsideChar, textDiff } from "../text-diff";
+import { textDiff } from "../text-diff";
 
 export interface YDeltaEntry {
 	insert?: string;
@@ -40,28 +40,43 @@ export function yDeltaToChangeSpec(delta: YDeltaEntry[]): CmChangeSpec[] {
 /** Apply CM6 iterChanges-shaped edits onto a Y.Text. `adj` tracks the running
  *  offset shift as earlier edits change the document length. Caller MUST wrap
  *  this in ytext.doc.transact(fn, origin) so the origin guard works.
- *  An edit that replaces half an emoji (another plugin's own diff) is widened to the
- *  whole one: Y.Text turns a character that is cut into U+FFFD. */
+ *  No edit may start or end inside an emoji (`wholeCharEdit`). */
 export function applyCmChangesToYText(
 	ytext: Y.Text,
 	changes: Array<{ fromA: number; toA: number; insert: string }>,
 ): void {
 	let adj = 0;
 	for (const c of changes) {
-		let from = c.fromA + adj;
-		let to = c.toA + adj;
-		let insert = c.insert;
-		const before = startsInsideChar(insert);
-		const after = endsInsideChar(insert);
-		if (before || after) {
-			const text = ytext.toJSON();
-			if (before && endsInsideChar(text.slice(0, from))) insert = text[--from] + insert;
-			if (after && startsInsideChar(text.slice(to))) insert += text[to++];
+		if (c.fromA !== c.toA) {
+			ytext.delete(c.fromA + adj, c.toA - c.fromA);
 		}
-		if (from !== to) ytext.delete(from, to - from);
-		if (insert.length > 0) ytext.insert(from, insert);
+		if (c.insert.length > 0) {
+			ytext.insert(c.fromA + adj, c.insert);
+		}
 		adj += c.insert.length - (c.toA - c.fromA);
 	}
+}
+
+/** An editor change (another plugin's own diff) may start or end inside an emoji, and
+ *  Y.Text turns a character that is cut into U+FFFD: widen it to the whole one.
+ *  `doc`: the text before the change. */
+export function wholeCharEdit(
+	doc: { sliceString(from: number, to?: number): string },
+	from: number,
+	to: number,
+	insert: string,
+): { from: number; to: number; insert: string } {
+	const cut = (at: number) =>
+		at > 0 && /^[\ud800-\udbff][\udc00-\udfff]$/.test(doc.sliceString(at - 1, at + 1));
+	const [before, after] = [cut(from), cut(to)];
+	return {
+		from: before ? from - 1 : from,
+		to: after ? to + 1 : to,
+		insert:
+			(before ? doc.sliceString(from - 1, from) : "") +
+			insert +
+			(after ? doc.sliceString(to, to + 1) : ""),
+	};
 }
 
 /** Compute minimal CM6 ChangeSpec entries to transform `before` into `after`.

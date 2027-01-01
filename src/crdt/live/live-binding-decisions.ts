@@ -7,7 +7,7 @@ import { isVaultPath } from "../../vault-path";
 import { splitFrontmatter } from "../frontmatter-codec";
 import { mergeSure } from "../lca-merge";
 import { toLf } from "../line-endings";
-import { hasHalfChar } from "../text-diff";
+import { patchWhole } from "../text-diff";
 import { type CmChangeSpec, textDiffToChangeSpec } from "./cm-yjs-bridge";
 
 /** The shape of Obsidian's `editorInfoField` that the binding actually reads. */
@@ -173,10 +173,9 @@ export type ReconcileAction =
  *  text shifted the offsets. A whole-text diff(docText -> editorText) cannot do
  *  either — it deletes anything the editor lacks. */
 export function mergeTypedEdits(base: string, editorText: string, docText: string): string | null {
-	const patches = merger.patch_make(base, editorText);
-	if (patches.length === 0) return docText; // nothing typed
-	const [merged, applied] = merger.patch_apply(patches, docText);
-	return applied.every(Boolean) && !hasHalfChar(merged) ? merged : null;
+	if (base === editorText) return docText; // nothing typed
+	const merged = patchWhole(merger, base, editorText, docText);
+	return merged.clean ? merged.text : null;
 }
 
 export function decideReconcile(

@@ -590,6 +590,16 @@ test("a merge in doubt is refused by every place that merges", async () => {
 	expect(forced).toBe(merge3(base, mine, theirs).text);
 });
 
+test("no copy can be written, one emoji changed on both sides: the forced merge has one of the two", async () => {
+	const of = (e: string) => `mood ${e} today\n`;
+	for (const theirs of ["🨁", "", "🨀"]) {
+		const { a, meet } = await two(of("😀"), of("😀"), of(theirs));
+		await meet();
+		await a.reg.mergeLocalEditFromBase(a.id, of("😀"), of(theirs), of("😁"), true);
+		expect([theirs, [of("😁"), of(theirs)].includes(a.text())]).toEqual([theirs, true]);
+	}
+});
+
 test("the editor's question leaves alone what others settle", async () => {
 	const { a, startup } = await two(L, MINE, THEIRS);
 	const took: string[] = [];

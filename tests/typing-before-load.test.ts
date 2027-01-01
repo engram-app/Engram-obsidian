@@ -29,7 +29,7 @@ async function editThenLoad(edit: Edit, { stale = STALE, newer = NEWER, copyOk =
 	const ready = new Promise<void>((r) => (load = r));
 	const ed: any = { text: stale, composing: false };
 	const info = { file: { path: PATH }, editor: { cm: ed } };
-	const state = (t: string) => ({ doc: { toString: () => t }, field: () => info });
+	const state = (t: string) => ({ doc: Text.of(t.split("\n")), field: () => info });
 	Object.defineProperty(ed, "state", { get: () => state(ed.text) });
 	const user = (changes: ChangeSet) => {
 		const before = ed.text;
