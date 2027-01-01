@@ -494,7 +494,7 @@ export type CrdtSendHooks = {
 	/** Bracket a create's whole send-to-ack round trip, so catch-up does not
 	 *  read the note's own pre-create disk bytes as a local edit (SyncEngine
 	 *  `creatingPaths`). `endCreate` runs on every exit. */
-	beginCreate?: (path: string) => void;
+	beginCreate?: (path: string, noteId: string) => void;
 	endCreate?: (path: string) => Promise<void>;
 	/** A terminally-failed op about to be dropped. surface it (error log).
 	 *  `reply` is the server's whole error body (a `stale_base` delete's
@@ -547,7 +547,7 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 		if (op.kind === "create" && hooks.waitsForFolderOp?.(path)) return "held";
 		try {
 			if (op.kind === "create") {
-				hooks.beginCreate?.(path);
+				hooks.beginCreate?.(path, op.docId);
 				try {
 					const genesis = await hooks.buildGenesisFrame?.(path, op.docId);
 					reachedServer = true;

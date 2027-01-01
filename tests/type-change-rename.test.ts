@@ -181,6 +181,17 @@ for (const converts of [true, false])
 								expect([...d.disk.keys()]).toEqual([from]);
 								expect(cards(server.text(note))).toEqual(["a", "b", "one", "two"]);
 							}
+							// Quitting while a copy is still going out is another case (#986).
+							const copies = () => [...d.disk.keys()].filter((p) => p !== from);
+							await waitFor(
+								() =>
+									copies().every((p) => {
+										const row = d.engine.syncState.get(p);
+										return !!row?.hash && !row.unconfirmed;
+									}),
+								"the copies are on the server",
+							);
+							await rest(d);
 							const next = await restarted(d);
 							expect([...next.disk.keys()].sort()).toEqual([...d.disk.keys()].sort());
 						});

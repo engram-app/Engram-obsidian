@@ -180,3 +180,41 @@ test("a folder that goes along with one the plugin moves is not sent as one the 
 	expect(d.engine.folderOps.all()).toEqual([]);
 	expect(d.engine.pendingLocalMoves.size).toBe(0);
 });
+
+for (const answers of ["in order", "the other way round"])
+	test(`renamed to b, c and b again before the first answer, answers ${answers}: the last name wins`, async () => {
+		const { server, d, note, paths } = await setup();
+		const create = d.engine.crdtCreate;
+		let answer = () => {};
+		const held = new Promise<void>((go) => {
+			answer = go;
+		});
+		const told: string[] = [];
+		d.engine.crdtCreate = async (...args: unknown[]) => {
+			const reply = await create(...args);
+			const n = told.push(args[1] as string);
+			await held;
+			await tick(answers === "in order" ? 5 * n : 20 - 5 * n);
+			return reply;
+		};
+		d.rename("dir/a.md", "dir/b.md");
+		await waitFor(() => told.length === 1, "the first rename sent");
+		d.rename("dir/b.md", "dir/c.md");
+		await waitFor(() => told.length === 2, "the second rename sent");
+		d.rename("dir/c.md", "dir/b.md");
+		await tick(10);
+		answer();
+		await waitFor(() => note.path === "dir/b.md", "the last rename sent").catch(() => {});
+		for (let n = 0; n < 2; n++) {
+			await d.settled();
+			await d.catchUp();
+			await tick(30);
+		}
+		expect({ told, server: note.path, here: paths(), id: d.map.pathForId(note.id) }).toEqual({
+			told: ["dir/b.md", "dir/c.md", "dir/b.md"],
+			server: "dir/b.md",
+			here: "dir/b.md",
+			id: "dir/b.md",
+		});
+		expect([...server.notes.values()].length).toBe(1);
+	});

@@ -1039,6 +1039,17 @@ export class SyncEngine {
 	private ignorePatterns: string[] = [];
 	private syncAnywayFolders: string[] = [];
 	private pushing = this.track(["destroy"], new Set<string>());
+
+	/** Paths with a push running whose file was renamed to there again meanwhile: the
+	 *  name goes out once more when that push ends. */
+	private readonly renamedDuringPush = this.track(["vault", "destroy"], new Set<string>());
+
+	/** Is a push of `path` running, so that another one has to stop? */
+	private isBeingPushed(path: string): boolean {
+		if (!this.pushing.has(path)) return false;
+		if (this.syncState.get(normalizePath(path))?.relocating) this.renamedDuringPush.add(path);
+		return true;
+	}
 	/** Per-path echo-suppression markers (#358). Replaces three parallel
 	 *  path-keyed TTL maps — `recentlyPushed`, `remotelyDeleted`,
 	 *  `recentlyFlushed` — with one object per file. See synced-file.ts for the
@@ -2706,7 +2717,8 @@ export class SyncEngine {
 		this.setCrdtHead(path, CRDT_HEAD_CREATED);
 		// The create at this path IS the relocation of a local rename (renamePath).
 		// Renamed again since it was sent, the server still has to hear the new name.
-		if (normalizePath(opts?.toldPath ?? sentPath) === normalized)
+		const told = normalizePath(opts?.toldPath ?? sentPath);
+		if (told === normalized && (this.toldNames.get(effectiveId) ?? told) === told)
 			this.patchSyncedRow(normalized, { relocating: undefined, movedFrom: undefined });
 		this.confirmNoteId(effectiveId);
 		this.queueCreatedCtime(normalized);
@@ -3904,8 +3916,13 @@ export class SyncEngine {
 		new Map<string, { change: NoteChange; noteId: string | null }>(),
 	);
 
-	beginCreate(path: string): void {
+	/** Per note, the name the server was told last. Renamed away and back before the
+	 *  first answer, that answer names the note's path again, but the server went on. */
+	private readonly toldNames = this.track(["vault", "destroy"], new Map<string, string>());
+
+	beginCreate(path: string, noteId = this.noteIdMap?.get(normalizePath(path))): void {
 		this.creatingPaths.add(normalizePath(path));
+		if (noteId) this.toldNames.set(noteId, normalizePath(path));
 	}
 
 	async endCreate(path: string): Promise<void> {
@@ -13200,7 +13217,7 @@ export class SyncEngine {
 		route: "any" | "server" = "any",
 	): Promise<boolean> {
 		if (this.holdsBeside(file)) return false;
-		if (this.pushing.has(file.path)) return false;
+		if (this.isBeingPushed(file.path)) return false;
 		if (this.waitsForName.has(file)) return false; // its rename sends it
 		// "Upload all" replaces the version its listing showed, not one written since.
 		const listedHash = force
@@ -13367,7 +13384,7 @@ export class SyncEngine {
 		// brand-new CRDT note that means two independent genesis lineages landing
 		// on the same server row. Nothing async happens between this check and the
 		// claim below, so this pairing IS atomic (single-threaded JS).
-		if (this.pushing.has(pushedPath)) {
+		if (this.isBeingPushed(pushedPath)) {
 			this.releasePushSlot();
 			devLog().log("push", `skip (already pushing, lost the race): ${pushedPath}`);
 			return false;
@@ -13793,7 +13810,7 @@ export class SyncEngine {
 					// the queue sends it once the op leaves.
 					!this.createWaitsForFolderOp(pushedPath)
 				) {
-					this.beginCreate(pushedPath);
+					this.beginCreate(pushedPath, noteId);
 					// Set once the request is about to leave: a local throw before it
 					// (genesisUpdateFor) is not the server refusing creates.
 					let reachedServer = false;
@@ -14336,6 +14353,10 @@ export class SyncEngine {
 			// pushing set forever (blocking future pushes + WS echo handling).
 			this.pushing.delete(pushedPath);
 			this.releasePushSlot();
+			const back = this.renamedDuringPush.delete(pushedPath)
+				? this.app.vault.getFileByPath(pushedPath)
+				: null;
+			if (back && !switched()) this.pushAgainIn(back, 0);
 			// Keep path suppressed for a cooldown period after push completes.
 			// WebSocket events often arrive after the push finishes, and without this
 			// the echo suppression in handleStreamEvent would miss them.
@@ -14477,7 +14498,7 @@ export class SyncEngine {
 			this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
 			return false;
 		}
-		this.beginCreate(path);
+		this.beginCreate(path, noteId);
 		try {
 			this.replaceRun?.ownNote(noteId);
 			// Of an upload that may be there, first ask whether it was deleted.
