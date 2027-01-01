@@ -961,6 +961,7 @@ export default class EngramSyncPlugin extends Plugin {
 					),
 				beginCreate: (path, noteId) => this.syncEngine.beginCreate(path, noteId),
 				endCreate: (path) => this.syncEngine.endCreate(path),
+				pathNow: (path, noteId) => this.syncEngine.createPathNow(path, noteId),
 				onPostAckError: (docId, path, error) =>
 					// The row exists, so the create is not retried — but the ack's
 					// bookkeeping (id map, oracle, confirm, held-edit flush) did NOT

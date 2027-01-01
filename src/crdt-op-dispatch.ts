@@ -496,6 +496,10 @@ export type CrdtSendHooks = {
 	 *  `creatingPaths`). `endCreate` runs on every exit. */
 	beginCreate?: (path: string, noteId: string) => void;
 	endCreate?: (path: string) => Promise<void>;
+	/** Where the note of a create queued for `path` is by now. Sent under a name it has
+	 *  left, the create can reach the server after the one for its new name, and undo that
+	 *  rename. Production wires `SyncEngine.createPathNow`. */
+	pathNow?: (path: string, noteId: string) => string;
 	/** A terminally-failed op about to be dropped. surface it (error log).
 	 *  `reply` is the server's whole error body (a `stale_base` delete's
 	 *  carries the live note row as `change`). */
@@ -524,7 +528,7 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 	// Surface each op's limit block ONCE: the queue retries it on backoff up to
 	// MAX_ATTEMPTS, and a toast per retry would spam the user.
 	const limitSurfaced = new Set<string>();
-	return async (op) => {
+	const send = async (op: CrdtOp): Promise<SendResult> => {
 		// Only a create the SERVER refused trips the backoff: a local throw
 		// (building the genesis frame) says nothing about the server.
 		let reachedServer = false;
@@ -535,7 +539,10 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 		// OLD vault, so nothing may act on it in the new one.
 		const vaultSwitched = () => (hooks.currentVaultId?.() ?? null) !== sentFor;
 		const payload = op.payload as CrdtOpPayload | undefined;
-		const path = payload?.path ?? "";
+		const queuedFor = payload?.path ?? "";
+		const pathNow = () =>
+			op.kind === "create" ? (hooks.pathNow?.(queuedFor, op.docId) ?? queuedFor) : queuedFor;
+		const path = pathNow();
 		// The account is at its note cap: the server would refuse this create too.
 		if (op.kind === "create" && hooks.capBlocksCreate?.(path)) {
 			// Held by a server-named rate limit alone: retry this create when it
@@ -550,6 +557,8 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 				hooks.beginCreate?.(path, op.docId);
 				try {
 					const genesis = await hooks.buildGenesisFrame?.(path, op.docId);
+					// Renamed while its text was read: again, under the new name.
+					if (!vaultSwitched() && pathNow() !== path) return await send(op);
 					reachedServer = true;
 					const {
 						docId: serverId,
@@ -642,4 +651,5 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 			return /timeout/i.test(msg) ? "timeout" : "error";
 		}
 	};
+	return send;
 }

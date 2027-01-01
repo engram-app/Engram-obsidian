@@ -266,3 +266,74 @@ for (const by of ["feed", "feed twice", "live"])
 		await d.end();
 		expect(got).toEqual({ here: "dir/b.md", server: "dir/b.md" });
 	});
+
+for (const route of ["queued offline", "sent at once"])
+	for (const last of ["dir/c.md", "dir/c.canvas"])
+		test(`renamed to b, ${route}, then to ${last} while b's text is read: the last name wins`, async () => {
+			const { server, d, note, paths } = await setup();
+			const reads = route === "queued offline" ? "buildGenesisFrame" : "genesisUpdateFor";
+			const read = d.engine[reads].bind(d.engine);
+			let done = () => {};
+			const held = new Promise<void>((go) => {
+				done = go;
+			});
+			let asked = 0;
+			d.engine[reads] = async (...args: unknown[]) => {
+				const frame = await read(...args);
+				if (++asked === 1) await held;
+				return frame;
+			};
+			let joined: Promise<void> | undefined;
+			if (route === "queued offline") {
+				await d.connect(false);
+				d.rename("dir/a.md", "dir/b.md");
+				await waitFor(() => d.engine.crdtHasPendingOp(note.id), "the rename is queued");
+				joined = d.connect(true);
+			} else d.rename("dir/a.md", "dir/b.md");
+			await waitFor(() => asked === 1, "the text of b is read");
+			d.rename("dir/b.md", last);
+			await waitFor(() => note.path === last, "the last name is on the server");
+			done();
+			await joined;
+			for (let n = 0; n < 2; n++) {
+				await tick(30);
+				await d.settled();
+				await d.catchUp();
+			}
+			expect({ server: note.path, here: paths(), id: d.map.pathForId(note.id) }).toEqual({
+				server: last,
+				here: last,
+				id: last,
+			});
+			expect([...server.notes.values()].length).toBe(1);
+		});
+
+test("the folder of a new note is renamed while the note's text is read: it is sent, once", async () => {
+	const { server, d, paths } = await setup();
+	const read = d.engine.genesisUpdateFor.bind(d.engine);
+	let done = () => {};
+	const held = new Promise<void>((go) => {
+		done = go;
+	});
+	let asked = 0;
+	d.engine.genesisUpdateFor = async (...args: unknown[]) => {
+		const frame = await read(...args);
+		if (++asked === 1) await held;
+		return frame;
+	};
+	d.engine.handleModify(await d.app.vault.create("dir/new.md", "# New\n"));
+	await waitFor(() => asked === 1, "the text of the new note is read");
+	d.rename("dir", "moved");
+	await tick(30);
+	done();
+	for (let n = 0; n < 3; n++) {
+		await tick(30);
+		await d.settled();
+		await d.catchUp();
+	}
+	expect(paths()).toBe("moved/a.md,moved/new.md");
+	expect([...server.notes.values()].map((n) => n.path).sort()).toEqual([
+		"moved/a.md",
+		"moved/new.md",
+	]);
+});

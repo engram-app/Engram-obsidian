@@ -593,6 +593,7 @@ export async function movingDevice(
 			onCreated: (...args) => engine.applyCrdtCreateAck(...args),
 			beginCreate: (path, id) => engine.beginCreate(path, id),
 			endCreate: (path) => engine.endCreate(path),
+			pathNow: (path, id) => engine.createPathNow(path, id),
 			waitsForFolderOp: (path) => engine.createWaitsForFolderOp(path),
 			onTerminal: () => {},
 		}),

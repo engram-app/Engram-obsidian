@@ -477,6 +477,7 @@ export class Replica {
 					),
 				beginCreate: (path, noteId) => engine.beginCreate(path, noteId), // main.ts
 				endCreate: (path) => engine.endCreate(path), // main.ts
+				pathNow: (path, noteId) => engine.createPathNow(path, noteId), // main.ts
 				onTerminal: (op, reason, reply) => engine.onCrdtOpTerminal(op, reason, reply), // main.ts
 			}),
 			now: () => Date.now(),

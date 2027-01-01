@@ -1541,7 +1541,11 @@ export class SyncEngine {
 			// reads the record (`fileOfNote`); a single note's move is followed
 			// when its row materializes, as before.
 			if (!remote && file && !this.carried.has(id))
-				void this.renameFollowingIdentity(file.path, to, id);
+				void this.renameFollowingIdentity(file.path, to, id).then(() => {
+					// Its doc goes on in the new type, or an edit in the old type's half
+					// counts as synced and no other device gets it (#992).
+					if (docKindFor(from) !== docKindFor(to)) this.crdt?.followKind?.(id, true);
+				});
 		});
 	}
 
@@ -3327,6 +3331,11 @@ export class SyncEngine {
 		// Task 1's canSendLive gate held effectiveId's live update(s) (including
 		// the disk-content seed above) until this exact moment.
 		await this.adoptCreateAck(effectiveId, path, consumed, { toldPath: sentPath });
+	}
+
+	/** `CrdtSendHooks.pathNow`. */
+	createPathNow(path: string, noteId: string): string {
+		return this.createAckPath(path, noteId);
 	}
 
 	/** Where a create's ack applies: the path the create was SENT with, unless
@@ -6883,12 +6892,15 @@ export class SyncEngine {
 		}
 		const normalized = normalizePath(path);
 		try {
+			// Asked before the wait below: what ends it there can be an older state, and
+			// the feed's newer text, held off meanwhile, does not come again (#992).
+			const waited = crdt.awaitsRetype?.(noteId) === true;
 			// Already loaded by another route (fan-out, room): nothing is held.
-			if ((await crdt.hasAnyHistory(noteId)) && !crdt.awaitsLostText?.(noteId)) {
+			if ((await crdt.hasAnyHistory(noteId)) && !waited && !crdt.awaitsLostText?.(noteId)) {
 				this.heldForServer.delete(noteId);
 				return;
 			}
-			const retyped = crdt.awaitsRetype?.(noteId) === true;
+			const retyped = waited || crdt.awaitsRetype?.(noteId) === true;
 			// Renamed here to another type: a state from before the server did that is
 			// of no use. Its answer to the create asks again (`applyCrdtCreateAck`).
 			if (retyped && !this.hasServerNote(noteId)) return;
@@ -6928,12 +6940,15 @@ export class SyncEngine {
 	): Promise<void> {
 		// Queued behind another writer: the vault or the doc may have moved on.
 		if (this.crdt !== crdt) return;
+		const update = fromB64(state.b64);
 		if ((await crdt.hasAnyHistory(noteId)) && !crdt.awaitsLostText?.(noteId)) {
+			// An older state ended the wait for the new type: this one has more (#992).
+			if (retyped && (await crdt.applyRemoteUpdate(noteId, update, state.gen)))
+				this.setCrdtHead(this.noteIdMap?.pathForId(noteId) ?? path, state.head);
 			this.heldForServer.delete(noteId);
 			return;
 		}
 		const normalized = normalizePath(path);
-		const update = fromB64(state.b64);
 		// Renamed again since it was asked for: no answer to that rename, and nothing of
 		// it belongs to the old path. The create's answer asks again.
 		if (retyped || crdt.awaitsRetype?.(noteId)) {
@@ -13840,6 +13855,13 @@ export class SyncEngine {
 						if (switched()) return false;
 						// Made way since: `pushedPath` is another note's name by now.
 						if (this.holdsBeside(file)) return false;
+						// Renamed since: its push under the new name can be out already, and
+						// this one after it would undo that rename (#992).
+						if (file.path !== pushedPath) {
+							// A folder's rename sends none for the notes in it.
+							if (!this.skipsUpload(file.path)) this.pushAgainIn(file, 0);
+							return false;
+						}
 						reachedServer = true;
 						this.replaceRun?.ownNote(noteId);
 						const frame = genesisUpdate && encodeUpdateFrame(genesisUpdate);
