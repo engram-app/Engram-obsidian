@@ -402,6 +402,9 @@ export function exceedsCrdtNoteLimit(content: string, maxBytes: number): boolean
 /** Two notes trade names: one file waits beside the other, under a name with the
  *  end of its note's id, so that the next start knows whose it is. */
 const SWAP_ID = 6;
+/** The name of note `id` while it is between two. */
+const nameBetween = (path: string, id: string) =>
+	path.replace(/(\.[^./]+)?$/, ` (moving ${id.slice(-SWAP_ID)})$1`);
 const SWAP_NAME = new RegExp(` \\(moving ([^()]{${SWAP_ID}})\\)(?:\\.[^./]+)?$`);
 
 /** A push or a check for unsent edits found the file of another note. */
@@ -1329,8 +1332,10 @@ export class SyncEngine {
 
 	/** Notes whose local edit the load gate holds (`loadServerState`), so a
 	 *  failed load can be retried on rejoin (`retryHeldLocalEdits`). Cleared
-	 *  when the load lands, or with the vault. The edit itself stays on disk. */
-	private heldForServer = this.track(["vault", "destroy"], new Set<string>());
+	 *  when the load lands, or with the vault. The edit itself stays on disk.
+	 *  True: the doc waited for its new type when a load began. That wait can end
+	 *  with an older state, so the newer one is owed until a load brings it. */
+	private heldForServer = this.track(["vault", "destroy"], new Map<string, boolean>());
 	/** In-flight `loadServerState` per note: a burst of edits makes one read. */
 	private serverLoads = this.track(["vault", "destroy"], new Map<string, Promise<void>>());
 
@@ -1418,7 +1423,18 @@ export class SyncEngine {
 						const path = this.noteIdMap?.pathForId(op.docId) ?? op.path;
 						this.markQueuedNewFile(path);
 						const onlyNew = this.createOnlyMakes(op.docId, path);
-						return enqueue({ ...op, path, ...(onlyNew ? { onlyNew } : {}) });
+						// A note the server never named goes behind the rename that freed its new
+						// name, or the server takes its text for the note still there. A known
+						// one is refused there, and keeps its place: others can wait for the
+						// name it leaves.
+						const last =
+							this.crdtHasPendingOp?.(op.docId) && !this.serverAcked(op.docId);
+						return enqueue({
+							...op,
+							path,
+							...(onlyNew ? { onlyNew } : {}),
+							...(last ? { last } : {}),
+						});
 					}
 				: null;
 		}
@@ -2626,11 +2642,13 @@ export class SyncEngine {
 	/** Does a create of this note at `path` only make it? Ask for every one that
 	 *  is sent or queued. Then it must not touch a note the server already made
 	 *  from an earlier one whose reply was lost. Not so for a known note, and not
-	 *  after a rename: there the create is also what moves the note. */
+	 *  after a rename, also one of a note from before a restart (`isHeldMove`):
+	 *  there the create is also what moves the note. */
 	private createOnlyMakes(noteId: string, path: string): boolean {
 		if (!this.isUnackedMint(noteId)) return false;
 		const at = normalizePath(path);
-		const same = (this.createPaths.get(noteId) ?? at) === at;
+		const moved = this.noteIdMap?.store?.isHeldMove?.(noteId) === true;
+		const same = !moved && (this.createPaths.get(noteId) ?? at) === at;
 		this.createPaths.set(noteId, same ? at : "");
 		return same;
 	}
@@ -2724,6 +2742,7 @@ export class SyncEngine {
 		const told = normalizePath(opts?.toldPath ?? sentPath);
 		if (told === normalized && (this.toldNames.get(effectiveId) ?? told) === told)
 			this.patchSyncedRow(normalized, { relocating: undefined, movedFrom: undefined });
+		this.gaveWay.delete(effectiveId);
 		this.confirmNoteId(effectiveId);
 		this.queueCreatedCtime(normalized);
 		if (consumed !== null) {
@@ -2734,7 +2753,10 @@ export class SyncEngine {
 		if (opts?.flushHeld !== false) {
 			await this.flushHeldEditsOnCreateAck(effectiveId, path);
 		}
-		if (this.heldForServer.has(effectiveId) && this.crdt?.awaitsRetype?.(effectiveId))
+		if (
+			this.heldForServer.get(effectiveId) ||
+			(this.heldForServer.has(effectiveId) && this.crdt?.awaitsRetype?.(effectiveId))
+		)
 			void this.loadServerState(effectiveId);
 	}
 
@@ -2900,7 +2922,9 @@ export class SyncEngine {
 		return true;
 	}
 
-	/** A queued `crdt_create` for `path` waits while this device's own folder
+	/** A queued `crdt_create` for `path` waits while the note that had that name
+	 *  here is not sent under its new one (`waitsForName`): the server would answer
+	 *  with that note, and this one's text would go into it. And while this device's own folder
 	 *  op that moved it there is pending. `rekeyMoved` re-keys queued creates to
 	 *  the new path (so an offline create follows the folder), and a create for
 	 *  an id the server already holds (its ack lost or late) is a per-note
@@ -2916,8 +2940,10 @@ export class SyncEngine {
 	 *  folder at the new name and refuse the op). Covers both sides of the op,
 	 *  like the id-map commit hold: a create under a re-made `from` would be
 	 *  filed under the moving folder row (review LOW-5). */
-	createWaitsForFolderOp(path: string): boolean {
-		return this.folderOps.touches(normalizePath(path));
+	createWaitsForMove(path: string): boolean {
+		const at = normalizePath(path);
+		const file = this.app.vault.getFileByPath?.(at);
+		return this.folderOps.touches(at) || (!!file && this.waitsForName.has(file));
 	}
 
 	/** `capBlocksCreate` for a SINGLE push of a note the user just created or
@@ -3230,6 +3256,7 @@ export class SyncEngine {
 		genesisOutcome?: GenesisOutcome,
 	): Promise<void> {
 		const path = this.createAckPath(sentPath, localId);
+		if (this.answeredByNoteElsewhere(localId, serverId, path)) return;
 		const normalized = normalizePath(path);
 		const moved = genesis ? null : this.app.vault.getFileByPath(normalized);
 		if (this.crdt && moved && this.isCrdtEligible(moved)) {
@@ -3333,9 +3360,11 @@ export class SyncEngine {
 		await this.adoptCreateAck(effectiveId, path, consumed, { toldPath: sentPath });
 	}
 
-	/** `CrdtSendHooks.pathNow`. */
+	/** `CrdtSendHooks.pathNow`. Not `createAckPath`: a file at the path it was queued
+	 *  for can be another note's by now. */
 	createPathNow(path: string, noteId: string): string {
-		return this.createAckPath(path, noteId);
+		const at = normalizePath(this.livePathOf(noteId) ?? path);
+		return this.folderOps.movedPathFor(at) ?? at;
 	}
 
 	/** Where a create's ack applies: the path the create was SENT with, unless
@@ -5134,7 +5163,7 @@ export class SyncEngine {
 			return false;
 		}
 		if (!this.passingNoteAt(normalizePath(next), owner)) return false;
-		const beside = path.replace(/(\.[^./]+)?$/, ` (moving ${owner.slice(-SWAP_ID)})$1`);
+		const beside = nameBetween(path, owner);
 		const file = this.app.vault.getFileByPath?.(path);
 		if (file) this.putBeside.set(file, owner);
 		if (!(await this.renameFollowingIdentity(path, beside, owner))) return false;
@@ -6873,7 +6902,7 @@ export class SyncEngine {
 	 *  Ignores the `crdt_doc_state` capability latch: it guards bulk reads, and
 	 *  honouring it here stranded a held edit for the rest of the session. */
 	loadServerState(noteId: string): Promise<void> {
-		this.heldForServer.add(noteId);
+		if (!this.heldForServer.has(noteId)) this.heldForServer.set(noteId, false);
 		const inflight = this.serverLoads.get(noteId);
 		if (inflight) return inflight;
 		const run = this.runServerLoad(noteId).finally(() => {
@@ -6894,7 +6923,9 @@ export class SyncEngine {
 		try {
 			// Asked before the wait below: what ends it there can be an older state, and
 			// the feed's newer text, held off meanwhile, does not come again (#992).
-			const waited = crdt.awaitsRetype?.(noteId) === true;
+			const waited =
+				this.heldForServer.get(noteId) === true || crdt.awaitsRetype?.(noteId) === true;
+			if (waited) this.heldForServer.set(noteId, true);
 			// Already loaded by another route (fan-out, room): nothing is held.
 			if ((await crdt.hasAnyHistory(noteId)) && !waited && !crdt.awaitsLostText?.(noteId)) {
 				this.heldForServer.delete(noteId);
@@ -6999,7 +7030,7 @@ export class SyncEngine {
 
 	/** Re-run every held load (see `loadServerState`). Called on crdt rejoin. */
 	retryHeldLocalEdits(): void {
-		for (const noteId of [...this.heldForServer]) void this.loadServerState(noteId);
+		for (const noteId of [...this.heldForServer.keys()]) void this.loadServerState(noteId);
 	}
 
 	/** A remote delete could not copy this file's text first. When the server
@@ -13823,7 +13854,7 @@ export class SyncEngine {
 					!this.capHoldsNote(pushedPath) &&
 					// Held by our pending folder op: the branch below queues it, and
 					// the queue sends it once the op leaves.
-					!this.createWaitsForFolderOp(pushedPath)
+					!this.createWaitsForMove(pushedPath)
 				) {
 					this.beginCreate(pushedPath, noteId);
 					// Set once the request is about to leave: a local throw before it
@@ -13855,13 +13886,7 @@ export class SyncEngine {
 						if (switched()) return false;
 						// Made way since: `pushedPath` is another note's name by now.
 						if (this.holdsBeside(file)) return false;
-						// Renamed since: its push under the new name can be out already, and
-						// this one after it would undo that rename (#992).
-						if (file.path !== pushedPath) {
-							// A folder's rename sends none for the notes in it.
-							if (!this.skipsUpload(file.path)) this.pushAgainIn(file, 0);
-							return false;
-						}
+						if (this.leftBeforeCreate(file, noteId, pushedPath)) return false;
 						reachedServer = true;
 						this.replaceRun?.ownNote(noteId);
 						const frame = genesisUpdate && encodeUpdateFrame(genesisUpdate);
@@ -13877,6 +13902,8 @@ export class SyncEngine {
 						this.replaceRun?.ownNote(serverId);
 						this.notesCapGate?.createAcked();
 						if (switched()) return false;
+						if (this.answeredByNoteElsewhere(noteId, serverId, pushedPath, report))
+							return false;
 						if (serverId && serverId !== noteId) this.forgetCreates(noteId);
 						let effectiveId = noteId;
 						try {
@@ -14089,7 +14116,7 @@ export class SyncEngine {
 				if (inEditor && overRest && serverId && this.isDocBehind(serverId))
 					this.catchDocUp(serverId);
 				if (
-					this.createWaitsForFolderOp(pushedPath) ||
+					this.createWaitsForMove(pushedPath) ||
 					// Ops the server lacks (a small edit from before the note grew) hold
 					// text that is in `content` too: sent later, they would bring it twice.
 					// So would those of an open editor that is still to take the text in.
@@ -14452,6 +14479,7 @@ export class SyncEngine {
 		// Another note holds this name. Retrying cannot help and the
 		// server is healthy: park it, tell the user, no backoff, no queue.
 		if (isNameTaken(createReason)) {
+			if (this.waitsForOurs(noteId, pushedPath)) return;
 			this.parkNameTaken(file);
 			report?.({ kind: "refused" });
 			return;
@@ -14502,6 +14530,18 @@ export class SyncEngine {
 		);
 	}
 
+	/** Was the file renamed since a push of it at `path` began? Its push under the new
+	 *  name can be out already, and a create after that would undo the rename (#992).
+	 *  Not when that one still waits for its name: two notes that trade names need the
+	 *  name in between on the server, or neither of the two gets free. */
+	private leftBeforeCreate(file: TFile, noteId: string, path: string): boolean {
+		if (file.path === path) return false;
+		if (this.waitsForName.has(file) && this.serverHoldsNote(noteId)) return false;
+		// A folder's rename sends none for the notes in it.
+		if (!this.skipsUpload(file.path)) this.pushAgainIn(file, 0);
+		return true;
+	}
+
 	/** Send such a rename: a create without a body, which moves the note with the
 	 *  text it has. True once the server has the note at `path`; else the push ends
 	 *  here, and the row stays `relocating` until something sends it again. */
@@ -14516,7 +14556,7 @@ export class SyncEngine {
 		// a new note there. That push sends this one when it ends.
 		if (this.restSaves.has(noteId)) return false;
 		if (this.capHoldsNote(path) || this.holdsBeside(file)) return false;
-		if (!this.crdtCreate || !(this.crdtLive?.() ?? true) || this.createWaitsForFolderOp(path)) {
+		if (!this.crdtCreate || !(this.crdtLive?.() ?? true) || this.createWaitsForMove(path)) {
 			this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
 			return false;
 		}
@@ -14527,10 +14567,13 @@ export class SyncEngine {
 			const known = this.syncState.get(normalizePath(path))?.relocating === true;
 			let reply = known ? null : await this.crdtCreate(noteId, path, undefined, true);
 			// Renamed since, or not known: that answer moved nothing.
-			if (!reply || !this.createOnlyMakes(noteId, path))
+			if (!reply || !this.createOnlyMakes(noteId, path)) {
+				if (switched() || this.leftBeforeCreate(file, noteId, path)) return false;
 				reply = await this.crdtCreate(noteId, path);
+			}
 			this.notesCapGate?.createAcked();
 			if (switched()) return false;
+			if (this.answeredByNoteElsewhere(noteId, reply.docId, path, report)) return false;
 			await this.adoptMoveAck(noteId, reply.docId, path, reply.genesisOutcome);
 		} catch (err) {
 			// Unless refused, it may have made the note, without a text.
@@ -14589,6 +14632,30 @@ export class SyncEngine {
 
 	private isFirstUpload(noteId: string): boolean {
 		return this.isUnackedMint(noteId) && !this.createPaths.has(noteId);
+	}
+
+	/** Did the server answer the create of `noteId` with a note whose file is under another
+	 *  name here? One of the two sides has not heard of its rename yet. This file's text
+	 *  must not go into that note: it goes up once our rename of that one has, and while
+	 *  none of ours is queued the name is taken. */
+	private answeredByNoteElsewhere(
+		noteId: string,
+		serverId: string,
+		path: string,
+		report?: (r: PushReport) => void,
+	): boolean {
+		if (!serverId || serverId === noteId) return false;
+		const at = this.livePathOf(serverId);
+		if (at === null || normalizePath(at) === normalizePath(path)) return false;
+		if (!this.app.vault.getFileByPath(normalizePath(at))) return false;
+		const file = this.app.vault.getFileByPath(normalizePath(path));
+		if (this.crdtHasPendingOp?.(serverId))
+			this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
+		else if (file) {
+			this.parkNameTaken(file);
+			report?.({ kind: "refused" });
+		}
+		return true;
 	}
 
 	/** The server answered such a move. The note it moved keeps its row: the text
@@ -14816,8 +14883,53 @@ export class SyncEngine {
 		if (!path) return;
 		const mapped = this.noteIdMap?.get(normalizePath(path));
 		if (mapped && mapped !== op.docId) return;
+		if (this.waitsForOurs(op.docId, path)) return;
 		const file = this.app.vault.getFileByPath(normalizePath(path));
 		if (file) this.parkNameTaken(file);
+	}
+
+	/** Notes that gave way on the server (`giveWay`), until it has their new name. */
+	private readonly gaveWay = this.track(["vault", "destroy"], new Set<string>());
+
+	/** Our other note that had `path`, by a rename the server has not taken yet. */
+	private ourNoteLeaving(path: string, noteId: string): string | null {
+		for (const [id, move] of this.pendingLocalMoves)
+			if (id !== noteId && move.from.has(path) && this.syncState.get(move.path)?.relocating)
+				return id;
+		return null;
+	}
+
+	/** The name of a known note is refused. Is it one that another note leaves here? Then
+	 *  this one is sent again after that. Notes that traded names offline each wait for
+	 *  the other: there this one gives way first. */
+	private waitsForOurs(noteId: string, path: string): boolean {
+		const first = this.ourNoteLeaving(normalizePath(path), noteId);
+		if (!first) return false;
+		const seen = new Set<string>();
+		let next: string | null = first;
+		while (next && next !== noteId && !seen.has(next)) {
+			seen.add(next);
+			const to: string | undefined = this.pendingLocalMoves.get(next)?.path;
+			next = to ? this.ourNoteLeaving(to, next) : null;
+		}
+		if (next === noteId && !this.gaveWay.has(noteId)) {
+			void this.giveWay(noteId, path);
+			return true;
+		}
+		if (!this.crdtHasPendingOp?.(first)) return false;
+		this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
+		return true;
+	}
+
+	/** Give the note a name between two on the server, as `makeWay` does on the disk. Its
+	 *  row stays `relocating`, so the news of that name moves nothing here. */
+	private async giveWay(noteId: string, path: string): Promise<void> {
+		this.gaveWay.add(noteId);
+		const switched = this.vaultFence();
+		await this.crdtCreate?.(noteId, nameBetween(path, noteId)).catch((e: unknown) =>
+			rlog().warn("crdt", `no name between two for ${noteRef(path)}: ${errMsg(e, path)}`),
+		);
+		if (!switched()) this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
 	}
 
 	/** A queued delete failed MAX_ATTEMPTS sends and keeps retrying (main.ts
@@ -18571,7 +18683,7 @@ export class SyncEngine {
 			if (acked) pending.echoed = true;
 		}
 		if (this.pendingLocalMoves.size > 0) this.scheduleMoveSweep();
-		// Release the creates it held (createWaitsForFolderOp): re-enqueueing
+		// Release the creates it held (createWaitsForMove): re-enqueueing
 		// makes them due now instead of after the queue's max backoff.
 		// ponytail: walks the id map, O(vault) once per op like descendantMoves.
 		for (const [p, id] of Object.entries(this.noteIdMap?.toJSON() ?? {})) {

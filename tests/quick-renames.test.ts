@@ -38,6 +38,45 @@ async function setup(texts: Record<string, string> = { "dir/a.md": TEXT }) {
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
+/** The first call of `on[name]` that `pick` takes waits, its result in hand, for `go`. */
+function held(on: any, name: string, pick: (...args: any[]) => boolean = () => true) {
+	const call = on[name].bind(on);
+	const hold = { asked: 0, go: () => {} };
+	const gone = new Promise<void>((go) => {
+		hold.go = go;
+	});
+	on[name] = async (...args: any[]) => {
+		const result = await call(...args);
+		if (pick(...args) && ++hold.asked === 1) await gone;
+		return result;
+	};
+	return hold;
+}
+
+/** The user makes a note, which waits in the queue. */
+async function madeAndQueued(d: Setup["d"], path: string, text: string) {
+	d.engine.handleModify(await d.app.vault.create(path, text));
+	await waitFor(() => d.engine.crdtHasPendingOp(d.map.get(path)), `${path} is queued`);
+}
+
+/** Once all has arrived, these are the files here and the notes on the server. */
+async function endsAs({ server, d }: Setup, want: Record<string, string>) {
+	const all = () => ({
+		here: Object.fromEntries(d.disk),
+		server: Object.fromEntries(
+			[...server.notes.values()]
+				.filter((n) => !n.deleted)
+				.map((n) => [n.path, server.text(n)]),
+		),
+	});
+	for (let n = 0; n < 4; n++) {
+		await tick(30);
+		await d.settled();
+		await d.catchUp();
+	}
+	expect(all()).toEqual({ here: want, server: want });
+}
+
 /** The user renames the note, and the server has it. */
 async function renamedHere({ d, note }: Setup, to: string) {
 	d.rename(note.path, to);
@@ -272,17 +311,7 @@ for (const route of ["queued offline", "sent at once"])
 		test(`renamed to b, ${route}, then to ${last} while b's text is read: the last name wins`, async () => {
 			const { server, d, note, paths } = await setup();
 			const reads = route === "queued offline" ? "buildGenesisFrame" : "genesisUpdateFor";
-			const read = d.engine[reads].bind(d.engine);
-			let done = () => {};
-			const held = new Promise<void>((go) => {
-				done = go;
-			});
-			let asked = 0;
-			d.engine[reads] = async (...args: unknown[]) => {
-				const frame = await read(...args);
-				if (++asked === 1) await held;
-				return frame;
-			};
+			const text = held(d.engine, reads);
 			let joined: Promise<void> | undefined;
 			if (route === "queued offline") {
 				await d.connect(false);
@@ -290,10 +319,10 @@ for (const route of ["queued offline", "sent at once"])
 				await waitFor(() => d.engine.crdtHasPendingOp(note.id), "the rename is queued");
 				joined = d.connect(true);
 			} else d.rename("dir/a.md", "dir/b.md");
-			await waitFor(() => asked === 1, "the text of b is read");
+			await waitFor(() => text.asked === 1, "the text of b is read");
 			d.rename("dir/b.md", last);
 			await waitFor(() => note.path === last, "the last name is on the server");
-			done();
+			text.go();
 			await joined;
 			for (let n = 0; n < 2; n++) {
 				await tick(30);
@@ -310,22 +339,12 @@ for (const route of ["queued offline", "sent at once"])
 
 test("the folder of a new note is renamed while the note's text is read: it is sent, once", async () => {
 	const { server, d, paths } = await setup();
-	const read = d.engine.genesisUpdateFor.bind(d.engine);
-	let done = () => {};
-	const held = new Promise<void>((go) => {
-		done = go;
-	});
-	let asked = 0;
-	d.engine.genesisUpdateFor = async (...args: unknown[]) => {
-		const frame = await read(...args);
-		if (++asked === 1) await held;
-		return frame;
-	};
+	const text = held(d.engine, "genesisUpdateFor");
 	d.engine.handleModify(await d.app.vault.create("dir/new.md", "# New\n"));
-	await waitFor(() => asked === 1, "the text of the new note is read");
+	await waitFor(() => text.asked === 1, "the text of the new note is read");
 	d.rename("dir", "moved");
 	await tick(30);
-	done();
+	text.go();
 	for (let n = 0; n < 3; n++) {
 		await tick(30);
 		await d.settled();
@@ -337,3 +356,138 @@ test("the folder of a new note is renamed while the note's text is read: it is s
 		"moved/new.md",
 	]);
 });
+
+const [NEW, OLD] = ["# New\n\nFresh text.\n", "# Old\n\nIts own text.\n"];
+
+test("a queued new note gets a name just freed here: it waits until the server has freed it", async () => {
+	const all = await setup({ "c.md": OLD });
+	const { d } = all;
+	await d.connect(false);
+	await madeAndQueued(d, "n.md", NEW);
+	const ofNew = held(d.engine, "buildGenesisFrame");
+	const ofOld = held(d.engine, "genesisUpdateFor", (_id, path) => path === "d.md");
+	const joined = d.connect(true);
+	await waitFor(() => ofNew.asked === 1, "the text of n is read");
+	d.rename("c.md", "d.md");
+	await waitFor(() => ofOld.asked === 1, "the text of d is read");
+	d.rename("n.md", "c.md");
+	await tick(10);
+	ofNew.go();
+	await tick(30);
+	ofOld.go();
+	await joined;
+	await endsAs(all, { "c.md": NEW, "d.md": OLD });
+});
+
+test("a new note gets a name just freed here, and that rename gets no answer: each keeps its text", async () => {
+	const all = await setup({ "c.md": OLD });
+	const { server, d, note } = all;
+	const { create } = server;
+	let lost = 0;
+	let asked = 0;
+	server.create = (...args) => {
+		if (args[1] === "d.md" && ++lost === 1) throw new Error("timeout");
+		if (args[1] === "c.md") asked++;
+		return create(...args);
+	};
+	d.rename("c.md", "d.md");
+	d.engine.handleModify(await d.app.vault.create("c.md", NEW));
+	await waitFor(() => lost === 1 && asked > 0, "the lost rename, and the new note after it");
+	await d.settled();
+	await d.connect(false);
+	await d.connect(true);
+	await endsAs(all, { "c.md": NEW, "d.md": OLD });
+	expect(note.path).toBe("d.md");
+});
+
+for (const [when, restarts] of [
+	["offline", false],
+	["offline, after a restart", true],
+] as const)
+	test(`a queued new note gets a name freed ${when}: each note keeps its text`, async () => {
+		const all = await setup({ "c.md": OLD });
+		await all.d.connect(false);
+		await madeAndQueued(all.d, "n.md", NEW);
+		const d = restarts ? await all.d.restart(false) : all.d;
+		open = d;
+		d.rename("c.md", "d.md");
+		await waitFor(() => d.engine.crdtHasPendingOp(d.map.get("d.md")), "d is queued");
+		const id = d.map.get("n.md") as string;
+		const queued = held(d.engine, "crdtEnqueue", (op) => op.docId === id);
+		d.rename("n.md", "c.md");
+		await waitFor(() => queued.asked === 1, "the new name is queued");
+		await d.connect(true);
+		await endsAs({ ...all, d }, { "c.md": NEW, "d.md": OLD });
+	});
+
+test("a new note whose first answer was lost is renamed while its text is read: it is moved", async () => {
+	const all = await setup({ "x.md": OLD });
+	const { server, d } = all;
+	// The server makes the note, and neither its answer nor its news gets here.
+	const { create } = server;
+	let lost = false;
+	server.create = (...args) => {
+		const reply = create(...args);
+		if (lost) return reply;
+		lost = true;
+		throw new Error("timeout");
+	};
+	d.engine.handleStreamEvent = async () => undefined;
+	const text = held(d.engine, "buildGenesisFrame");
+	await madeAndQueued(d, "n.md", NEW);
+	await d.connect(false);
+	const joined = d.connect(true);
+	await waitFor(() => text.asked === 1, "the text of n is read");
+	// The rename's own push is a little later than the queue.
+	const push = d.engine.pushFile.bind(d.engine);
+	d.engine.pushFile = async (f: { path: string }, ...args: unknown[]) => {
+		if (f.path === "m.md") await tick(60);
+		return push(f, ...args);
+	};
+	d.rename("n.md", "m.md");
+	await tick(5);
+	text.go();
+	await joined;
+	await endsAs(all, { "m.md": NEW, "x.md": OLD });
+});
+
+test("renamed to b, queued, then to c while b's text is read, and a new b made: both keep name and text", async () => {
+	const all = await setup({ "a.md": OLD });
+	const { d, note } = all;
+	await d.connect(false);
+	d.rename("a.md", "b.md");
+	await waitFor(() => d.engine.crdtHasPendingOp(note.id), "the rename is queued");
+	const text = held(d.engine, "buildGenesisFrame");
+	const joined = d.connect(true);
+	await waitFor(() => text.asked === 1, "the text of b is read");
+	d.rename("b.md", "c.md");
+	await waitFor(() => note.path === "c.md", "the last name is on the server");
+	await d.app.vault.create("b.md", NEW);
+	text.go();
+	await joined;
+	await endsAs(all, { "b.md": NEW, "c.md": OLD });
+	// Not by trading notes: history and links are the note's.
+	expect(note.path).toBe("c.md");
+});
+
+for (const [what, moves, a, b] of [
+	// The new name of a is queued before the rename that frees it.
+	["a takes the name b leaves", ["a>x", "b>c", "x>b"], "b.md", "c.md"],
+	["a and b trade names", ["a>x", "b>a", "x>b"], "b.md", "a.md"],
+] as const)
+	test(`offline, ${what}: the server has both new names after the join`, async () => {
+		const all = await setup({ "a.md": OLD, "b.md": NEW });
+		const { server, d } = all;
+		const [first, second] = [...server.notes.values()];
+		await d.connect(false);
+		for (const move of moves) {
+			const [from, to] = move.split(">").map((n) => `${n}.md`) as [string, string];
+			expect(d.rename(from, to)).toBe(true);
+			await waitFor(() => d.engine.crdtHasPendingOp(d.map.get(to)), `${to} is queued`);
+			await tick(20);
+		}
+		await d.connect(true);
+		await endsAs(all, { [a]: OLD, [b]: NEW });
+		expect([first?.path, second?.path]).toEqual([a, b]);
+		expect(d.engine.issues.all()).toEqual([]);
+	});

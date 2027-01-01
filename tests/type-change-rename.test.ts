@@ -166,6 +166,13 @@ for (const converts of [true, false])
 							d.save(to, with_(d.disk.get(to) as string, "one"));
 							await tick(40);
 							await rest(d);
+							// An edit that misses the rename back is another case: it may get a copy.
+							if (converts)
+								await waitFor(
+									() => cards(server.text(note)).includes("one"),
+									"the first edit is on the server",
+									5000,
+								);
 							if (who === "here") d.rename(to, from);
 							else server.renameNote(note, from, true);
 							await rest(d);
@@ -634,7 +641,11 @@ for (const from of ["a.md", "a.canvas"])
 // 7. The state from right after the rename is still in line when this device asks for the
 // newer one. The feed's text of the edit made since came while the file was on its way to
 // the new name, so it is not in the file, and its row does not come again.
-for (const when of ["before the newer one is asked for", "while the newer one is on its way"])
+for (const when of [
+	"before the newer one is asked for",
+	"while the newer one is on its way",
+	"while the newer one is on its way, and that is lost",
+])
 	test(`an older state of the renamed note comes in ${when}: the edit made since reaches the file`, async () => {
 		const { server, note, d } = await start("a.canvas", BOARD, true);
 		await d.connect(false);
@@ -673,6 +684,7 @@ for (const when of ["before the newer one is asked for", "while the newer one is
 			const state = first ? null : await step(...args);
 			await feedIsRead();
 			await d.engine.applyPushedNoteUpdate(note.id, older, "h");
+			if (when.endsWith("lost")) return null;
 			return state ?? step(...args);
 		};
 
@@ -680,6 +692,10 @@ for (const when of ["before the newer one is asked for", "while the newer one is
 		await d.engine.handleStreamEvent(news);
 		await joined;
 		await rest(d);
+		if (when.endsWith("lost")) {
+			await d.connect(false);
+			await d.connect(true);
+		}
 		await d.catchUp();
 		await waitFor(
 			() => cards(d.disk.get("a.md") ?? "{}").join() === "a,b,theirs",
@@ -689,3 +705,32 @@ for (const when of ["before the newer one is asked for", "while the newer one is
 		expect(held).toBeGreaterThan(0);
 		expect([...d.disk.keys()]).toEqual(["a.md"]);
 	});
+
+// 8. The first write of the loaded board has just ended when the user saves, and the next
+// write finds that save. The doc has nothing but what the file had, so it takes the save.
+test("renamed elsewhere to .canvas, then saved here while the board is written: no second file", async () => {
+	const begun = await start("a.md", BOARD, true);
+	const { server, note } = begun;
+	const d = await restarted(begun.d);
+	await d.connect(false);
+	server.renameNote(note, "a.canvas", true);
+	const { process } = d.app.vault;
+	let saved = false;
+	d.app.vault.process = async (f: { path: string }, next: (s: string) => string) => {
+		const text = await process(f, next);
+		if (!saved && f.path === "a.canvas") {
+			saved = true;
+			d.save("a.canvas", with_(text, "mine"));
+		}
+		return text;
+	};
+	await d.connect(true);
+	await waitFor(() => saved, "the board is written");
+	await tick(40);
+	await rest(d);
+	await d.catchUp();
+	await rest(d);
+	expect([...d.disk.keys()]).toEqual(["a.canvas"]);
+	expect(cards(d.disk.get("a.canvas"))).toEqual(["a", "b", "mine"]);
+	expect(cards(server.text(note))).toEqual(["a", "b", "mine"]);
+});

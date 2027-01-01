@@ -9,8 +9,8 @@ afterAll(() => Replica.restoreGlobals());
 
 const LATER = 120_000; // past the server's 60 s delete-wins window
 
-/** A makes `new.md`, the server stores it, and A hears nothing: offline. */
-async function loseReply(s: Setup, text: string): Promise<string> {
+/** A makes `new.md`, the server stores it, and A hears nothing: offline, unless it `stays`. */
+async function loseReply(s: Setup, text: string, stays = false): Promise<string> {
 	const { t, a, b, e } = s;
 	const server = t.server as any;
 	const deliver = server.deliver;
@@ -24,7 +24,7 @@ async function loseReply(s: Setup, text: string): Promise<string> {
 	};
 	await a.createNote("new.md", text);
 	await until(t, () => read(b, "new.md") === text, "B has it");
-	await a.goOffline();
+	if (!stays) await a.goOffline();
 	await settle(t);
 	e.api.pushNote = push;
 	server.deliver = deliver;
@@ -310,6 +310,42 @@ test("a create that may only make a note is refused for a deleted id, whoever ha
 		expect(await reply).toBe("recently_deleted");
 		expect((s.t.server as any).byPath.get("new.md")).toBe(other);
 	}));
+
+test(
+	"a large note whose first answer was lost is renamed while the server is asked: it keeps the new name",
+	() =>
+		run(9871, async (s) => {
+			const { t, a, e } = s;
+			const server = t.server as any;
+			const id = await loseReply(s, big("mine"), true);
+			const create = e.crdtCreate;
+			const sent: string[] = [];
+			let answer = () => {};
+			const held = new Promise<void>((go) => {
+				answer = go;
+			});
+			e.crdtCreate = async (...args: any[]) => {
+				const reply = await create(...args);
+				if (sent.push(args[1]) === 1) await held;
+				return reply;
+			};
+			const file = a.app.vault.getFileByPath("new.md") as { path: string };
+			void e.pushFile(file);
+			await until(t, () => sent.length > 0, "the server is asked");
+			expect(sent).toEqual(["new.md"]);
+			void a.renameNote("new.md", "c.md");
+			file.path = "c.md"; // Obsidian keeps the file object, the sim makes a new one
+			await until(t, () => server.byPath.get("c.md") === id, "the new name is there");
+			answer();
+			await settle(t);
+			void e.flushQueue();
+			await settle(t);
+			expect(server.byPath.get("c.md")).toBe(id);
+			expect(files(a)).toEqual(["c.md", "n.md"]);
+			expect(live(s)["c.md"]).toBe(short(big("mine")) as string);
+		}),
+	60_000,
+);
 
 describe("the record of what a create sent goes with its id", () => {
 	const none = ({ e }: Setup) => expect([e.createPaths.size, e.createTexts.size]).toEqual([0, 0]);

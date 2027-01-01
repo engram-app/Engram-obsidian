@@ -461,7 +461,7 @@ export class Replica {
 		const crdtOpQueue = new CrdtOpQueue({
 			send: makeCrdtOpSend({
 				channel: () => noteStream,
-				waitsForFolderOp: (path) => engine.createWaitsForFolderOp(path), // main.ts
+				waitsForMove: (path) => engine.createWaitsForMove(path), // main.ts
 				// #1409 (review H4): mirrors main.ts's wiring — without this, a
 				// replayed create in the sim never exercises the genesis-frame
 				// fast path, only the inline pushFile one.
@@ -487,14 +487,17 @@ export class Replica {
 		// queue is instead pumped by onJoined() (on the crdt: join) plus a one-shot
 		// tick scheduled after each enqueue — deterministic, and drain-quiescent.
 		engine.setCrdtEnqueue((op) => {
-			crdtOpQueue.enqueue({
-				id: crypto.randomUUID(),
-				kind: op.kind,
-				docId: op.docId,
-				payload: { path: op.path, onlyNew: op.onlyNew },
-				enqueuedAt: Date.now(),
-				attempts: 0,
-			} satisfies CrdtOp);
+			crdtOpQueue.enqueue(
+				{
+					id: crypto.randomUUID(),
+					kind: op.kind,
+					docId: op.docId,
+					payload: { path: op.path, onlyNew: op.onlyNew },
+					enqueuedAt: Date.now(),
+					attempts: 0,
+				} satisfies CrdtOp,
+				op.last,
+			);
 			window.setTimeout(() => void crdtOpQueue.tick(), 0);
 		});
 

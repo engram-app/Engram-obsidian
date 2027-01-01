@@ -270,6 +270,19 @@ describe("dedup / supersede by docId", () => {
 
 		expect(calls.map((o) => o.docId)).toEqual(["a", "b"]);
 	});
+
+	test("an op that asks to go last gives up its slot", async () => {
+		const clock = fakeClock();
+		const { fn, calls } = scriptedSend();
+		const q = makeQueue({ send: fn, now: clock.now });
+
+		q.enqueue(makeOp("a", "create"));
+		q.enqueue(makeOp("b", "create"));
+		q.enqueue(makeOp("a", "create"), true);
+		await q.onJoined();
+
+		expect(calls.map((o) => o.docId)).toEqual(["b", "a"]);
+	});
 });
 
 // ---------------------------------------------------------------------------

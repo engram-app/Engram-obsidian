@@ -942,7 +942,7 @@ export default class EngramSyncPlugin extends Plugin {
 				currentVaultId: () => this.settings.vaultId ?? null,
 				capGate: notesCapGate,
 				capBlocksCreate: (path) => this.syncEngine.capBlocksCreate(path),
-				waitsForFolderOp: (path) => this.syncEngine.createWaitsForFolderOp(path),
+				waitsForMove: (path) => this.syncEngine.createWaitsForMove(path),
 				channel: () => this.noteStream,
 				// #1409 (review H4): re-read disk and build the genesis body at SEND
 				// time so a replayed create (rate-limit backoff, pre-join hold, a
@@ -1044,17 +1044,20 @@ export default class EngramSyncPlugin extends Plugin {
 		this.syncEngine.setCrdtPorts({
 			capGate: notesCapGate,
 			enqueue: (op) =>
-				this.crdtOpQueue?.enqueue({
-					id: crypto.randomUUID(),
-					kind: op.kind,
-					docId: op.docId,
-					payload: { path: op.path, baseSv: op.baseSv, onlyNew: op.onlyNew },
-					enqueuedAt: Date.now(),
-					attempts: 0,
-					// A docId only means anything inside its vault; stamp the op so a
-					// switch cannot deliver it blind on another vault's topic.
-					vaultId: this.settings.vaultId ?? null,
-				}),
+				this.crdtOpQueue?.enqueue(
+					{
+						id: crypto.randomUUID(),
+						kind: op.kind,
+						docId: op.docId,
+						payload: { path: op.path, baseSv: op.baseSv, onlyNew: op.onlyNew },
+						enqueuedAt: Date.now(),
+						attempts: 0,
+						// A docId only means anything inside its vault; stamp the op so a
+						// switch cannot deliver it blind on another vault's topic.
+						vaultId: this.settings.vaultId ?? null,
+					},
+					op.last,
+				),
 		});
 
 		// Restore last sync timestamp, offline queue, and sync state
