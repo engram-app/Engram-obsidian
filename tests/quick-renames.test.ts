@@ -218,3 +218,51 @@ for (const answers of ["in order", "the other way round"])
 		});
 		expect([...server.notes.values()].length).toBe(1);
 	});
+
+for (const by of ["feed", "feed twice", "live"])
+	test(`renamed to b, c and b again; the news of b and c comes by ${by} before the answers: the last name wins`, async () => {
+		const server = makeServer(`quickfeed-${by}`, { "dir/a.md": "# Trip\n\nBook the train.\n" });
+		const d = await movingDevice(server, () => 1);
+		const note = [...server.notes.values()][0] as Parameters<typeof server.text>[0];
+		// Live events wait until all three renames are made, the answers until after those.
+		const handle = d.engine.handleStreamEvent.bind(d.engine);
+		const events: { event_type: string; path: string }[] = [];
+		let hold = true;
+		d.engine.handleStreamEvent = async (e: { event_type: string; path: string }) =>
+			hold ? void events.push(e) : handle(e);
+		const create = d.engine.crdtCreate;
+		let answer = () => {};
+		const held = new Promise<void>((go) => {
+			answer = go;
+		});
+		let told = 0;
+		d.engine.crdtCreate = async (...args: unknown[]) => {
+			const reply = await create(...args);
+			told++;
+			await held;
+			return reply;
+		};
+		d.rename("dir/a.md", "dir/b.md");
+		await waitFor(() => told === 1, "the first rename sent");
+		d.rename("dir/b.md", "dir/c.md");
+		await waitFor(() => told === 2, "the second rename sent");
+		d.rename("dir/c.md", "dir/b.md");
+		await waitFor(() => events.length === 4, "the events of both");
+		hold = false;
+		await handle(events[0]); // the echo of b
+		// A page read before the second rename got there has the note at b.
+		if (by === "feed twice")
+			await d.engine.applyOp({ ...server.row(note), path: "dir/b.md", seq: note.seq - 1 });
+		if (by !== "live")
+			await d.engine.applyOp(server.row(note)); // the server is at c
+		else for (const e of events.slice(1)) await handle(e);
+		answer();
+		for (let n = 0; n < 3; n++) {
+			await tick(30);
+			await d.settled();
+			await d.catchUp();
+		}
+		const got = { here: [...d.disk.keys()].join(), server: note.path };
+		await d.end();
+		expect(got).toEqual({ here: "dir/b.md", server: "dir/b.md" });
+	});

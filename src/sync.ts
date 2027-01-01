@@ -18663,12 +18663,15 @@ export class SyncEngine {
 		const pending = this.pendingLocalMoves.get(id);
 		if (pending !== undefined) {
 			const now = this.time.now();
+			// Renamed away and back, the news of the first rename names this path too:
+			// until the last one is answered, no news confirms it or ends the fence.
+			const unsent = this.syncState.get(pending.path)?.relocating === true;
 			// Still queued (offline): the TTL counts from when the rename leaves.
 			if (this.moveStillQueued(id, pending.path)) pending.at = now;
 			if (now - pending.at > SyncEngine.PENDING_MOVE_TTL_MS) {
 				this.pendingLocalMoves.delete(id);
 			} else if (pending.path === target) {
-				if (Number.isInteger(seq)) this.pendingLocalMoves.delete(id);
+				if (Number.isInteger(seq) && !unsent) this.pendingLocalMoves.delete(id);
 				else {
 					pending.echoed = true;
 					if (Number.isInteger(liveSeq))
@@ -18683,6 +18686,7 @@ export class SyncEngine {
 				// real rename back: stop fencing and let it apply.
 				// So is a row with a higher seq than that echo. Held back, its text went
 				// into the file under the old name, as another type's (#865).
+				if (unsent) return true;
 				if (Number.isInteger(seq) && (seq as number) <= (pending.seq ?? Infinity))
 					return true;
 				this.pendingLocalMoves.delete(id);
