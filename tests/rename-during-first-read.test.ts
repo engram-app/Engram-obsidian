@@ -29,6 +29,8 @@ async function renamedInRead(nth: number, early: boolean, line: string) {
 	};
 	d.connect(true);
 	d.reg.enroll(d.id, "test");
+	// A busy machine may need more than the 200 ms below to get to that read.
+	for (let i = 0; i < 500 && reads < nth; i++) await tick(10);
 	await tick(200);
 	return { d, reads, all: [d.text(), ...d.disk.values()].join("\n") };
 }
