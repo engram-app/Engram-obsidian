@@ -634,6 +634,7 @@ export async function movingDevice(
 				payload: { path, seq },
 				staged: true,
 			} as CrdtOp),
+		dropStagedDelete: (docId: string) => ops.dropStaged(docId),
 		catchupSince: async (since: number, limit = 100) => {
 			refuse();
 			const changes = [...server.notes.values()]

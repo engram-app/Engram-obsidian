@@ -1060,6 +1060,7 @@ export default class EngramSyncPlugin extends Plugin {
 					...newOp("delete", docId, { path, seq }),
 					staged: true,
 				}),
+			dropStagedDelete: (docId) => this.crdtOpQueue?.dropStaged(docId),
 		});
 
 		// Restore last sync timestamp, offline queue, and sync state

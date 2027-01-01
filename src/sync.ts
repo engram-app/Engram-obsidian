@@ -816,6 +816,8 @@ export interface CrdtPorts {
 	/** Put a delete in the durable queue at once, unsendable until `enqueue`
 	 *  brings the same delete with its base. */
 	stageDelete?: ((op: StagedDelete) => void) | null;
+	/** Take a delete put in with `stageDelete` back out. */
+	dropStagedDelete?: ((docId: string) => void) | null;
 	/** Shared with the durable queue: while closed, the account is at its note
 	 *  cap and no create (direct or queued) is sent. */
 	capGate?: NotesCapGate | null;
@@ -1427,6 +1429,7 @@ export class SyncEngine {
 				: null;
 		}
 		if ("stageDelete" in ports) this.crdtStageDelete = ports.stageDelete ?? null;
+		if ("dropStagedDelete" in ports) this.crdtDropStagedDelete = ports.dropStagedDelete ?? null;
 		if ("capGate" in ports) {
 			this.notesCapGate = ports.capGate ?? null;
 			if (this.notesCapGate) {
@@ -3155,6 +3158,7 @@ export class SyncEngine {
 	private crdtEnqueue: ((op: CrdtEnqueueOp) => void) | null = null;
 
 	private crdtStageDelete: ((op: StagedDelete) => void) | null = null;
+	private crdtDropStagedDelete: ((docId: string) => void) | null = null;
 
 	/** Wired by main.ts to the durable CrdtOpQueue: true when an op for this
 	 *  docId is still pending (unsent create/edit). Consulted by the evidence
@@ -10295,8 +10299,7 @@ export class SyncEngine {
 	private queueDelete(noteId: string, path: string, seq?: number): Promise<void> {
 		this.markRecentlyDeleted(noteId, path);
 		this.crdtStageDelete?.({ docId: noteId, path, seq });
-		const work = this.sendDeleteWithBase(noteId, path, seq, false).then(() => {});
-		return this.trackDelete(noteId, work);
+		return this.trackDelete(noteId, this.finishDelete(noteId, path, seq, false));
 	}
 
 	private trackDelete(noteId: string, work: Promise<void>): Promise<void> {
@@ -10307,7 +10310,26 @@ export class SyncEngine {
 		return done;
 	}
 
-	/** False: no base could be read, and `needsBase` forbids a delete without. */
+	private async finishDelete(
+		noteId: string,
+		path: string,
+		seq: number | undefined,
+		needsBase: boolean,
+	): Promise<void> {
+		if (await this.sendDeleteWithBase(noteId, path, seq, needsBase)) return;
+		this.crdtDropStagedDelete?.(noteId);
+		rlog().warn("crdt", `delete given up, no base or the file is back: ${noteId}`);
+	}
+
+	/** A file made at the name while the delete waited: the server adopts the live
+	 *  note there, so the new file now has this id, and the delete would take it. */
+	private hasFileAgain(noteId: string): boolean {
+		const at = this.noteIdMap?.pathForId(noteId);
+		return !!at && this.app.vault.getFileByPath(at) !== null;
+	}
+
+	/** False: the delete must not be sent. Its file is back, or no base could be
+	 *  read and `needsBase` forbids a delete without. */
 	private async sendDeleteWithBase(
 		noteId: string,
 		path: string,
@@ -10319,7 +10341,8 @@ export class SyncEngine {
 		// The queue drops an old vault's staged delete. After an unload the saved one
 		// is finished at the next start, from the doc: that must stay.
 		if (switched() || this.destroyed) return true;
-		if (baseSv === null) return !needsBase;
+		if (baseSv === null) return true; // stays staged, for the next join
+		if (this.hasFileAgain(noteId)) return false;
 		if (needsBase && baseSv === undefined) return false;
 		if (needsBase) this.markRecentlyDeleted(noteId, path);
 		this.crdtEnqueue?.({ kind: "delete", docId: noteId, path, baseSv });
@@ -10332,21 +10355,20 @@ export class SyncEngine {
 	 *  One left by a quit is taken up from the doc on disk. Is that gone too, the
 	 *  delete is given up: unconditional, it could remove an edit made elsewhere
 	 *  since, and a note that comes back can be deleted again. */
-	async finishStagedDeletes(
-		queue: Pick<CrdtOpQueue, "stagedDeletes" | "dropStaged">,
-	): Promise<void> {
-		const finish = async (op: CrdtOp): Promise<void> => {
+	async finishStagedDeletes(queue: Pick<CrdtOpQueue, "stagedDeletes">): Promise<void> {
+		const staged = () => queue.stagedDeletes(this.settings.vaultId ?? null);
+		const finish = async ({ docId }: CrdtOp): Promise<void> => {
+			for (let busy = this.deletesUnderWay.get(docId); busy; ) {
+				await busy;
+				busy = this.deletesUnderWay.get(docId);
+			}
+			// Still staged when the docs were closed under that read.
+			const op = staged().find((o) => o.docId === docId);
+			if (!op) return;
 			const { path = "", seq } = (op.payload ?? {}) as CrdtOpPayload;
-			if (await this.sendDeleteWithBase(op.docId, path, seq, true)) return;
-			queue.dropStaged(op.docId);
-			rlog().warn("crdt", `delete given up, no base after a restart: ${op.docId}`);
+			await this.trackDelete(docId, this.finishDelete(docId, path, seq, true));
 		};
-		const all = queue
-			.stagedDeletes(this.settings.vaultId ?? null)
-			.map(
-				(op) =>
-					this.deletesUnderWay.get(op.docId) ?? this.trackDelete(op.docId, finish(op)),
-			);
+		const all = staged().map(finish);
 		if (all.length > 0) await withTimeout(Promise.all(all), DISK_LIMIT_MS);
 	}
 

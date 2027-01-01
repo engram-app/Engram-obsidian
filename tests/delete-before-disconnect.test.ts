@@ -22,26 +22,50 @@ async function settle(d: any) {
 	await d.settled();
 }
 
-/** The user deletes `a.md`, and its doc does not open before `open()`. */
-async function deleting() {
+async function start() {
 	const server = makeServer(`delete-drop${++runs}`, { "a.md": A, "b.md": B });
+	const create = server.create;
+	// As the backend does (`genesis_adopt_or_insert`): a live note at the name is adopted.
+	server.create = (id: string, path: string, b64?: string) => {
+		const at = [...server.notes.values()].find((n) => !n.deleted && n.path === path);
+		if (at && !server.notes.get(id))
+			return { docId: at.id, seeded: false, genesisOutcome: "occupied" } as any;
+		return create(id, path, b64);
+	};
 	const d: any = await movingDevice(server, () => 1);
 	await tick(60);
-	const [a] = [...server.notes.values()] as any[];
+	return { server, d, a: [...server.notes.values()][0] as any };
+}
+
+/** No doc of `d` opens for a delete before `open()`. */
+function gate(d: any) {
 	const read = d.reg.encodeStateVector.bind(d.reg);
-	let open = () => {};
-	let asked = false;
+	const g = { asked: false, open: () => {} };
 	const opened = new Promise<void>((r) => {
-		open = r;
+		g.open = r;
 	});
 	d.reg.encodeStateVector = async (id: string) => {
-		asked = true;
+		g.asked = true;
 		await opened;
 		return read(id);
 	};
+	return g;
+}
+
+/** The user deletes `a.md`, and its doc does not open before `open()`. */
+async function deleting() {
+	const { server, d, a } = await start();
+	const g = gate(d);
 	await d.app.fileManager.trashFile(d.file("a.md"));
-	await waitFor(() => asked, "the delete asks for the doc");
-	return { server, d, a, open };
+	await waitFor(() => g.asked, "the delete asks for the doc");
+	return { server, d, a, open: g.open };
+}
+
+async function quitWhileDeleting() {
+	const { server, d: first, a } = await deleting();
+	const d: any = await first.restart(false);
+	await d.startupCheck();
+	return { server, d, a };
 }
 
 const live = (server: Server) =>
@@ -131,4 +155,69 @@ test("the note's doc is gone after the quit: nothing is deleted unchecked", asyn
 		expect(d.disk.get("a.md")).toContain("Early!");
 		await d.end();
 	});
+});
+
+for (const quit of [false, true])
+	test(`a file made at the name while the doc is read is kept${quit ? ", after a quit" : ""}`, async () => {
+		const { server, d, open } = quit
+			? { ...(await quitWhileDeleting()), open: null }
+			: await deleting();
+		const g = open ? { open } : gate(d);
+		const joined = quit ? d.connect(true) : null;
+		await tick(20);
+		await d.app.vault.create("a.md", NEW);
+		await tick(300);
+		g.open();
+		await joined;
+		await settle(d);
+		// Sends what is queued: the plugin also does on a timer, this device does not.
+		await d.connect(false);
+		await d.connect(true);
+		await settle(d);
+		const found = { server: live(server), disk: Object.fromEntries(d.disk) };
+		await d.end();
+		const files = { "a.md": NEW, "b.md": B };
+		expect(found).toEqual({ server: files, disk: files });
+	});
+
+test("the docs are closed while a join reads one: the next join deletes", async () => {
+	const { d, a } = await quitWhileDeleting();
+	const read = d.reg.entry.bind(d.reg);
+	d.reg.entry = async (id: string) => {
+		d.reg.entry = read;
+		throw new NoteDestroyedError(id);
+	};
+	await d.connect(true);
+	await d.connect(false);
+	await d.connect(true);
+	await settle(d);
+	const deleted = a.deleted;
+	await d.end();
+	expect(deleted).toBe(true);
+});
+
+test("the docs are closed under the first read, after a join began: that join deletes", async () => {
+	const { d, a } = await start();
+	const read = d.reg.encodeStateVector.bind(d.reg);
+	let fail = () => {};
+	let asked = false;
+	d.reg.encodeStateVector = (id: string) =>
+		new Promise((_, no) => {
+			asked = true;
+			fail = () => {
+				d.reg.encodeStateVector = read;
+				no(new NoteDestroyedError(id));
+			};
+		});
+	await d.app.fileManager.trashFile(d.file("a.md"));
+	await waitFor(() => asked, "the delete asks for the doc");
+	await d.connect(false);
+	const joined = d.connect(true);
+	await tick(20);
+	fail();
+	await joined;
+	await settle(d);
+	const deleted = a.deleted;
+	await d.end();
+	expect(deleted).toBe(true);
 });
