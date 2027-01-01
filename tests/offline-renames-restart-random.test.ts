@@ -245,6 +245,8 @@ function start(server: Server, kept: Kept, prefix: string, wait: () => number, u
 			for (const back of roomReplies(server.index, b64)) deliver(() => index.receive(back));
 			return true;
 		},
+		// As `makeIndexRoom` in main.ts: the renames made here are claimed again (#995).
+		onSynced: () => void engine.onIndexRoomSynced(),
 	});
 	server.onIndex = (b64) => deliver(() => index.receive(b64));
 	const map = new NoteIdMap(index.store);
@@ -424,7 +426,10 @@ async function run(seed: number, mode: Mode) {
 	const rnd = mulberry32(seed);
 	const upTo = (n: number) => Math.floor(rnd() * n);
 	const slow = [0, 3, 12][upTo(3)] as number;
-	const wait = () => upTo(slow + 1);
+	// Its own numbers: the delays are drawn in the order the timers fall, and out of
+	// `rnd` they changed what the next run of the same seed did (#995).
+	const delay = mulberry32(~seed);
+	const wait = () => Math.floor(delay() * (slow + 1));
 	const server = new Server();
 	const prefix = `offline-renames-${seed}-${Math.floor(performance.now())}`;
 	const disk = new Map<string, string>();
@@ -596,7 +601,9 @@ async function run(seed: number, mode: Mode) {
 			}
 			if (text.split(`base${n} first`).length !== 2)
 				bad.push(`BASE x${text.split(`base${n} first`).length - 1} ${id}`);
-			if (disk.get(theirs.get(n) ?? (names[n] as string)) !== text) bad.push(`DIFFERS ${id}`);
+			const at = theirs.get(n) ?? (names[n] as string);
+			if (!disk.has(at)) bad.push(`NOT AT ${at}: ${id}, server ${server.rows.get(id)?.path}`);
+			else if (disk.get(at) !== text) bad.push(`DIFFERS ${id}`);
 		}
 		// Two devices may have changed the same line. One device alone needs no copy,
 		// with one exception, on main too: the app quit after the doc took an edit and
@@ -709,3 +716,42 @@ for (const [where, first, second] of [
 		expect(server.rows.get("id-a")?.path).toBe("b.md");
 		await b.stop();
 	});
+
+// #995. The app closed before the rename was queued, so only the saved row knows it.
+// The catch-up row and then the shared path list still name the old path.
+test("renamed and edited offline, then the old path list comes after the catch-up: the new name stays", async () => {
+	const T = "one\ntwo\nthree\n";
+	const mine = `${T}MINE\n`;
+	const server = new Server();
+	server.put("id-a", "a.md", T);
+	const head = server.hash("id-a");
+	const rows = {
+		"b.md": {
+			hash: fnv1a(T),
+			version: 1,
+			seq: 1,
+			crdtHead: head,
+			serverHash: head,
+			relocating: true,
+			movedFrom: { id: "id-a", paths: ["a.md"] },
+		},
+	};
+	const disk = new Map([["b.md", mine]]);
+	const kept = { disk, marks: new Map(), rows, queue: [], ops: [], ids: { "b.md": "id-a" } };
+	const d = start(server, kept, `list-last-${Math.random()}`, () => 1, true);
+	d.ready();
+	await d.engine.catchupViaSeqReplay();
+	d.listFirst();
+	await tick(30);
+	// The server's text comes in and is written where the note is now.
+	await d.engine.loadServerState("id-a");
+	await tick(30);
+	void d.startup();
+	await d.join();
+	for (let ms = 0; ms < 3_000 && server.text("id-a") !== mine; ms += 20) await tick(20);
+	await tick(100);
+	expect([...disk]).toEqual([["b.md", mine]]);
+	expect(server.text("id-a")).toBe(mine);
+	expect(server.rows.get("id-a")?.path).toBe("b.md");
+	await d.stop();
+});
