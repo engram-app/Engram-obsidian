@@ -7,6 +7,7 @@ import { isVaultPath } from "../../vault-path";
 import { splitFrontmatter } from "../frontmatter-codec";
 import { mergeSure } from "../lca-merge";
 import { toLf } from "../line-endings";
+import { hasHalfChar } from "../text-diff";
 import { type CmChangeSpec, textDiffToChangeSpec } from "./cm-yjs-bridge";
 
 /** The shape of Obsidian's `editorInfoField` that the binding actually reads. */
@@ -175,7 +176,7 @@ export function mergeTypedEdits(base: string, editorText: string, docText: strin
 	const patches = merger.patch_make(base, editorText);
 	if (patches.length === 0) return docText; // nothing typed
 	const [merged, applied] = merger.patch_apply(patches, docText);
-	return applied.every(Boolean) ? merged : null;
+	return applied.every(Boolean) && !hasHalfChar(merged) ? merged : null;
 }
 
 export function decideReconcile(
