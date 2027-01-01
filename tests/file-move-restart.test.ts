@@ -288,3 +288,66 @@ for (const next of ["nothing", "another folder"])
 		});
 		expect(saves).toBeLessThan(names.length);
 	});
+
+/** The real full sync, with the pass that trashes what the server deleted. */
+async function fullSyncs(d: any, open: string[] = []) {
+	d.engine.checkAuthBeforeSync = async () => undefined;
+	await d.connect(true, open);
+	for (let i = 0; i < 4; i++) {
+		await d.engine.fullSync();
+		await tick(80);
+		await d.engine.reconcileNoteIdMapFromManifest();
+	}
+	await d.end();
+}
+
+test("a file made at the new path while still offline: the note's text is not trashed", async () => {
+	for (let i = 0; i < 12; i++) {
+		const { server, first } = await one();
+		const d: any = await first.restart(false);
+		await d.startupCheck();
+		await d.app.vault.create("dir/x.md", OTHER);
+		await tick(40);
+		await fullSyncs(d);
+		const sent = [...server.notes.values()]
+			.filter((n: any) => !n.deleted)
+			.map((n: any) => server.text(n));
+		expect([...d.disk.values()].join("")).toContain("Book the train.");
+		expect(sent.join("")).toContain("Book the train.");
+	}
+});
+
+test("files at both paths, the old one open in a tab: the note keeps its text", async () => {
+	const { server, first, notes } = await one();
+	first.disk.set("dir/x.md", OTHER);
+	const d: any = await first.restart(false);
+	const id = d.engine.noteShownAt("dir/a.md") ?? d.map.getOrMint("dir/a.md"); // main.ts noteIdToOpen
+	await d.startupCheck();
+	await fullSyncs(d, [id]);
+	expect(server.text(notes[0])).toBe(A);
+});
+
+test("moved but not saved, the note rewritten and a new file at the old name: both stay", async () => {
+	const { server, first } = await one();
+	const rows = first.engine.exportSyncState();
+	first.disk.set("dir/x.md", "# A\n\nRewritten.\n");
+	first.disk.set("dir/a.md", OTHER);
+	first.engine.exportSyncState = () => rows;
+	const d: any = await first.restart(true);
+	await startAgain(d);
+	await ends(server, d, { "dir/x.md": "# A\n\nRewritten.\n", "dir/a.md": OTHER });
+});
+
+test("closed again while the two files are compared: the note keeps its text", async () => {
+	const { server, first, notes } = await one();
+	first.disk.set("dir/x.md", OTHER);
+	const second: any = await first.restart(false);
+	second.net.up = true;
+	second.app.vault.read = () => new Promise(() => undefined);
+	void second.engine.reconcileNoteIdMapFromManifest().catch(() => undefined);
+	await tick(60);
+	const d: any = await second.restart(true);
+	await startAgain(d);
+	await d.end();
+	expect(server.text(notes[0])).toBe(A);
+});

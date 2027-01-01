@@ -206,9 +206,13 @@ tell:
   path, the id ahead. The first check of all names moves the file (`finishSwaps`),
   before the startup pass and the push look at it. Offline the file keeps its old name
   until then, and an edit in it still goes to its note.
-- With a file at both paths, the recorded hash tells which one is the note's
-  (`sortTakenHomes`). A stranger's text at the new path goes to the replaced notes, a
-  new file of the user at the old path stays.
+- With a file at both paths, the old one is put away only when it has the recorded
+  text (`sortTakenHomes`). A stranger's text at the new path then goes to the replaced
+  notes. With any other text at the old path both files stay: no match is no proof.
+  The row and the "not saved yet" mark change together, after the reads.
+- When another file takes the new path while the note's own one still waits, the row
+  leaves the old path with it (`letGoOfFile`). A row left there made the next full sync
+  trash that file as deleted on the server.
 - `saveOwnersBefore` saves once for all files that are home by now. One save per file
   made a folder rename into a name another folder just left write the records once per
   note.

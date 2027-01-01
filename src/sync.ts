@@ -4957,32 +4957,56 @@ export class SyncEngine {
 		}
 	}
 
-	/** A restart found a file at a note's old path and one at its new path. The text the
-	 *  row records tells which of the two is the note's. */
+	/** A restart found a file at a note's old path and one at its new path. The old one
+	 *  is the note's when it has the text the row records. */
 	private async sortTakenHomes(switched: () => boolean): Promise<void> {
 		for (const [from, noteId] of [...this.homesTaken]) {
 			if (switched() || this.folderMoves > 0) return;
-			this.homesTaken.delete(from);
-			const path = this.noteIdMap?.pathForId(noteId);
-			const to = path && normalizePath(path);
-			if (!to || to === from || this.heldByAnother(from, noteId)) continue;
-			const known = this.syncState.get(from)?.hash;
-			this.recordsFollow(from, to, "remote");
-			const [old, there] = [from, to].map((p) => this.app.vault.getFileByPath?.(p));
-			if (!old || !there) continue;
-			try {
-				const isKnown = async (f: TFile) => fnv1a(await this.app.vault.read(f)) === known;
-				if ((await isKnown(there)) && !(await isKnown(old))) {
-					// Arrived: the file at the old path is a new one of the user.
-					this.followingFiles.delete(noteId);
-					this.followingFiles.own(noteId, there);
-					continue;
-				}
-			} catch (e) {
-				rlog().warn("pull", `Old file left at ${noteRef(from)}: ${errMsg(e, from)}`);
+			const home = () => {
+				const path = this.noteIdMap?.pathForId(noteId);
+				return path ? normalizePath(path) : null;
+			};
+			const to = home();
+			// An id made here for an open editor is no other note's yet.
+			const holder = this.noteIdMap?.get(from);
+			const taken = !!holder && holder !== noteId && !this.isUnackedMint(holder);
+			if (!to || to === from || taken) {
+				this.homesTaken.delete(from);
 				continue;
 			}
+			const known = this.syncState.get(from)?.hash;
+			const files = () => [from, to].map((p) => this.app.vault.getFileByPath?.(p) ?? null);
+			const [old, there] = files();
+			if (!old || !there) {
+				this.homesTaken.delete(from);
+				this.recordsFollow(from, to, "remote");
+				continue;
+			}
+			let oldIsKnown: boolean;
+			let thereIsKnown: boolean;
+			try {
+				const isKnown = async (f: TFile) => fnv1a(await this.app.vault.read(f)) === known;
+				oldIsKnown = await isKnown(old);
+				thereIsKnown = await isKnown(there);
+			} catch (e) {
+				rlog().warn("pull", `Old file left at ${noteRef(from)}: ${errMsg(e, from)}`);
+				continue; // compared again on the next check
+			}
 			if (switched()) return;
+			const [oldNow, thereNow] = files();
+			if (home() !== to || oldNow !== old || thereNow !== there) continue;
+			// No await from here to the mark: a save between them recorded the other
+			// file's text as the note's, and a restart then sent it.
+			this.homesTaken.delete(from);
+			this.recordsFollow(from, to, "remote");
+			if (!oldIsKnown) {
+				// The file at the old path is a new one of the user, or nothing tells
+				// which is the note's: both stay.
+				this.followingFiles.delete(noteId);
+				this.followingFiles.own(noteId, there);
+				continue;
+			}
+			if (!thereIsKnown) this.waitForSave(there, noteId);
 			const note = { path: to, noteId, synced: { hash: known } };
 			await this.putAwayOldCopy(from, old, note, switched, (text, isEdit) =>
 				this.trashKeeping(old, text, to, switched, isEdit),
@@ -5070,8 +5094,20 @@ export class SyncEngine {
 			this.app.vault.getFileByPath(at) === file;
 		// Not moved yet: its rename may be about to start.
 		const home = at && next && at === normalizePath(next);
-		if (file && !waits && !home) this.followingFiles.delete(noteId);
+		if (file && !waits && !home) this.letGoOfFile(noteId, at, next);
 		return waits ? file : null;
+	}
+
+	/** The note's file is no longer the one that was on its way from `at`. When another
+	 *  file has the note's path, the row goes there with the id: left at the old path,
+	 *  the next full sync took the file there for a note the server deleted. */
+	private letGoOfFile(noteId: string, at?: string, next?: string | null): void {
+		this.followingFiles.delete(noteId);
+		if (!at || !next || !this.syncState.has(at) || this.heldByAnother(at, noteId)) return;
+		const to = normalizePath(next);
+		if (!this.app.vault.getFileByPath(to)) return;
+		if (this.syncState.has(to)) this.dropPath(at);
+		else this.recordsFollow(at, to, "remote");
 	}
 
 	/** The note's file, also while it is still on its way to the note's path. */
