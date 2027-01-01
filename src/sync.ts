@@ -4842,6 +4842,8 @@ export class SyncEngine {
 	 *  the name between two got a new id, and the edit went into a doc that no note
 	 *  has (#925). */
 	startupNoteOf(file: TFile): string | null {
+		// Whose it is shows on the next check of all names (`sortTakenHomes`).
+		if (this.homesTaken.has(normalizePath(file.path))) return null;
 		return this.noteWithFile(file) ?? this.noteIdMap?.getOrMint(file.path) ?? null;
 	}
 
@@ -4917,9 +4919,14 @@ export class SyncEngine {
 	 *  path, or, when it has a file of the note by now, away like any old file of a
 	 *  note: an edit that is only in it goes to a copy. */
 	private async finishSwaps(switched: () => boolean): Promise<void> {
+		await this.sortTakenHomes(switched);
+		if (switched()) return;
+		// Files on their way at a restart: before the startup pass and the push look at any.
+		const restarted = this.movesToFinish;
+		this.movesToFinish = false;
 		const beside = () =>
 			(this.app.vault.getFiles?.() ?? []).filter((file) => SWAP_NAME.test(file.path));
-		if (beside().length === 0) return;
+		if (beside().length === 0) return restarted ? this.settleFilesNow() : undefined;
 		// Sent once home: an edit from before a restart has no push that waits (#925).
 		for (const file of beside()) this.holdsBeside(file);
 		await this.settleFilesNow();
@@ -4946,6 +4953,69 @@ export class SyncEngine {
 				{ path: to, noteId, synced: {} },
 				switched,
 				(text, isEdit) => this.trashKeeping(file, text, to, switched, isEdit),
+			);
+		}
+	}
+
+	/** A restart found a file at a note's old path and one at its new path. The old one
+	 *  is the note's when it has the text the row records. */
+	private async sortTakenHomes(switched: () => boolean): Promise<void> {
+		for (const [from, noteId] of [...this.homesTaken]) {
+			if (switched() || this.folderMoves > 0) return;
+			const home = () => {
+				const path = this.noteIdMap?.pathForId(noteId);
+				return path ? normalizePath(path) : null;
+			};
+			const to = home();
+			// An id made here for an open editor is no other note's yet.
+			const holder = this.noteIdMap?.get(from);
+			const taken = !!holder && holder !== noteId && !this.isUnackedMint(holder);
+			if (!to || to === from || taken) {
+				this.homesTaken.delete(from);
+				continue;
+			}
+			const known = this.syncState.get(from)?.hash;
+			const files = () => [from, to].map((p) => this.app.vault.getFileByPath?.(p) ?? null);
+			const [old, there] = files();
+			if (!old || !there) {
+				this.homesTaken.delete(from);
+				this.recordsFollow(from, to, "remote");
+				continue;
+			}
+			let oldIsKnown: boolean;
+			let thereIsKnown: boolean;
+			try {
+				const isKnown = async (f: TFile) => fnv1a(await this.app.vault.read(f)) === known;
+				oldIsKnown = await isKnown(old);
+				thereIsKnown = await isKnown(there);
+			} catch (e) {
+				rlog().warn("pull", `Old file left at ${noteRef(from)}: ${errMsg(e, from)}`);
+				continue; // compared again on the next check
+			}
+			if (switched()) return;
+			const [oldNow, thereNow] = files();
+			if (home() !== to || oldNow !== old || thereNow !== there) continue;
+			// No await from here to the mark: a save between them recorded the other
+			// file's text as the note's, and a restart then sent it.
+			this.homesTaken.delete(from);
+			// The file there was taken for the note's before this check: the old one is
+			// then the only file with the note's text, and is sent.
+			if (!thereIsKnown && this.syncState.has(to)) {
+				this.dropPath(from);
+				continue;
+			}
+			this.recordsFollow(from, to, "remote");
+			if (!oldIsKnown) {
+				// The file at the old path is a new one of the user, or nothing tells
+				// which is the note's: both stay.
+				this.followingFiles.delete(noteId);
+				this.followingFiles.own(noteId, there);
+				continue;
+			}
+			if (!thereIsKnown) this.waitForSave(there, noteId);
+			const note = { path: to, noteId, synced: { hash: known } };
+			await this.putAwayOldCopy(from, old, note, switched, (text, isEdit) =>
+				this.trashKeeping(old, text, to, switched, isEdit),
 			);
 		}
 	}
@@ -5030,8 +5100,20 @@ export class SyncEngine {
 			this.app.vault.getFileByPath(at) === file;
 		// Not moved yet: its rename may be about to start.
 		const home = at && next && at === normalizePath(next);
-		if (file && !waits && !home) this.followingFiles.delete(noteId);
+		if (file && !waits && !home) this.letGoOfFile(noteId, at, next);
 		return waits ? file : null;
+	}
+
+	/** The note's file is no longer the one that was on its way from `at`. When another
+	 *  file has the note's path, the row goes there with the id: left at the old path,
+	 *  the next full sync took the file there for a note the server deleted. */
+	private letGoOfFile(noteId: string, at?: string, next?: string | null): void {
+		this.followingFiles.delete(noteId);
+		if (!at || !next || !this.syncState.has(at) || this.heldByAnother(at, noteId)) return;
+		const to = normalizePath(next);
+		if (!this.app.vault.getFileByPath(to)) return;
+		if (this.syncState.has(to)) this.dropPath(at);
+		else this.recordsFollow(at, to, "remote");
 	}
 
 	/** The note's file, also while it is still on its way to the note's path. */
@@ -8071,16 +8153,36 @@ export class SyncEngine {
 	exportSyncState(): Record<string, FileSyncState> {
 		const rows = Object.fromEntries(this.syncState);
 		for (const [path, owner] of this.ownersToSave()) {
-			const row = rows[path];
+			// With the file, not ahead of it: the note's row at its new path said
+			// nothing of the file at the old one (#978).
+			const ahead = rows[path] ? null : this.rowAheadOf(path, owner);
+			const row = rows[ahead ?? path];
 			if (!row) continue;
+			if (ahead !== null) delete rows[ahead];
 			rows[path] = { ...row, owner };
 			this.ownerSavedAt.add(path);
 		}
 		return rows;
 	}
 
+	/** Where the row of note `id` is when it went ahead of the note's file at `path`.
+	 *  Null when a file that stays is there: the row can be about that one. */
+	private rowAheadOf(path: string, id: string): string | null {
+		const file = this.app.vault.getFileByPath?.(path);
+		const at = file ? this.rowPathOf(file, id) : path;
+		if (at === path || !this.syncState.has(at)) return null;
+		const free = !this.app.vault.getFileByPath?.(at) || this.passingNoteAt(at, id) !== null;
+		return free && this.noteOfRow(at) === id ? at : null;
+	}
+
 	/** Owners read from the saved rows, until the vault is indexed (`adoptOwners`). */
 	private readonly savedOwners = this.track(["vault", "destroy"], new Map<string, string>());
+
+	/** `adoptOwners` found files that still have to go to their note's path. */
+	private movesToFinish = false;
+
+	/** Old path -> note, after a restart that found a file there and at the note's path. */
+	private readonly homesTaken = this.track(["vault", "destroy"], new Map<string, string>());
 
 	/** Paths where the saved records can name an owner. */
 	private readonly ownerSavedAt = this.track(["vault", "destroy"], new Set<string>());
@@ -8089,7 +8191,7 @@ export class SyncEngine {
 	 *  `followingFiles` at each save, so no row keeps one that is home, renamed or
 	 *  deleted since. */
 	private ownersToSave(): Map<string, string> {
-		const owners = new Map(this.savedOwners);
+		const owners = new Map([...this.savedOwners, ...this.homesTaken]);
 		for (const [id, file] of this.followingFiles) {
 			const path = normalizePath(file.path);
 			const next = this.noteIdMap?.pathForId(id);
@@ -8100,12 +8202,16 @@ export class SyncEngine {
 	}
 
 	/** `path` gets another file: a saved owner there would name the wrong one after a
-	 *  crash. So the records are saved first. Null when they name none there. */
+	 *  crash. So the records are saved first. Null when they name none there. One save
+	 *  does for all files that are home by now, as after a folder's rename. */
 	private saveOwnersBefore(path: string): Promise<void> | null {
 		if (!this.ownerSavedAt.has(path)) return null;
+		const owners = this.ownersToSave();
+		const old = [...this.ownerSavedAt].filter((at) => at === path || !owners.has(at));
 		return this.saveData({}).then(
 			() => {
-				if (!this.ownersToSave().has(path)) this.ownerSavedAt.delete(path);
+				const now = this.ownersToSave();
+				for (const at of old) if (!now.has(at)) this.ownerSavedAt.delete(at);
 			},
 			(e) => rlog().warn("pull", `Records not saved before a move: ${errMsg(e)}`),
 		);
@@ -8134,12 +8240,20 @@ export class SyncEngine {
 			const arrived = !!vault.getFileByPath?.(home) && !this.ownerSavedAt.has(home);
 			const file = beside.get(id) ?? vault.getFileByPath?.(path);
 			if (!file) {
-				if (vault.getFileByPath?.(home)) this.recordsFollow(path, home, "remote");
+				if (vault.getFileByPath?.(home) || !this.heldByAnother(path, id))
+					this.recordsFollow(path, home, "remote");
 			} else if (beside.has(id) || !arrived) {
-				this.recordsFollow(path, normalizePath(file.path), "remote");
+				const at = normalizePath(file.path);
+				this.recordsFollow(path, at, "remote");
+				// The merge base is saved apart from the rows, with the id's path.
+				if (!this.baseStore?.get(at) && !this.syncState.has(home))
+					this.baseStore?.rename(home, at);
 				this.followingFiles.set(id, file);
+				this.movesToFinish = true;
 			}
-			// Else it is home already, and the file at `path` came there since.
+			// Home already, and the file at `path` came there since. Or another file
+			// has the note's path: their texts tell (`sortTakenHomes`).
+			else if (!this.heldByAnother(path, id)) this.homesTaken.set(path, id);
 		}
 	}
 
@@ -19389,6 +19503,9 @@ export class SyncEngine {
 					await this.proveFromManifest(file, np, listed.get(np));
 					continue; // in manifest → content handled by catch-up
 				}
+				// Whose file it is, also while it waits at its note's old path: no id names
+				// that path then. Before the row: this can move it (`letGoOfFile`).
+				const id = this.homesTaken.get(np) ?? this.noteWithFile(file);
 				if (!this.syncState.has(np)) continue; // never synced → pushModifiedFiles handles it
 				// Synced AFTER the manifest fetch began (an upload acked while it was
 				// in flight): absent because it is newer than the snapshot, not
@@ -19404,7 +19521,6 @@ export class SyncEngine {
 				// Listed at another path: renamed elsewhere, not deleted. The replay
 				// moves the file; trashing it here would leave the note to a second
 				// download, and a canvas whose doc is already whole gets none.
-				const id = this.noteIdMap?.get(np);
 				if (id && isNotePath(np) && listedIds.has(id)) continue;
 				// Nothing says the server ever had this note, so its absence is not
 				// a delete, and this may be the only copy: keep it.

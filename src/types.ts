@@ -533,9 +533,10 @@ export interface FileSyncState {
 	 *  (SyncEngine.restoreLocalMoves). Absent on rows from 1.46.1 and older. */
 	movedFrom?: { id: string; paths: string[] };
 	/** Only in the saved rows: the note whose file is at this path on its way to
-	 *  another one. By then the id map gives the path to the next note, and after a
-	 *  restart nothing else says whose file it is (SyncEngine.adoptOwners). Absent
-	 *  on rows of older versions: the path decides. */
+	 *  another one. By then the id map gives the path to the next note, or to none,
+	 *  and after a restart nothing else says whose file it is
+	 *  (SyncEngine.adoptOwners). A row that went ahead of its file is saved here, at
+	 *  the file's path (#978). Absent on rows of older versions: the path decides. */
 	owner?: string;
 	/** `hash: 0` set on purpose, not a head-only placeholder. `true`: the
 	 *  server dropped a frame, so re-send (`clearPushedBaselineForId`).
