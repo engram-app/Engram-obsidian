@@ -959,7 +959,7 @@ export default class EngramSyncPlugin extends Plugin {
 						genesis,
 						genesisOutcome,
 					),
-				beginCreate: (path) => this.syncEngine.beginCreate(path),
+				beginCreate: (path, noteId) => this.syncEngine.beginCreate(path, noteId),
 				endCreate: (path) => this.syncEngine.endCreate(path),
 				onPostAckError: (docId, path, error) =>
 					// The row exists, so the create is not retried — but the ack's

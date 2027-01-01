@@ -181,6 +181,17 @@ for (const converts of [true, false])
 								expect([...d.disk.keys()]).toEqual([from]);
 								expect(cards(server.text(note))).toEqual(["a", "b", "one", "two"]);
 							}
+							// Quitting while a copy is still going out is another case (#986).
+							const copies = () => [...d.disk.keys()].filter((p) => p !== from);
+							await waitFor(
+								() =>
+									copies().every((p) => {
+										const row = d.engine.syncState.get(p);
+										return !!row?.hash && !row.unconfirmed;
+									}),
+								"the copies are on the server",
+							);
+							await rest(d);
 							const next = await restarted(d);
 							expect([...next.disk.keys()].sort()).toEqual([...d.disk.keys()].sort());
 						});
@@ -344,6 +355,28 @@ for (const converts of [true, false]) {
 	});
 }
 
+test("renamed here, then edited offline while another device edits and renames back: the file is the board", async () => {
+	const { server, note, d } = await start("a.canvas", BOARD, true);
+	d.rename("a.canvas", "a.md");
+	await waitFor(() => note.path === "a.md", "the rename on the server");
+	await rest(d);
+	await d.connect(false);
+	d.save("a.md", with_(d.disk.get("a.md") as string, "mine"));
+	await tick(30);
+	addElsewhere(server, note, "theirs");
+	server.renameNote(note, "a.canvas", true);
+	await d.connect(true);
+	for (let n = 0; n < 3; n++) {
+		await rest(d);
+		await d.catchUp();
+	}
+	await rest(d);
+
+	expect(shown(d.disk.get("a.canvas"))).toEqual(shown(server.text(note)));
+	expect([...d.disk.values()].join()).toContain('"mine"'); // in a copy
+	expect(d.disk.has("a.md")).toBe(false);
+});
+
 /** Random orders: edits here and there, renames here and there, offline stretches,
  *  restarts. No card may be gone or be there twice.
  *  More runs: `RUNS=300 FROM=1 bun test tests/type-change-rename.test.ts -t random`. */
@@ -401,10 +434,9 @@ async function randomRun(seed: number, converts: boolean) {
 		for (const id of theirs) if (!everywhere.includes(`"${id}"`)) problems.push(`lost ${id}`);
 	for (const id of [...mine, ...theirs])
 		if (count(note1, id) > once) problems.push(`twice ${id}`);
-	// Renamed back elsewhere just after it left that name here: the device keeps its own
-	// name for a while (`isStalePathClaim`), whatever the type.
-	// Not checked here then (seeds 46, 143, 177): the texts are still all looked for above.
 	const file = d.disk.get(note.path);
+	if (file === undefined || d.map.pathForId(note.id) !== note.path)
+		problems.push(`${note.path} on the server, here ${d.map.pathForId(note.id)}`);
 	// Edits that met as text and are no board now stay out of a board's file.
 	const noBoard = note.path === "a.canvas" && !shown(note1).nodes;
 	if (
