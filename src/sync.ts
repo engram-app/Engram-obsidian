@@ -62,9 +62,10 @@ import {
 	isNameTaken,
 	type NotesCapGate,
 	planLimitOf,
+	type StagedDelete,
 	TERMINAL_REASONS,
 } from "./crdt-op-dispatch";
-import type { CrdtOp } from "./crdt-op-queue";
+import type { CrdtOp, CrdtOpQueue } from "./crdt-op-queue";
 import { devLog } from "./dev-log";
 import { ECHO_COOLDOWN_MS } from "./echo-window";
 import {
@@ -815,6 +816,11 @@ export interface CrdtPorts {
 		| null;
 	delete?: ((docId: string) => Promise<{ doc_id: string }>) | null;
 	enqueue?: ((op: CrdtEnqueueOp) => void) | null;
+	/** Put a delete in the durable queue at once, unsendable until `enqueue`
+	 *  brings the same delete with its base. */
+	stageDelete?: ((op: StagedDelete) => void) | null;
+	/** Take a delete put in with `stageDelete` back out. */
+	dropStagedDelete?: ((docId: string) => void) | null;
 	/** Shared with the durable queue: while closed, the account is at its note
 	 *  cap and no create (direct or queued) is sent. */
 	capGate?: NotesCapGate | null;
@@ -1438,6 +1444,8 @@ export class SyncEngine {
 					}
 				: null;
 		}
+		if ("stageDelete" in ports) this.crdtStageDelete = ports.stageDelete ?? null;
+		if ("dropStagedDelete" in ports) this.crdtDropStagedDelete = ports.dropStagedDelete ?? null;
 		if ("capGate" in ports) {
 			this.notesCapGate = ports.capGate ?? null;
 			if (this.notesCapGate) {
@@ -3178,6 +3186,9 @@ export class SyncEngine {
 	 *  because it arrived FROM the server: handleDelete's remote-echo early-return
 	 *  runs first. */
 	private crdtEnqueue: ((op: CrdtEnqueueOp) => void) | null = null;
+
+	private crdtStageDelete: ((op: StagedDelete) => void) | null = null;
+	private crdtDropStagedDelete: ((docId: string) => void) | null = null;
 
 	/** Wired by main.ts to the durable CrdtOpQueue: true when an op for this
 	 *  docId is still pending (unsent create/edit). Consulted by the evidence
@@ -10302,19 +10313,112 @@ export class SyncEngine {
 	 *  server refuses it (`stale_base`) if the note gained an insert this
 	 *  device never saw. Read BEFORE `teardownCrdtDoc` destroys the doc.
 	 *  Undefined (an unconditional delete, as before) with no doc state: an
-	 *  empty vector claims "saw nothing" and would get every delete refused. */
-	private async deleteBase(noteId: string): Promise<string | undefined> {
+	 *  empty vector claims "saw nothing" and would get every delete refused.
+	 *  Null: the docs were closed under the read (a quit, a new connection). The
+	 *  doc is still on disk, so a staged delete is finished at the next join. */
+	private async deleteBase(noteId: string): Promise<string | null | undefined> {
 		try {
 			const sv = await this.crdt?.encodeStateVector(noteId);
 			// A Yjs state vector opens with its client count; [0] is empty.
 			return sv && sv.byteLength > 1 ? toB64(sv) : undefined;
 		} catch (e) {
+			const deleted = this.crdt?.deletedAtSeq?.(noteId) !== undefined;
+			if (this.crdtStageDelete && isDestroyedError(e) && !deleted) return null;
 			rlog().warn(
 				"crdt",
 				`delete base unreadable, sent unconditional: ${noteId}: ${errMsg(e)}`,
 			);
 			return undefined;
 		}
+	}
+
+	/** Deletes whose base is being read right now, by note id. */
+	private readonly deletesUnderWay = this.track(
+		["vault", "destroy"],
+		new Map<string, Promise<void>>(),
+	);
+
+	/** Queue this device's delete of a note, then end its doc, so a note recreated
+	 *  at the path starts fresh (P1-3). Reading the base can mean opening the doc's
+	 *  store, and by now nothing else knows of the delete (row and id are gone), so
+	 *  it is staged in the queue first. */
+	private queueDelete(noteId: string, path: string, seq?: number): Promise<void> {
+		this.markRecentlyDeleted(noteId, path);
+		this.crdtStageDelete?.({ docId: noteId, path, seq });
+		return this.trackDelete(noteId, this.finishDelete(noteId, path, seq, false));
+	}
+
+	private trackDelete(noteId: string, work: Promise<void>): Promise<void> {
+		const done = work.finally(() => {
+			if (this.deletesUnderWay.get(noteId) === done) this.deletesUnderWay.delete(noteId);
+		});
+		this.deletesUnderWay.set(noteId, done);
+		return done;
+	}
+
+	private async finishDelete(
+		noteId: string,
+		path: string,
+		seq: number | undefined,
+		needsBase: boolean,
+	): Promise<void> {
+		if (await this.sendDeleteWithBase(noteId, path, seq, needsBase)) return;
+		this.crdtDropStagedDelete?.(noteId);
+		rlog().warn("crdt", `delete given up, no base or the file is back: ${noteId}`);
+	}
+
+	/** A file made at the name while the delete waited: the server adopts the live
+	 *  note there, so the new file now has this id, and the delete would take it. */
+	private hasFileAgain(noteId: string): boolean {
+		const at = this.noteIdMap?.pathForId(noteId);
+		return !!at && this.app.vault.getFileByPath(at) !== null;
+	}
+
+	/** False: the delete must not be sent. Its file is back, or no base could be
+	 *  read and `needsBase` forbids a delete without. */
+	private async sendDeleteWithBase(
+		noteId: string,
+		path: string,
+		seq: number | undefined,
+		needsBase: boolean,
+	): Promise<boolean> {
+		const switched = this.vaultFence();
+		const baseSv = await this.deleteBase(noteId);
+		// The queue drops an old vault's staged delete. After an unload the saved one
+		// is finished at the next start, from the doc: that must stay.
+		if (switched() || this.destroyed) return true;
+		if (baseSv === null) return true; // stays staged, for the next join
+		if (this.hasFileAgain(noteId)) {
+			this.forgetRecentlyDeleted(noteId);
+			return false;
+		}
+		if (needsBase && baseSv === undefined) return false;
+		if (needsBase) this.markRecentlyDeleted(noteId, path);
+		this.crdtEnqueue?.({ kind: "delete", docId: noteId, path, baseSv });
+		if (this.isCrdtEligiblePath(path))
+			await this.teardownCrdtDoc(noteId, seq, normalizePath(path));
+		return true;
+	}
+
+	/** At a join, before the queue is flushed: every staged delete gets its base.
+	 *  One left by a quit is taken up from the doc on disk. Is that gone too, the
+	 *  delete is given up: unconditional, it could remove an edit made elsewhere
+	 *  since, and a note that comes back can be deleted again. */
+	async finishStagedDeletes(queue: Pick<CrdtOpQueue, "stagedDeletes">): Promise<void> {
+		const staged = () => queue.stagedDeletes(this.settings.vaultId ?? null);
+		const finish = async ({ docId }: CrdtOp): Promise<void> => {
+			for (let busy = this.deletesUnderWay.get(docId); busy; ) {
+				await busy;
+				busy = this.deletesUnderWay.get(docId);
+			}
+			// Still staged when the docs were closed under that read.
+			const op = staged().find((o) => o.docId === docId);
+			if (!op) return;
+			const { path = "", seq } = (op.payload ?? {}) as CrdtOpPayload;
+			await this.trackDelete(docId, this.finishDelete(docId, path, seq, true));
+		};
+		const all = staged().map(finish);
+		if (all.length > 0) await withTimeout(Promise.all(all), DISK_LIMIT_MS);
 	}
 
 	private async teardownCrdtDoc(
@@ -10867,15 +10971,7 @@ export class SyncEngine {
 			// or terminally no-ops server-side. Without this, a create-then-delete
 			// note resurrects when the queued create fires (review finding 5).
 			if (crdtNoteId && this.crdtHasPendingOp?.(crdtNoteId)) {
-				this.markRecentlyDeleted(crdtNoteId, path);
-				this.crdtEnqueue?.({
-					kind: "delete",
-					docId: crdtNoteId,
-					path: path,
-					baseSv: await this.deleteBase(crdtNoteId),
-				});
-				if (this.isCrdtEligiblePath(path))
-					await this.teardownCrdtDoc(crdtNoteId, deleteSeq, normalizePath(path));
+				await this.queueDelete(crdtNoteId, path, deleteSeq);
 				rlog().info("push", `Delete superseded pending create: ${noteRef(path)}`);
 				return;
 			}
@@ -10909,14 +11005,7 @@ export class SyncEngine {
 				// a network round-trip. With NO note_id the note was never synced
 				// remotely, so there is nothing to delete on the server: do nothing
 				// rather than fall back to REST.
-				if (crdtNoteId) {
-					this.crdtEnqueue?.({
-						kind: "delete",
-						docId: crdtNoteId,
-						path: path,
-						baseSv: await this.deleteBase(crdtNoteId),
-					});
-				}
+				if (crdtNoteId) await this.queueDelete(crdtNoteId, path, deleteSeq);
 			} else {
 				// Defensive fallback: no non-binary syncable type is CRDT-ineligible
 				// today (md + canvas both ride CRDT), so this is unreachable for
@@ -10924,14 +11013,6 @@ export class SyncEngine {
 				// still deletes cleanly.
 				await this.api.deleteNote(path);
 				this.goOnline();
-			}
-			// Tear down the CRDT doc so a note recreated at the same path starts
-			// fresh — no ghost lineage that would resurrect stale content (P1-3).
-			// Gate on CRDT-eligibility (md OR canvas since #306, not !isBinary) so
-			// attachments never hit removeDoc. Also gate on a known id — nothing to
-			// tear down if this note never had a CRDT room.
-			if (this.isCrdtEligiblePath(path) && crdtNoteId) {
-				await this.teardownCrdtDoc(crdtNoteId, deleteSeq, normalizePath(path));
 			}
 		} catch (e) {
 			// 404 means already deleted — treat as success; still tear down CRDT.
@@ -14962,11 +15043,7 @@ export class SyncEngine {
 	 *  would block it too, so it comes off. */
 	private restoreRefusedDelete(op: CrdtOp, change: unknown): void {
 		const path = (op.payload as CrdtOpPayload | undefined)?.path ?? op.docId;
-		const tomb = this.recentlyDeleted.get(op.docId);
-		if (tomb) {
-			this.time.clearTimeout(tomb.timer);
-			this.recentlyDeleted.delete(op.docId);
-		}
+		this.forgetRecentlyDeleted(op.docId);
 		// The registry's seq fence too: the row may sit at it (`reviveRefused`).
 		this.crdt?.reviveRefused?.(op.docId);
 		const now = Date.now();
@@ -15461,14 +15538,19 @@ export class SyncEngine {
 	 *  `clearTombstoneOnRelocation`. Inlines the former `markWithTtl`, whose
 	 *  only caller this was. */
 	private markRecentlyDeleted(noteId: string, path: string): void {
-		const existing = this.recentlyDeleted.get(noteId);
-		if (existing) this.time.clearTimeout(existing.timer);
+		this.forgetRecentlyDeleted(noteId);
 		this.recentlyDeleted.set(noteId, {
 			path: normalizePath(path),
 			timer: this.time.setTimeout(() => {
 				this.recentlyDeleted.delete(noteId);
 			}, RECENT_DELETE_COOLDOWN_MS),
 		});
+	}
+	/** The note is alive after all: its upserts are to be taken again. */
+	private forgetRecentlyDeleted(noteId: string): void {
+		const mark = this.recentlyDeleted.get(noteId);
+		if (mark) this.time.clearTimeout(mark.timer);
+		this.recentlyDeleted.delete(noteId);
 	}
 
 	/** An inbound upsert is the server asserting an id is ALIVE at a path. If
@@ -15500,8 +15582,7 @@ export class SyncEngine {
 			this.crdt?.reviveRelocated?.(noteId, normalizePath(path), seq) === true;
 		const tomb = this.recentlyDeleted.get(noteId);
 		if (!tomb || tomb.path === normalizePath(path)) return revived;
-		this.time.clearTimeout(tomb.timer);
-		this.recentlyDeleted.delete(noteId);
+		this.forgetRecentlyDeleted(noteId);
 		rlog().info(
 			"ws",
 			`Delete tombstone cleared — ${noteId} is alive at ${noteRef(path)}, so the delete of ` +

@@ -418,7 +418,13 @@ export type CrdtOpChannel = {
  *  base64 Yjs state vector of the note as this device last saw it, so the
  *  server can refuse a delete that would lose an edit made elsewhere since.
  *  `onlyNew` (creates only): see `NoteChannel.crdtCreate`. */
-export type CrdtOpPayload = { path?: string; baseSv?: string; onlyNew?: boolean };
+export type CrdtOpPayload = {
+	path?: string;
+	baseSv?: string;
+	onlyNew?: boolean;
+	/** Staged deletes only: the newest seq this device held for the note. */
+	seq?: number;
+};
 
 /** A create/delete handed to the durable queue (`SyncEngine.crdtEnqueue`). */
 export type CrdtEnqueueOp = {
@@ -430,6 +436,9 @@ export type CrdtEnqueueOp = {
 	/** Not before anything queued now (`CrdtOpQueue.enqueue`). */
 	last?: boolean;
 };
+
+/** A delete whose base is still being read (`CrdtOp.staged`). */
+export type StagedDelete = { docId: string; path: string; seq?: number };
 
 /** The bytes a genesis frame was built from, kept alongside the wire frame so
  *  a `seeded: true` reply can apply the EXACT SAME update locally (review

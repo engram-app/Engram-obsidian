@@ -225,3 +225,42 @@ describe("dispose", () => {
 		}
 	});
 });
+
+describe("a staged delete", () => {
+	const staged = { id: "s", kind: "delete", docId: "a", payload: { path: "a.md" } } as const;
+	const op = { ...staged, enqueuedAt: 0, attempts: 0, vaultId: "v1", staged: true } as CrdtOp;
+
+	test("is saved and restored, not sent, and its finished delete replaces it", async () => {
+		const sent: CrdtOp[] = [];
+		const deps = {
+			send: async (o: CrdtOp) => {
+				sent.push(o);
+				return "ok" as const;
+			},
+			now: () => 0,
+		};
+		const before = new CrdtOpQueue(deps);
+		before.enqueue(op);
+		const q = new CrdtOpQueue(deps);
+		q.load(before.all());
+		await q.onJoined();
+		await q.tick();
+		expect(sent).toEqual([]);
+		expect(q.stagedDeletes("v1").map((o) => o.docId)).toEqual(["a"]);
+		expect(q.stagedDeletes("v2")).toEqual([]);
+		q.enqueue({ ...op, staged: undefined, payload: { path: "a.md", baseSv: "AQID" } });
+		await q.tick();
+		expect(sent.map((o) => o.payload)).toEqual([{ path: "a.md", baseSv: "AQID" }]);
+		expect(q.size()).toBe(0);
+	});
+
+	test("giving one up leaves a finished delete alone", () => {
+		const q = new CrdtOpQueue({ send: async () => "ok", now: () => 0 });
+		q.enqueue({ ...op, staged: undefined });
+		q.dropStaged("a");
+		expect(q.size()).toBe(1);
+		q.enqueue(op);
+		q.dropStaged("a");
+		expect(q.size()).toBe(0);
+	});
+});

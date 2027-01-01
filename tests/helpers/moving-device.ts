@@ -15,8 +15,9 @@ import { seedContentInto } from "../../src/crdt/note-seed";
 import type { ProviderRegistry } from "../../src/crdt/provider-registry";
 import { fromB64, toB64 } from "../../src/crdt/wire";
 import { createCrdtWiring } from "../../src/crdt/wiring";
+import { svCovers } from "../../src/crdt/yjs-covers";
 import { makeCrdtOpSend } from "../../src/crdt-op-dispatch";
-import { CrdtOpQueue } from "../../src/crdt-op-queue";
+import { type CrdtOp, CrdtOpQueue } from "../../src/crdt-op-queue";
 import { docKindFor, isCanvasPath } from "../../src/file-kind";
 import { type FolderOp, type FolderOpResult, parentFolder } from "../../src/folder-ops";
 import { fnv1a, reconcileColdStart, SyncEngine } from "../../src/sync";
@@ -596,9 +597,17 @@ export async function movingDevice(
 		refuse();
 		return server.create(id, path, b64, onlyNew);
 	};
-	const remove = async (id: string) => {
+	const remove = async (id: string, baseSv?: string) => {
 		refuse();
 		const note = server.notes.get(id);
+		// The note has something the device had not seen when it deleted it.
+		if (note && !note.deleted && baseSv !== undefined) {
+			const now = Y.decodeStateVector(Y.encodeStateVector(note.doc));
+			if (!svCovers(Y.decodeStateVector(fromB64(baseSv)), now)) {
+				const reply = { reason: "stale_base", change: server.row(note) };
+				throw new Error(`request failed: ${JSON.stringify(reply)}`);
+			}
+		}
 		if (note && !note.deleted) server.remove(note, true, "me");
 		return { doc_id: id };
 	};
@@ -624,6 +633,7 @@ export async function movingDevice(
 	engine.setLiveBoundCheck((p: string) => live.isBound(p));
 	engine.setCrdtLiveCheck(() => net.up);
 	engine.setCrdtHasPendingOp((id) => ops.hasPending(id, "create", null));
+	engine.setCrdtHasPendingDelete((id) => ops.hasPending(id, "delete", null));
 	const folderOp = async (op: FolderOp): Promise<FolderOpResult> => {
 		if (!net.up || !alive) return { kind: "held" };
 		await tick(delay("event"));
@@ -631,17 +641,18 @@ export async function movingDevice(
 	};
 	engine.setCrdtPorts({
 		create,
-		delete: remove,
+		delete: (id: string) => remove(id),
 		...(server.answersFolderOps && { folderOp }),
-		enqueue: (op: any) =>
-			void ops.enqueue(
-				{
-					kind: op.kind,
-					docId: op.docId,
-					payload: { path: op.path, onlyNew: op.onlyNew },
-				} as any,
-				op.last,
-			),
+		enqueue: ({ kind, docId, path, baseSv, onlyNew, last }: any) =>
+			void ops.enqueue({ kind, docId, payload: { path, baseSv, onlyNew } } as CrdtOp, last),
+		stageDelete: ({ docId, path, seq }: any) =>
+			void ops.enqueue({
+				kind: "delete",
+				docId,
+				payload: { path, seq },
+				staged: true,
+			} as CrdtOp),
+		dropStagedDelete: (docId: string) => ops.dropStaged(docId),
 		catchupSince: async (since: number, limit = 100) => {
 			refuse();
 			const changes = [...server.notes.values()]
@@ -716,6 +727,7 @@ export async function movingDevice(
 		engine.reopenRoomsOnRejoin(open);
 		reg.setConnected(true);
 		await engine.folderOps.onReconnect();
+		await engine.finishStagedDeletes(ops);
 		await ops.onJoined();
 		await catchUp();
 	};
