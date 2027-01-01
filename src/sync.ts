@@ -6757,10 +6757,15 @@ export class SyncEngine {
 	 *  session (killed before the file itself was written) or for an earlier text.
 	 *  Looked for, not remembered: a row is saved later than the copy. */
 	private async savedCopy(normalized: string, text: string): Promise<string | null> {
-		const folder = this.app.vault.getFileByPath(normalized)?.parent;
+		const { vault } = this.app;
+		const at = parentOf(normalized);
+		const file = vault.getFileByPath(normalized);
+		// A delete that came twice can have removed the file by now (#980).
+		const left = file ? null : at ? vault.getAbstractFileByPath(at) : vault.getRoot?.();
+		const folder = file ? file.parent : left instanceof TFolder ? left : null;
 		if (!folder) return null;
 		const { prefix } = stampedCopyName(normalized, "conflict", "");
-		const copies = this.conflictCopiesIn(folder, parentOf(normalized));
+		const copies = this.conflictCopiesIn(folder, at);
 		for (const path of copies.get(prefix) ?? [])
 			if (await this.copyHolds(path, text, true).catch(() => false)) return path;
 		return null;
