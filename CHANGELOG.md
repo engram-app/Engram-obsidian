@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.50.1](https://github.com/engram-app/Engram-obsidian/compare/1.50.0...1.50.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* bump js-yaml for GHSA-2xrw-5p2q-h55j ([#969](https://github.com/engram-app/Engram-obsidian/issues/969)) ([ecac890](https://github.com/engram-app/Engram-obsidian/commit/ecac890a845b24df1d3ce9182e01171b1544a5d5))
+* finish a file move after a restart ([#981](https://github.com/engram-app/Engram-obsidian/issues/981)) ([56a1b68](https://github.com/engram-app/Engram-obsidian/commit/56a1b68b98dab9420dc25c0e741c2e08ebe404e7))
+* keep a save made while a note still opens ([#984](https://github.com/engram-app/Engram-obsidian/issues/984)) ([e61589f](https://github.com/engram-app/Engram-obsidian/commit/e61589f005fa4ab75ee35807dfe28c84f0615fc1))
+* keep edits when a note moves or is deleted ([#979](https://github.com/engram-app/Engram-obsidian/issues/979)) ([9f01992](https://github.com/engram-app/Engram-obsidian/commit/9f0199283eec1eef65dc4fcfb1c3ab2197eb0f78))
+* keep name and file after crossing renames ([#972](https://github.com/engram-app/Engram-obsidian/issues/972)) ([156f3dd](https://github.com/engram-app/Engram-obsidian/commit/156f3dd827e869430cbdfc043e6a9c562046385d))
+* reopen a doc when its note changes type ([#976](https://github.com/engram-app/Engram-obsidian/issues/976)) ([e88d9bc](https://github.com/engram-app/Engram-obsidian/commit/e88d9bc5239a90a2601db7a6a2084a0ac179d75f))
+* write the text a renamed note's file missed ([#973](https://github.com/engram-app/Engram-obsidian/issues/973)) ([747f38d](https://github.com/engram-app/Engram-obsidian/commit/747f38d83909cd50f4150d638c1eb79e53ff8678))
+
 ## [1.50.0](https://github.com/engram-app/Engram-obsidian/compare/1.49.4...1.50.0) (2026-12-30)
 
 
