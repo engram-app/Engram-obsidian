@@ -203,6 +203,7 @@ async function scenario(seed: number, withEditor: boolean) {
 		for (const n of notes) if (!n.deleted) d.reg.enroll(n.id, "test");
 		await d.engine.pushModifiedFiles(new Date(0).toISOString()).catch(() => undefined);
 		await tick(60);
+		await d.settled();
 	}
 	const files = [...d.disk];
 	const bad = new Set<string>();
