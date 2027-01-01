@@ -3,6 +3,7 @@
  *  no doc. Recorded as synced, the next text of the server replaced it (#982). */
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { fnv1a } from "../src/content-hash";
+import { projectNoteDoc } from "../src/crdt/frontmatter-codec";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { openEditors } from "./helpers/open-editor";
 import { tick } from "./helpers/room-device";
@@ -77,3 +78,51 @@ for (const moving of [true, false])
 			files: { [moving ? X : A]: want },
 		});
 	});
+
+test("properties and text saved by a live editor are sent, file on its way", async () => {
+	const server = makeServer("savemovelive", { [A]: TEXT });
+	const note = [...server.notes.values()][0] as Parameters<typeof server.edit>[0];
+	const d: any = await movingDevice(server, () => 1);
+	await tick(60);
+	await d.catchUp();
+	d.save(A, `---\ntitle: one\n---\n${TEXT}`);
+	await waitFor(() => projectNoteDoc(note.doc).includes("title: one"), "properties sent", 5000);
+	const editors = openEditors(d);
+	d.editors.moved = editors.moved;
+	let letMove = () => {};
+	const held = new Promise<void>((done) => {
+		letMove = done;
+	});
+	const { rename } = d.app.vault;
+	d.app.vault.rename = async (...a: unknown[]) => {
+		await held;
+		return rename(...a);
+	};
+	server.renameNote(note, X, true);
+	await waitFor(() => d.map.pathForId(note.id) === X, "the id is at the new path", 5000);
+	const pane = editors.open(A);
+	await waitFor(() => pane.isLive(), "the editor is live", 5000);
+	pane.type(pane.text().indexOf("first line here") + 15, " MINE");
+	pane.type(pane.text().indexOf("title: one") + 10, "MORE");
+	pane.save();
+	await tick(20);
+	const typed = d.disk.get(A) as string;
+	// One row, where the id is: none at the old path.
+	expect(d.engine.syncState.get(X)?.hash).toBe(fnv1a(typed));
+	expect(d.engine.syncState.has(A)).toBe(false);
+	server.edit(note, 4, " THEIRS");
+	await tick(60);
+	letMove();
+	await tick(200);
+	pane.close();
+	await tick(100);
+	const files = Object.fromEntries(d.disk);
+	editors.end();
+	await d.end();
+	const want = typed.replace("last line here", "last line here THEIRS");
+	expect(want).toContain("title: oneMORE");
+	expect({ server: projectNoteDoc(note.doc), files }).toEqual({
+		server: want,
+		files: { [X]: want },
+	});
+});
