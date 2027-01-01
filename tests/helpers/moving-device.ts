@@ -591,7 +591,7 @@ export async function movingDevice(
 				net.up && alive ? ({ crdtCreate: create, crdtDeleteAcked: remove } as any) : null,
 			buildGenesisFrame: (path, id) => engine.buildGenesisFrame(path, id),
 			onCreated: (...args) => engine.applyCrdtCreateAck(...args),
-			beginCreate: (path) => engine.beginCreate(path),
+			beginCreate: (path, id) => engine.beginCreate(path, id),
 			endCreate: (path) => engine.endCreate(path),
 			waitsForFolderOp: (path) => engine.createWaitsForFolderOp(path),
 			onTerminal: () => {},

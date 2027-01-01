@@ -5,7 +5,8 @@
  * Until the server's text comes the file is the edit's only place, so each step
  * that writes over, moves or removes the file, its row or its id can lose it.
  * Every edit is a word of its own: at the end it has to be in the note or in
- * another file, and the server's words have to be in the note.
+ * another file, the server's words have to be in the note, and the file has the note's
+ * name and text (#865).
  *
  * More runs: `ALL=1 RUNS=600 bun test tests/waiting-edit-moves-random.test.ts`,
  * with `FROM=1` for the first seed, `ONLY=7,7,7` to repeat one, and `EACH=1` to
@@ -202,10 +203,10 @@ async function scenario(seed: number, withEditor: boolean) {
 		for (const n of notes) if (!n.deleted) d.reg.enroll(n.id, "test");
 		await d.engine.pushModifiedFiles(new Date(0).toISOString()).catch(() => undefined);
 		await tick(60);
+		await d.settled();
 	}
 	const files = [...d.disk];
 	const bad = new Set<string>();
-	const noted: string[] = [];
 	for (const { word: w, mine: own, note } of words) {
 		const text = server.text(note);
 		const kept = files.some(([, t]) => t.includes(w));
@@ -223,9 +224,12 @@ async function scenario(seed: number, withEditor: boolean) {
 			.map((l) => l.split(/ ?<\w+>/).join(""));
 		for (const l of LINES)
 			if (l && plain.filter((p) => p === l).length !== 1) bad.add(`LINE ${l}`);
-		const at = fileOf.get(n) as string;
-		if (d.disk.get(n.path) !== server.text(n)) noted.push(`file differs ${n.path} (${at})`);
-		if (d.map.pathForId(n.id) !== n.path) noted.push(`id at ${d.map.pathForId(n.id)}`);
+		// The note's own name and text, or a later edit can go into a second note (#865).
+		const at = `(file at ${fileOf.get(n)})`;
+		if (!d.disk.has(n.path)) bad.add(`NOFILE ${n.path} ${at}`);
+		else if (d.disk.get(n.path) !== server.text(n)) bad.add(`TEXT ${n.path} ${at}`);
+		if (d.map.pathForId(n.id) !== n.path)
+			bad.add(`NAME ${n.path}, id at ${d.map.pathForId(n.id)}`);
 	}
 	const extra = files.filter(([p]) => notes.every((n) => n.deleted || n.path !== p)).length;
 	editors?.end();
@@ -234,7 +238,6 @@ async function scenario(seed: number, withEditor: boolean) {
 		seed,
 		bad: [...bad],
 		log,
-		noted,
 		extra,
 		words: words.length,
 		texts: [...notes.map(server.text), ...files.map(([p, t]) => `${p}: ${t}`)],
@@ -256,9 +259,7 @@ test("an edit in a file that waits for the server is never lost to a rename", as
 			}
 			out.push(o);
 			if (process.env.EACH)
-				process.stderr.write(
-					`#ONE ${s} ${o.bad.join(",") || "ok"} | ${o.noted.join(",")} | extra=${o.extra}\n`,
-				);
+				process.stderr.write(`#ONE ${s} ${o.bad.join(",") || "ok"} | extra=${o.extra}\n`);
 		}
 	};
 	// Editors share one global coordinator, so those runs go one at a time.
@@ -274,7 +275,7 @@ test("an edit in a file that waits for the server is never lost to a rename", as
 				kinds[k] = (kinds[k] ?? 0) + 1;
 		const sum = (f: (o: (typeof out)[number]) => number) => out.reduce((n, o) => n + f(o), 0);
 		process.stderr.write(
-			`#RND ${JSON.stringify({ runs: out.length, failed: failed.length, ...kinds, extra: sum((o) => o.extra), unsettled: sum((o) => +(o.noted.length > 0)) })}\n`,
+			`#RND ${JSON.stringify({ runs: out.length, failed: failed.length, ...kinds, extra: sum((o) => o.extra) })}\n`,
 		);
 	}
 	expect(

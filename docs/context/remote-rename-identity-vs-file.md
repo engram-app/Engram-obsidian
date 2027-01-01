@@ -148,9 +148,41 @@ Two more ways to the same end, both from taking a rename for something else
   asks again after each wait whether the note came back, and leaves a file that is
   another note's on its way (`isOthersFile`).
 
-Still open, about 1 in 1,500 random runs: a feed row read before a folder move that
-the manifest told of puts the id back under the old folder name, and the file then
-has no id.
+## Renames that follow each other quickly (#865)
+
+_Last verified: 2026-12-31_
+
+A wrong name has to be gone after the next check against the server's list. Six ways it
+was not:
+
+- **The fence of our own rename outlived its reason.** `pendingLocalMoves` holds back
+  older paths for 2 minutes after a rename made here. Another device's rename in that
+  time passed for an older one, and the list was read the same way. A list asked for
+  when the rename had nothing left to send (`isRenameUnsent`) is newer than the rename:
+  it ends the fence.
+  So does a feed row with a higher seq than the echo of our rename. Held back, its text
+  was merged into the file under the old name: a board's, as if it was plain text.
+- **A move ended at a path the note had left.** `moveFollowingIdentity` had a rename on
+  its way to the disk, and the note was renamed back. Whoever did that found the file
+  still at the old path, in place, and dropped it from `followingFiles`. The move now
+  asks where the note is when it ends.
+- **The answer to our rename put the note back** at the name it was sent with, while the
+  file was on its way to a newer one (`createAckPath`).
+- **A folder's fence was set after its rename on the disk** (`recordFolderMove`). A feed
+  row handled in between took a note out of the folder again, or left its file without
+  an id. Now it is set first.
+- **A live event was not asked about folder moves**, nor was the echo of a rename made
+  here (`wentWithFolder`). It took the file out of the moved folder; with the folder's
+  own move at the same time the note ended without a file.
+- **A nested folder went along with one we moved**, and the index had that name for
+  another folder by then. It was sent as the user's folder move, and undid the other
+  device's. `handleFolderRename` never sends for a move of ours.
+
+The random tests (`waiting-edit-moves-random`, `type-change-rename`) fail on a wrong name,
+a missing file or a text that differs. A run with `ALL=1` can still end with an old text
+after a crash during a write (seed 737), or lose an edit saved between the last read of a
+file and its removal after a delete elsewhere (`trashKeeping`, seed 549). Neither needs a
+rename.
 
 ## A text that stays different for good (#971)
 
