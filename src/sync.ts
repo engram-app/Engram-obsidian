@@ -5768,12 +5768,6 @@ export class SyncEngine {
 		return this.crdt?.hasCurrentDeliveryReceipt?.(noteId) === true;
 	}
 
-	/** `ProviderRegistry.awaitsServerState` for a path. */
-	private awaitsServer(path: string): boolean {
-		const noteId = this.noteIdMap?.get(normalizePath(path)) ?? null;
-		return noteId !== null && this.crdt?.awaitsServerState?.(noteId) === true;
-	}
-
 	/** Refresh a LIVE-BOUND note's baseline from the autosave that just landed.
 	 *  Fire-and-forget from handleModify's editor-owns-the-file gate (which is
 	 *  synchronous): the read is the same `cachedRead` the push path would have
@@ -5784,7 +5778,7 @@ export class SyncEngine {
 		try {
 			/** An editor is still opening: this save is looked at again after that. */
 			const opening = () => {
-				const noteId = this.noteIdMap?.get(normalizePath(file.path));
+				const noteId = this.noteWithFile(file);
 				if (!noteId) return false;
 				const asks = this.fileEditAsks.get(noteId);
 				const editors = this.openingEditors.get(noteId);
@@ -5798,8 +5792,8 @@ export class SyncEngine {
 			// It may have started during the read. Recorded now, the save clears the
 			// merge base that the editor's open is about to merge the file from.
 			if (opening()) return;
-			const normalized = normalizePath(file.path);
-			this.recordCrdtBaseline(normalized, disk, { mergeBase: "if-doc-holds" });
+			const at = this.rowPathOf(file, this.noteWithFile(file));
+			this.recordCrdtBaseline(at, disk, { mergeBase: "if-doc-holds" });
 		} catch (e) {
 			devLog().log(
 				"crdt",
@@ -10371,7 +10365,9 @@ export class SyncEngine {
 			// then, and recording it would hide it from cold-start reconcile.
 			// Nor a note the server never had: another device's note at the path
 			// would replace it as if it had been synced (#804).
-			const id = this.noteIdMap?.get(normalizePath(file.path)) ?? null;
+			// By its file: while that is on its way, its path names no note, and a save of
+			// an editor that still opens was recorded as synced.
+			const id = this.noteWithFile(file);
 			if (id !== null && this.isLoadUndecided(id)) {
 				void this.settleUndecided(id).catch((e) =>
 					rlog().warn("crdt", `undecided note not settled on save: ${errMsg(e)}`),
@@ -10381,7 +10377,8 @@ export class SyncEngine {
 			// Before the save becomes the baseline.
 			const from = id === null ? null : (this.crdt?.knownProperties?.(id) ?? null);
 			const unsent = id !== null && (this.isUnackedMint(id) || this.ownGenesis.has(id));
-			if (file instanceof TFile && !unsent && !this.awaitsServer(file.path)) {
+			const awaits = id !== null && this.crdt?.awaitsServerState?.(id) === true;
+			if (file instanceof TFile && !unsent && !awaits) {
 				void this.recordLiveBoundBaseline(file);
 			}
 			// ...and the FRONTMATTER still has to be ingested. The skip above is
@@ -10398,11 +10395,10 @@ export class SyncEngine {
 			// here, because this runs on every autosave while the user is still
 			// mid-keystroke.
 			if (file instanceof TFile && this.crdt) {
-				const fmId = this.noteIdMap?.get(file.path) ?? null;
-				if (fmId) {
+				if (id) {
 					void this.app.vault
 						.cachedRead(file)
-						.then((disk) => this.crdt?.ingestFrontmatter(fmId, disk, from))
+						.then((disk) => this.crdt?.ingestFrontmatter(id, disk, from))
 						.catch((e) =>
 							rlog().warn(
 								"crdt",
