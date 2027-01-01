@@ -351,3 +351,35 @@ test("closed again while the two files are compared: the note keeps its text", a
 	await d.end();
 	expect(server.text(notes[0])).toBe(A);
 });
+
+for (const two of [false, true])
+	for (const why of ["the first check of all names fails", "a file cannot be read or moved yet"])
+		test(`${two ? "files at both paths" : "one file"}, ${why}: a full sync trashes no text`, async () => {
+			const { server, first } = await one();
+			if (two) first.disk.set("dir/x.md", OTHER);
+			const d: any = await first.restart(false);
+			await d.startupCheck();
+			const { engine, app } = d;
+			const check = engine.reconcileNoteIdMapFromManifest.bind(engine);
+			const once = (real: any) => {
+				let n = 0;
+				return async (...args: any[]) => {
+					if (n++ === 0) throw new Error("EBUSY");
+					return real(...args);
+				};
+			};
+			if (why.startsWith("the first")) engine.reconcileNoteIdMapFromManifest = once(check);
+			else if (two) app.vault.read = once(app.vault.read);
+			else app.vault.rename = once(app.vault.rename);
+			const trashed: string[] = [];
+			const { trashFile } = app.fileManager;
+			app.fileManager.trashFile = (f: any) => {
+				trashed.push(f.path);
+				return trashFile(f);
+			};
+			await fullSyncs(d);
+			const live = [...server.notes.values()].filter((n: any) => !n.deleted);
+			expect(live.map((n: any) => server.text(n)).join("")).toContain("Book the train.");
+			expect([...d.disk.values()].join("")).toContain("Book the train.");
+			if (!two) expect(trashed).toEqual([]);
+		});

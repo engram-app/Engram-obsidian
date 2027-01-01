@@ -4998,6 +4998,12 @@ export class SyncEngine {
 			// No await from here to the mark: a save between them recorded the other
 			// file's text as the note's, and a restart then sent it.
 			this.homesTaken.delete(from);
+			// The file there was taken for the note's before this check: the old one is
+			// then the only file with the note's text, and is sent.
+			if (!thereIsKnown && this.syncState.has(to)) {
+				this.dropPath(from);
+				continue;
+			}
 			this.recordsFollow(from, to, "remote");
 			if (!oldIsKnown) {
 				// The file at the old path is a new one of the user, or nothing tells
@@ -19497,6 +19503,9 @@ export class SyncEngine {
 					await this.proveFromManifest(file, np, listed.get(np));
 					continue; // in manifest → content handled by catch-up
 				}
+				// Whose file it is, also while it waits at its note's old path: no id names
+				// that path then. Before the row: this can move it (`letGoOfFile`).
+				const id = this.homesTaken.get(np) ?? this.noteWithFile(file);
 				if (!this.syncState.has(np)) continue; // never synced → pushModifiedFiles handles it
 				// Synced AFTER the manifest fetch began (an upload acked while it was
 				// in flight): absent because it is newer than the snapshot, not
@@ -19512,7 +19521,6 @@ export class SyncEngine {
 				// Listed at another path: renamed elsewhere, not deleted. The replay
 				// moves the file; trashing it here would leave the note to a second
 				// download, and a canvas whose doc is already whole gets none.
-				const id = this.noteIdMap?.get(np);
 				if (id && isNotePath(np) && listedIds.has(id)) continue;
 				// Nothing says the server ever had this note, so its absence is not
 				// a delete, and this may be the only copy: keep it.

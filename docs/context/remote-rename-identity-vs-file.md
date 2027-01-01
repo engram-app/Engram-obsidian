@@ -213,6 +213,9 @@ tell:
 - When another file takes the new path while the note's own one still waits, the row
   leaves the old path with it (`letGoOfFile`). A row left there made the next full sync
   trash that file as deleted on the server.
+- The first check of all names can fail or stop early. Until one succeeds the row waits
+  at the old path, so the delete pass of a full sync asks whose file it is (`homesTaken`,
+  `noteWithFile`), not only which id has that path.
 - `saveOwnersBefore` saves once for all files that are home by now. One save per file
   made a folder rename into a name another folder just left write the records once per
   note.
