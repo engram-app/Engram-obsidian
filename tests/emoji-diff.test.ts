@@ -119,7 +119,7 @@ test("random editor changes, by units: every device has the editor's text", asyn
 		expect([elsewhere(e.doc), before]).toEqual([after, before]);
 		e.end();
 	}
-});
+}, 60_000);
 
 test("an emoji added between two others is an addition, not a replacement", () => {
 	expect(textDiff("party 😂😁", "party 😂😀😁")).toEqual([

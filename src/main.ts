@@ -41,7 +41,7 @@ import { NoteIdMap } from "./crdt/note-id-map";
 import type { ProviderRegistry } from "./crdt/provider-registry";
 import { ensureDocSchema } from "./crdt/schema";
 import { type CrdtWiring, createCrdtWiring } from "./crdt/wiring";
-import { makeCrdtOpSend, NotesCapGate, planLimitOf } from "./crdt-op-dispatch";
+import { type CrdtOpPayload, makeCrdtOpSend, NotesCapGate, planLimitOf } from "./crdt-op-dispatch";
 import { type CrdtOp, CrdtOpQueue, makeDropReporter } from "./crdt-op-queue";
 import { createDebugApi, installDebugApi, uninstallDebugApi } from "./debug-api";
 import { destroyDevLog, devLog, initDevLog } from "./dev-log";
@@ -1040,20 +1040,27 @@ export default class EngramSyncPlugin extends Plugin {
 				this.crdtOpQueue?.hasPending(docId, "delete", this.settings.vaultId ?? null) ??
 				false,
 		);
+		const newOp = (kind: CrdtOp["kind"], docId: string, payload: CrdtOpPayload): CrdtOp => ({
+			id: crypto.randomUUID(),
+			kind,
+			docId,
+			payload,
+			enqueuedAt: Date.now(),
+			attempts: 0,
+			// A docId only means anything inside its vault; stamp the op so a
+			// switch cannot deliver it blind on another vault's topic.
+			vaultId: this.settings.vaultId ?? null,
+		});
 		this.syncEngine.setCrdtPorts({
 			capGate: notesCapGate,
-			enqueue: (op) =>
+			enqueue: ({ kind, docId, path, baseSv, onlyNew }) =>
+				this.crdtOpQueue?.enqueue(newOp(kind, docId, { path, baseSv, onlyNew })),
+			stageDelete: ({ docId, path, seq }) =>
 				this.crdtOpQueue?.enqueue({
-					id: crypto.randomUUID(),
-					kind: op.kind,
-					docId: op.docId,
-					payload: { path: op.path, baseSv: op.baseSv, onlyNew: op.onlyNew },
-					enqueuedAt: Date.now(),
-					attempts: 0,
-					// A docId only means anything inside its vault; stamp the op so a
-					// switch cannot deliver it blind on another vault's topic.
-					vaultId: this.settings.vaultId ?? null,
+					...newOp("delete", docId, { path, seq }),
+					staged: true,
 				}),
+			dropStagedDelete: (docId) => this.crdtOpQueue?.dropStaged(docId),
 		});
 
 		// Restore last sync timestamp, offline queue, and sync state
@@ -3718,6 +3725,12 @@ export default class EngramSyncPlugin extends Plugin {
 								}
 							};
 							await step("folder ops", () => this.syncEngine.folderOps.onReconnect());
+							// A delete made just before the drop, or before a quit, first
+							// gets its base, so this flush sends it.
+							await step("staged deletes", async () => {
+								if (this.crdtOpQueue)
+									await this.syncEngine.finishStagedDeletes(this.crdtOpQueue);
+							});
 							await step("note ops", () => this.crdtOpQueue?.onJoined());
 							await step("catch-up", () => this.onCrdtTopicJoined());
 						})();
