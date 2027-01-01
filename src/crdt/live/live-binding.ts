@@ -46,6 +46,7 @@ import {
 	applyCmChangesToYText,
 	type CmChangeSpec,
 	textDiffToChangeSpec,
+	wholeCharEdit,
 	type YDeltaEntry,
 	yDeltaToChangeSpec,
 } from "./cm-yjs-bridge";
@@ -442,13 +443,20 @@ export class LiveBindingValue implements PluginValue, Pane {
 					case "spans":
 						spansFrontmatter = true; // straddles the boundary — repair via drift, not a guess
 						return;
-					case "body":
+					case "body": {
+						const edit = wholeCharEdit(
+							tr.startState.doc,
+							fromA,
+							toA,
+							inserted.sliceString(0, inserted.length, "\n"),
+						);
 						changes.push({
-							fromA: fromA - prefix,
-							toA: toA - prefix,
-							insert: inserted.sliceString(0, inserted.length, "\n"),
+							fromA: edit.from - prefix,
+							toA: edit.to - prefix,
+							insert: edit.insert,
 						});
 						return;
+					}
 					default: {
 						// Compile-time exhaustiveness: a new variant must not silently
 						// drop edits (the bug class this file exists to kill).

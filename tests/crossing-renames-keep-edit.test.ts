@@ -184,7 +184,12 @@ test("the folder is renamed right after an edit's copy is made: the note is stil
 	};
 	server.edit(note, 2, " <THEIRS>");
 	await waitFor(() => copies > 0, "a copy");
-	await tick(200); // no catch-up: the feed's row is no help once it has been read
+	// No catch-up: the feed's row is no help once it has been read.
+	await waitFor(
+		() => d.disk.get("moved/a.md") === server.text(note),
+		"the note is written",
+		5000,
+	);
 	const [text, files] = [server.text(note), new Map(d.disk)];
 	await d.end();
 	expect(files.get("moved/a.md")).toBe(text);

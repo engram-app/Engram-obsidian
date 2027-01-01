@@ -1,8 +1,6 @@
-import { diff_match_patch } from "diff-match-patch";
 import type * as Y from "yjs";
 import { lfView } from "./line-endings";
-
-const dmp = new diff_match_patch();
+import { textDiff } from "./text-diff";
 
 /**
  * Seed disk content into a fresh doc exactly once.
@@ -21,9 +19,7 @@ export function seedOnce(text: Y.Text, disk: string, hasLca: boolean): boolean {
 
 /**
  * Apply `incoming` onto `text` as minimal inserts/deletes — never full replace.
- * diff-match-patch operates on JS string indices (UTF-16), which matches Y.Text's
- * native UTF-16 offset model, so multibyte codepoints (emoji, CJK surrogate
- * pairs) are handled correctly without any offset translation.
+ * `textDiff` counts in UTF-16 units, as Y.Text does, and never cuts an emoji in two.
  *
  * The whole op loop runs in ONE transaction: each bare insert/delete is its
  * own implicit transaction, so one logical edit would otherwise ship as
@@ -37,8 +33,7 @@ export function diffIntoYText(text: Y.Text, incoming: string): void {
 	const { view: current, rawAt } = lfView(text.toJSON());
 	if (current === incoming) return;
 
-	const diffs = dmp.diff_main(current, incoming);
-	dmp.diff_cleanupSemantic(diffs);
+	const diffs = textDiff(current, incoming);
 
 	const apply = (): void => {
 		let cursor = 0; // in the view

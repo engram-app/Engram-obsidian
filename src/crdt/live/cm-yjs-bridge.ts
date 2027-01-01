@@ -2,10 +2,8 @@
 //
 // Derived from No-Instructions/Relay (MIT) and y-codemirror.next by Kevin
 // Jahns (MIT); see THIRD-PARTY-NOTICES.md.
-import { diff_match_patch } from "diff-match-patch";
 import type * as Y from "yjs";
-
-const dmp = new diff_match_patch();
+import { textDiff } from "../text-diff";
 
 export interface YDeltaEntry {
 	insert?: string;
@@ -41,7 +39,8 @@ export function yDeltaToChangeSpec(delta: YDeltaEntry[]): CmChangeSpec[] {
 
 /** Apply CM6 iterChanges-shaped edits onto a Y.Text. `adj` tracks the running
  *  offset shift as earlier edits change the document length. Caller MUST wrap
- *  this in ytext.doc.transact(fn, origin) so the origin guard works. */
+ *  this in ytext.doc.transact(fn, origin) so the origin guard works.
+ *  No edit may start or end inside an emoji (`wholeCharEdit`). */
 export function applyCmChangesToYText(
 	ytext: Y.Text,
 	changes: Array<{ fromA: number; toA: number; insert: string }>,
@@ -58,8 +57,30 @@ export function applyCmChangesToYText(
 	}
 }
 
+/** An editor change (another plugin's own diff) may start or end inside an emoji, and
+ *  Y.Text turns a character that is cut into U+FFFD: widen it to the whole one.
+ *  `doc`: the text before the change. */
+export function wholeCharEdit(
+	doc: { sliceString(from: number, to?: number): string },
+	from: number,
+	to: number,
+	insert: string,
+): { from: number; to: number; insert: string } {
+	const cut = (at: number) =>
+		at > 0 && /^[\ud800-\udbff][\udc00-\udfff]$/.test(doc.sliceString(at - 1, at + 1));
+	const [before, after] = [cut(from), cut(to)];
+	return {
+		from: before ? from - 1 : from,
+		to: after ? to + 1 : to,
+		insert:
+			(before ? doc.sliceString(from - 1, from) : "") +
+			insert +
+			(after ? doc.sliceString(to, to + 1) : ""),
+	};
+}
+
 /** Compute minimal CM6 ChangeSpec entries to transform `before` into `after`.
- *  Uses diff-match-patch (UTF-16 offsets, matches Y.Text's native model).
+ *  Uses `textDiff` (UTF-16 offsets, matches Y.Text's native model).
  *  Returns [] when before === after. Walk: EQUAL advances cursor; INSERT emits
  *  {cursor,cursor,text} without advancing cursor into `before`; DELETE emits
  *  {cursor,cursor+len,""} and advances cursor by len.
@@ -76,8 +97,7 @@ export function textDiffToChangeSpec(
 	limitMs?: number,
 ): CmChangeSpec[] {
 	if (before === after) return [];
-	const diffs = dmp.diff_main(before, after, undefined, limitMs && Date.now() + limitMs);
-	dmp.diff_cleanupSemantic(diffs);
+	const diffs = textDiff(before, after, limitMs);
 	const changes: CmChangeSpec[] = [];
 	let cursor = 0;
 	for (const [op, data] of diffs) {

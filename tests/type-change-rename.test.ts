@@ -533,7 +533,7 @@ test("an edit made during the state read goes out without another event (old ser
 		return state;
 	};
 	server.renameNote(note, "a.canvas", true);
-	await tick(60);
+	await waitFor(() => d.disk.has("a.canvas"), "the file is renamed");
 	d.save("a.canvas", with_(BOARD, "mine"));
 	await tick(1000);
 	await rest(d);
