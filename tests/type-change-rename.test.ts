@@ -645,9 +645,11 @@ for (const when of [
 	"before the newer one is asked for",
 	"while the newer one is on its way",
 	"while the newer one is on its way, and that is lost",
+	"while the newer one is on its way, and the app closes before it",
 ])
 	test(`an older state of the renamed note comes in ${when}: the edit made since reaches the file`, async () => {
-		const { server, note, d } = await start("a.canvas", BOARD, true);
+		const { server, note, d: before } = await start("a.canvas", BOARD, true);
+		let d = before;
 		await d.connect(false);
 		// The doc is in use, so the rename opens it in the new type.
 		d.reg.freeStored = () => {};
@@ -684,7 +686,7 @@ for (const when of [
 			const state = first ? null : await step(...args);
 			await feedIsRead();
 			await d.engine.applyPushedNoteUpdate(note.id, older, "h");
-			if (when.endsWith("lost")) return null;
+			if (when.endsWith("lost") || when.endsWith("before it")) return null;
 			return state ?? step(...args);
 		};
 
@@ -696,6 +698,7 @@ for (const when of [
 			await d.connect(false);
 			await d.connect(true);
 		}
+		if (when.endsWith("before it")) d = await restarted(d);
 		await d.catchUp();
 		await waitFor(
 			() => cards(d.disk.get("a.md") ?? "{}").join() === "a,b,theirs",
@@ -704,6 +707,8 @@ for (const when of [
 		);
 		expect(held).toBeGreaterThan(0);
 		expect([...d.disk.keys()]).toEqual(["a.md"]);
+		await rest(d);
+		expect(d.engine.syncState.get("a.md").stateOwed).toBeUndefined(); // asked for once
 	});
 
 // 8. The first write of the loaded board has just ended when the user saves, and the next
