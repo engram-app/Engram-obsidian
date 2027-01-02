@@ -18930,12 +18930,12 @@ export class SyncEngine {
 		);
 	}
 
-	/** Is note `id` parked at `path` in a trade of names? News of the other note names
-	 *  this path: unfenced, it renames both files back, or puts its text in this one. */
+	/** Does note `id` wait at `path` for its new name, in a trade of names? News of the
+	 *  other note names this path: unfenced, it renames both files back, or puts its text
+	 *  in this one. By the row, not the issue: the user can dismiss that. The row first:
+	 *  `tradedWith` goes through every fence. */
 	private stuckInTrade(id: string, path: string): boolean {
-		return (
-			this.issues.get(path)?.category === "name_taken" && this.tradedWith(id, path) !== null
-		);
+		return this.syncState.get(path)?.relocating === true && this.tradedWith(id, path) !== null;
 	}
 
 	/** The rename's push was refused or failed and nothing is queued to retry

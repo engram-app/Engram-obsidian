@@ -250,3 +250,24 @@ for (const how of ["live", "while offline"])
 		expect(onServer()).toEqual({ "a.md": one, "b.md": two });
 		expect(issues().sort()).toEqual(STUCK);
 	});
+
+for (const [edited, dismissed] of [
+	[0, ["b.md"]],
+	[1, ["a.md"]],
+	[0, ["a.md", "b.md"]],
+] as const)
+	test(`stuck, dismissed (${dismissed}), then offline for minutes while note ${edited} is edited elsewhere: no text is lost`, async () => {
+		const { server, d, onServer, goesOn } = await traded(() => refusal("id_conflict"));
+		await goesOn();
+		for (const path of dismissed) d.engine.issues.clear(path); // Sync Center "Dismiss"
+		await d.connect(false);
+		for (const move of d.engine.pendingLocalMoves.values()) move.at -= 200_000;
+		server.edit([...server.notes.values()][edited] as any, 2, " <THEIRS>");
+		await d.connect(true);
+		await goesOn();
+		const [one, two] = [ONE, TWO].map((text, n) =>
+			n === edited ? text.replace(/\n$/, " <THEIRS>\n") : text,
+		);
+		expect(onServer()).toEqual({ "a.md": one, "b.md": two });
+		expect(Object.fromEntries(d.disk)).toEqual({ "b.md": one, "a.md": two });
+	});
