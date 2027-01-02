@@ -182,8 +182,25 @@ export function makeServer(tag: string, texts: Record<string, string>) {
 		listen: (l: Listener | null) => {
 			listener = l;
 		},
-		create: (id: string, path: string, b64?: string) => {
+		/** `crdt_create` (`Notes.genesis_crdt_note`): makes a note, or moves a known one.
+		 *  A name another note has gives that note, and refuses a known one. `onlyNew`
+		 *  neither moves nor revives. */
+		create: (id: string, path: string, b64?: string, onlyNew?: boolean) => {
 			const known = notes.get(id);
+			const refuse = (reason: string) => {
+				throw new Error(`request failed: ${JSON.stringify({ reason })}`);
+			};
+			if (known && onlyNew) {
+				if (known.deleted) refuse("recently_deleted");
+				return { docId: id, seeded: false, genesisOutcome: "occupied" as const };
+			}
+			const holder = [...notes.values()].find(
+				(n) => !n.deleted && n.path === path && n.id !== id,
+			);
+			if (holder) {
+				if (known && !known.deleted) refuse("id_conflict");
+				return { docId: holder.id, seeded: false, genesisOutcome: "occupied" as const };
+			}
 			const update = b64 === undefined ? undefined : updateOf(b64);
 			if (known) {
 				const from = known.path;
@@ -574,11 +591,11 @@ export async function movingDevice(
 		} while (seen !== last || handling.size > 0);
 	};
 	const reg = wiring.manager as ProviderRegistry;
-	const create = async (id: string, path: string, b64?: string) => {
+	const create = async (id: string, path: string, b64?: string, onlyNew?: boolean) => {
 		refuse();
 		await tick(delay("event"));
 		refuse();
-		return server.create(id, path, b64);
+		return server.create(id, path, b64, onlyNew);
 	};
 	const remove = async (id: string, baseSv?: string) => {
 		refuse();
@@ -602,7 +619,8 @@ export async function movingDevice(
 			onCreated: (...args) => engine.applyCrdtCreateAck(...args),
 			beginCreate: (path, id) => engine.beginCreate(path, id),
 			endCreate: (path) => engine.endCreate(path),
-			waitsForFolderOp: (path) => engine.createWaitsForFolderOp(path),
+			pathNow: (path, id) => engine.createPathNow(path, id),
+			waitsForMove: (path) => engine.createWaitsForMove(path),
 			onTerminal: (op, reason, reply) => engine.onCrdtOpTerminal(op, reason, reply),
 		}),
 		now: () => Date.now(),
@@ -625,8 +643,8 @@ export async function movingDevice(
 		create,
 		delete: (id: string) => remove(id),
 		...(server.answersFolderOps && { folderOp }),
-		enqueue: ({ kind, docId, path, baseSv }: any) =>
-			void ops.enqueue({ kind, docId, payload: { path, baseSv } } as CrdtOp),
+		enqueue: ({ kind, docId, path, baseSv, onlyNew, last }: any) =>
+			void ops.enqueue({ kind, docId, payload: { path, baseSv, onlyNew } } as CrdtOp, last),
 		stageDelete: ({ docId, path, seq }: any) =>
 			void ops.enqueue({
 				kind: "delete",
@@ -719,6 +737,7 @@ export async function movingDevice(
 		engine.retryHeldLocalEdits();
 		void engine.flushQueue().catch(quiet);
 		await engine.runSelfHealSweep("join").catch(quiet);
+		await ops.tick(); // every 5 s in main.ts
 	};
 	return {
 		app,

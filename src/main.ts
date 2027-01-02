@@ -942,7 +942,7 @@ export default class EngramSyncPlugin extends Plugin {
 				currentVaultId: () => this.settings.vaultId ?? null,
 				capGate: notesCapGate,
 				capBlocksCreate: (path) => this.syncEngine.capBlocksCreate(path),
-				waitsForFolderOp: (path) => this.syncEngine.createWaitsForFolderOp(path),
+				waitsForMove: (path) => this.syncEngine.createWaitsForMove(path),
 				channel: () => this.noteStream,
 				// #1409 (review H4): re-read disk and build the genesis body at SEND
 				// time so a replayed create (rate-limit backoff, pre-join hold, a
@@ -961,6 +961,7 @@ export default class EngramSyncPlugin extends Plugin {
 					),
 				beginCreate: (path, noteId) => this.syncEngine.beginCreate(path, noteId),
 				endCreate: (path) => this.syncEngine.endCreate(path),
+				pathNow: (path, noteId) => this.syncEngine.createPathNow(path, noteId),
 				onPostAckError: (docId, path, error) =>
 					// The row exists, so the create is not retried — but the ack's
 					// bookkeeping (id map, oracle, confirm, held-edit flush) did NOT
@@ -1053,8 +1054,8 @@ export default class EngramSyncPlugin extends Plugin {
 		});
 		this.syncEngine.setCrdtPorts({
 			capGate: notesCapGate,
-			enqueue: ({ kind, docId, path, baseSv, onlyNew }) =>
-				this.crdtOpQueue?.enqueue(newOp(kind, docId, { path, baseSv, onlyNew })),
+			enqueue: ({ kind, docId, path, baseSv, onlyNew, last }) =>
+				this.crdtOpQueue?.enqueue(newOp(kind, docId, { path, baseSv, onlyNew }), last),
 			stageDelete: ({ docId, path, seq }) =>
 				this.crdtOpQueue?.enqueue({
 					...newOp("delete", docId, { path, seq }),

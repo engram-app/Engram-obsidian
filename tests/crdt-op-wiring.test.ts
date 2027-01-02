@@ -239,6 +239,19 @@ describe("makeCrdtOpSend dispatch + taxonomy", () => {
 		expect(onTerminal.mock.calls[0]?.[1]).toBe("id_conflict");
 	});
 
+	test("a create refused under the name the note has by now is reported with that name", async () => {
+		const refused: unknown[] = [];
+		const send = makeCrdtOpSend({
+			channel: () =>
+				fakeChannel({ crdtCreate: async () => Promise.reject(serverError("id_conflict")) }),
+			onCreated: () => {},
+			pathNow: () => "new.md",
+			onTerminal: ({ docId, payload }) => void refused.push({ docId, payload }),
+		});
+		await send({ ...op("create", "d1"), payload: { path: "old.md", onlyNew: true } });
+		expect(refused).toEqual([{ docId: "d1", payload: { path: "new.md", onlyNew: true } }]);
+	});
+
 	// #745: a delete carries the state this device last saw; a server that
 	// finds a later edit refuses it with the live row, and the op is dropped
 	// (no retry storm) with the row handed on so the note can be restored.

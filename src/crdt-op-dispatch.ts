@@ -433,6 +433,8 @@ export type CrdtEnqueueOp = {
 	path: string;
 	baseSv?: string;
 	onlyNew?: boolean;
+	/** Not before anything queued now (`CrdtOpQueue.enqueue`). */
+	last?: boolean;
 };
 
 /** A delete whose base is still being read (`CrdtOp.staged`). */
@@ -505,6 +507,10 @@ export type CrdtSendHooks = {
 	 *  `creatingPaths`). `endCreate` runs on every exit. */
 	beginCreate?: (path: string, noteId: string) => void;
 	endCreate?: (path: string) => Promise<void>;
+	/** Where the note of a create queued for `path` is by now. Sent under a name it has
+	 *  left, the create can reach the server after the one for its new name, and undo that
+	 *  rename. Production wires `SyncEngine.createPathNow`. */
+	pathNow?: (path: string, noteId: string) => string;
 	/** A terminally-failed op about to be dropped. surface it (error log).
 	 *  `reply` is the server's whole error body (a `stale_base` delete's
 	 *  carries the live note row as `change`). */
@@ -520,12 +526,13 @@ export type CrdtSendHooks = {
 	 *  is blocked: a queued RENAME of a synced note relocates its row and must
 	 *  still go out. Production wires `SyncEngine.capBlocksCreate`. */
 	capBlocksCreate?: (path: string) => boolean;
-	/** True while a create for `path` must wait for this device's own pending
-	 *  folder op: the server still has the folder at the op's `from`, and a
-	 *  create for a known id at the new path is a per-note rename ahead of the
-	 *  op (e2e test_107). Held like the cap: kept, uncharged, re-checked.
-	 *  Production wires `SyncEngine.createWaitsForFolderOp`. */
-	waitsForFolderOp?: (path: string) => boolean;
+	/** True while a create for `path` must wait for another rename of this device:
+	 *  its own pending folder op (the server still has the folder at the op's
+	 *  `from`, and a create for a known id at the new path is a per-note rename
+	 *  ahead of the op, e2e test_107), or that of the note that had the name.
+	 *  Held like the cap: kept, uncharged, re-checked.
+	 *  Production wires `SyncEngine.createWaitsForMove`. */
+	waitsForMove?: (path: string) => boolean;
 };
 
 /** Build the queue's `send`. */
@@ -533,7 +540,7 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 	// Surface each op's limit block ONCE: the queue retries it on backoff up to
 	// MAX_ATTEMPTS, and a toast per retry would spam the user.
 	const limitSurfaced = new Set<string>();
-	return async (op) => {
+	const send = async (op: CrdtOp): Promise<SendResult> => {
 		// Only a create the SERVER refused trips the backoff: a local throw
 		// (building the genesis frame) says nothing about the server.
 		let reachedServer = false;
@@ -544,7 +551,10 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 		// OLD vault, so nothing may act on it in the new one.
 		const vaultSwitched = () => (hooks.currentVaultId?.() ?? null) !== sentFor;
 		const payload = op.payload as CrdtOpPayload | undefined;
-		const path = payload?.path ?? "";
+		const queuedFor = payload?.path ?? "";
+		const pathNow = () =>
+			op.kind === "create" ? (hooks.pathNow?.(queuedFor, op.docId) ?? queuedFor) : queuedFor;
+		const path = pathNow();
 		// The account is at its note cap: the server would refuse this create too.
 		if (op.kind === "create" && hooks.capBlocksCreate?.(path)) {
 			// Held by a server-named rate limit alone: retry this create when it
@@ -553,18 +563,22 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 			const retryAfterMs = hooks.capGate?.namedWaitMs();
 			return retryAfterMs === undefined ? "held" : { kind: "held", retryAfterMs };
 		}
-		if (op.kind === "create" && hooks.waitsForFolderOp?.(path)) return "held";
+		if (op.kind === "create" && hooks.waitsForMove?.(path)) return "held";
 		try {
 			if (op.kind === "create") {
 				hooks.beginCreate?.(path, op.docId);
 				try {
 					const genesis = await hooks.buildGenesisFrame?.(path, op.docId);
+					// Renamed while its text was read: again, under the new name.
+					if (!vaultSwitched() && pathNow() !== path) return await send(op);
 					reachedServer = true;
+					// Under another name than it was queued for, it is also what moves the
+					// note, if an earlier one made it and its answer was lost.
 					const {
 						docId: serverId,
 						seeded,
 						genesisOutcome,
-					} = payload?.onlyNew
+					} = payload?.onlyNew && path === queuedFor
 						? await ch.crdtCreate(op.docId, path, genesis?.b64, true)
 						: genesis
 							? await ch.crdtCreate(op.docId, path, genesis.b64)
@@ -633,7 +647,9 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 				// Acting on it would restore a `stale_base` row, or park a name,
 				// in the wrong vault.
 				if (vaultSwitched()) return "ok";
-				hooks.onTerminal(op, reason, crdtOpFailureBody(err) ?? undefined); // must not vanish; must not retry forever
+				// The refusal is about the name that was sent.
+				const sent = path === queuedFor ? op : { ...op, payload: { ...payload, path } };
+				hooks.onTerminal(sent, reason, crdtOpFailureBody(err) ?? undefined); // must not vanish; must not retry forever
 				return "ok"; // remove from the queue
 			}
 			// Retryable and not the op's fault (create_failed, rate_limited, a
@@ -651,4 +667,5 @@ export function makeCrdtOpSend(hooks: CrdtSendHooks): (op: CrdtOp) => Promise<Se
 			return /timeout/i.test(msg) ? "timeout" : "error";
 		}
 	};
+	return send;
 }

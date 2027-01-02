@@ -1256,7 +1256,7 @@ export class ProviderRegistry {
 		const { held } = e;
 		if (!held) return null;
 		if (held.hash === fnv1a(text)) return text;
-		return held.whole && held.snap === toB64(snapshotOf(e.doc)) ? text : null;
+		return this.isAsHeld(e) ? text : null;
 	}
 
 	/** The last local change of each note changed within `LATE_EDIT_MS`, and the texts
@@ -2237,6 +2237,11 @@ export class ProviderRegistry {
 		}
 	}
 
+	/** Has the doc changed in nothing since the file had all of its text? */
+	private isAsHeld({ held, heldLost, doc }: Entry): boolean {
+		return !heldLost && held?.whole === true && held.snap === toB64(snapshotOf(doc));
+	}
+
 	/** Take the saved `held` and check it against the doc as loaded. */
 	private readHeld(e: Entry, held: unknown): void {
 		const { hash, snap, whole } = (held ?? {}) as Record<string, unknown>;
@@ -2317,8 +2322,15 @@ export class ProviderRegistry {
 		if (this.removed.has(noteId)) return null;
 		const e = await this.entry(noteId);
 		if (!e.lifetime.active) return null;
-		// A canvas has no text merge: diffing it in would remove remote cards.
-		if (e.kind === "canvas") return "clash";
+		if (e.kind === "canvas") {
+			// A board has no text merge: diffing it in would remove remote cards. None
+			// are new when the doc is still as it was when the file had its text.
+			const asFile =
+				!this.retypeOpen(e) && docHasAnyHistory(e.doc, e.kind) && this.isAsHeld(e);
+			if (!asFile || !seedCanvasInto(e.doc, disk)) return "clash";
+			this.markTakenIn(noteId, disk);
+			return "merged";
+		}
 		if (!docHasAnyHistory(e.doc, e.kind)) return null;
 		// An editor's old text (`takeEditorEcho`, past its window) is no edit of
 		// the base: keep both.
