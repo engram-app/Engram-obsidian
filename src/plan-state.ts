@@ -1,5 +1,7 @@
+const TIERS = ["free", "personal", "starter", "pro"] as const;
+
 export interface PlanState {
-	tier: "free" | "starter" | "pro";
+	tier: (typeof TIERS)[number];
 	attachmentsTextOnly: boolean;
 	maxFileBytes: number;
 	attachmentBytesCap: number | null;
@@ -16,7 +18,7 @@ export function parsePlanState(raw: unknown, now: number): PlanState | null {
 	return {
 		// Validate, don't cast: an unknown backend tier ("team", a typo) must
 		// degrade to the most restrictive plan, not launder through the union.
-		tier: r.tier === "starter" || r.tier === "pro" ? r.tier : "free",
+		tier: TIERS.find((tier) => tier === r.tier) ?? "free",
 		// MIGRATE step. The backend renamed this to the grant-shaped
 		// `attachments_all_types` (true == allowed) because the old
 		// restriction-shaped spelling inverted the meaning of "no limits" and

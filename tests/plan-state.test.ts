@@ -81,6 +81,7 @@ describe("tier validation (repo-review 2026-08)", () => {
 	});
 
 	test("known tiers pass through", () => {
+		expect(parsePlanState({ tier: "personal" }, 1)?.tier).toBe("personal");
 		expect(parsePlanState({ tier: "starter" }, 1)?.tier).toBe("starter");
 		expect(parsePlanState({ tier: "pro" }, 1)?.tier).toBe("pro");
 		expect(parsePlanState({ tier: "free" }, 1)?.tier).toBe("free");
