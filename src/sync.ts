@@ -15001,8 +15001,10 @@ export class SyncEngine {
 			next = to ? this.ourNoteLeaving(to, next) : null;
 		}
 		const trade = next === noteId;
-		// One of them, always the same one.
-		if (trade && !this.gaveWay.has(noteId) && [...seen].every((id) => noteId < id)) {
+		// One of them: two that give way can each undo the other's move. The first one
+		// refused, not a fixed one: the other may be about to send its text, and news of
+		// the note would come before that.
+		if (trade && ![noteId, ...seen].some((id) => this.gaveWay.has(id))) {
 			void this.giveWay(noteId, path);
 			return true;
 		}
