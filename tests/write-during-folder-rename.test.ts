@@ -4,6 +4,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { CONTENT_KEY } from "../src/crdt/frontmatter-codec";
 import { seedContentInto } from "../src/crdt/note-seed";
+import { noteRef } from "../src/note-ref";
 import { rlog } from "../src/remote-log";
 import { fnv1a } from "../src/sync";
 import { makeServer, movingDevice } from "./helpers/moving-device";
@@ -172,7 +173,9 @@ test("a write that always fails is tried a few times, and a later edit again", a
 		await waitFor(() => d.engine.failedWrites.size > 0, "tried again");
 		await waitFor(() => d.engine.failedWrites.size === 0, "given up", 20_000);
 		expect(disk.failed).toBe(1 + MAX_TRIES);
-		const lines = logged.filter((m) => m.includes("flushFromCrdt: write failed"));
+		// The log is global: another test file's engine can still be trying its own note.
+		const ours = `flushFromCrdt: write failed for ${noteRef("dir/a.md")}:`;
+		const lines = logged.filter((m) => m.startsWith(ours));
 		expect(lines).toHaveLength(1 + MAX_TRIES);
 		expect(files()).toEqual({ "dir/a.md": TEXT });
 		expect(d.engine.syncState.get("dir/a.md").hash).toBe(fnv1a(TEXT));
