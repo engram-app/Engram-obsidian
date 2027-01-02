@@ -29,6 +29,7 @@ import { type CrdtOp, CrdtOpQueue } from "../src/crdt-op-queue";
 import { fnv1a, reconcileColdStart, SyncEngine } from "../src/sync";
 import { DEFAULT_SETTINGS } from "../src/types";
 import { roomReplies } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
 import { mulberry32 } from "./sim/prng";
 
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -130,7 +131,7 @@ interface Kept {
 /** Wait until the server has the text and the name. They come in two messages. */
 async function reaches(server: Server, id: string, text: string, path: string) {
 	const there = () => server.text(id) === text && server.rows.get(id)?.path === path;
-	for (let ms = 0; ms < 3_000 && !there(); ms += 20) await tick(20);
+	await waitFor(there, `server has ${id} at ${path}`, 3_000);
 }
 
 function start(server: Server, kept: Kept, prefix: string, wait: () => number, up: boolean) {
