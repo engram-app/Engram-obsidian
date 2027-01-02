@@ -422,6 +422,8 @@ interface Entry {
 	/** In-flight disk-flush from the last remote merge; applyRemoteUpdate awaits
 	 *  it so a write failure can leave crdtHead unadvanced (#235). */
 	pendingFlush: Promise<void> | null;
+	/** The last write of the doc to the file failed or was refused: the file is behind. */
+	flushOwed?: boolean;
 	/** `flushUntilCopied` runs. */
 	awaitsCopy?: boolean;
 	/** A flush is waiting behind the running one (`queueFlush`). */
@@ -1379,18 +1381,25 @@ export class ProviderRegistry {
 				if (this.opts.isOpen?.(noteId) !== true) entry.overwritten.clear();
 				else if (old !== undefined) entry.overwritten.wrote(old, fmBlock ?? "");
 			}
+			const shownFm = entry.lastFlushedFm;
 			entry.lastFlushedFm = fmBlock;
 			// Still open when the first load's own flush failed or hung: disk may
 			// hold the input it was resolving, so this one resolves it too.
 			const firstLoad = entry.firstLoadOpen;
 			const edits = entry.remoteEdits;
-			let ok: boolean | undefined;
+			let landed = false;
 			try {
-				ok = await this.opts.onFlushToDisk(noteId, projected, fmChanged, firstLoad);
+				landed =
+					(await this.opts.onFlushToDisk(noteId, projected, fmChanged, firstLoad)) !==
+					false;
 			} finally {
 				entry.replacedFm = undefined;
+				entry.flushOwed = !landed;
+				// The file has the old block still. Else the next write of an open note is
+				// left to its editor, whose save puts that one back.
+				if (!landed && entry.lastFlushedFm === fmBlock) entry.lastFlushedFm = shownFm;
 			}
-			if (ok === false) throw new Error(`flushFromCrdt write failure for ${noteId}`);
+			if (!landed) throw new Error(`flushFromCrdt write failure for ${noteId}`);
 			entry.firstLoadOpen = false;
 			if (entry.fileBase !== undefined && !this.retypeOpen(entry)) {
 				entry.fileBase = undefined;
@@ -1450,6 +1459,15 @@ export class ProviderRegistry {
 			.finally(() => {
 				if (entry.pendingFlush === flush) entry.pendingFlush = null;
 			});
+	}
+
+	/** Write the doc to the file once more: its last write failed. Rejects when this
+	 *  one does too. */
+	async flushAgain(noteId: string): Promise<void> {
+		if (this.removed.has(noteId)) return;
+		const entry = await this.entry(noteId);
+		this.queueFlush(noteId, entry);
+		await entry.pendingFlush;
 	}
 
 	/** The copy of a mixed-up edit failed, so nothing was written. The next change may
@@ -3139,11 +3157,11 @@ export class ProviderRegistry {
 		return e?.lifetime.active === true && this.mergeBaseFor(noteId, e) === text;
 	}
 
-	/** Has a remote update been applied (and so flushed) since this doc was
-	 *  loaded? Undefined when it isn't resident. */
+	/** Has a remote update been applied and written since this doc was loaded? False
+	 *  also when that write failed. Undefined when it isn't resident. */
 	flushedSinceLoad(noteId: string): boolean | undefined {
 		const e = this.entries.get(noteId);
-		return e?.lifetime.active ? e.remoteSeq > 0 : undefined;
+		return e?.lifetime.active ? e.remoteSeq > 0 && !e.flushOwed : undefined;
 	}
 
 	/** The doc is NEVER closed on a transport reconnect (that was the

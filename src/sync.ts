@@ -581,6 +581,8 @@ const RELOCATION_MEMORY_MS = 30_000;
  *  copy instead (`stuckMoves`): no silent forever-refusal of its push. */
 const STUCK_MAX_TRIES = 5;
 const STUCK_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** More tries of a note's write that failed: the first after 3 s, the last after 93 s. */
+const FAILED_WRITE_TRIES = 5;
 
 /** A file's text that is synced or in a copy, right before the file is removed. A
  *  save since goes to a copy at `copyAt`; nothing more happens once `switched`. */
@@ -4364,13 +4366,61 @@ export class SyncEngine {
 		const rounds = () => (tried.tookIn ? 2 : 1) * HELD_TEXT_ROUNDS;
 		for (; tried.round < rounds(); tried.round++) {
 			tried.tookIn = false;
-			const written = await this.tryCrdtWrite(path, content, loadedId, retry, tried);
+			let written: string | null | undefined;
+			try {
+				written = await this.tryCrdtWrite(path, content, loadedId, retry, tried);
+			} catch (e) {
+				this.writeAgain(tried.id); // a read before the write failed
+				throw e;
+			}
 			if (written !== undefined) return written;
 			if (expect !== undefined) break;
 		}
 		// The file stays as it is; its own modify event brings the edit in.
 		rlog().info("crdt", `write skipped: ${noteRef(path)} changed on disk`);
 		return null;
+	}
+
+	/** Notes whose doc is ahead of the file because a write failed, and the stops of
+	 *  their retries. */
+	private readonly failedWrites = this.track(
+		["vault", "destroy"],
+		new Map<string, () => void>(),
+		(stop) => stop(),
+	);
+
+	/** A disk call of a write failed: its folder was being renamed, or the disk is full.
+	 *  The doc has the text, so no later message brings it again (#1005). Write the
+	 *  doc's text of then to the note's path of then, a few times. */
+	private writeAgain(noteId: string | undefined): void {
+		if (!noteId || this.destroyed || this.failedWrites.has(noteId)) return;
+		let tries = -1;
+		const stop = retryUntilKept(async () => {
+			if (++tries === 0) return false; // not right away: a rename takes a while
+			const done = await this.writeDocAgain(noteId).then(
+				() => true,
+				() => false,
+			);
+			if (!done && tries < FAILED_WRITE_TRIES) return false;
+			// Not the retries of another vault for the same note.
+			if (this.failedWrites.get(noteId) === stop) this.failedWrites.delete(noteId);
+			return true;
+		});
+		this.failedWrites.set(noteId, stop);
+	}
+
+	/** Returns also when there is nothing to write (any more); throws when the write
+	 *  failed. */
+	private async writeDocAgain(noteId: string): Promise<void> {
+		const path = this.noteIdMap?.pathForId(noteId);
+		const switched = this.vaultFence();
+		// A closed gate: the catch-up after it opens has the note.
+		if (!path || this.syncBlocked || this.isLocallyDeleted(noteId)) return;
+		if ((await this.currentDocText(normalizePath(path))) === null) return;
+		if (switched() || this.destroyed) return;
+		await this.crdt?.flushAgain?.(noteId);
+		const now = this.noteIdMap?.pathForId(noteId);
+		if (now) this.hibernateIfIdle(now, noteId); // an editor can have opened it there
 	}
 
 	/** Asks: was the note deleted since this call? */
@@ -4762,6 +4812,7 @@ export class SyncEngine {
 				"crdt",
 				`flushFromCrdt: write failed for ${noteRef(path)}: ${errMsg(e, path)}`,
 			);
+			this.writeAgain(tried.id);
 			return null;
 		} finally {
 			// Drop only our own counts: overlapping flushes keep theirs.
@@ -17029,9 +17080,9 @@ export class SyncEngine {
 			this.hibernateIfIdle(path, noteId);
 			return "applied";
 		} catch (e) {
-			// Isolated: log, leave crdtHead unadvanced — the next coldReceive poll
-			// (or a subsequent push) will retry convergence. Not freed: a failed
-			// apply is left for retry, not hibernated.
+			// Isolated: log, leave crdtHead unadvanced. A write that failed is tried
+			// again (`writeAgain`). Not freed: a failed apply is left for retry, not
+			// hibernated.
 			devLog().log("crdt", `applyPushedNoteUpdate: ${path} failed — ${errMsg(e)}`);
 			rlog().warn(
 				"crdt",
