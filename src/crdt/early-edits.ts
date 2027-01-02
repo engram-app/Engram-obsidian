@@ -41,6 +41,8 @@ interface EarlyEdit {
 	/** Made in an open editor: its body went into the doc as it was typed, beside
 	 *  the other device's, so only the properties are judged. */
 	propertiesOnly: boolean;
+	/** All of it was made in an open editor, whether the body is judged or not. */
+	typed: boolean;
 	/** It needs a copy that is not written yet, with these values of the other
 	 *  device: a later update can hide them. */
 	lost?: Map<string, ShownProperty>;
@@ -205,22 +207,42 @@ export class EarlyEdits {
 	resume(noteId: string, before: Uint8Array, doc: Y.Doc, propertiesOnly = false): void {
 		if (this.edits.has(noteId)) return;
 		const ours = madeSince(before, doc);
-		this.edits.set(noteId, { before, ours, theirs: [], propertiesOnly });
+		this.edits.set(noteId, { before, ours, theirs: [], propertiesOnly, typed: propertiesOnly });
 	}
 
 	/** Call right before a file edit goes into `doc`, or an open editor's properties
 	 *  (`propertiesOnly`). */
 	start(noteId: string, doc: Y.Doc, propertiesOnly = false): void {
 		const last = this.edits.get(noteId);
+		if (last && !propertiesOnly) last.typed = false;
 		// This one is checked together with the last.
 		if (last && (propertiesOnly || !last.propertiesOnly)) return;
-		const edit = last ?? { before: Y.encodeStateAsUpdate(doc), ours: [], theirs: [] };
+		const edit = last ?? {
+			before: Y.encodeStateAsUpdate(doc),
+			ours: [],
+			theirs: [],
+			typed: propertiesOnly,
+		};
 		this.edits.set(noteId, { ...edit, propertiesOnly });
 		this.save(noteId, edit.before, propertiesOnly);
 	}
 
 	has(noteId: string): boolean {
 		return this.edits.has(noteId);
+	}
+
+	/** Is all that was taken in early from an open editor? */
+	onlyTyped(noteId: string): boolean {
+		return this.edits.get(noteId)?.typed === true;
+	}
+
+	/** Judge the body of a typed edit too: its note is closed, and the server's
+	 *  change is let in because this checks the result. */
+	judgeBody(noteId: string): void {
+		const edit = this.edits.get(noteId);
+		if (!edit?.propertiesOnly) return;
+		edit.propertiesOnly = false;
+		this.save(noteId, edit.before, false);
 	}
 
 	/** A local update the doc just took. */

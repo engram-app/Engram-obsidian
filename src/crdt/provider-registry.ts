@@ -1144,9 +1144,13 @@ export class ProviderRegistry {
 			ackedTimer: null,
 			ackedKey: this.ackedKey(),
 		};
+		const notTyped = new Set<unknown>([provider, persistence, REMOTE, DISK]);
 		// Before a LOCAL change moves the doc past a lazily held mark, pin the
 		// mark to the state it described.
 		doc.on("beforeTransaction", (tr: Y.Transaction) => {
+			// Typing: the note may be closed, and its doc freed, before the server's
+			// news is here (#1002).
+			if (tr.origin && !notTyped.has(tr.origin)) this.startEarlyEdit(noteId, entry, true);
 			if (entry.localDirty && (tr.origin === provider || tr.origin === REMOTE)) {
 				entry.localDirty = false;
 				entry.localHead = kind === "note" ? fnv1a(this.project(entry)) : null;
@@ -1966,17 +1970,21 @@ export class ProviderRegistry {
 	 *  sides, and must not hold them all.
 	 *  Null as well when the doc took in `disk`, the file's text, in an earlier
 	 *  session: the server's change would meet it there with nothing to check the
-	 *  result, if `EarlyEdits` could not save its state. */
+	 *  result, if `EarlyEdits` could not save its state. Not when it was typed in an
+	 *  editor since that state was saved: the body is then judged as well (#1002). */
 	async mergeBaseOf(noteId: string, disk?: string): Promise<string | null | undefined> {
 		const loaded = !this.entries.has(noteId);
 		const e = await this.entry(noteId);
 		const earlier =
 			disk !== undefined &&
+			!this.earlyEdits.onlyTyped(noteId) &&
 			!this.hasTakenIn(noteId, disk) &&
 			sameNoteMeaning(this.project(e), disk);
 		const base =
 			earlier || this.baseIsStale(noteId, e, disk) ? null : this.mergeBaseFor(noteId, e);
 		const answer = docHasAnyHistory(e.doc, e.kind) ? base : undefined;
+		// The row is let through on the strength of that check.
+		if (disk !== undefined && typeof answer === "string") this.earlyEdits.judgeBody(noteId);
 		if (loaded && !e.shared) void this.destroy(noteId, false);
 		return answer;
 	}
