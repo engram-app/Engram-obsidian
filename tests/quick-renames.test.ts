@@ -379,6 +379,32 @@ test("a queued new note gets a name just freed here: it waits until the server h
 	await endsAs(all, { "c.md": NEW, "d.md": OLD });
 });
 
+for (const gap of [0, 3])
+	for (const answer of ["on its way", "held until after the renames"])
+		test(`a new note is sent, then gets a name just freed here after ${gap} ms, answer ${answer}: the server hears of it`, async () => {
+			const all = await setup({ "c.md": OLD });
+			const { server, d } = all;
+			const told: string[] = [];
+			const { create } = server;
+			server.create = (...args) => {
+				told.push(args[1]);
+				return create(...args);
+			};
+			const text = answer === "on its way" ? null : held(d.engine, "crdtCreate");
+			d.engine.handleModify(await d.app.vault.create("n.md", NEW));
+			await waitFor(() => told.length === 1 && text?.asked !== 0, "n is sent");
+			d.rename("c.md", "d.md");
+			await tick(gap);
+			d.rename("n.md", "c.md");
+			await tick(gap);
+			text?.go();
+			// Without a catch-up: the next one put the file back at n.
+			await waitFor(() => told.length === 3, "the new name is sent", 3000).catch(() => {});
+			expect(told).toEqual(["n.md", "d.md", "c.md"]);
+			await endsAs(all, { "c.md": NEW, "d.md": OLD });
+			expect(told.length).toBe(3);
+		});
+
 test("a new note gets a name just freed here, and that rename gets no answer: each keeps its text", async () => {
 	const all = await setup({ "c.md": OLD });
 	const { server, d, note } = all;

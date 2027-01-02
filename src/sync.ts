@@ -2761,7 +2761,7 @@ export class SyncEngine {
 			// Also when the queue sent it: no push is there to clear it.
 			this.clearNameTaken(normalized);
 			if (left?.id === effectiveId) this.namesFreed(left.paths);
-		}
+		} else this.markRenamedDuringCreate(effectiveId, told, normalized);
 		this.gaveWay.delete(effectiveId);
 		this.confirmNoteId(effectiveId);
 		this.queueCreatedCtime(normalized);
@@ -2778,6 +2778,19 @@ export class SyncEngine {
 			(this.heldForServer.has(effectiveId) && this.crdt?.awaitsRetype?.(effectiveId))
 		)
 			void this.loadServerState(effectiveId);
+	}
+
+	/** The create was answered for `told`, and the user renamed the note to `path`
+	 *  since. It had no row then to mark (`renamePath`), and the one it has now has the
+	 *  file's text: its push would pass for an echo, and the rename was never sent
+	 *  (#997). Not a move the folder's own op sends. */
+	private markRenamedDuringCreate(id: string, told: string, path: string): void {
+		const move = this.pendingLocalMoves.get(id);
+		if (move?.path !== path || move.echoed || !move.from.has(told)) return;
+		if (this.toldNames.get(id) !== told || this.folderOps.movedFrom(told, path)) return;
+		const row = this.syncState.get(path);
+		if (!row || row.relocating) return;
+		this.patchSyncedRow(path, { relocating: true, movedFrom: { id, paths: [...move.from] } });
 	}
 
 	/** A6 (issue #201): a fresh note's pre-push STEP1 is dropped server-side
