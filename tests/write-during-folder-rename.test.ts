@@ -1,8 +1,9 @@
 /** Another device's edit arrives while this one renames the note's folder. The folder
  *  has its new name on the disk, and Obsidian still has the old paths: the write fails
  *  with ENOENT. Nothing asked for it again, so the file kept the old text (#1005). */
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { CONTENT_KEY } from "../src/crdt/frontmatter-codec";
+import { NoteProvider } from "../src/crdt/note-provider";
 import { seedContentInto } from "../src/crdt/note-seed";
 import { noteRef } from "../src/note-ref";
 import { rlog } from "../src/remote-log";
@@ -186,6 +187,54 @@ test("a write that always fails is tried a few times, and a later edit again", a
 	} finally {
 		rlog().error = error;
 	}
+});
+
+test("an edit that fails late in the tries gets all of its own", async () => {
+	shortWaits();
+	const { server, d, note, disk, upToDate } = await setup();
+	disk.broken = true;
+	server.edit(note, 2, " THEIRS");
+	await waitFor(() => disk.failed >= MAX_TRIES, "one try is left", 20_000);
+	server.edit(note, 4, " MORE");
+	await waitFor(() => disk.failed >= MAX_TRIES + 1 + 2, "more than the one left", 20_000);
+	expect(d.engine.failedWrites.size).toBe(1);
+	disk.broken = false;
+	await upToDate("dir/a.md");
+	expect(server.text(note)).toContain("MORE");
+});
+
+test("the doc is closed after the last try, and the next catch-up writes it", async () => {
+	shortWaits();
+	const { server, d, note, disk, upToDate } = await setup();
+	// This server never answers the handshake, and a doc without one is never closed.
+	const synced = spyOn(NoteProvider.prototype, "isFullySynced").mockReturnValue(true);
+	try {
+		disk.broken = true;
+		server.edit(note, 2, " THEIRS");
+		await waitFor(() => d.engine.failedWrites.size > 0, "tried again");
+		await waitFor(() => d.engine.failedWrites.size === 0, "given up", 20_000);
+		await waitFor(() => !d.engine.crdt.hasDoc(note.id), "closed", 5_000);
+		disk.broken = false;
+		await d.catchUp();
+		await upToDate("dir/a.md");
+	} finally {
+		synced.mockRestore();
+	}
+});
+
+test("a try that fails after the disk limit is not a new edit", async () => {
+	shortWaits();
+	const { server, d, note } = await setup();
+	d.engine.crdt.opts.flushLimitMs = 300;
+	let writes = 0;
+	d.app.vault.process = async () => {
+		if (++writes % 4 === 1) await tick(350); // fails after the limit
+		throw new Error("ETIMEDOUT");
+	};
+	server.edit(note, 2, " THEIRS");
+	await waitFor(() => d.engine.failedWrites.size > 0, "tried again");
+	await waitFor(() => d.engine.failedWrites.size === 0, "given up", 10_000);
+	expect(writes).toBeLessThanOrEqual(2 * (1 + MAX_TRIES));
 });
 
 const STOPS: Record<string, (d: any) => void> = {
