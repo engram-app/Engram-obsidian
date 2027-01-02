@@ -5,6 +5,7 @@ import * as Y from "yjs";
 import { fnv1a } from "../src/content-hash";
 import { makeServer, movingDevice } from "./helpers/moving-device";
 import { tick } from "./helpers/room-device";
+import { waitFor } from "./helpers/wait-for";
 
 setDefaultTimeout(30_000); // a slow CI runner
 
@@ -110,6 +111,7 @@ test("two notes trade names while an edit of one is taken in: neither gets the o
 	const [b, c] = [...server.notes.values()] as any[];
 	const { applyLocalEdit } = d.reg;
 	let row: number | undefined;
+	let pushed = false;
 	d.reg.applyLocalEdit = async function (...args: unknown[]) {
 		const taken = await applyLocalEdit.apply(this, args);
 		if (row !== undefined) return taken;
@@ -120,12 +122,17 @@ test("two notes trade names while an edit of one is taken in: neither gets the o
 		await d.engine.reconcileNoteIdMapFromManifest(); // the ids trade, the files have not yet
 		setTimeout(() => {
 			row = d.engine.syncState.get("dir/b.md")?.hash;
-			void d.engine.pushFile(d.file("dir/b.md"));
+			void d.engine.pushFile(d.file("dir/b.md")).finally(() => {
+				pushed = true;
+			});
 		}, 0);
 		return taken;
 	};
 	d.save("dir/c.md", `${C}MINE\n`);
-	await tick(150);
+	await waitFor(() => pushed, "the other note's file is pushed", 20_000);
+	const sent = () => (server.text(b) + server.text(c)).includes("MINE");
+	await waitFor(sent, "the edit is sent", 20_000);
+	await tick(150); // a text that goes to the wrong note can come later
 	const texts = [server.text(b), server.text(c)];
 	await d.end();
 	expect(row).toBe(fnv1a(B)); // the file there is still the other note's
