@@ -5815,6 +5815,7 @@ export class SyncEngine {
 		const at = this.syncState.get(to);
 		if (at) {
 			if (row.unconfirmed) at.unconfirmed = true;
+			if (row.stateOwed) at.stateOwed = true;
 			// A rename to another type opens the doc again, whose write can have made that
 			// row first (#974). The server still has to hear of the rename.
 			if (origin === "local" && docKindFor(from) !== docKindFor(to)) at.relocating = true;
@@ -7007,7 +7008,7 @@ export class SyncEngine {
 		const crdt = this.crdt;
 		const path = this.noteIdMap?.pathForId(noteId);
 		if (!crdt || !path) {
-			this.heldForServer.delete(noteId);
+			this.endHold(noteId);
 			return;
 		}
 		const normalized = normalizePath(path);
@@ -7016,10 +7017,10 @@ export class SyncEngine {
 			// the feed's newer text, held off meanwhile, does not come again (#992).
 			const waited =
 				this.heldForServer.get(noteId) === true || crdt.awaitsRetype?.(noteId) === true;
-			if (waited) this.heldForServer.set(noteId, true);
+			if (waited) this.oweState(noteId);
 			// Already loaded by another route (fan-out, room): nothing is held.
 			if ((await crdt.hasAnyHistory(noteId)) && !waited && !crdt.awaitsLostText?.(noteId)) {
-				this.heldForServer.delete(noteId);
+				this.endHold(noteId);
 				return;
 			}
 			const retyped = waited || crdt.awaitsRetype?.(noteId) === true;
@@ -7067,7 +7068,7 @@ export class SyncEngine {
 			// An older state ended the wait for the new type: this one has more (#992).
 			if (retyped && (await crdt.applyRemoteUpdate(noteId, update, state.gen)))
 				this.setCrdtHead(this.noteIdMap?.pathForId(noteId) ?? path, state.head);
-			this.heldForServer.delete(noteId);
+			this.endHold(noteId);
 			return;
 		}
 		const normalized = normalizePath(path);
@@ -7089,7 +7090,7 @@ export class SyncEngine {
 			// The binding holds the keystrokes and resolves them on this apply.
 			if (await crdt.applyRemoteUpdate(noteId, update, state.gen)) {
 				this.setCrdtHead(normalized, state.head);
-				this.heldForServer.delete(noteId);
+				this.endHold(noteId);
 			}
 			return;
 		}
@@ -7103,7 +7104,7 @@ export class SyncEngine {
 				"server_state_gap",
 			)) === "applied"
 		) {
-			this.heldForServer.delete(noteId);
+			this.endHold(noteId);
 			// Nothing in the note's new type came in: the edit that waited goes on. Only
 			// here, not when the retype settles: this load is still running then.
 			if (crdt.retypedWithoutText?.(noteId)) this.goOnFromFile(noteId);
@@ -7113,14 +7114,38 @@ export class SyncEngine {
 	/** The load gate opened on a doc with no text: a closed note's edit that waited is
 	 *  taken from its file. */
 	private goOnFromFile(noteId: string): void {
-		this.heldForServer.delete(noteId);
+		this.endHold(noteId);
 		const path = this.noteIdMap?.pathForId(noteId);
 		const file = path ? this.app.vault.getFileByPath(normalizePath(path)) : null;
 		if (file && !this.isLiveBound(normalizePath(file.path))) this.handleModify(file);
 	}
 
+	/** The server's newer state is owed to the note, also after a restart (#998). */
+	private oweState(noteId: string): void {
+		this.heldForServer.set(noteId, true);
+		const path = this.rowPathOfId(noteId);
+		if (path !== null && this.syncState.get(normalizePath(path))?.stateOwed === undefined)
+			this.markStateOwed(normalizePath(path), true);
+	}
+
+	/** Nothing is held for the note any more, or owed to it. */
+	private endHold(noteId: string): void {
+		this.heldForServer.delete(noteId);
+		const path = this.rowPathOfId(noteId);
+		if (path !== null && this.syncState.get(normalizePath(path))?.stateOwed)
+			this.markStateOwed(normalizePath(path), undefined);
+	}
+
+	private markStateOwed(path: string, stateOwed: true | undefined): void {
+		if (this.syncState.has(path)) this.patchSyncedRow(path, { stateOwed });
+	}
+
 	/** Re-run every held load (see `loadServerState`). Called on crdt rejoin. */
 	retryHeldLocalEdits(): void {
+		for (const [path, row] of this.syncState) {
+			const id = row.stateOwed && this.noteOfRow(path);
+			if (id) this.heldForServer.set(id, true);
+		}
 		for (const noteId of [...this.heldForServer.keys()]) void this.loadServerState(noteId);
 	}
 

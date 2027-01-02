@@ -528,6 +528,9 @@ export interface FileSyncState {
 	/** Set by a LOCAL rename until its relocating `crdt_create` is acked: the
 	 *  server still holds the note at the old path (see SyncEngine.renamePath). */
 	relocating?: true;
+	/** The note changed type, and the server's state in the new one is still to be
+	 *  fetched (SyncEngine.heldForServer). The feed does not bring it again. */
+	stateOwed?: true;
 	/** With `relocating`: the note and the paths it left. A restart loses the
 	 *  rename's fence and claim; they are rebuilt from this
 	 *  (SyncEngine.restoreLocalMoves). Absent on rows from 1.46.1 and older. */
