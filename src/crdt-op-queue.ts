@@ -265,12 +265,14 @@ export class CrdtOpQueue {
 	 * Add an op. Coalesced by docId: a newer op replaces any pending op for the
 	 * same doc (delete supersedes create, latest msg wins). A brand-new docId
 	 * beyond `maxQueue` evicts the oldest pending op (onDrop "overflow").
-	 * Does not send until the channel is joined.
+	 * Does not send until the channel is joined. `last`: it goes after all that is
+	 * queued now, also when it replaces an older op.
 	 */
-	enqueue(op: CrdtOp): void {
+	enqueue(op: CrdtOp, last = false): void {
 		const existing = this.entries.get(op.docId);
 		if (existing) {
 			// Supersede in place; Map keeps the original FIFO slot for this docId.
+			if (last) this.entries.delete(op.docId);
 			this.entries.set(op.docId, { op, nextAttemptAt: 0 });
 			if (op.kind !== "delete") this.settled(existing.op);
 			this.schedulePersist();

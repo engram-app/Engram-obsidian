@@ -166,6 +166,13 @@ for (const converts of [true, false])
 							d.save(to, with_(d.disk.get(to) as string, "one"));
 							await tick(40);
 							await rest(d);
+							// An edit that misses the rename back is another case: it may get a copy.
+							if (converts)
+								await waitFor(
+									() => cards(server.text(note)).includes("one"),
+									"the first edit is on the server",
+									5000,
+								);
 							if (who === "here") d.rename(to, from);
 							else server.renameNote(note, from, true);
 							await rest(d);
@@ -598,4 +605,132 @@ test("a card the file never had is not in the base it is merged from", async () 
 	} finally {
 		await reg.destroyAll();
 	}
+});
+
+// 6. The feed's row of the rename passed while it did not count here (#992), so the
+// server's list is what moves the note. Its doc has to go on in the new type then.
+for (const from of ["a.md", "a.canvas"])
+	test(`an edit stored in ${from} just after its rename is kept when the server's list tells of it`, async () => {
+		const { server, note, d } = await start(from, BOARD, true);
+		server.renameNote(note, other(from), false);
+		d.save(from, with_(BOARD, "mine"));
+		await tick(40);
+		await rest(d);
+		addElsewhere(server, note, "theirs");
+		await rest(d);
+		d.engine.setCatchupSeq(server.manifest().change_seq);
+		for (let n = 0; n < 2; n++) {
+			await d.catchUp();
+			await rest(d);
+		}
+		// On the server too, in the note or in its copy.
+		const has = (texts: string[], id: string) => texts.join("\n").includes(`"${id}"`);
+		await waitFor(
+			() => {
+				const there = [...server.notes.values()].map(server.text);
+				const here = [...d.disk.values()];
+				return [here, there].every((all) => has(all, "mine") && has(all, "theirs"));
+			},
+			"both edits on both sides",
+			3000,
+		);
+		await rest(d);
+		expect(shown(d.disk.get(other(from)))).toEqual(shown(server.text(note)));
+	});
+
+// 7. The state from right after the rename is still in line when this device asks for the
+// newer one. The feed's text of the edit made since came while the file was on its way to
+// the new name, so it is not in the file, and its row does not come again.
+for (const when of [
+	"before the newer one is asked for",
+	"while the newer one is on its way",
+	"while the newer one is on its way, and that is lost",
+])
+	test(`an older state of the renamed note comes in ${when}: the edit made since reaches the file`, async () => {
+		const { server, note, d } = await start("a.canvas", BOARD, true);
+		await d.connect(false);
+		// The doc is in use, so the rename opens it in the new type.
+		d.reg.freeStored = () => {};
+		await d.reg.getDoc(note.id);
+		server.renameNote(note, "a.md", true);
+		const older = Y.encodeStateAsUpdate(note.doc);
+		const news = { ...server.row(note), kind: "note", event_type: "upsert" };
+		addElsewhere(server, note, "theirs");
+
+		const feedIsRead = () =>
+			waitFor(() => d.engine.getCatchupSeq() >= note.seq, "the feed is read", 3000);
+		const { rename } = d.app.vault;
+		d.app.vault.rename = async (...args: unknown[]) => {
+			await feedIsRead();
+			return rename(...args);
+		};
+		// The load of the newer state, held at its first step or with its answer in hand.
+		const first = when.startsWith("before");
+		const [on, name] = first
+			? [d.reg as any, "hasAnyHistory"]
+			: [d.engine, "readServerDocState"];
+		const [step, load] = [on[name].bind(on), d.engine.runServerLoad.bind(d.engine)];
+		let starting = false;
+		d.engine.runServerLoad = (id: string) => {
+			starting = true;
+			const done = load(id);
+			starting = false;
+			return done;
+		};
+		let held = 0;
+		on[name] = async (...args: any[]) => {
+			const ofLoad = first ? starting : args[2]?.honorLatch === false;
+			if (!ofLoad || ++held > 1) return step(...args);
+			const state = first ? null : await step(...args);
+			await feedIsRead();
+			await d.engine.applyPushedNoteUpdate(note.id, older, "h");
+			if (when.endsWith("lost")) return null;
+			return state ?? step(...args);
+		};
+
+		const joined = d.connect(true);
+		await d.engine.handleStreamEvent(news);
+		await joined;
+		await rest(d);
+		if (when.endsWith("lost")) {
+			await d.connect(false);
+			await d.connect(true);
+		}
+		await d.catchUp();
+		await waitFor(
+			() => cards(d.disk.get("a.md") ?? "{}").join() === "a,b,theirs",
+			"the edit made since is in the file",
+			3000,
+		);
+		expect(held).toBeGreaterThan(0);
+		expect([...d.disk.keys()]).toEqual(["a.md"]);
+	});
+
+// 8. The first write of the loaded board has just ended when the user saves, and the next
+// write finds that save. The doc has nothing but what the file had, so it takes the save.
+test("renamed elsewhere to .canvas, then saved here while the board is written: no second file", async () => {
+	const begun = await start("a.md", BOARD, true);
+	const { server, note } = begun;
+	const d = await restarted(begun.d);
+	await d.connect(false);
+	server.renameNote(note, "a.canvas", true);
+	const { process } = d.app.vault;
+	let saved = false;
+	d.app.vault.process = async (f: { path: string }, next: (s: string) => string) => {
+		const text = await process(f, next);
+		if (!saved && f.path === "a.canvas") {
+			saved = true;
+			d.save("a.canvas", with_(text, "mine"));
+		}
+		return text;
+	};
+	await d.connect(true);
+	await waitFor(() => saved, "the board is written");
+	await tick(40);
+	await rest(d);
+	await d.catchUp();
+	await rest(d);
+	expect([...d.disk.keys()]).toEqual(["a.canvas"]);
+	expect(cards(d.disk.get("a.canvas"))).toEqual(["a", "b", "mine"]);
+	expect(cards(server.text(note))).toEqual(["a", "b", "mine"]);
 });
