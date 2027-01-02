@@ -403,9 +403,14 @@ export function exceedsCrdtNoteLimit(content: string, maxBytes: number): boolean
 /** Two notes trade names: one file waits beside the other, under a name with the
  *  end of its note's id, so that the next start knows whose it is. */
 const SWAP_ID = 6;
-/** The name of note `id` while it is between two. */
+/** The name of note `id` while it is between two. Of a long name only the start: with more
+ *  than 255 bytes no disk takes it, and the server cuts off its end, extension and all. */
 const nameBetween = (path: string, id: string) =>
-	path.replace(/(\.[^./]+)?$/, ` (moving ${id.slice(-SWAP_ID)})$1`);
+	path.replace(
+		/([^/]*?)(\.[^./]+)?$/,
+		(_, name: string, ext = "") =>
+			`${[...name].slice(0, 50).join("").trimEnd()} (moving ${id.slice(-SWAP_ID)})${ext}`,
+	);
 const SWAP_NAME = new RegExp(` \\(moving ([^()]{${SWAP_ID}})\\)(?:\\.[^./]+)?$`);
 
 /** A push or a check for unsent edits found the file of another note. */
@@ -2750,8 +2755,13 @@ export class SyncEngine {
 		// The create at this path IS the relocation of a local rename (renamePath).
 		// Renamed again since it was sent, the server still has to hear the new name.
 		const told = normalizePath(opts?.toldPath ?? sentPath);
-		if (told === normalized && (this.toldNames.get(effectiveId) ?? told) === told)
+		if (told === normalized && (this.toldNames.get(effectiveId) ?? told) === told) {
+			const left = this.syncState.get(normalized)?.movedFrom;
 			this.patchSyncedRow(normalized, { relocating: undefined, movedFrom: undefined });
+			// Also when the queue sent it: no push is there to clear it.
+			this.clearNameTaken(normalized);
+			if (left?.id === effectiveId) this.namesFreed(left.paths);
+		}
 		this.gaveWay.delete(effectiveId);
 		this.confirmNoteId(effectiveId);
 		this.queueCreatedCtime(normalized);
@@ -14981,15 +14991,27 @@ export class SyncEngine {
 	 *  still held; a success clears the issue, a refusal re-parks it silently. */
 	private async recheckNameTaken(): Promise<void> {
 		await this.retryStuckMoves();
-		for (const issue of this.issues.all()) {
-			if (issue.category !== "name_taken") continue;
+		const taken = this.issues.all().filter((issue) => issue.category === "name_taken");
+		// All of them first: of notes that trade names, none gives way while one is parked.
+		for (const issue of taken) this.issues.unpark(issue.path);
+		for (const issue of taken) {
 			const file = this.app.vault.getFileByPath(normalizePath(issue.path));
 			if (!file) {
 				await this.retryCaseTwin(issue);
 				continue;
 			}
-			this.issues.unpark(issue.path);
 			await this.pushFile(file);
+		}
+	}
+
+	/** The server has a note of ours under its new name, so these are free there. A note
+	 *  parked for one of them goes up now, not at the next full sync. */
+	private namesFreed(paths: string[]): void {
+		for (const path of paths) {
+			const file = this.app.vault.getFileByPath(path);
+			if (!file || this.issues.get(path)?.category !== "name_taken") continue;
+			this.issues.unpark(path);
+			this.pushAgainIn(file, 0);
 		}
 	}
 
@@ -15038,34 +15060,55 @@ export class SyncEngine {
 		return null;
 	}
 
+	/** The other notes of a trade: each has the name here that the one before it still has
+	 *  on the server, and `noteId`, which wants `path`, has the last one's. Null: no trade. */
+	private tradedWith(noteId: string, path: string): string[] | null {
+		const others = new Set<string>();
+		let next = this.ourNoteLeaving(normalizePath(path), noteId);
+		while (next && next !== noteId && !others.has(next)) {
+			others.add(next);
+			const to = this.pendingLocalMoves.get(next)?.path;
+			next = to ? this.ourNoteLeaving(to, next) : null;
+		}
+		return next === noteId ? [...others] : null;
+	}
+
+	/** The file of a note whose rename the server has not taken yet. */
+	private movedFileOf(noteId: string): TFile | null {
+		const path = this.pendingLocalMoves.get(noteId)?.path;
+		return path ? this.app.vault.getFileByPath(path) : null;
+	}
+
 	/** The name of a known note is refused. Is it one that another note leaves here? Then
 	 *  this one is sent again after that. Notes that traded names offline each wait for
 	 *  the other: there this one gives way first. */
 	private waitsForOurs(noteId: string, path: string): boolean {
 		const first = this.ourNoteLeaving(normalizePath(path), noteId);
 		if (!first) return false;
-		const seen = new Set<string>();
-		let next: string | null = first;
-		while (next && next !== noteId && !seen.has(next)) {
-			seen.add(next);
-			const to: string | undefined = this.pendingLocalMoves.get(next)?.path;
-			next = to ? this.ourNoteLeaving(to, next) : null;
-		}
-		const trade = next === noteId;
-		// One of them: two that give way can each undo the other's move. The first one
-		// refused, not a fixed one: the other may be about to send its text, and news of
-		// the note would come before that.
-		if (trade && ![noteId, ...seen].some((id) => this.gaveWay.has(id))) {
-			void this.giveWay(noteId, path);
-			return true;
-		}
-		if (!trade && !this.crdtHasPendingOp?.(first) && !this.givingWay.has(first)) return false;
+		const others = this.tradedWith(noteId, path);
+		if (others) {
+			const all = [noteId, ...others];
+			// One could not give way (`giveWay`): the names stay taken.
+			const parked = (file: TFile | null) =>
+				file !== null &&
+				this.issues.get(file.path)?.category === "name_taken" &&
+				this.isParked(file);
+			if (all.some((id) => parked(this.movedFileOf(id)))) return false;
+			// One of them: two that give way can each undo the other's move. The first one
+			// refused, not a fixed one: the other may be about to send its text, and news of
+			// the note would come before that.
+			if (!all.some((id) => this.gaveWay.has(id))) {
+				void this.giveWay(noteId, path);
+				return true;
+			}
+		} else if (!this.crdtHasPendingOp?.(first) && !this.givingWay.has(first)) return false;
 		this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
 		return true;
 	}
 
 	/** Give the note a name between two on the server, as `makeWay` does on the disk. Its
-	 *  row stays `relocating`, so the news of that name moves nothing here. */
+	 *  row stays `relocating`, so the news of that name moves nothing here. Refused for
+	 *  good, no note of the trade can have its new name: each is parked. */
 	private async giveWay(noteId: string, path: string): Promise<void> {
 		this.gaveWay.add(noteId);
 		this.givingWay.add(noteId);
@@ -15073,12 +15116,25 @@ export class SyncEngine {
 		// News of that name is older than this rename, like news of the names it left.
 		this.pendingLocalMoves.get(noteId)?.from.add(between);
 		const switched = this.vaultFence();
+		let refused = false;
 		await this.crdtCreate?.(noteId, between).catch((e: unknown) => {
+			const reason = crdtOpFailureReason(e);
+			// Not for a note deleted elsewhere: the news of that ends the trade.
+			refused =
+				reason !== null && reason !== "recently_deleted" && TERMINAL_REASONS.has(reason);
 			this.gaveWay.delete(noteId);
 			rlog().warn("crdt", `no name between two for ${noteRef(path)}: ${errMsg(e, path)}`);
 		});
 		this.givingWay.delete(noteId);
-		if (!switched()) this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
+		if (switched()) return;
+		// Renamed meanwhile, they may trade no more.
+		const now = this.pendingLocalMoves.get(noteId)?.path;
+		const others = refused && now ? this.tradedWith(noteId, now) : null;
+		if (!others) return void this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
+		for (const id of [noteId, ...others]) {
+			const file = this.movedFileOf(id);
+			if (file) this.parkNameTaken(file);
+		}
 	}
 
 	/** A queued delete failed MAX_ATTEMPTS sends and keeps retrying (main.ts
@@ -18849,22 +18905,33 @@ export class SyncEngine {
 
 	/** Is the move that set a fence still waiting to leave this device: the
 	 *  note's own queued relocation, the save it waits for (`moveBeforeText`), or
-	 *  the pending folder op that moved it?
+	 *  the pending folder op that moved it? Or is it stuck in a trade (`stuckInTrade`)?
 	 *  While it is, the fence's TTL is held at "now"; the op leaving the queue
 	 *  (ack, refusal, give-up) is what starts the backstop. */
 	private moveStillQueued(id: string, path: string): boolean {
 		return (
 			this.crdtHasPendingOp?.(id) === true ||
 			this.restSaves.has(id) ||
-			this.folderOps.coversTarget(path)
+			this.folderOps.coversTarget(path) ||
+			this.stuckInTrade(id, path)
+		);
+	}
+
+	/** Is note `id` parked at `path` in a trade of names? News of the other note names
+	 *  this path: unfenced, it renames both files back, or puts its text in this one. */
+	private stuckInTrade(id: string, path: string): boolean {
+		return (
+			this.issues.get(path)?.category === "name_taken" && this.tradedWith(id, path) !== null
 		);
 	}
 
 	/** The rename's push was refused or failed and nothing is queued to retry
 	 *  it: the server keeps the old path, so stop fencing it. */
 	private dropPendingLocalMove(newPath: string): void {
-		const id = this.noteIdMap?.get(normalizePath(newPath));
-		if (id && !this.crdtHasPendingOp?.(id)) this.pendingLocalMoves.delete(id);
+		const path = normalizePath(newPath);
+		const id = this.noteIdMap?.get(path);
+		if (id && !this.crdtHasPendingOp?.(id) && !this.stuckInTrade(id, path))
+			this.pendingLocalMoves.delete(id);
 	}
 
 	/** Where this session's unconfirmed rename put note `id`, when the id map
