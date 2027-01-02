@@ -2951,7 +2951,11 @@ export class SyncEngine {
 	createWaitsForMove(path: string): boolean {
 		const at = normalizePath(path);
 		const file = this.app.vault.getFileByPath?.(at);
-		return this.folderOps.touches(at) || (!!file && this.waitsForName.has(file));
+		return (
+			this.folderOps.touches(at) ||
+			(!!file && this.waitsForName.has(file)) ||
+			this.givingWay.has(this.noteIdMap?.get(at) ?? "")
+		);
 	}
 
 	/** `capBlocksCreate` for a SINGLE push of a note the user just created or
@@ -4980,8 +4984,10 @@ export class SyncEngine {
 		return this.noteIdMap?.get(path) ?? null;
 	}
 
-	/** That name is ours and never leaves this device: sent, it became the note's
-	 *  name everywhere. True when `file` has it now; its push runs again later. */
+	/** That name on the disk is ours, and a push of the file must not send it: it
+	 *  became the note's name everywhere. (Only `giveWay` tells the server such a name,
+	 *  for a note that then moves on.) True when `file` has it now; its push runs again
+	 *  later. */
 	private holdsBeside(file: TFile): boolean {
 		if (!this.waitsBesideFor(file)) return false;
 		this.heldBeside.add(file);
@@ -14970,6 +14976,7 @@ export class SyncEngine {
 	}
 
 	/** Notes that gave way on the server (`giveWay`), until it has their new name. */
+	private readonly givingWay = this.track(["vault", "destroy"], new Set<string>());
 	private readonly gaveWay = this.track(["vault", "destroy"], new Set<string>());
 
 	/** Our other note that had `path`, by a rename the server has not taken yet. */
@@ -14993,11 +15000,13 @@ export class SyncEngine {
 			const to: string | undefined = this.pendingLocalMoves.get(next)?.path;
 			next = to ? this.ourNoteLeaving(to, next) : null;
 		}
-		if (next === noteId && !this.gaveWay.has(noteId)) {
+		const trade = next === noteId;
+		// One of them, always the same one.
+		if (trade && !this.gaveWay.has(noteId) && [...seen].every((id) => noteId < id)) {
 			void this.giveWay(noteId, path);
 			return true;
 		}
-		if (!this.crdtHasPendingOp?.(first)) return false;
+		if (!trade && !this.crdtHasPendingOp?.(first) && !this.givingWay.has(first)) return false;
 		this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
 		return true;
 	}
@@ -15006,10 +15015,16 @@ export class SyncEngine {
 	 *  row stays `relocating`, so the news of that name moves nothing here. */
 	private async giveWay(noteId: string, path: string): Promise<void> {
 		this.gaveWay.add(noteId);
+		this.givingWay.add(noteId);
+		const between = normalizePath(nameBetween(path, noteId));
+		// News of that name is older than this rename, like news of the names it left.
+		this.pendingLocalMoves.get(noteId)?.from.add(between);
 		const switched = this.vaultFence();
-		await this.crdtCreate?.(noteId, nameBetween(path, noteId)).catch((e: unknown) =>
-			rlog().warn("crdt", `no name between two for ${noteRef(path)}: ${errMsg(e, path)}`),
-		);
+		await this.crdtCreate?.(noteId, between).catch((e: unknown) => {
+			this.gaveWay.delete(noteId);
+			rlog().warn("crdt", `no name between two for ${noteRef(path)}: ${errMsg(e, path)}`);
+		});
+		this.givingWay.delete(noteId);
 		if (!switched()) this.crdtEnqueue?.({ kind: "create", docId: noteId, path });
 	}
 

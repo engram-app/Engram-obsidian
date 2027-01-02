@@ -491,3 +491,44 @@ for (const [what, moves, a, b] of [
 		expect([first?.path, second?.path]).toEqual([a, b]);
 		expect(d.engine.issues.all()).toEqual([]);
 	});
+
+// One of the two takes a name in between on the server. Its request can be slow, or fail.
+for (const [ms, fails] of [
+	[5, 0],
+	[20, 0],
+	[50, 0],
+	[0, 1],
+	[0, 2],
+] as const)
+	test(`names traded offline, the name in between takes ${ms} ms and fails ${fails} times`, async () => {
+		const all = await setup({ "a.md": OLD, "b.md": NEW });
+		const { d } = all;
+		const send = d.engine.crdtCreate;
+		let asked = 0;
+		d.engine.crdtCreate = async (...args: any[]) => {
+			if (args[1].includes("(moving")) {
+				await tick(ms);
+				if (++asked <= fails) throw new Error("timeout");
+			}
+			return send(...args);
+		};
+		await d.connect(false);
+		for (const [from, to] of [
+			["a.md", "x.md"],
+			["b.md", "a.md"],
+			["x.md", "b.md"],
+		] as const) {
+			d.rename(from, to);
+			await waitFor(() => d.engine.crdtHasPendingOp(d.map.get(to)), `${to} is queued`);
+			await tick(20);
+		}
+		await d.connect(true);
+		await tick(400);
+		for (let n = 0; n < 8; n++) {
+			await tick(30);
+			await d.settled();
+			await d.catchUp();
+		}
+		await endsAs(all, { "b.md": OLD, "a.md": NEW });
+		expect(d.engine.issues.all()).toEqual([]);
+	});
