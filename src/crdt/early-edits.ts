@@ -223,6 +223,11 @@ export class EarlyEdits {
 		return this.edits.has(noteId);
 	}
 
+	/** Is all that was taken in early from an open editor? */
+	onlyTyped(noteId: string): boolean {
+		return this.edits.get(noteId)?.propertiesOnly === true;
+	}
+
 	/** A local update the doc just took. */
 	add(noteId: string, update: Uint8Array): void {
 		const ours = this.edits.get(noteId)?.ours;
