@@ -4381,32 +4381,43 @@ export class SyncEngine {
 		return null;
 	}
 
-	/** Notes whose doc is ahead of the file because a write failed, and the stops of
-	 *  their retries. */
+	/** Notes whose doc is ahead of the file because a write failed, and their retries.
+	 *  `trying`: one runs now. */
 	private readonly failedWrites = this.track(
 		["vault", "destroy"],
-		new Map<string, () => void>(),
-		(stop) => stop(),
+		new Map<string, { stop: () => void; trying: boolean }>(),
+		(retry) => retry.stop(),
 	);
 
 	/** A disk call of a write failed: its folder was being renamed, or the disk is full.
 	 *  The doc has the text, so no later message brings it again (#1005). Write the
-	 *  doc's text of then to the note's path of then, a few times. */
+	 *  doc's text of then to the note's path of then, a few times. A new edit that fails
+	 *  too starts the tries again (#1007). */
 	private writeAgain(noteId: string | undefined): void {
-		if (!noteId || this.destroyed || this.failedWrites.has(noteId)) return;
+		if (!noteId || this.destroyed) return;
+		const running = this.failedWrites.get(noteId);
+		if (running?.trying) return; // the failure is its own
+		running?.stop();
+		const switched = this.vaultFence();
 		let tries = -1;
-		const stop = retryUntilKept(async () => {
+		const retry = { stop: () => {}, trying: false };
+		retry.stop = retryUntilKept(async () => {
 			if (++tries === 0) return false; // not right away: a rename takes a while
+			retry.trying = true;
 			const done = await this.writeDocAgain(noteId).then(
 				() => true,
 				() => false,
 			);
+			retry.trying = false;
 			if (!done && tries < FAILED_WRITE_TRIES) return false;
 			// Not the retries of another vault for the same note.
-			if (this.failedWrites.get(noteId) === stop) this.failedWrites.delete(noteId);
+			if (this.failedWrites.get(noteId) === retry) this.failedWrites.delete(noteId);
+			const path = this.noteIdMap?.pathForId(noteId);
+			// Given up: the next catch-up loads the doc and compares it with the file.
+			if (!done && path && !switched() && !this.destroyed) this.hibernateIfIdle(path, noteId);
 			return true;
 		});
-		this.failedWrites.set(noteId, stop);
+		this.failedWrites.set(noteId, retry);
 	}
 
 	/** Returns also when there is nothing to write (any more); throws when the write
