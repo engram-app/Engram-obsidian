@@ -127,6 +127,57 @@ for (const closed of [false, true])
 			expect(out).toEqual({ a: TEXT, b: want, files: { [A]: want, [B]: TEXT } });
 		});
 
+/** The note at B is typed in, the two notes trade names, and it is closed, all
+ *  before the engine is ready. */
+async function typedAndClosed(words: [string, string][]) {
+	const { server, d, notes } = await gated({ [A]: TEXT, [B]: OTHER });
+	const editors = openEditors(d as any);
+	d.editors.moved = editors.moved;
+	const pane = editors.open(B);
+	await waitFor(() => pane.isLive(), "the note is loaded", 5000);
+	for (const [after, word] of words) pane.type(pane.text().indexOf(after) + after.length, word);
+	const typed = pane.text();
+	for (const [from, to] of ORDERS["two notes trade names"]?.moves ?? []) {
+		expect(d.rename(from, to)).toBe(true);
+		await tick(5);
+	}
+	pane.close();
+	await tick(20);
+	const end = async () => {
+		editors.end();
+		await d.end();
+	};
+	return { server, d, note: notes[1], typed, end };
+}
+
+test("typed, closed, and the two sides mix in the doc: the typed text gets a copy", async () => {
+	const { server, d, note, typed, end } = await typedAndClosed([
+		["first line here", " MINE"],
+		["last line here", " FIXED"],
+	]);
+	server.edit(note, 4, " FIXED"); // the same words on the other device
+	d.engine.setReady();
+	await d.engine.replayGateJournal();
+	await d.connect(true);
+	const copies = () => [...d.disk].filter(([p]) => p.includes("(conflict")).map(([, t]) => t);
+	await waitFor(() => copies().length > 0, "a copy", 5000).catch(() => {});
+	await tick(100);
+	const got = copies();
+	await end();
+	expect(got).toEqual([typed]);
+});
+
+test("typed and closed: a second row for the note still has a base to merge from", async () => {
+	const { d, note, typed, end } = await typedAndClosed([["first line here", " MINE"]]);
+	const got: unknown[] = [];
+	for (let i = 0; i < 2; i++) {
+		await d.reg.destroy(note.id, false); // freed, as after each question
+		got.push(await d.reg.mergeBaseOf(note.id, typed));
+	}
+	await end();
+	expect(got).toEqual([OTHER, OTHER]);
+});
+
 test("renamed and then deleted while it waits, with an edit of theirs: the file does not come back", async () => {
 	const server = makeServer(`waits${++runs}`, { [A]: TEXT });
 	const first = await movingDevice(server, () => 1);

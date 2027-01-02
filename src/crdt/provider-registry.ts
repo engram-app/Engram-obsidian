@@ -1971,7 +1971,7 @@ export class ProviderRegistry {
 	 *  Null as well when the doc took in `disk`, the file's text, in an earlier
 	 *  session: the server's change would meet it there with nothing to check the
 	 *  result, if `EarlyEdits` could not save its state. Not when it was typed in an
-	 *  editor: such text meets the server's unchecked in an open note too (#1002). */
+	 *  editor since that state was saved: the body is then judged as well (#1002). */
 	async mergeBaseOf(noteId: string, disk?: string): Promise<string | null | undefined> {
 		const loaded = !this.entries.has(noteId);
 		const e = await this.entry(noteId);
@@ -1983,6 +1983,8 @@ export class ProviderRegistry {
 		const base =
 			earlier || this.baseIsStale(noteId, e, disk) ? null : this.mergeBaseFor(noteId, e);
 		const answer = docHasAnyHistory(e.doc, e.kind) ? base : undefined;
+		// The row is let through on the strength of that check.
+		if (disk !== undefined && typeof answer === "string") this.earlyEdits.judgeBody(noteId);
 		if (loaded && !e.shared) void this.destroy(noteId, false);
 		return answer;
 	}
