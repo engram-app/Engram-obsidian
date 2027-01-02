@@ -127,6 +127,12 @@ interface Kept {
 	cursor?: unknown;
 }
 
+/** Wait until the server has the text and the name. They come in two messages. */
+async function reaches(server: Server, id: string, text: string, path: string) {
+	const there = () => server.text(id) === text && server.rows.get(id)?.path === path;
+	for (let ms = 0; ms < 3_000 && !there(); ms += 20) await tick(20);
+}
+
 function start(server: Server, kept: Kept, prefix: string, wait: () => number, up: boolean) {
 	const { disk, marks } = kept;
 	const life = { over: false, up };
@@ -709,7 +715,7 @@ for (const [where, first, second] of [
 		await b.startup();
 		await tick(60);
 		await b.join();
-		for (let ms = 0; ms < 3_000 && server.text("id-a") !== second; ms += 20) await tick(20);
+		await reaches(server, "id-a", second, "b.md");
 		await tick(100);
 		expect([...disk]).toEqual([["b.md", second]]);
 		expect(server.text("id-a")).toBe(second);
@@ -748,7 +754,7 @@ test("renamed and edited offline, then the old path list comes after the catch-u
 	await tick(30);
 	void d.startup();
 	await d.join();
-	for (let ms = 0; ms < 3_000 && server.text("id-a") !== mine; ms += 20) await tick(20);
+	await reaches(server, "id-a", mine, "b.md");
 	await tick(100);
 	expect([...disk]).toEqual([["b.md", mine]]);
 	expect(server.text("id-a")).toBe(mine);
