@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.50.2](https://github.com/engram-app/Engram-obsidian/compare/1.50.1...1.50.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* changing an emoji keeps it whole ([#989](https://github.com/engram-app/Engram-obsidian/issues/989)) ([e8d5db9](https://github.com/engram-app/Engram-obsidian/commit/e8d5db92246929393e37f636d8d15fa431eba769))
+* edits survive quick type-changing renames ([#996](https://github.com/engram-app/Engram-obsidian/issues/996)) ([6389995](https://github.com/engram-app/Engram-obsidian/commit/63899955452a56d109a8073abb068a70d65fe13b))
+* keep a delete made just before a drop ([#991](https://github.com/engram-app/Engram-obsidian/issues/991)) ([28f2958](https://github.com/engram-app/Engram-obsidian/commit/28f29583cd88f3fbb4d3d57b6faef44d62dcc3ef))
+* late failed edits get all their retries ([#1008](https://github.com/engram-app/Engram-obsidian/issues/1008)) ([24f80e9](https://github.com/engram-app/Engram-obsidian/commit/24f80e9cc34c152309315b1ef080c325d14d640d))
+* merge typing in a note closed before sync ([#1013](https://github.com/engram-app/Engram-obsidian/issues/1013)) ([6b45a32](https://github.com/engram-app/Engram-obsidian/commit/6b45a320e0a4183af3d3fcab39128565b6ac5eaa))
+* quick renames keep a note's name and file ([#985](https://github.com/engram-app/Engram-obsidian/issues/985)) ([7fdc982](https://github.com/engram-app/Engram-obsidian/commit/7fdc98268449b70dbfece68973c0dc44bb618787))
+* recognise the Personal plan ([#1000](https://github.com/engram-app/Engram-obsidian/issues/1000)) ([14923ad](https://github.com/engram-app/Engram-obsidian/commit/14923ad96327cd37ef35c5cc7479d364cea2d2e8))
+* retry a write that failed mid folder rename ([#1006](https://github.com/engram-app/Engram-obsidian/issues/1006)) ([ea55cbb](https://github.com/engram-app/Engram-obsidian/commit/ea55cbbc870fbda4556a60a156baf48cdc2e2352))
+* stop retrying a refused in-between name ([#1011](https://github.com/engram-app/Engram-obsidian/issues/1011)) ([a037134](https://github.com/engram-app/Engram-obsidian/commit/a037134e0e3b260c8df2f5854dfee3b093120471))
+
 ## [1.50.1](https://github.com/engram-app/Engram-obsidian/compare/1.50.0...1.50.1) (2027-01-01)
 
 
