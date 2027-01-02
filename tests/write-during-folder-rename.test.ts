@@ -222,6 +222,21 @@ test("the doc is closed after the last try, and the next catch-up writes it", as
 	}
 });
 
+test("a try that fails after the disk limit is not a new edit", async () => {
+	shortWaits();
+	const { server, d, note } = await setup();
+	d.engine.crdt.opts.flushLimitMs = 300;
+	let writes = 0;
+	d.app.vault.process = async () => {
+		if (++writes % 4 === 1) await tick(350); // fails after the limit
+		throw new Error("ETIMEDOUT");
+	};
+	server.edit(note, 2, " THEIRS");
+	await waitFor(() => d.engine.failedWrites.size > 0, "tried again");
+	await waitFor(() => d.engine.failedWrites.size === 0, "given up", 10_000);
+	expect(writes).toBeLessThanOrEqual(2 * (1 + MAX_TRIES));
+});
+
 const STOPS: Record<string, (d: any) => void> = {
 	"the plugin unloads": (d) => d.engine.destroy(),
 	"the vault is switched": (d) => d.engine.wipePerVaultState(),
